@@ -195,7 +195,7 @@ test("Wi-Fi scenes leave cellular antennas out, cellular-only and geometry-only 
 import { parseCatalogue, withPatternFile } from "../src/infra/cellular/catalogueImport.js";
 import { antennaModels, mapRanges } from "../src/infra/cellular/model.js";
 import { BUILT_IN_ANTENNA_LIST, BUILT_IN_ANTENNAS } from "../src/infra/cellular/builtInAntennas.js";
-import { cellStats, cellularCells } from "../src/infra/cellular/mapCells.js";
+import { cellStats, cellularCellLookup, cellularCells } from "../src/infra/cellular/mapCells.js";
 
 test("the built-in antennas are checked, every project has them, and a wrong catalogue file imports nothing", () => {
   const text = JSON.stringify({ antennas: BUILT_IN_ANTENNA_LIST });
@@ -259,4 +259,25 @@ test("a cellular map becomes cells of the rooms only, with the serving sector an
   const sinr = cellularCells(map, [room], [], { metric: "sinr", threshold: 5 });
   assert.deepEqual(sinr.map((c) => c.dbm), [12, -20]);
   assert.equal(cellStats(cells).coveredPct, 50);
+});
+
+test("hover reads the displayed receiver square and skips missing or excluded samples", () => {
+  const map = {
+    cellSizeM: 0.25,
+    xCentersM: [1.125, 1.375, 1.625],
+    zCentersM: [2.375, 2.125],
+    bestDbm: [[-84.2, null, -73], [-98, -94, -150]],
+    bestSinrDb: [[0, null, 14], [-6, -2, -20]],
+  };
+  const room = { x: 1, z: 2, width: 0.75, depth: 0.5 };
+  const excluded = { x: 1.5, z: 2.25, width: 0.25, depth: 0.25 };
+  const rsrp = cellularCellLookup(cellularCells(map, [room], [excluded], { metric: "rsrp", threshold: -95 }));
+  const sinr = cellularCellLookup(cellularCells(map, [room], [excluded], { metric: "sinr", threshold: 0 }));
+  assert.equal(rsrp(1.24, 2.26)?.dbm, -84.2);
+  assert.equal(rsrp(1.24, 2.24)?.dbm, -98);
+  assert.equal(rsrp(1.375, 2.375), undefined);
+  assert.equal(rsrp(1.625, 2.375), undefined);
+  assert.equal(rsrp(1.751, 2.125), undefined);
+  assert.equal(rsrp(1.625, 2.125)?.dbm, -150);
+  assert.equal(sinr(1.24, 2.26)?.dbm, 0);
 });

@@ -133,7 +133,7 @@ export function useCellularPrediction({ plan, mutate, showOnMap }) {
     setRun(null);
   };
 
-  const ranges = useMemo(() => mapRanges(plan, metric), [plan, metric]);
+  const ranges = useMemo(() => mapRanges(plan, metric, activeId), [plan, metric, activeId]);
   const threshold = metric === "sinr" ? Number(c.settings.sinrTargetDb) : Number(c.settings.rsrpTargetDbm);
   // display only (not part of the run request): smooth gradient or flat bands
   const mapStyle = c.settings.mapStyle === "bands" ? "bands" : "smooth";

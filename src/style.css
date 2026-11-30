@@ -1035,6 +1035,21 @@ body.resizing-panel {
   min-height: 0;
   touch-action: none;
 }
+.prediction-tooltip {
+  position: absolute;
+  z-index: 4;
+  pointer-events: none;
+  white-space: nowrap;
+  padding: 5px 8px;
+  border: 1px solid #dce7e2;
+  border-radius: 6px;
+  background: #fff;
+  box-shadow: 0 3px 10px #173d3729;
+  color: #183f37;
+  font-size: 12px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
 .plan3d {
   position: relative;
   outline: none;
