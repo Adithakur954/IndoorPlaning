@@ -104,6 +104,9 @@ const chrome = spawn(
     "--enable-unsafe-swiftshader",
     "--no-first-run",
     "--no-default-browser-check",
+    // Node's WebSocket client sends an Origin header. Recent Chrome releases
+    // reject it unless the DevTools endpoint explicitly allows that origin.
+    "--remote-allow-origins=*",
     "about:blank",
   ],
   { stdio: "ignore" },
@@ -136,6 +139,10 @@ try {
   let seq = 0;
   const pending = new Map();
   const errors = [];
+  const failPending = (error) => {
+    for (const finish of pending.values()) finish(null, error);
+    pending.clear();
+  };
   ws.addEventListener("message", (m) => {
     const msg = JSON.parse(m.data);
     if (msg.id && pending.has(msg.id)) {
@@ -146,11 +153,28 @@ try {
     else if (msg.method === "Runtime.consoleAPICalled" && msg.params.type === "error")
       errors.push(msg.params.args.map((a) => a.value ?? a.description).join(" "));
   });
+  ws.addEventListener("error", () => failPending(new Error("Chrome DevTools WebSocket failed.")));
+  ws.addEventListener("close", () => failPending(new Error("Chrome DevTools connection closed.")));
   const send = (method, params = {}) =>
     new Promise((resolve, reject) => {
       const id = ++seq;
-      pending.set(id, (msg) => (msg.error ? reject(new Error(`${method}: ${msg.error.message}`)) : resolve(msg.result)));
-      ws.send(JSON.stringify({ id, method, params }));
+      const timer = setTimeout(() => {
+        pending.delete(id);
+        reject(new Error(`${method}: timed out waiting for Chrome DevTools.`));
+      }, 10000);
+      pending.set(id, (msg, error) => {
+        clearTimeout(timer);
+        if (error) reject(error);
+        else if (msg.error) reject(new Error(`${method}: ${msg.error.message}`));
+        else resolve(msg.result);
+      });
+      try {
+        ws.send(JSON.stringify({ id, method, params }));
+      } catch (error) {
+        pending.delete(id);
+        clearTimeout(timer);
+        reject(error);
+      }
     });
   const evaluate = async (expression) => {
     const r = await send("Runtime.evaluate", { expression, awaitPromise: true, returnByValue: true });

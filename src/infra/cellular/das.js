@@ -23,6 +23,9 @@ export const DEFAULT_SOURCE_POWER_DBM = 43;
 // (shaft, between floors): 7/8" low-loss feeder, as usual for long vertical runs
 export const DEFAULT_CABLE_ID = "1/2";
 export const RISER_CABLE_ID = "7/8";
+// Display/calculation fallback for legacy equipment without a recorded mount
+// height. Routes that need this value are explicitly marked estimated.
+export const DEFAULT_ROUTE_HEIGHT_M = 2.7;
 
 export const dasParts = (plan, floorId) =>
   (plan?.sources || []).filter((s) => s.kind === "das" && (!floorId || s.floorId === floorId));
@@ -77,21 +80,87 @@ export function cableRoute(plan, cable) {
   return [node(a), ...(cable.points || []).map((p) => ({ floorId: p.floorId ?? a.floorId, x: +p.x, z: +p.z })), node(b)];
 }
 
-// Cable length: the run along its route on the plan, the height between floors
-// and any extra length typed (up and down walls, slack). A jumper is its fixed length.
+/**
+ * Cable centre-line in building coordinates. Equipment heights are measured
+ * above their own floor. A bend may specify `heightM` (above its floor), or a
+ * route may specify `routeHeightM`; otherwise the source equipment height is
+ * used as an estimate. The returned `estimated` flag lets renderers and
+ * schedules avoid presenting inferred heights as installed geometry.
+ */
+export function cableRoute3D(plan, cable) {
+  const route = cableRoute(plan, cable);
+  if (route.length < 2) return { points: [], estimated: true };
+  const source = plan.sources.find((s) => s.id === cable.from);
+  const target = plan.sources.find((s) => s.id === cable.to);
+  const explicitHeight = (item) =>
+    item && item.heightM != null && Number.isFinite(Number(item.heightM)) && Number(item.heightM) >= 0
+      ? Number(item.heightM)
+      : null;
+  const sourceHeight = explicitHeight(source);
+  const specifiedRouteHeight = cable.routeHeightM != null && Number.isFinite(Number(cable.routeHeightM))
+    ? Number(cable.routeHeightM)
+    : null;
+  const bendHeights = (cable.points || []).map(explicitHeight);
+  const specifiedBendsComplete = bendHeights.length > 0 && bendHeights.every((h) => h != null);
+  const routeHeightM = specifiedRouteHeight ?? bendHeights.find((h) => h != null) ?? sourceHeight ?? DEFAULT_ROUTE_HEIGHT_M;
+  const estimatedRouteHeight = specifiedRouteHeight == null && !specifiedBendsComplete;
+  const points = [];
+  const addPoint = (p, heightAboveFloorM, estimated = false) => {
+    const elevation = Number(plan.floors?.find((f) => f.id === p.floorId)?.elevation) || 0;
+    points.push({
+      ...p,
+      heightAboveFloorM,
+      y: elevation + heightAboveFloorM,
+      estimated,
+    });
+  };
+  const sourcePoint = route[0];
+  const sourceMount = sourceHeight ?? DEFAULT_ROUTE_HEIGHT_M;
+  addPoint(sourcePoint, sourceMount, sourceHeight == null);
+  if (Math.abs(sourceMount - routeHeightM) > 1e-9)
+    addPoint(sourcePoint, routeHeightM, estimatedRouteHeight);
+  for (let i = 1; i < route.length - 1; i++) {
+    const bendHeight = bendHeights[i - 1];
+    addPoint(route[i], bendHeight ?? routeHeightM, bendHeight == null && estimatedRouteHeight);
+  }
+  const targetPoint = route[route.length - 1];
+  const targetMount = explicitHeight(target) ?? DEFAULT_ROUTE_HEIGHT_M;
+  addPoint(targetPoint, routeHeightM, estimatedRouteHeight);
+  if (Math.abs(targetMount - routeHeightM) > 1e-9 || explicitHeight(target) == null)
+    addPoint(targetPoint, targetMount, explicitHeight(target) == null);
+  return {
+    points,
+    estimated: estimatedRouteHeight || sourceHeight == null || explicitHeight(target) == null,
+  };
+}
+
+// Cable length: the 3D centre-line along its route plus any extra length typed
+// (up/down walls, slack). A jumper and a specified installed length keep their
+// explicit fixed lengths.
 export function cableLengthM(plan, cable) {
   if (Number.isFinite(cable.specifiedLengthM) && cable.specifiedLengthM >= 0)
     return cable.specifiedLengthM;
   const extra = Number(cable.extraM) || 0;
   const fixed = dasCatalogue(plan).cables[cable.cableId]?.fixedLengthM;
   if (fixed) return fixed + extra;
-  const route = cableRoute(plan, cable);
+  const route = cableRoute3D(plan, cable).points;
   if (route.length < 2) return extra;
-  let flat = 0;
+  let length = 0;
   for (let i = 1; i < route.length; i++)
-    if (route[i].floorId === route[i - 1].floorId) flat += Math.hypot(route[i].x - route[i - 1].x, route[i].z - route[i - 1].z);
-  const rise = Math.abs(elevationOf(plan, route[0].floorId) - elevationOf(plan, route[route.length - 1].floorId));
-  return flat + rise + extra;
+    length += Math.hypot(
+      route[i].x - route[i - 1].x,
+      route[i].y - route[i - 1].y,
+      route[i].z - route[i - 1].z,
+    );
+  return length + extra;
+}
+
+/** True when cable length depends on an inferred pathway or equipment height. */
+export function cableLengthEstimated(plan, cable) {
+  if (Number.isFinite(cable.specifiedLengthM) && cable.specifiedLengthM >= 0) return false;
+  const fixed = dasCatalogue(plan).cables[cable.cableId]?.fixedLengthM;
+  if (Number.isFinite(fixed) && fixed >= 0) return false;
+  return cableRoute3D(plan, cable).estimated;
 }
 
 // Why a new cable from -> to cannot be drawn, or null when it can.
@@ -192,6 +261,11 @@ export function dasPowers(plan, carrier) {
         // the engine needs the port of a coupler output (through / tap); other ports are labels
         ...(items.get(c.from)?.dasType === "coupler" ? { port: c.port || "through" } : {}),
       }));
+    for (const cable of cables.filter((c) => ids.has(c.from) && ids.has(c.to)))
+      if (cableLengthEstimated(plan, cable))
+        out.warnings.push(
+          `${nameOf(cable.from)} to ${nameOf(cable.to)}: cable length and calculated loss use an estimated 3D route height.`,
+        );
     const power = Number(source.powerDbm?.[carrier.id] ?? source.defaultPowerDbm ?? DEFAULT_SOURCE_POWER_DBM);
     try {
       const r = computeDownlink({
