@@ -23,12 +23,13 @@ import { dasParts, dasPowers } from "../../infra/cellular/das.js";
 import {
   antennaModels,
   cellularAntennas,
-  RSRP_LEGEND,
   SIMPLE_RSRP_EDGES,
   cellularOf,
   defaultAntennaModel,
   newCarrier,
   newSector,
+  reportRsrpLegend,
+  rsrpLegendFor,
 } from "../../infra/cellular/model.js";
 
 const fmt = (v, d = 1) => (Number.isFinite(v) ? v.toFixed(d) : "–");
@@ -67,6 +68,8 @@ export default function CellularPanel({ plan, mutate, cellular, floorId, selecte
   const c = cellularOf(plan);
   const models = antennaModels(plan);
   const carrier = c.carriers.find((x) => x.id === cellular.carrierId) || null;
+  const reportLegend = reportRsrpLegend(carrier);
+  const rsrpLegend = rsrpLegendFor(plan, carrier?.id);
   const [catalogueNote, setCatalogueNote] = useState(null);
   const catalogueInput = useRef(null);
   const patternInput = useRef(null);
@@ -752,26 +755,31 @@ export default function CellularPanel({ plan, mutate, cellular, floorId, selecte
           ].map(([key, label]) => (
             <Field key={key} label={label} type="number" value={c.settings[key]} onChange={(v) => patchSettings({ [key]: Number(v) })} />
           ))}
-          <div className="segmented" role="group" aria-label="RSRP colours">
-            {[
-              ["Design legend (10 bands)", RSRP_LEGEND.edges],
-              ["Simple (5 bands)", SIMPLE_RSRP_EDGES],
-            ].map(([label, edges]) => (
-              <button
-                key={label}
-                type="button"
-                className={c.settings.rsrpEdgesDbm.join() === edges.join() && !c.settings.rsrpColors ? "active" : ""}
-                onClick={() => patchSettings({ rsrpEdgesDbm: edges, rsrpColors: null })}
-              >
-                {label}
-              </button>
-            ))}
-          </div>
-          <EdgesField
-            label="RSRP colour edges (dBm, low to high)"
-            edges={c.settings.rsrpEdgesDbm}
-            onChange={(edges) => patchSettings({ rsrpEdgesDbm: edges, rsrpColors: null })}
-          />
+          {carrier && (
+            <>
+              <div className="segmented" role="group" aria-label="RSRP colours">
+                {[
+                  [carrier.technology === "NR" ? "NR report" : "LTE report", reportLegend],
+                  ["Simple (5 bands)", { edges: SIMPLE_RSRP_EDGES, colors: null }],
+                ].map(([label, legend]) => (
+                  <button
+                    key={label}
+                    type="button"
+                    className={rsrpLegend.edges.join() === legend.edges.join() && (rsrpLegend.colors || []).join() === (legend.colors || []).join() ? "active" : ""}
+                    onClick={() => patchCarrier(carrier.id, { rsrpLegend: legend })}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+              <EdgesField
+                key={carrier.id}
+                label={`RSRP colour edges for ${carrierLabel(carrier)} (dBm)`}
+                edges={rsrpLegend.edges}
+                onChange={(edges) => patchCarrier(carrier.id, { rsrpLegend: { edges, colors: null } })}
+              />
+            </>
+          )}
           <EdgesField
             label="SINR colour edges (dB, low to high)"
             edges={c.settings.sinrEdgesDb}

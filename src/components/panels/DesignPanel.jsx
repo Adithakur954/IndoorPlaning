@@ -350,6 +350,7 @@ export default function DesignPanel({
                 onMove: move,
                 onMoveShapePart: moveShapePart,
                 predictions,
+                cellularMetric: workspace === "cellular" ? cellular.metric : null,
                 overlay,
                 heatmap,
                 heatmapOpacity,

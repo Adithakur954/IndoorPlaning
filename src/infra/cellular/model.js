@@ -6,7 +6,7 @@
 // plan.cellular = {
 //   version: 1,
 //   catalogue: { antennas: { id: entry } },   // models the project imported, besides the built-in ones
-//   carriers: [{ id, name, operator, technology: "LTE"|"NR", band, freqMHz, bandwidthMHz, scsKHz, sectorIds }],
+//   carriers: [{ id, name, operator, technology: "LTE"|"NR", band, freqMHz, bandwidthMHz, scsKHz, sectorIds, rsrpLegend }],
 //   sectors:  [{ id, name }],
 // A carrier is sent by every sector in sectorIds (null: all of them); each sector is its own cell on that
 // carrier, so two sectors on one frequency interfere with each other where both reach.
@@ -32,8 +32,7 @@ export const DEFAULT_SETTINGS = {
   defaultAntennaModelId: null, // antenna model of a new antenna (null: the built-in omni)
   rsrpTargetDbm: -95,
   sinrTargetDb: 5,
-  // colour bands of the maps: edges low to high, one colour per band (one more
-  // than the edges, lowest first). RSRP follows the supplied design's legend.
+  // Legacy project-wide RSRP settings. New overrides live on the carrier.
   rsrpEdgesDbm: [-120, -114.78, -105.05, -99.78, -94.91, -84.78, -79.65, -74.52, -69.65, -60],
   rsrpColors: null, // null: RSRP_LEGEND.colors when the edges have its length
   sinrEdgesDb: [0, 5, 10, 20],
@@ -43,7 +42,7 @@ export const DEFAULT_SETTINGS = {
   mapStyle: "smooth",
 };
 
-// RSRP colour scale of the supplied design (10 bands, dBm), lowest band first.
+// LTE RSRP report scale, lowest band first.
 export const RSRP_LEGEND = {
   edges: DEFAULT_SETTINGS.rsrpEdgesDbm,
   colors: [
@@ -60,8 +59,21 @@ export const RSRP_LEGEND = {
     "#fb34fb", // >= -60
   ],
 };
+// NR SS-RSRP report ticks are spaced 5 dB apart. The weak end uses blue
+// instead of the LTE report's grey, and the strong end tops out at -75 dBm.
+export const NR_RSRP_LEGEND = {
+  edges: [-120, -115, -110, -105, -100, -95, -90, -85, -80, -75],
+  colors: [
+    "#24246e", "#3434c6", "#5b83ff", "#4afcff", "#4dff55", "#9cff40",
+    "#fffa48", "#ffd64e", "#ff853f", "#ff2446", "#fb34fb",
+  ],
+};
 // the simple 5-band scale (the first default)
 export const SIMPLE_RSRP_EDGES = [-105, -95, -85, -75];
+
+export function reportRsrpLegend(carrier) {
+  return carrier?.technology === "NR" ? NR_RSRP_LEGEND : RSRP_LEGEND;
+}
 
 const HIGH_IS_GOOD = ["#dc2626", "#f97316", "#eab308", "#84cc16", "#16a34a"];
 
@@ -78,18 +90,32 @@ function scale(n) {
   });
 }
 
-// Colour bands of a cellular map ("rsrp" or "sinr") from the project's edges.
-export function mapRanges(plan, metric) {
-  const s = cellularOf(plan).settings;
+export function rsrpLegendFor(plan, carrierId) {
+  const { carriers, settings } = cellularOf(plan);
+  const carrier = carriers.find((c) => c.id === carrierId);
+  if (Array.isArray(carrier?.rsrpLegend?.edges)) return carrier.rsrpLegend;
+
+  // Existing custom project legends still apply until a carrier is customized.
+  const { rsrpEdgesDbm: edges, rsrpColors: colors } = settings;
+  if (Array.isArray(edges) && (colors || edges.join() !== RSRP_LEGEND.edges.join())) return { edges, colors };
+  return reportRsrpLegend(carrier);
+}
+
+// Colour bands of a cellular map from the active carrier's RSRP legend or the
+// project's shared SINR settings.
+export function mapRanges(plan, metric, carrierId) {
+  const { settings: s } = cellularOf(plan);
   const unit = metric === "sinr" ? "dB" : "dBm";
   const sinr = metric === "sinr";
-  const edges = (sinr ? s.sinrEdgesDb : s.rsrpEdgesDbm).map(Number).filter(Number.isFinite).sort((a, b) => a - b);
-  const own = sinr ? s.sinrColors : s.rsrpColors;
+  const legend = sinr ? { edges: s.sinrEdgesDb, colors: s.sinrColors } : rsrpLegendFor(plan, carrierId);
+  const edges = legend.edges.map(Number).filter(Number.isFinite).sort((a, b) => a - b);
+  const own = legend.colors;
+  const preset = edges.join() === NR_RSRP_LEGEND.edges.join() ? NR_RSRP_LEGEND : RSRP_LEGEND;
   const colors =
     Array.isArray(own) && own.length === edges.length + 1
       ? own
-      : !sinr && edges.length === RSRP_LEGEND.edges.length
-        ? RSRP_LEGEND.colors
+      : !sinr && edges.length === preset.edges.length
+        ? preset.colors
         : scale(edges.length + 1);
   return colors.map((color, i) => {
     const min = i === 0 ? -Infinity : edges[i - 1];

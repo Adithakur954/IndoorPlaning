@@ -19,6 +19,7 @@ export function cellularCells(map, areas, skip, { metric = "rsrp", threshold }) 
         z,
         step: map.cellSizeM,
         dbm: value,
+        hasPrediction: Number.isFinite(raw),
         thresholdDbm: threshold,
         covered: value >= threshold,
         sourceName: map.sectors?.[map.bestApIndex?.[iy]?.[ix]]?.name,
@@ -26,6 +27,20 @@ export function cellularCells(map, areas, skip, { metric = "rsrp", threshold }) 
     }),
   );
   return cells;
+}
+
+// The rendered heatmap blends colours across cells. The hover reads the
+// original sample inside its grid square, including on a sparse grid.
+export function cellularCellLookup(cells) {
+  const origin = cells[0];
+  if (!origin || !(origin.step > 0)) return () => undefined;
+  const key = (x, z) => `${Math.round((x - origin.x) / origin.step)},${Math.round((z - origin.z) / origin.step)}`;
+  const grid = new Map(cells.map((c) => [key(c.x, c.z), c]));
+  return (x, z) => {
+    const cell = grid.get(key(x, z));
+    return cell?.hasPrediction && Math.abs(cell.x - x) <= cell.step / 2 &&
+      Math.abs(cell.z - z) <= cell.step / 2 ? cell : undefined;
+  };
 }
 
 // Share of the cells at or above the target, and the median value.

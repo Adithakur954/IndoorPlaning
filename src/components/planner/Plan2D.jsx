@@ -9,6 +9,7 @@ import { formatArea, formatLength, useMeasurementUnit } from "../../utils/measur
 import { buildWalls } from "../../utils/wallGraph.js";
 import { materialColors } from "../../config/materialColors.js";
 import PlanCompass from "./PlanCompass.jsx";
+import PredictionTooltip from "./PredictionTooltip.jsx";
 import { Heatmap2D } from "./SmoothHeatmap.jsx";
 import { layoutLabels } from "../../utils/labelLayout.js";
 import { floorImageTiles } from "../../utils/floorRegistration.js";
@@ -190,6 +191,7 @@ export default function Plan2D({
   onMove,
   onMoveShapePart,
   predictions,
+  cellularMetric,
   overlay,
   heatmap,
   heatmapOpacity = 0.8,
@@ -1641,6 +1643,9 @@ export default function Plan2D({
           </g>
         )}
       </svg>
+      {heatmap && cellularMetric && predictions.length > 0 && tool === "select" && !splitTarget && (
+        <PredictionTooltip key={floorId} svg={svg} cells={predictions} areas={heatAreas} metric={cellularMetric} />
+      )}
     </div>
   );
 }
