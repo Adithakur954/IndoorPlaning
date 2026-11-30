@@ -11,7 +11,8 @@ export const DUPLICATE_PARTS = [
   ["image", "The floor picture"],
 ];
 
-const BUILDING_KEYS = ["rooms", "interiorWalls", "doors", "windows", "furniture", "boundaries"];
+// dimensions (Measure tool) and shared-wall conflict records belong to the floor's building too
+const BUILDING_KEYS = ["rooms", "interiorWalls", "doors", "windows", "furniture", "boundaries", "dimensions", "wallConflicts"];
 
 export function duplicateFloor(plan, sourceFloorId, { id, name, elevation, building = true, components = true, image = true }, newId) {
   const source = plan.floors.find((f) => f.id === sourceFloorId);
@@ -44,6 +45,11 @@ export function duplicateFloor(plan, sourceFloorId, { id, name, elevation, build
         r.floorId === id && Array.isArray(r.wallIds) ? { ...r, wallIds: r.wallIds.map((w) => ids.get(w) || w) } : r,
       );
     for (const key of ["doors", "windows"]) if (Array.isArray(next[key])) next[key] = next[key].map((x) => (x.floorId === id ? relink(x) : x));
+    // a conflict on the copy names the copied wall / room it was kept on
+    if (Array.isArray(next.wallConflicts))
+      next.wallConflicts = next.wallConflicts.map((c) =>
+        c.floorId === id && ids.has(c.keptId) ? { ...c, keptId: ids.get(c.keptId) } : c,
+      );
     // wall types are kept per room wall: "<roomId>:<wall>"
     const extra = {};
     for (const [k, v] of Object.entries(plan.wallTypes || {})) {

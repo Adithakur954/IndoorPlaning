@@ -89,6 +89,8 @@ class CellularJob:
     samples_per_tx: int = 1_000_000
     diffraction: bool = False
     ue_noise_figure_db: float = 7.0
+    ue_antenna_gain_dbi: float = 0.0
+    ue_body_loss_db: float = 0.0
     floor_ids: list | None = None
     seed: int = 42
     cpu_threads: int | None = None
@@ -174,6 +176,8 @@ class CellularJob:
             samples_per_tx=int(_num(s, "samplesPerTx", 10_000, 100_000_000)) if "samplesPerTx" in s else 1_000_000,
             diffraction=bool(s.get("diffraction", False)),
             ue_noise_figure_db=_num(s, "ueNoiseFigureDb", 0, 20) if "ueNoiseFigureDb" in s else 7.0,
+            ue_antenna_gain_dbi=_num(s, "ueAntennaGainDbi", -20, 30) if "ueAntennaGainDbi" in s else 0.0,
+            ue_body_loss_db=_num(s, "ueBodyLossDb", 0, 40) if "ueBodyLossDb" in s else 0.0,
             floor_ids=floor_ids,
             cpu_threads=int(cpu) if isinstance(cpu, int) and cpu > 0 else None,
         )

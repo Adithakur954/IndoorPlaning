@@ -1,4 +1,7 @@
-import { looseWallPieces } from "../../utils/wallPieces.js";
+import { floorWallSolids, ownerOfFace } from "../../utils/wallSolids.js";
+import { snapPoint, snapSettings, snapTargets } from "../../utils/cadSnap.js";
+import { floorDrawOffset, floorStack } from "../../utils/buildingCoords.js";
+import { cableRoute } from "../../infra/cellular/das.js";
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { Canvas, useThree } from "@react-three/fiber";
 import {
@@ -6,6 +9,7 @@ import {
   Line,
   OrbitControls,
   Grid,
+  TransformControls,
 } from "@react-three/drei";
 import * as THREE from "three";
 import {
@@ -26,79 +30,518 @@ import {
   getMetricRanges,
 } from "../../utils/logOverlay.js";
 
-// All walls of a floor from the shared wall model: a wall between two rooms (or
-// a room and the building shell) is drawn once, with its openings cut out.
-function Walls3D({ plan, floorId, tool, onSelect }) {
-  const walls = useMemo(
-    () => buildWalls(plan, floorId),
+// All walls of a floor from the shared wall model: walls between rooms (or a
+// room and the building shell) once each, plus loose walls, at their real
+// thickness with joined corners (wallSolids.js), cut around their doors and
+// windows. One mesh per material; the selected wall is drawn again on top.
+// Floors of the rooms found from walls, batched into one mesh (one draw call
+// however many rooms; a face traces back to its room for clicks). These rooms
+// never overlap (they are faces of the wall graph; a shaft is a hole), so they
+// need no drawing layers. The selected room is drawn by ShapeRoom instead.
+const BATCH_LABEL_LIMIT = 150; // more names than this as HTML labels slows the view
+function RoomFloorsBatch({ rooms, tool, onSelect, onPlace, showRoomNames }) {
+  const batch = useMemo(() => {
+    const parts = [];
+    const ranges = [];
+    let tris = 0;
+    for (const room of rooms) {
+      const pts = pointsOf(room);
+      if (pts.length < 3) continue;
+      const twice = (ring) => ring.reduce((t, p, i) => t + p.x * ring[(i + 1) % ring.length].z - ring[(i + 1) % ring.length].x * p.z, 0);
+      const outer = twice(pts) < 0 ? [...pts].reverse() : pts;
+      const shape = new THREE.Shape(outer.map((p) => new THREE.Vector2(p.x, p.z)));
+      for (const ring of room.holes || []) {
+        if (ring.length < 3) continue;
+        const h = twice(ring) > 0 ? [...ring].reverse() : ring;
+        shape.holes.push(new THREE.Path(h.map((p) => new THREE.Vector2(p.x, p.z))));
+      }
+      const g = new THREE.ExtrudeGeometry(shape, { depth: 0.08, bevelEnabled: false });
+      g.rotateX(Math.PI / 2);
+      const geo = g.index ? g.toNonIndexed() : g;
+      if (geo !== g) g.dispose();
+      const n = geo.attributes.position.count / 3;
+      ranges.push({ start: tris, end: tris + n, owner: { type: "room", id: room.id } });
+      tris += n;
+      parts.push(geo);
+    }
+    if (!parts.length) return null;
+    const positions = new Float32Array(tris * 9);
+    const normals = new Float32Array(tris * 9);
+    let o = 0;
+    for (const g of parts) {
+      positions.set(g.attributes.position.array, o);
+      normals.set(g.attributes.normal.array, o);
+      o += g.attributes.position.array.length;
+      g.dispose();
+    }
+    const geometry = new THREE.BufferGeometry();
+    geometry.setAttribute("position", new THREE.BufferAttribute(positions, 3));
+    geometry.setAttribute("normal", new THREE.BufferAttribute(normals, 3));
+    geometry.computeBoundingSphere();
+    return { geometry, group: { ranges } };
+  }, [rooms]);
+  useEffect(() => () => batch?.geometry.dispose(), [batch]);
+  if (!batch) return null;
+  const labels = showRoomNames && rooms.length <= BATCH_LABEL_LIMIT;
+  return (
+    <group>
+      <mesh
+        geometry={batch.geometry}
+        renderOrder={1}
+        onPointerDown={(e) => {
+          e.stopPropagation();
+          if (tool !== "select") {
+            if (!["wall", "polygon", "boundary"].includes(tool)) onPlace(tool, { x: e.point.x, z: e.point.z });
+            return;
+          }
+          const hit = ownerOfFace(batch.group, e.faceIndex);
+          if (hit) onSelect({ type: "room", id: hit.owner.id });
+        }}
+      >
+        <meshStandardMaterial color="#afdcd1" side={THREE.DoubleSide} polygonOffset polygonOffsetFactor={2} polygonOffsetUnits={2} />
+      </mesh>
+      {labels &&
+        rooms.map((r) => {
+          const pts = pointsOf(r);
+          const cx = pts.reduce((t, p) => t + p.x, 0) / pts.length,
+            cz = pts.reduce((t, p) => t + p.z, 0) / pts.length;
+          return (
+            <Html
+              key={`n-${r.id}`}
+              position={[cx, (Number(r.height) || 3) + 0.3, cz]}
+              center
+              style={{ whiteSpace: "nowrap", fontSize: 11, color: "#183e3a", pointerEvents: "none" }}
+            >
+              {r.name}
+            </Html>
+          );
+        })}
+    </group>
+  );
+}
+
+// The other floors of the building, drawn for context above / below the floor
+// being edited (which stays at y = 0): their walls (same solids as the edited
+// floor) and room floors, see-through and not clickable.
+function OtherFloors({ plan, floorId, mode }) {
+  const floors = useMemo(
+    () => floorStack(plan).filter((f) => f.id !== floorId),
+    [plan.floors, plan.rooms, plan.interiorWalls, plan.boundaries, floorId], // eslint-disable-line react-hooks/exhaustive-deps
+  );
+  const parts = useMemo(() => {
+    const out = [];
+    for (const f of floors) {
+      const y = floorDrawOffset(plan, f.id, floorId, mode);
+      const solids = floorWallSolids(plan, f.id, { merged: buildWalls(plan, f.id), minThickness: 0.01 });
+      const positions = new Float32Array(solids.reduce((n, g) => n + g.positions.length, 0));
+      let o = 0;
+      for (const g of solids) {
+        positions.set(g.positions, o);
+        o += g.positions.length;
+      }
+      const walls = new THREE.BufferGeometry();
+      walls.setAttribute("position", new THREE.BufferAttribute(positions, 3));
+      walls.computeVertexNormals();
+      const slabs = plan.rooms
+        .filter((r) => r.floorId === f.id)
+        .map((r) => {
+          const pts = pointsOf(r);
+          if (pts.length < 3) return null;
+          const shape = new THREE.Shape(pts.map((p) => new THREE.Vector2(p.x, -p.z)));
+          for (const ring of r.holes || [])
+            if (ring.length >= 3) shape.holes.push(new THREE.Path(ring.map((p) => new THREE.Vector2(p.x, -p.z))));
+          const g = new THREE.ShapeGeometry(shape);
+          g.rotateX(-Math.PI / 2);
+          return g;
+        })
+        .filter(Boolean);
+      out.push({ id: f.id, name: f.name, y, walls, slabs });
+    }
+    return out;
+  }, [floors, mode, plan.rooms, plan.interiorWalls, plan.doors, plan.windows, plan.boundaries, plan.wallTypes, plan.wallThickness, plan.materialOverrides, floorId]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(
+    () => () =>
+      parts.forEach((p) => {
+        p.walls.dispose();
+        p.slabs.forEach((g) => g.dispose());
+      }),
+    [parts],
+  );
+  const none = () => null;
+  return (
+    <group>
+      {parts.map((p) => (
+        <group key={p.id} position={[0, p.y, 0]}>
+          <mesh geometry={p.walls} raycast={none}>
+            <meshStandardMaterial color="#9fb3b0" transparent opacity={0.35} depthWrite={false} />
+          </mesh>
+          {p.slabs.map((g, i) => (
+            <mesh key={i} geometry={g} raycast={none}>
+              <meshStandardMaterial color="#cfe3de" transparent opacity={0.3} side={THREE.DoubleSide} depthWrite={false} />
+            </mesh>
+          ))}
+        </group>
+      ))}
+    </group>
+  );
+}
+
+// DAS parts (sources, splitters, couplers, combiners, risers) and the cables
+// between parts and antennas. A cable is drawn as its length is counted
+// (das.js cableLengthM): along its route at the height of the part it leaves
+// on each floor, and straight up or down a shaft between floors.
+function Das3D({ plan, floorId, mode, onSelect, tool, showLabels }) {
+  const parts = plan.sources.filter((s) => s.floorId === floorId && s.kind === "das");
+  const heightOf = (s) => Number(s?.heightM) || 2.7;
+  const byId = new Map(plan.sources.map((s) => [s.id, s]));
+  const offset = (fid) => (fid === floorId ? 0 : mode === "floor" ? null : floorDrawOffset(plan, fid, floorId, mode));
+  const cables = (plan.cellular?.cables || [])
+    .map((c) => {
+      const route = cableRoute(plan, c);
+      if (route.length < 2 || !route.some((p) => p.floorId === floorId)) return null;
+      const h = heightOf(byId.get(c.from));
+      const pts = [];
+      for (let i = 0; i < route.length; i++) {
+        const p = route[i];
+        const y = offset(p.floorId);
+        if (y == null) continue; // other floors are not shown
+        const prev = route[i - 1];
+        if (prev && prev.floorId !== p.floorId && offset(prev.floorId) != null)
+          // the shaft: straight up / down at this point
+          pts.push([p.x, offset(prev.floorId) + h, p.z]);
+        pts.push([p.x, y + h, p.z]);
+      }
+      return pts.length > 1 ? { id: c.id, pts } : null;
+    })
+    .filter(Boolean);
+  const colour = { source: "#0f766e", splitter: "#7c3aed", coupler: "#2563eb", combiner: "#b45309", riser: "#475569" };
+  // equipment on the other floors shown (context only, not clickable)
+  const others =
+    mode === "floor"
+      ? []
+      : plan.sources.filter(
+          (s) => s.floorId !== floorId && (s.kind === "das" || s.kind === "cellular" || s.kind === "wifi"),
+        );
+  const none = () => null;
+  return (
+    <group>
+      {others.map((s) => (
+        <mesh
+          key={`o-${s.id}`}
+          raycast={none}
+          position={[+s.x, floorDrawOffset(plan, s.floorId, floorId, mode) + heightOf(s), +s.z]}
+        >
+          {s.kind === "das" ? <boxGeometry args={[0.35, 0.2, 0.25]} /> : <sphereGeometry args={[0.2, 12, 10]} />}
+          <meshStandardMaterial
+            color={s.kind === "das" ? colour[s.dasType] || "#475569" : s.kind === "wifi" ? "#7c3aed" : "#0891b2"}
+            transparent
+            opacity={0.6}
+          />
+        </mesh>
+      ))}
+      {parts.map((s) => (
+        <group key={s.id} position={[+s.x, heightOf(s), +s.z]}>
+          <mesh
+            onPointerDown={(e) => {
+              if (tool !== "select") return;
+              e.stopPropagation();
+              onSelect({ type: "source", id: s.id });
+            }}
+          >
+            <boxGeometry args={s.dasType === "riser" ? [0.3, heightOf(s) * 2, 0.3] : [0.35, 0.2, 0.25]} />
+            <meshStandardMaterial color={colour[s.dasType] || "#475569"} />
+          </mesh>
+          {showLabels && (
+            <Html position={[0, 0.35, 0]} center style={{ whiteSpace: "nowrap", fontSize: 10, color: "#183e3a", pointerEvents: "none" }}>
+              {s.name}
+            </Html>
+          )}
+        </group>
+      ))}
+      {cables.map((c) => (
+        <Line key={c.id} points={c.pts} color="#7c3aed" lineWidth={2} />
+      ))}
+    </group>
+  );
+}
+
+// Pointer drags on the floor plane (y = 0) for 3D editing: reports snapped
+// deltas, like the 2D editor, and the end of the drag (topology commit).
+function useGroundDrag(snapAt, onDelta, onEnd) {
+  const { raycaster, camera, gl } = useThree();
+  const drag = useRef(null);
+  const hitAt = (e) => {
+    const hit = new THREE.Vector3();
+    raycaster.setFromCamera(e.pointer, camera);
+    return raycaster.ray.intersectPlane(new THREE.Plane(new THREE.Vector3(0, 1, 0), 0), hit) ? hit : null;
+  };
+  return {
+    start(e) {
+      const hit = hitAt(e) || e.point;
+      drag.current = { last: snapAt(hit.x, hit.z, e), moved: false };
+      gl.domElement.style.cursor = "grabbing";
+      e.target.setPointerCapture(e.pointerId);
+    },
+    move(e) {
+      if (!drag.current) return;
+      const hit = hitAt(e);
+      if (!hit) return;
+      const p = snapAt(hit.x, hit.z, e);
+      const dx = p.x - drag.current.last.x,
+        dz = p.z - drag.current.last.z;
+      if (Math.abs(dx) + Math.abs(dz) > 1e-4) {
+        onDelta(dx, dz);
+        drag.current = { last: p, moved: true };
+      }
+    },
+    end(e) {
+      const d = drag.current;
+      drag.current = null;
+      gl.domElement.style.cursor = "auto";
+      if (d && e.target.hasPointerCapture?.(e.pointerId)) e.target.releasePointerCapture(e.pointerId);
+      if (d?.moved) onEnd();
+    },
+  };
+}
+
+// Corner handles of the selected wall, or of the selected room found from
+// walls: dragging one moves that junction (joined walls follow), through the
+// same transaction as a 2D vertex drag.
+function VertexHandles({ plan, floorId, selected, snapAt, onMoveShapePart, onDragEnd, isStatic }) {
+  const target = useRef(null);
+  const drag = useGroundDrag(
+    snapAt,
+    (dx, dz) => {
+      const t = target.current;
+      if (t) onMoveShapePart(t.type, t.id, t.index, dx, dz, "vertex");
+    },
+    () => {
+      const t = target.current;
+      if (t) onDragEnd?.(t.type, t.id);
+    },
+  );
+  let points = [],
+    type = null;
+  if (selected?.type === "wall") {
+    const w = (plan.interiorWalls || []).find((x) => x.id === selected.id && x.floorId === floorId);
+    if (w) {
+      points = [
+        { x: +w.x1, z: +w.z1 },
+        { x: +w.x2, z: +w.z2 },
+      ];
+      type = "wall";
+    }
+  } else if (selected?.type === "room" && !isStatic) {
+    const r = plan.rooms.find((x) => x.id === selected.id && x.floorId === floorId && x.wallBound);
+    if (r) {
+      points = pointsOf(r);
+      type = "room";
+    }
+  }
+  if (!type) return null;
+  return (
+    <group>
+      {points.map((p, i) => (
+        <mesh
+          key={`${selected.id}-${i}`}
+          position={[p.x, 0.15, p.z]}
+          renderOrder={4}
+          onPointerDown={(e) => {
+            e.stopPropagation();
+            target.current = { type, id: selected.id, index: i };
+            drag.start(e);
+          }}
+          onPointerMove={(e) => drag.move(e)}
+          onPointerUp={(e) => drag.end(e)}
+        >
+          <sphereGeometry args={[0.18, 16, 12]} />
+          <meshBasicMaterial color="#f59e0b" depthTest={false} />
+        </mesh>
+      ))}
+    </group>
+  );
+}
+
+// A move gizmo (arrows on the floor plane) on the selected wall, room,
+// furniture or equipment: each step goes through the same move as a drag
+// (snapped like the 2D editor), and releasing it commits the topology.
+function MoveGizmo({ plan, floorId, selected, snapAt, onMove, onDragEnd, isStatic }) {
+  const tc = useRef(null);
+  const last = useRef(null);
+  const moved = useRef(false);
+  let centre = null;
+  const type = selected?.type;
+  if (type === "wall") {
+    const w = (plan.interiorWalls || []).find((x) => x.id === selected.id && x.floorId === floorId);
+    if (w) centre = { x: (+w.x1 + +w.x2) / 2, y: 0.05, z: (+w.z1 + +w.z2) / 2 };
+  } else if (type === "furniture") {
+    const f = plan.furniture.find((x) => x.id === selected.id && x.floorId === floorId);
+    if (f) centre = { x: +f.x + +f.width / 2, y: 0.05, z: +f.z + +f.depth / 2 };
+  } else if (type === "source") {
+    const s = plan.sources.find((x) => x.id === selected.id && x.floorId === floorId && x.kind !== "das");
+    if (s) centre = { x: +s.x, y: Number(s.heightM || 2), z: +s.z };
+  } else if (type === "room") {
+    const r = plan.rooms.find((x) => x.id === selected.id && x.floorId === floorId);
+    if (r && (r.wallBound || !isStatic)) {
+      const pts = pointsOf(r);
+      centre = {
+        x: pts.reduce((t, p) => t + p.x, 0) / pts.length,
+        y: 0.05,
+        z: pts.reduce((t, p) => t + p.z, 0) / pts.length,
+      };
+    }
+  }
+  if (!centre) return null;
+  return (
+    <TransformControls
+      ref={tc}
+      mode="translate"
+      showY={false}
+      size={0.7}
+      position={[centre.x, centre.y, centre.z]}
+      onMouseDown={() => {
+        last.current = { x: centre.x, z: centre.z };
+        moved.current = false;
+      }}
+      onObjectChange={(e) => {
+        const o = tc.current?.object || e?.target?.object;
+        if (!o || !last.current) return;
+        const p = snapAt(o.position.x, o.position.z, e);
+        const dx = p.x - last.current.x,
+          dz = p.z - last.current.z;
+        if (Math.abs(dx) + Math.abs(dz) < 1e-4) return;
+        onMove(type, selected.id, dx, dz);
+        last.current = p;
+        moved.current = true;
+      }}
+      onMouseUp={() => {
+        last.current = null;
+        if (moved.current) onDragEnd?.(type, selected.id);
+        moved.current = false;
+      }}
+    >
+      <mesh visible={false}>
+        <boxGeometry args={[0.01, 0.01, 0.01]} />
+      </mesh>
+    </TransformControls>
+  );
+}
+
+function Walls3D({ plan, floorId, tool, onSelect, selected, snapAt, onMove, onDragEnd }) {
+  const dragged = useRef(null);
+  const wallDrag = useGroundDrag(
+    snapAt || ((x, z) => ({ x, z })),
+    (dx, dz) => dragged.current && onMove?.("wall", dragged.current, dx, dz),
+    () => dragged.current && onDragEnd?.("wall", dragged.current),
+  );
+  const groups = useMemo(
+    () =>
+      floorWallSolids(plan, floorId, {
+        merged: buildWalls(plan, floorId),
+        minThickness: 0.01,
+      }),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
     [
       plan.rooms,
       plan.boundaries,
+      plan.interiorWalls,
       plan.doors,
       plan.windows,
       plan.wallTypes,
+      plan.wallThickness,
+      plan.materialOverrides,
       floorId,
     ],
   );
-  const thickness = Math.max(0.01, Number(plan.wallThickness) || 0.2);
+  const geometries = useMemo(
+    () =>
+      groups.map((g) => {
+        const geometry = new THREE.BufferGeometry();
+        geometry.setAttribute("position", new THREE.BufferAttribute(g.positions, 3));
+        geometry.computeVertexNormals();
+        geometry.computeBoundingSphere();
+        return geometry;
+      }),
+    [groups],
+  );
   // one shared material per wall material (not one per wall piece)
   const materials = useMemo(() => {
     const out = {};
-    for (const wall of walls) {
-      const key = materialColors[wall.material] ? wall.material : "drywall";
+    for (const g of groups) {
+      const key = materialColors[g.material] ? g.material : "drywall";
       out[key] ||= new THREE.MeshStandardMaterial({
         color: materialColors[key] || materialColors.drywall,
         transparent: true,
-        opacity: key === "glass" ? 0.35 : 0.72,
+        opacity: key === "glass" ? 0.35 : 0.78,
       });
     }
     return out;
-  }, [walls]);
+  }, [groups]);
+  // the selected wall (or the walls of the selected room) highlighted
+  const highlight = useMemo(() => {
+    if (!selected) return null;
+    // a room found from walls: its walls
+    const room =
+      selected.type === "room" &&
+      (plan.rooms || []).find((r) => r.id === selected.id && r.wallBound);
+    const roomWalls = new Set(room ? room.wallIds || [] : []);
+    const parts = [];
+    for (const g of groups)
+      for (const r of g.ranges)
+        if (
+          r.owner &&
+          ((r.owner.type === selected.type && r.owner.id === selected.id) ||
+            (r.owner.type === "wall" && roomWalls.has(r.owner.id)))
+        )
+          parts.push(g.positions.subarray(r.start * 9, r.end * 9));
+    if (!parts.length) return null;
+    const positions = new Float32Array(parts.reduce((n, p) => n + p.length, 0));
+    let o = 0;
+    for (const p of parts) {
+      positions.set(p, o);
+      o += p.length;
+    }
+    const geometry = new THREE.BufferGeometry();
+    geometry.setAttribute("position", new THREE.BufferAttribute(positions, 3));
+    geometry.computeVertexNormals();
+    return geometry;
+  }, [groups, selected, plan.rooms]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => () => geometries.forEach((g) => g.dispose()), [geometries]);
+  useEffect(() => () => highlight?.dispose(), [highlight]);
   useEffect(
     () => () => Object.values(materials).forEach((m) => m.dispose()),
     [materials],
   );
   return (
     <group>
-      {walls.flatMap((wall, wi) =>
-        wall.pieces.map((piece) => {
-          const mid = (piece.from + piece.to) / 2,
-            ratio = mid / wall.length;
-          const owner = wall.owners[0];
-          return (
-            <mesh
-              key={`${wi}-${piece.key}`}
-              material={
-                materials[
-                  materialColors[wall.material] ? wall.material : "drywall"
-                ]
-              }
-              position={[
-                wall.a.x + (wall.b.x - wall.a.x) * ratio,
-                (piece.top + piece.bottom) / 2,
-                wall.a.z + (wall.b.z - wall.a.z) * ratio,
-              ]}
-              rotation={[
-                0,
-                -Math.atan2(wall.b.z - wall.a.z, wall.b.x - wall.a.x),
-                0,
-              ]}
-              onPointerDown={(e) => {
-                if (tool !== "select") return;
-                e.stopPropagation();
-                onSelect({ type: owner.type, id: owner.id });
-              }}
-            >
-              <boxGeometry
-                args={[
-                  piece.to - piece.from,
-                  piece.top - piece.bottom,
-                  thickness,
-                ]}
-              />
-            </mesh>
-          );
-        }),
+      {groups.map((g, i) => (
+        <mesh
+          key={g.material}
+          geometry={geometries[i]}
+          material={materials[materialColors[g.material] ? g.material : "drywall"]}
+          onPointerDown={(e) => {
+            if (tool !== "select") return;
+            const hit = ownerOfFace(g, e.faceIndex);
+            if (!hit?.owner) return;
+            e.stopPropagation();
+            onSelect({ type: hit.owner.type, id: hit.owner.id });
+            // a loose wall can be dragged directly (junctions follow, topology on release)
+            if (hit.owner.type === "wall" && onMove) {
+              dragged.current = hit.owner.id;
+              wallDrag.start(e);
+            }
+          }}
+          onPointerMove={(e) => wallDrag.move(e)}
+          onPointerUp={(e) => {
+            wallDrag.end(e);
+            dragged.current = null;
+          }}
+        />
+      ))}
+      {highlight && (
+        <mesh geometry={highlight} renderOrder={3}>
+          <meshBasicMaterial color="#f59e0b" transparent opacity={0.55} depthTest={false} />
+        </mesh>
       )}
     </group>
   );
@@ -174,7 +617,7 @@ function ShapeRoom({
   onDragEnd,
   tool,
   onPlace,
-  snap,
+  snapAt,
   doors,
   windows,
   wallTypes,
@@ -223,8 +666,7 @@ function ShapeRoom({
       hit = new THREE.Vector3();
     raycaster.setFromCamera(e.pointer, camera);
     if (raycaster.ray.intersectPlane(plane, hit)) {
-      const x = snap ? Math.round(hit.x * 2) / 2 : hit.x,
-        z = snap ? Math.round(hit.z * 2) / 2 : hit.z,
+      const { x, z } = snapAt(hit.x, hit.z, e),
         dx = x - drag.current.x,
         dz = z - drag.current.z;
       if (Math.abs(dx) + Math.abs(dz) > 0.05) {
@@ -245,10 +687,7 @@ function ShapeRoom({
         }
         onSelect({ type: "room", id: room.id });
         if (isStatic) return;
-        drag.current = {
-          x: snap ? Math.round(e.point.x * 2) / 2 : e.point.x,
-          z: snap ? Math.round(e.point.z * 2) / 2 : e.point.z,
-        };
+        drag.current = snapAt(e.point.x, e.point.z, e);
         gl.domElement.style.cursor = "grabbing";
         e.target.setPointerCapture(e.pointerId);
       }}
@@ -302,7 +741,7 @@ function Draggable({
   onSelect,
   onMove,
   children,
-  snap,
+  snapAt,
   tool,
   onPlace,
 }) {
@@ -318,10 +757,7 @@ function Draggable({
           return;
         }
         onSelect({ type, id: item.id });
-        drag.current = {
-          x: snap ? Math.round(e.point.x * 2) / 2 : e.point.x,
-          z: snap ? Math.round(e.point.z * 2) / 2 : e.point.z,
-        };
+        drag.current = snapAt(e.point.x, e.point.z, e);
         gl.domElement.style.cursor = "grabbing";
         e.target.setPointerCapture(e.pointerId);
       }}
@@ -335,8 +771,7 @@ function Draggable({
             hit,
           )
         ) {
-          const x = snap ? Math.round(hit.x * 2) / 2 : hit.x,
-            z = snap ? Math.round(hit.z * 2) / 2 : hit.z,
+          const { x, z } = snapAt(hit.x, hit.z, e),
             dx = x - drag.current.x,
             dz = z - drag.current.z;
           if (Math.abs(dx) + Math.abs(dz) > 0.05) {
@@ -422,6 +857,8 @@ function Scene({
   onPlace,
   tool,
   snap,
+  snapGrid = 0.5,
+  onMoveShapePart,
   predictions,
   overlay,
   heatmap,
@@ -443,10 +880,44 @@ function Scene({
   maxAnisotropy = 1,
   navApi,
   compassRef,
+  // "floor": the edited floor only; "building": every floor at its level;
+  // "exploded": floors pulled apart
+  stackMode = "floor",
 }) {
   const shown = (id) => !hiddenLayers.includes(id);
+  // the same snapping as the 2D editor (cadSnap.js): wall ends, midpoints,
+  // crossings, walls, grid. The pick tolerance is in screen pixels, turned into
+  // metres at the point's distance from the camera. Alt: no snapping.
+  const { camera, size } = useThree();
+  const snapTargetsOfFloor = useMemo(
+    () => snapTargets(plan, floorId),
+    [plan.interiorWalls, plan.rooms, plan.boundaries, floorId], // eslint-disable-line react-hooks/exhaustive-deps
+  );
+  const snapConfig = useMemo(() => snapSettings({ snapGrid }), [snapGrid]);
+  // mode "grid": drags move by the grid only (as in the 2D editor), so the
+  // pointer passing other walls never pulls the item sideways
+  const snapAt = (x, z, e, mode = "full") => {
+    if (!snap || e?.altKey) return { x, z };
+    if (mode === "grid") {
+      const g = snapConfig.grid > 0 ? snapConfig.grid : 0;
+      return g ? { x: Math.round(x / g) * g, z: Math.round(z / g) * g } : { x, z };
+    }
+    const d = camera.position.distanceTo(new THREE.Vector3(x, 0, z));
+    const fov = ((camera.fov || 45) * Math.PI) / 180;
+    const metresPerPixel = (2 * d * Math.tan(fov / 2)) / Math.max(1, size.height);
+    const s = snapPoint({ x, z }, snapTargetsOfFloor, { settings: snapConfig, metresPerPixel });
+    return { x: s.x, z: s.z };
+  };
+  const gridAt = (x, z, e) => snapAt(x, z, e, "grid");
   const rooms = plan.rooms.filter((r) => r.floorId === floorId),
     sources = plan.sources.filter((s) => s.floorId === floorId && s.kind !== "das"),
+    // rooms found from walls, except the selected one (drawn on its own,
+    // highlighted and draggable): one batched mesh
+    batchedRooms = useMemo(
+      () => rooms.filter((r) => r.wallBound && !(selected?.type === "room" && selected.id === r.id)),
+      [plan.rooms, floorId, selected?.type, selected?.id], // eslint-disable-line react-hooks/exhaustive-deps
+    ),
+    batchedIds = new Set(batchedRooms.map((r) => r.id)),
     walls = plan.interiorWalls.filter((w) => w.floorId === floorId),
     furniture = plan.furniture.filter((f) => f.floorId === floorId);
   // drawing layer of each room floor: largest first (0), smaller ones over it
@@ -512,10 +983,7 @@ function Scene({
           e.stopPropagation();
           if (tool === "select") onSelect(null);
           else if (!["wall", "polygon", "boundary"].includes(tool))
-            onPlace(tool, {
-              x: snap ? Math.round(e.point.x * 2) / 2 : e.point.x,
-              z: snap ? Math.round(e.point.z * 2) / 2 : e.point.z,
-            });
+            onPlace(tool, snapAt(e.point.x, e.point.z, e));
         }}
       >
         <planeGeometry args={[1000, 1000]} />
@@ -554,7 +1022,16 @@ function Scene({
                 <meshBasicMaterial color={metricColor(l[metric])} />
               </mesh>
             )))}
-      {(shown("rooms") ? rooms : []).map((r) => (
+      {shown("rooms") && (
+        <RoomFloorsBatch
+          rooms={batchedRooms}
+          tool={tool}
+          onSelect={onSelect}
+          onPlace={onPlace}
+          showRoomNames={showRoomNames}
+        />
+      )}
+      {(shown("rooms") ? rooms.filter((r) => !batchedIds.has(r.id)) : []).map((r) => (
         <ShapeRoom
           key={r.id}
           layer={roomLayer.get(r.id) || 0}
@@ -565,7 +1042,7 @@ function Scene({
           onDragEnd={onDragEnd}
           tool={tool}
           onPlace={onPlace}
-          snap={snap}
+          snapAt={gridAt}
           doors={plan.doors}
           windows={plan.windows}
           wallTypes={plan.wallTypes}
@@ -597,38 +1074,43 @@ function Scene({
             onSelect={onSelect}
           />
         ))}
-      {walls.map((w) => {
-        // solid pieces around the wall's own doors and windows
-        const { length: len, pieces } = looseWallPieces(w, plan.doors, plan.windows);
-        const ux = len ? (w.x2 - w.x1) / len : 0,
-          uz = len ? (w.z2 - w.z1) / len : 0;
-        return (
-          <group
-            key={w.id}
-            rotation={[0, 0, 0]}
-            onClick={(e) => {
-              e.stopPropagation();
-              onSelect({ type: "wall", id: w.id });
-            }}
-          >
-            {pieces.map((piece) => {
-              const mid = (piece.from + piece.to) / 2;
-              return (
-                <mesh
-                  key={piece.key}
-                  position={[+w.x1 + ux * mid, (piece.bottom + piece.top) / 2, +w.z1 + uz * mid]}
-                  rotation={[0, -Math.atan2(w.z2 - w.z1, w.x2 - w.x1), 0]}
-                >
-                  <boxGeometry args={[piece.to - piece.from, piece.top - piece.bottom, 0.1]} />
-                  <meshStandardMaterial color="#6f8584" transparent opacity={0.65} />
-                </mesh>
-              );
-            })}
-          </group>
-        );
-      })}
       {shown("walls") && (
-        <Walls3D plan={plan} floorId={floorId} tool={tool} onSelect={onSelect} />
+        <Walls3D
+          plan={plan}
+          floorId={floorId}
+          tool={tool}
+          onSelect={onSelect}
+          selected={selected}
+          snapAt={gridAt}
+          onMove={onMove}
+          onDragEnd={onDragEnd}
+        />
+      )}
+      {tool === "select" && selected && (
+        <MoveGizmo
+          plan={plan}
+          floorId={floorId}
+          selected={selected}
+          snapAt={gridAt}
+          onMove={onMove}
+          onDragEnd={onDragEnd}
+          isStatic={isStatic}
+        />
+      )}
+      {tool === "select" && onMoveShapePart && (
+        <VertexHandles
+          plan={plan}
+          floorId={floorId}
+          selected={selected}
+          snapAt={gridAt}
+          onMoveShapePart={onMoveShapePart}
+          onDragEnd={onDragEnd}
+          isStatic={isStatic}
+        />
+      )}
+      {stackMode !== "floor" && <OtherFloors plan={plan} floorId={floorId} mode={stackMode} />}
+      {shown("sources") && (
+        <Das3D plan={plan} floorId={floorId} mode={stackMode} onSelect={onSelect} tool={tool} showLabels={showWifiNames} />
       )}
       {showMeasurements && (
         <Measurements3D plan={plan} floorId={floorId} rooms={rooms} walls={walls} shown={shown} />
@@ -640,13 +1122,27 @@ function Scene({
               .filter((p) => p.floorId === floorId && p.points.length > 1)
               .map((p, i) => {
                 const apSource = sources.find((s) => s.id === run.apId);
-                const top = 2.7;
+                // the tray height and drops the cable length was computed with
+                // (design.js); older results without them keep the former drawing
+                const top = Number.isFinite(p.trayHeightM) ? p.trayHeightM : 2.7;
                 const a = p.points[0];
                 const b = p.points[p.points.length - 1];
+                const d2 = (q, s) => (q.x - s.x) ** 2 + (q.z - s.z) ** 2;
+                const apAtStart = p.to ? p.from === "ap" : !apSource || d2(a, apSource) <= d2(b, apSource);
+                const endAt = (q, kind) =>
+                  kind === "ap" && apSource
+                    ? [[+apSource.x, Number(apSource.heightM || 2.5), +apSource.z]]
+                    : kind === "rack"
+                      ? [[q.x, Math.max(0, top - (Number(p.rackDropM) || 2)), q.z]]
+                      : kind === "riser"
+                        ? []
+                        : [[q.x, 2, q.z]];
+                const startKind = p.from || (apAtStart ? "ap" : "rack"),
+                  endKind = p.to || (apAtStart ? "rack" : "ap");
                 const pts = [
-                  ...(apSource ? [[a.x, Number(apSource.heightM || 2.5), a.z]] : []),
+                  ...endAt(a, startKind),
                   ...p.points.map((q) => [q.x, top, q.z]),
-                  [b.x, 2, b.z],
+                  ...endAt(b, endKind),
                 ];
                 const colour = run.check === "ok" ? "#1f8a4c" : run.check === "near limit" ? "#d98200" : "#c0392b";
                 return (
@@ -688,7 +1184,7 @@ function Scene({
           onMove={onMove}
           tool={tool}
           onPlace={onPlace}
-          snap={snap}
+          snapAt={gridAt}
         >
           <mesh
             position={[
@@ -729,7 +1225,7 @@ function Scene({
           onMove={onMove}
           tool={tool}
           onPlace={onPlace}
-          snap={snap}
+          snapAt={gridAt}
         >
           <group position={[s.x, Number(s.heightM || 2), s.z]}>
             <mesh>
@@ -801,6 +1297,9 @@ export default function Plan3D(props) {
   // "high" on a GPU; "low" when WebGL falls back to software (CPU) rendering
   const [quality, setQuality] = useState("high");
   const [maxAnisotropy, setMaxAnisotropy] = useState(1);
+  // one floor, the whole building, or the building with floors pulled apart
+  const [stackMode, setStackMode] = useState("floor");
+  const floorCount = props.plan?.floors?.length || 0;
   const onKeyDown = useMemo(() => navKeyHandler(navApi), []);
   return (
     <div
@@ -836,6 +1335,7 @@ export default function Plan3D(props) {
         >
           <Scene
             {...props}
+            stackMode={floorCount > 1 ? stackMode : "floor"}
             quality={quality}
             maxAnisotropy={maxAnisotropy}
             navApi={navApi}
@@ -843,6 +1343,25 @@ export default function Plan3D(props) {
           />
         </Canvas>
         <NavControls apiRef={navApi} compassRef={compassRef} />
+        {floorCount > 1 && (
+          <div className="plan3d-stack" role="group" aria-label="Floors shown">
+            {[
+              ["floor", "This floor"],
+              ["building", "Building"],
+              ["exploded", "Exploded"],
+            ].map(([id, label]) => (
+              <button
+                key={id}
+                type="button"
+                className={stackMode === id ? "active" : ""}
+                aria-pressed={stackMode === id}
+                onClick={() => setStackMode(id)}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+        )}
         {quality === "low" && (
           <div
             className="plan3d-badge"

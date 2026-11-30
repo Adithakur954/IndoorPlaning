@@ -1,0 +1,251 @@
+// CAD tools (roadmap priority 2): offset, mirror, extend, trim, align, curved
+// walls, parallel / extension snapping. Every tool is one topology transaction.
+import assert from "node:assert/strict";
+import test from "node:test";
+import { addWalls } from "../src/utils/geometryTopology.js";
+import {
+  addArcWall,
+  alignWalls,
+  arcPoints,
+  circleThrough,
+  curveWallIds,
+  extendWall,
+  mirrorWalls,
+  offsetWalls,
+  trimWall,
+  wallAt,
+} from "../src/utils/cadTools.js";
+import { snapPoint, snapSettings, snapTargets } from "../src/utils/cadSnap.js";
+import { areaOf } from "../src/utils/geometry.js";
+import { createHistory, recordEdit, stepHistory } from "../src/utils/editHistory.js";
+
+const wall = (id, x1, z1, x2, z2, extra = {}) => ({
+  id,
+  floorId: "f1",
+  name: id,
+  x1,
+  z1,
+  x2,
+  z2,
+  material: "brick",
+  height: 3,
+  ...extra,
+});
+const emptyPlan = (extra = {}) => ({
+  floors: [{ id: "f1", name: "L1", elevation: 0 }],
+  interiorWalls: [],
+  rooms: [],
+  doors: [],
+  windows: [],
+  boundaries: [],
+  furniture: [],
+  sources: [],
+  wallTypes: {},
+  ...extra,
+});
+const ids = () => {
+  let n = 0;
+  return () => `t-${++n}`;
+};
+const build = (walls, extra) => {
+  const makeId = ids();
+  const r = addWalls(emptyPlan(extra), walls, makeId);
+  assert.equal(r.added, true, r.error);
+  return { plan: r.plan, makeId };
+};
+const near = (a, b, eps = 1e-6) => Math.abs(a - b) <= eps;
+const box = (x0, z0, x1, z1, extra = {}) => [
+  wall("n", x0, z0, x1, z0, extra),
+  wall("e", x1, z0, x1, z1, extra),
+  wall("s", x1, z1, x0, z1, extra),
+  wall("w", x0, z1, x0, z0, extra),
+];
+const roomAreas = (plan) => plan.rooms.filter((r) => r.wallBound).map(areaOf).sort((a, b) => a - b);
+
+test("offset: a parallel copy at the distance, towards the picked side, splitting the room", () => {
+  const { plan, makeId } = build(box(0, 0, 6, 4));
+  const r = offsetWalls(plan, ["w"], 2, makeId, { toward: { x: 3, z: 2 } });
+  assert.equal(r.error, undefined);
+  const copy = r.plan.interiorWalls.find((w) => w.id === r.ids[0]);
+  assert.ok(near(+copy.x1, 2) && near(+copy.x2, 2));
+  assert.equal(copy.material, "brick");
+  assert.deepEqual(roomAreas(r.plan), [8, 16]);
+  assert.ok(offsetWalls(plan, ["w"], 0, makeId).error);
+});
+
+test("mirror: copies keep their properties and doors; moving mirrors in place", () => {
+  const door = { id: "d", floorId: "f1", wallId: "p", offset: 0.5, width: 0.9, height: 2.1 };
+  const { plan, makeId } = build([wall("p", 1, 0, 1, 3, { material: "glass", thickness: 0.1 })], { doors: [door] });
+  const axis = { a: { x: 3, z: 0 }, b: { x: 3, z: 5 } };
+  const copy = mirrorWalls(plan, ["p"], axis, makeId, { copy: true });
+  assert.equal(copy.error, undefined);
+  const m = copy.plan.interiorWalls.find((w) => w.id === copy.ids[0]);
+  assert.ok(near(+m.x1, 5) && near(+m.x2, 5));
+  assert.equal(m.material, "glass");
+  assert.equal(m.thickness, 0.1);
+  const doors = copy.plan.doors.filter((d) => d.wallId === m.id);
+  assert.equal(doors.length, 1);
+  // the copied door sits at the mirror image of the original (z 0.5 .. 1.4)
+  const len = Math.hypot(m.x2 - m.x1, m.z2 - m.z1);
+  const zAt = (o) => +m.z1 + ((m.z2 - m.z1) * o) / len;
+  const span = [zAt(doors[0].offset), zAt(doors[0].offset + doors[0].width)].sort((a, b) => a - b);
+  assert.ok(near(span[0], 0.5) && near(span[1], 1.4));
+  // in place: the original moves, the door stays on it
+  const moved = mirrorWalls(plan, ["p"], axis, makeId, { copy: false });
+  const p = moved.plan.interiorWalls.find((w) => w.id === "p");
+  assert.ok(near(+p.x1, 5));
+  assert.equal(moved.plan.doors[0].wallId, "p");
+  assert.equal(moved.plan.interiorWalls.length, 1);
+});
+
+test("extend: a wall end runs to the next wall and the new room appears", () => {
+  const { plan, makeId } = build([
+    wall("a", 0, 0, 6, 0),
+    wall("b", 6, 0, 6, 4),
+    wall("c", 6, 4, 0, 4),
+    wall("d", 0, 4, 0, 1), // stops 1 m short
+  ]);
+  assert.equal(plan.rooms.length, 0);
+  const r = extendWall(plan, "d", { x: 0, z: 1.2 }, makeId);
+  assert.equal(r.error, undefined);
+  assert.ok(near(r.length, 1));
+  assert.deepEqual(roomAreas(r.plan), [24]);
+  assert.ok(extendWall(plan, "a", "end", makeId).error, "nothing ahead");
+});
+
+test("trim: the picked stretch between crossings goes; rooms merge; doors stop it", () => {
+  const { plan, makeId } = build([...box(0, 0, 6, 4), wall("p", 3, -1, 3, 5)]);
+  assert.deepEqual(roomAreas(plan), [12, 12]);
+  // trim the overhang above the box
+  const pid = wallAt(plan, "f1", { x: 3, z: -0.5 }).wall.id;
+  const top = trimWall(plan, pid, { x: 3, z: -0.5 }, makeId);
+  assert.equal(top.error, undefined);
+  assert.ok(near(top.removedLength, 1));
+  assert.deepEqual(roomAreas(top.plan), [12, 12]);
+  // trim the partition inside: rooms merge
+  const inner = wallAt(top.plan, "f1", { x: 3, z: 2 }).wall.id;
+  const merged = trimWall(top.plan, inner, { x: 3, z: 2 }, makeId);
+  assert.deepEqual(roomAreas(merged.plan), [24]);
+  // a door in the stretch: refused, nothing changes
+  const withDoor = {
+    ...top.plan,
+    doors: [{ id: "dd", floorId: "f1", wallId: inner, offset: 1, width: 0.9, height: 2 }],
+  };
+  const refused = trimWall(withDoor, inner, { x: 3, z: 2 }, makeId);
+  assert.match(refused.error, /door or window/);
+  assert.equal(refused.plan, withDoor);
+  // a lone wall: nothing to trim against
+  const lone = build([wall("x", 0, 0, 2, 0)]);
+  assert.ok(trimWall(lone.plan, "x", { x: 1, z: 0 }, lone.makeId).error);
+});
+
+test("align: a skewed wall turns parallel; a parallel one moves onto the reference line", () => {
+  const { plan, makeId } = build([wall("ref", 0, 0, 10, 0), wall("skew", 2, 3, 6, 3.4), wall("par", 2, 0.2, 5, 0.2)]);
+  const r = alignWalls(plan, ["skew", "par"], "ref", makeId);
+  assert.equal(r.error, undefined);
+  const skew = r.plan.interiorWalls.find((w) => w.id === "skew");
+  assert.ok(near(+skew.z1, +skew.z2), "parallel to the reference");
+  assert.ok(near(Math.hypot(skew.x2 - skew.x1, skew.z2 - skew.z1), Math.hypot(4, 0.4)), "length kept");
+  // the parallel wall now lies on the reference line (it overlaps it: merged)
+  assert.ok(r.plan.interiorWalls.every((w) => near(+w.z1, 0) || w.id === "skew" || near(+w.z1, +skew.z1)));
+  assert.ok(alignWalls(plan, ["ref"], "ref", makeId).error);
+});
+
+test("curved walls: chords within 1 cm of the arc, one curve record, rooms close against them", () => {
+  const c = circleThrough({ x: 0, z: 0 }, { x: 2, z: 2 }, { x: 4, z: 0 });
+  assert.ok(near(c.x, 2) && near(c.z, 0) && near(c.r, 2));
+  const arc = arcPoints({ x: 0, z: 0 }, { x: 4, z: 0 }, { x: 2, z: -2 });
+  // every chord's middle is within 1 cm of the circle
+  for (let i = 0; i + 1 < arc.points.length; i++) {
+    const p = arc.points[i],
+      q = arc.points[i + 1];
+    const mx = (p.x + q.x) / 2,
+      mz = (p.z + q.z) / 2;
+    assert.ok(2 - Math.hypot(mx - 2, mz) <= 0.01 + 1e-9);
+  }
+  // all points on the side of the through point
+  assert.ok(arc.points.every((p) => p.z <= 1e-9));
+  assert.equal(arcPoints({ x: 0, z: 0 }, { x: 4, z: 0 }, { x: 2, z: 0 }), null);
+  // a half-round bay closing a room with a straight wall
+  const makeId = ids();
+  const base = addWalls(emptyPlan(), [wall("line", 0, 0, 4, 0, { material: "concrete" })], makeId).plan;
+  const r = addArcWall(base, { floorId: "f1", material: "glass", height: 3 }, { x: 0, z: 0 }, { x: 4, z: 0 }, { x: 2, z: -2 }, makeId);
+  assert.equal(r.error, undefined);
+  assert.equal(r.plan.rooms.length, 1);
+  // the room is the half disc (π r² / 2 = 6.283), within the chord error
+  assert.ok(Math.abs(areaOf(r.plan.rooms[0]) - Math.PI * 2) < 0.06);
+  const arcWalls = r.plan.interiorWalls.filter((w) => w.curve);
+  assert.ok(arcWalls.length >= 8);
+  assert.ok(arcWalls.every((w) => w.curve.id === r.curve.id && w.material === "glass"));
+  assert.deepEqual(curveWallIds(r.plan, arcWalls[0].id).sort(), arcWalls.map((w) => w.id).sort());
+  assert.ok(addArcWall(base, { floorId: "f1" }, { x: 0, z: 0 }, { x: 4, z: 0 }, { x: 2, z: 0 }, makeId).error);
+});
+
+test("each tool is one undo step", () => {
+  const { plan, makeId } = build(box(0, 0, 6, 4));
+  const h = createHistory();
+  let current = plan;
+  recordEdit(h, current, { now: 1000 });
+  current = offsetWalls(current, ["w"], 2, makeId, { toward: { x: 3, z: 2 } }).plan;
+  assert.equal(current.rooms.length, 2);
+  const back = stepHistory(h, "past", current);
+  assert.equal(back, plan);
+  assert.equal(back.rooms.length, 1);
+});
+
+test("parallel and extension snapping", () => {
+  const plan = emptyPlan({ interiorWalls: [wall("slant", 0, 0, 4, 1)] });
+  const targets = snapTargets(plan, "f1");
+  const settings = snapSettings({}, { grid: 0.01 });
+  // drawing from (0, 5) roughly along the slanted wall's direction
+  const par = snapPoint({ x: 4, z: 6.03 }, targets, { settings, from: { x: 0, z: 5 }, metresPerPixel: 0.001 });
+  assert.equal(par.kind, "parallel");
+  assert.ok(near((par.z - 5) / (par.x - 0), 0.25, 1e-3));
+  // past the end of the wall, on its line
+  const ext = snapPoint({ x: 6, z: 1.52 }, targets, { settings, metresPerPixel: 0.005 });
+  assert.equal(ext.kind, "extension");
+  assert.ok(near(ext.z, ext.x / 4, 1e-9), "on the wall's line");
+  assert.ok(Math.hypot(ext.x - 6, ext.z - 1.52) < 0.03);
+  // turned off, the grid applies
+  const off = snapPoint({ x: 6, z: 1.52 }, targets, {
+    settings: { ...settings, extension: false },
+    metresPerPixel: 0.005,
+  });
+  assert.equal(off.kind, "grid");
+});
+
+test("equipment snapping: cable bends land on access points / parts, before wall ends", () => {
+  const plan = emptyPlan({
+    interiorWalls: [wall("a", 0, 0, 4, 0)],
+    sources: [
+      { id: "ap", floorId: "f1", kind: "wifi", x: 0.05, z: 0.05 },
+      { id: "other", floorId: "f2", kind: "wifi", x: 9, z: 9 },
+    ],
+  });
+  const plain = snapTargets(plan, "f1");
+  assert.equal(plain.points.some((p) => p.kind === "equipment"), false, "not for drawing walls");
+  const withParts = snapTargets(plan, "f1", { equipment: true });
+  assert.deepEqual(
+    withParts.points.filter((p) => p.kind === "equipment").map((p) => p.id),
+    ["ap"],
+  );
+  const s = snapPoint({ x: 0.06, z: 0.02 }, withParts, { settings: snapSettings({}), metresPerPixel: 0.01 });
+  assert.equal(s.kind, "equipment");
+  assert.ok(near(s.x, 0.05) && near(s.z, 0.05));
+  assert.equal(snapTargets(plan, "f1", { equipment: true, excludeId: "ap" }).points.some((p) => p.kind === "equipment"), false);
+});
+
+test("copying a floor copies its dimensions and conflict records with the walls", async () => {
+  const { duplicateFloor } = await import("../src/utils/duplicateFloor.js");
+  const makeId = ids();
+  const base = addWalls(emptyPlan(), [wall("a", 0, 0, 4, 0, { material: "drywall" })], makeId).plan;
+  const withConflict = addWalls(base, [wall("dup", 0, 0, 4, 0, { material: "concrete" })], makeId).plan;
+  const plan = { ...withConflict, dimensions: [{ id: "dim", floorId: "f1", x1: 0, z1: 0, x2: 4, z2: 0 }] };
+  const copy = duplicateFloor(plan, "f1", { id: "f2", name: "L2", elevation: 3 }, makeId);
+  const dims = copy.dimensions.filter((d) => d.floorId === "f2");
+  assert.equal(dims.length, 1);
+  assert.notEqual(dims[0].id, "dim");
+  const c2 = copy.wallConflicts.find((c) => c.floorId === "f2");
+  const w2 = copy.interiorWalls.find((w) => w.floorId === "f2");
+  assert.equal(c2.keptId, w2.id);
+});

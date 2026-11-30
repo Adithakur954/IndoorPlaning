@@ -25,26 +25,39 @@ export function validateBuilding(plan, floorId) {
   const doors = plan.doors.filter((d) => d.floorId === floorId);
   const windows = plan.windows.filter((w) => w.floorId === floorId);
 
+  // each room's box and area once; "drawn twice" needs the same box, so only
+  // rooms whose left edges are within 1 cm are compared (sorted by that edge)
+  const boxes = rooms.map(bbox);
+  const areas = rooms.map(areaOf);
+  const byLeft = rooms.map((_, i) => i).sort((p, q) => boxes[p].minX - boxes[q].minX);
+  const twins = new Map();
+  for (let k = 0; k < byLeft.length; k++)
+    for (let m = k + 1; m < byLeft.length; m++) {
+      const i = byLeft[k],
+        j = byLeft[m];
+      if (boxes[j].minX - boxes[i].minX >= 0.01) break;
+      const a = boxes[i],
+        b = boxes[j];
+      const same =
+        Math.abs(a.maxX - b.maxX) < 0.01 &&
+        Math.abs(a.minZ - b.minZ) < 0.01 &&
+        Math.abs(a.maxZ - b.maxZ) < 0.01 &&
+        Math.abs(areas[i] - areas[j]) < 0.05;
+      if (same) {
+        const lo = Math.min(i, j);
+        twins.set(lo, [...(twins.get(lo) || []), Math.max(i, j)].sort((x, y) => x - y));
+      }
+    }
   rooms.forEach((room, i) => {
     const pts = pointsOf(room);
     if (pts.some((p) => !Number.isFinite(p.x) || !Number.isFinite(p.z)))
       errors.push(`${room.name}: has a corner without a valid position.`);
     else if (selfIntersects(pts))
       errors.push(`${room.name}: its outline crosses itself.`);
-    if (areaOf(room) < 0.5) warnings.push(`${room.name}: is smaller than 0.5 m².`);
+    if (areas[i] < 0.5) warnings.push(`${room.name}: is smaller than 0.5 m².`);
     if (!(Number(room.height) > 0)) errors.push(`${room.name}: has no height.`);
-    for (let j = i + 1; j < rooms.length; j += 1) {
-      const a = bbox(room),
-        b = bbox(rooms[j]);
-      const same =
-        Math.abs(a.minX - b.minX) < 0.01 &&
-        Math.abs(a.maxX - b.maxX) < 0.01 &&
-        Math.abs(a.minZ - b.minZ) < 0.01 &&
-        Math.abs(a.maxZ - b.maxZ) < 0.01 &&
-        Math.abs(areaOf(room) - areaOf(rooms[j])) < 0.05;
-      if (same)
-        errors.push(`${room.name} and ${rooms[j].name} are the same room drawn twice.`);
-    }
+    for (const j of twins.get(i) || [])
+      errors.push(`${room.name} and ${rooms[j].name} are the same room drawn twice.`);
   });
 
   const edgeLength = (room, openingItem) => {
@@ -110,10 +123,22 @@ export function validateBuilding(plan, floorId) {
     }
 
   const walls = plan.interiorWalls.filter((w) => w.floorId === floorId);
+  // a wall drawn twice has the same ends: only walls whose left ends are within
+  // 2 cm are compared
+  const left = (w) => Math.min(Number(w.x1), Number(w.x2));
+  const wallOrder = walls.map((_, i) => i).sort((p, q) => left(walls[p]) - left(walls[q]));
+  const near = walls.map(() => []);
+  for (let k = 0; k < wallOrder.length; k++)
+    for (let m = k + 1; m < wallOrder.length; m++) {
+      const i = wallOrder[k],
+        j = wallOrder[m];
+      if (left(walls[j]) - left(walls[i]) >= 0.02) break;
+      near[Math.min(i, j)].push(Math.max(i, j));
+    }
   walls.forEach((w, i) => {
     if (Math.hypot(w.x2 - w.x1, w.z2 - w.z1) < 0.05)
       errors.push(`${w.name || "A wall"} has almost no length.`);
-    for (let j = i + 1; j < walls.length; j += 1) {
+    for (const j of near[i].sort((x, y) => x - y)) {
       const o = walls[j];
       const same =
         (Math.hypot(w.x1 - o.x1, w.z1 - o.z1) < 0.02 && Math.hypot(w.x2 - o.x2, w.z2 - o.z2) < 0.02) ||

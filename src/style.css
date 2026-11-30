@@ -1197,6 +1197,31 @@ body.resizing-panel {
   color: #8a5a00;
   font-size: 11px;
 }
+.plan3d-stack {
+  position: absolute;
+  right: 12px;
+  top: 12px;
+  z-index: 3;
+  display: flex;
+  gap: 2px;
+  padding: 2px;
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.9);
+  border: 1px solid #d5e3e0;
+}
+.plan3d-stack button {
+  border: 0;
+  background: transparent;
+  padding: 4px 8px;
+  border-radius: 6px;
+  font-size: 12px;
+  color: #23423e;
+  cursor: pointer;
+}
+.plan3d-stack button.active {
+  background: #dff1ec;
+  font-weight: 600;
+}
 .plan3d-fallback {
   margin: auto;
   max-width: 420px;

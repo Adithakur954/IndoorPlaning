@@ -43,6 +43,15 @@ export function floorRoutingInput(plan, floorId, pathway = {}) {
     { doors: [], windows: [], interiorWalls: [], boundaries: [], ...plan },
     floorId,
   ).flatMap(solidPieces);
+  // a loose wall around a room found from walls separates that room (or the
+  // two rooms sharing it), so per-room ceiling settings apply to it as well
+  const wallOwners = new Map();
+  for (const r of rooms)
+    if (r.wallBound)
+      for (const id of r.wallIds || []) {
+        if (!wallOwners.has(id)) wallOwners.set(id, []);
+        wallOwners.get(id).push({ type: "room", id: r.id, name: r.name });
+      }
   for (const w of (plan.interiorWalls || []).filter((x) => x.floorId === floorId)) {
     if ([w.x1, w.z1, w.x2, w.z2].map(Number).every(Number.isFinite))
       walls.push(
@@ -50,7 +59,7 @@ export function floorRoutingInput(plan, floorId, pathway = {}) {
           a: { x: +w.x1, z: +w.z1 },
           b: { x: +w.x2, z: +w.z2 },
           openings: looseWallOpenings(w, plan.doors, plan.windows),
-          owners: [],
+          owners: wallOwners.get(w.id) || [],
         }),
       );
   }

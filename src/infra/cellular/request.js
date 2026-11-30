@@ -38,6 +38,10 @@ export function buildCellularRequest(plan, carrierId, { floorIds } = {}) {
   const problems = predictionProblems(plan, carrierId);
   if (problems.length) return { problems };
   const c = cellularOf(plan);
+  const s = c.settings;
+  const gain = Number(s.ueAntennaGainDbi), bodyLoss = Number(s.ueBodyLossDb);
+  if (!(gain >= -20 && gain <= 30 && bodyLoss >= 0 && bodyLoss <= 40))
+    return { problems: ["Handset gain must be −20 to 30 dBi and body loss must be 0 to 40 dB."] };
   const carrier = c.carriers.find((x) => x.id === carrierId);
   const models = antennaModels(plan);
   const elevation = new Map(plan.floors.map((f) => [f.id, Number(f.elevation) || 0]));
@@ -73,7 +77,6 @@ export function buildCellularRequest(plan, carrierId, { floorIds } = {}) {
     };
   });
   const used = new Set(out.map((a) => a.sectorId));
-  const s = c.settings;
   return {
     problems: [],
     notes,
@@ -100,6 +103,8 @@ export function buildCellularRequest(plan, carrierId, { floorIds } = {}) {
         diffraction: Boolean(s.diffraction),
         ueNoiseFigureDb: Number(s.ueNoiseFigureDb),
         floorIds: floorIds || null,
+        ...(gain !== 0 && { ueAntennaGainDbi: gain }),
+        ...(bodyLoss !== 0 && { ueBodyLossDb: bodyLoss }),
       },
     },
   };

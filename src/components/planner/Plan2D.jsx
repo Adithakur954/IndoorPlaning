@@ -1,4 +1,4 @@
-import React, { useEffect, useId, useMemo, useRef, useState } from "react";
+import React, { useDeferredValue, useEffect, useId, useMemo, useRef, useState } from "react";
 import {
   areaOf,
   bbox,
@@ -8,6 +8,7 @@ import {
 } from "../../utils/geometry.js";
 import { formatArea, formatLength, unitToMetres, useMeasurementUnit } from "../../utils/measurementUnits.jsx";
 import { buildWalls } from "../../utils/wallGraph.js";
+import { floorWallSegments, wallFootprints } from "../../utils/wallSolids.js";
 import { snapPoint, snapSettings, snapTargets, typedPoint } from "../../utils/cadSnap.js";
 import { addWalls } from "../../utils/geometryTopology.js";
 import { materialColors } from "../../config/materialColors.js";
@@ -31,12 +32,17 @@ const AP_FONT = 0.4;
 const ringPath = (pts) => (pts.length ? `M${pts.map((p) => `${p.x},${p.z}`).join("L")}Z` : "");
 export const roomPath = (room) => [pointsOf(room), ...(room.holes || [])].map(ringPath).join("");
 
+// tools whose clicks are CAD picks (snapped like wall drawing)
+const CAD_PICK_TOOLS = ["arcwall", "trim", "extend", "offset", "mirror", "align", "measure"];
+
 const SNAP_LABELS = {
   endpoint: "Endpoint",
   intersection: "Intersection",
   midpoint: "Midpoint",
   perpendicular: "Perpendicular",
   nearest: "On wall",
+  extension: "Extension",
+  parallel: "Parallel",
   angle: "Angle",
   grid: "Grid",
   ortho: "Straight",
@@ -328,6 +334,12 @@ export default function Plan2D({
   onDragEnd,
   // snapping grid in metres (the Snap option turns all snapping on or off)
   snapGrid = 0.5,
+  // several selected items ({ type, id }), Shift+click toggles, Shift+drag a box
+  multi = [],
+  onToggleMulti,
+  onBoxSelect,
+  // the points a CAD tool (curved wall, mirror line ...) has collected so far
+  cadPick = null,
 }) {
   const unit = useMeasurementUnit();
   const shown = (id) => !hiddenLayers.includes(id);
@@ -465,6 +477,20 @@ export default function Plan2D({
     [plan.interiorWalls, plan.rooms, plan.boundaries, floorId], // eslint-disable-line react-hooks/exhaustive-deps
   );
   const settings = useMemo(() => snapSettings({ snap, snapGrid: grid }), [snap, grid]);
+  // equipment (APs, antennas, DAS parts) and cable bends snap like drawing;
+  // cable bends also onto equipment
+  const equipmentTargets = useMemo(
+    () => snapTargets(plan, floorId, { equipment: true }),
+    [plan.interiorWalls, plan.rooms, plan.boundaries, plan.sources, floorId], // eslint-disable-line react-hooks/exhaustive-deps
+  );
+  // onEquipment: also onto other equipment (cable bends); a placed or moved
+  // part snaps to the building only, so parts are never stacked by accident
+  const equipmentPoint = (raw, e, onEquipment = false) => {
+    if (!snap || e.altKey) return raw;
+    const t = onEquipment ? equipmentTargets : targets;
+    const s = snapPoint(raw, t, { settings, metresPerPixel: mPerPx });
+    return { x: s.x, z: s.z };
+  };
   // the snapped point for a drawing tool; Shift draws straight (0 / 90 degrees),
   // Alt turns snapping off while held
   const cadPoint = (e, from) =>
@@ -478,13 +504,26 @@ export default function Plan2D({
   // the rooms the wall being drawn would create or reshape (computed on the
   // real topology engine, nothing is committed)
   const previewKey = wallStart && wallCursor ? `${wallStart.x},${wallStart.z},${wallCursor.x.toFixed(3)},${wallCursor.z.toFixed(3)}` : "";
+  // the preview is one full topology transaction: it runs at low priority
+  // (never delays the pointer), and on a large floor only once the pointer
+  // rests for a moment
+  const deferredPreviewKey = useDeferredValue(previewKey);
+  const largeFloor = walls.length > 300;
+  const [restingKey, setRestingKey] = useState("");
+  useEffect(() => {
+    if (!largeFloor) return undefined;
+    const t = setTimeout(() => setRestingKey(deferredPreviewKey), 120);
+    return () => clearTimeout(t);
+  }, [deferredPreviewKey, largeFloor]);
+  const usedPreviewKey = largeFloor ? (restingKey === previewKey ? restingKey : "") : deferredPreviewKey;
   const roomPreview = useMemo(() => {
-    if (!previewKey) return null;
+    if (!usedPreviewKey) return null;
+    const [sx, sz, cx, cz] = usedPreviewKey.split(",").map(Number);
     let n = 0;
     try {
       const result = addWalls(
         plan,
-        [{ id: "__preview-wall", floorId, x1: wallStart.x, z1: wallStart.z, x2: wallCursor.x, z2: wallCursor.z, material: "drywall" }],
+        [{ id: "__preview-wall", floorId, x1: sx, z1: sz, x2: cx, z2: cz, material: "drywall" }],
         () => `__preview-${++n}`,
       );
       if (!result.added) return null;
@@ -504,7 +543,7 @@ export default function Plan2D({
     } catch {
       return null;
     }
-  }, [previewKey, plan, floorId]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [usedPreviewKey, plan, floorId]); // eslint-disable-line react-hooks/exhaustive-deps
   const endChain = () => {
     setWallStart(null);
     setChainStart(null);
@@ -554,8 +593,19 @@ export default function Plan2D({
     return () => window.removeEventListener("keydown", onKey, true);
   }, []);
   const entity = (type, id) => ({ type, id });
-  const down = (e, type, id) => {
+  const down = (e, type, id, fromEdge = false) => {
     e.stopPropagation();
+    // Shift+click adds to / removes from the selection (Shift on an edge drags the shape)
+    if (
+      tool === "select" &&
+      e.shiftKey &&
+      !fromEdge &&
+      onToggleMulti &&
+      ["wall", "room", "furniture", "source"].includes(type)
+    ) {
+      onToggleMulti(entity(type, id));
+      return;
+    }
     // the Cable tool joins the part or antenna clicked first to the one clicked next
     if (tool === "dascable" && type === "source") {
       onPlace("dascable", { id });
@@ -574,10 +624,12 @@ export default function Plan2D({
     onSelect(entity(type, id));
     if (isStatic && (type === "room" || type === "boundary")) return;
     const at = point(e, false);
+    const src = type === "source" ? plan.sources.find((s) => s.id === id) : null;
     drag.current = {
       type,
       id,
       origin: at,
+      ...(src ? { anchor: { x: Number(src.x), z: Number(src.z) } } : {}),
       applied: { x: 0, z: 0 },
       pointer: { x: e.clientX, y: e.clientY },
     };
@@ -588,7 +640,7 @@ export default function Plan2D({
   const startPartDrag = (e, type, id, index, mode, anchor) => {
     if (tool !== "select") return;
     if (mode === "edge" && e.shiftKey) {
-      down(e, type, id);
+      down(e, type, id, true);
       return;
     }
     e.stopPropagation();
@@ -639,7 +691,7 @@ export default function Plan2D({
       return;
     }
     if (rectDraft) {
-      const p = point(e);
+      const p = point(e, rectDraft.box ? false : snap);
       setRectDraft((d) => (d ? { ...d, end: p } : d));
       return;
     }
@@ -661,7 +713,7 @@ export default function Plan2D({
     if (Math.hypot(e.clientX - d.pointer.x, e.clientY - d.pointer.y) < 4)
       return;
     if (d.type === "cable-bend") {
-      const at = point(e);
+      const at = equipmentPoint(point(e, false), e, true);
       // a handle in the middle of a piece becomes a bend once it is pulled
       if (d.insert) {
         onCableBend?.(d.cableId, "insert", d.index, at);
@@ -672,11 +724,13 @@ export default function Plan2D({
     const p = point(e, false),
       rawX = p.x - d.origin.x,
       rawZ = p.z - d.origin.z,
-      // a dragged vertex / edge lands on the grid itself, not by grid steps
+      // a dragged vertex / edge lands on the grid itself, not by grid steps;
+      // equipment lands on walls, wall ends, other equipment or the grid
       ax = d.anchor?.x ?? 0,
       az = d.anchor?.z ?? 0,
-      targetX = snap && !e.altKey ? onGrid(ax + rawX) - ax : rawX,
-      targetZ = snap && !e.altKey ? onGrid(az + rawZ) - az : rawZ,
+      dropped = d.type === "source" && d.anchor ? equipmentPoint({ x: ax + rawX, z: az + rawZ }, e) : null,
+      targetX = dropped ? dropped.x - ax : snap && !e.altKey ? onGrid(ax + rawX) - ax : rawX,
+      targetZ = dropped ? dropped.z - az : snap && !e.altKey ? onGrid(az + rawZ) - az : rawZ,
       dx = targetX - d.applied.x,
       dz = targetZ - d.applied.z;
     if (dx || dz) {
@@ -707,7 +761,7 @@ export default function Plan2D({
     drag.current = null;
     if (ended?.moved) onDragEnd?.(ended.type === "shape-part" ? ended.partType : ended.type, ended.id);
     if (rectDraft) {
-      const end = e && e.type !== "pointercancel" ? point(e) : rectDraft.end;
+      const end = e && e.type !== "pointercancel" ? point(e, rectDraft.box ? false : snap) : rectDraft.end;
       const x = Math.min(rectDraft.start.x, end.x),
         z = Math.min(rectDraft.start.z, end.z),
         w = Math.abs(end.x - rectDraft.start.x),
@@ -715,6 +769,10 @@ export default function Plan2D({
       setRectDraft(null);
       if (e && svg.current.hasPointerCapture(e.pointerId))
         svg.current.releasePointerCapture(e.pointerId);
+      if (rectDraft.box) {
+        if (w > 0 || d > 0) onBoxSelect?.({ minX: x, minZ: z, maxX: x + w, maxZ: z + d });
+        return;
+      }
       // a click without a real drag draws nothing
       if (w >= 0.3 && d >= 0.3)
         onPlace("rectangle", { x, z, width: w, depth: d });
@@ -751,7 +809,23 @@ export default function Plan2D({
       svg.current.setPointerCapture(e.pointerId);
       return;
     }
+    // Shift+drag on empty plan: box selection
+    if (tool === "select" && e.shiftKey && onBoxSelect) {
+      const raw = point(e, false);
+      setRectDraft({ start: raw, end: raw, box: true });
+      svg.current.setPointerCapture(e.pointerId);
+      return;
+    }
+    // CAD tools take fully snapped points (ends, crossings, on-wall ...)
+    if (CAD_PICK_TOOLS.includes(tool)) {
+      const c = cadPoint(e, cadPick?.points?.length ? cadPick.points[cadPick.points.length - 1] : null);
+      onPlace(tool, { x: c.x, z: c.z });
+      return;
+    }
     if (tool === "select") onSelect(null);
+    // equipment is placed with the same snapping as it is moved
+    else if (DAS_PLACING_TOOLS.includes(tool) && tool !== "circle")
+      onPlace(tool, equipmentPoint(point(e, false), e));
     else onPlace(tool, p);
   };
   const finishPolygon = (endPoint = null) => {
@@ -803,6 +877,18 @@ export default function Plan2D({
     () => buildWalls(plan, floorId),
     [plan.rooms, plan.boundaries, plan.doors, plan.windows, plan.wallTypes, floorId],
   );
+  // every wall's footprint at its real thickness with joined corners (the same
+  // solids as the 3D view): merged walls are `m:<index>`, loose walls their id
+  const wallShapes = useMemo(
+    () => wallFootprints(floorWallSegments(plan, floorId, wallModel)),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [wallModel, plan.interiorWalls, plan.wallThickness, plan.materialOverrides, floorId],
+  );
+  const wallIndex = useMemo(() => new Map(wallModel.map((w, i) => [w, i])), [wallModel]);
+  const shapePoints = (key) =>
+    wallShapes.get(key)?.polygon.map((p) => `${p.x},${p.z}`).join(" ");
+  // a wall thinner than a few pixels on screen is drawn as a line instead
+  const thinOnScreen = (key, px) => (wallShapes.get(key)?.thickness ?? 0) < px * mPerPx;
   // ---- vertex / edge editing ----------------------------------------------
   // handle sizes follow the zoom so they stay grabbable
   const handleR = Math.min(0.35, Math.max(0.08, viewWidth * 0.007));
@@ -1187,7 +1273,22 @@ export default function Plan2D({
             (w) =>
               shown("boundary") || !w.owners.every((o) => o.type === "boundary"),
           )
-          .map((w, i) => (
+          .map((w, i) => {
+            const boundaryWall = w.owners.some((o) => o.type === "boundary");
+            const key = `m:${wallIndex.get(w)}`;
+            if (wallShapes.has(key) && !thinOnScreen(key, boundaryWall ? 5 : 4))
+              return (
+                <polygon
+                  key={`wall-${i}`}
+                  pointerEvents="none"
+                  points={shapePoints(key)}
+                  fill={materialColors[w.material] || materialColors.drywall}
+                  stroke={boundaryWall ? "#1f3f3a" : "#435b60"}
+                  strokeWidth={onScreen(0.02, boundaryWall ? 1.4 : 1)}
+                  strokeLinejoin="miter"
+                />
+              );
+            return (
           <g key={`wall-${i}`} pointerEvents="none">
             <line
               x1={w.a.x}
@@ -1208,7 +1309,8 @@ export default function Plan2D({
               strokeLinecap="square"
             />
           </g>
-        ))}
+            );
+          })}
         {editable && (
           <g className="shape-edit-edges">
             {editShapes
@@ -1217,7 +1319,21 @@ export default function Plan2D({
             {selectedShape && selectedShape.type !== "wall" && edgeHits(selectedShape)}
           </g>
         )}
-        {(shown("walls") ? walls : []).map((w) => (
+        {(shown("walls") ? walls : []).map((w) => {
+          const isSelected = selected?.type === "wall" && selected.id === w.id;
+          if (wallShapes.has(w.id) && !thinOnScreen(w.id, 4))
+            return (
+              <g key={w.id} className="draggable" onPointerDown={(e) => down(e, "wall", w.id)}>
+                <polygon
+                  points={shapePoints(w.id)}
+                  fill={materialColors[w.material] || materialColors.drywall}
+                  stroke={isSelected ? "#f59e0b" : "#435b60"}
+                  strokeWidth={isSelected ? onScreen(0.05, 2.5) : onScreen(0.02, 1)}
+                  strokeLinejoin="miter"
+                />
+              </g>
+            );
+          return (
           <g key={w.id} className="draggable" onPointerDown={(e) => down(e, "wall", w.id)}>
             <line
               x1={w.x1}
@@ -1240,7 +1356,91 @@ export default function Plan2D({
               strokeWidth={onScreen(0.15, 2.4)}
             />
           </g>
-        ))}
+          );
+        })}
+        {multi.length > 0 && (
+          <g pointerEvents="none" className="multi-selection">
+            {multi.map((m) => {
+              if (m.type === "wall") {
+                const pts = shapePoints(m.id);
+                const w = walls.find((x) => x.id === m.id);
+                if (pts)
+                  return <polygon key={`ms-${m.id}`} points={pts} fill="none" stroke="#f59e0b" strokeWidth={onScreen(0.06, 2.5)} />;
+                return w ? (
+                  <line key={`ms-${m.id}`} x1={w.x1} y1={w.z1} x2={w.x2} y2={w.z2} stroke="#f59e0b" strokeWidth={onScreen(0.25, 5)} strokeOpacity=".7" />
+                ) : null;
+              }
+              if (m.type === "room") {
+                const r = rooms.find((x) => x.id === m.id);
+                return r ? (
+                  <path key={`ms-${m.id}`} d={roomPath(r)} fill="rgba(245,158,11,.12)" stroke="#f59e0b" strokeWidth={onScreen(0.05, 2)} strokeDasharray={`${5 * mPerPx} ${3 * mPerPx}`} />
+                ) : null;
+              }
+              const f = m.type === "furniture" ? furniture.find((x) => x.id === m.id) : null;
+              if (f)
+                return <rect key={`ms-${m.id}`} x={f.x} y={f.z} width={f.width} height={f.depth} fill="none" stroke="#f59e0b" strokeWidth={onScreen(0.05, 2)} />;
+              const s = m.type === "source" ? plan.sources.find((x) => x.id === m.id) : null;
+              return s ? <circle key={`ms-${m.id}`} cx={s.x} cy={s.z} r={onScreen(0.4, 10)} fill="none" stroke="#f59e0b" strokeWidth={onScreen(0.05, 2)} /> : null;
+            })}
+          </g>
+        )}
+        {(plan.dimensions || [])
+          .filter((d) => d.floorId === floorId)
+          .map((d) => {
+            const len = Math.hypot(d.x2 - d.x1, d.z2 - d.z1);
+            if (!(len > 0)) return null;
+            const ux = (d.x2 - d.x1) / len,
+              uz = (d.z2 - d.z1) / len;
+            const tick = onScreen(0.15, 6);
+            const font = Math.max(0.2, 11 * mPerPx);
+            const on = selected?.type === "dimension" && selected.id === d.id;
+            const colour = on ? "#f59e0b" : "#1d4ed8";
+            let angle = (Math.atan2(uz, ux) * 180) / Math.PI;
+            if (angle > 90 || angle < -90) angle += 180;
+            const mx = (+d.x1 + +d.x2) / 2 - uz * font * 0.9,
+              mz = (+d.z1 + +d.z2) / 2 + ux * font * 0.9;
+            return (
+              <g key={`dim-${d.id}`} className="dimension" onPointerDown={(e) => down(e, "dimension", d.id)}>
+                <line x1={d.x1} y1={d.z1} x2={d.x2} y2={d.z2} stroke="transparent" strokeWidth={onScreen(0.3, 10)} />
+                <line x1={d.x1} y1={d.z1} x2={d.x2} y2={d.z2} stroke={colour} strokeWidth={onScreen(0.02, 1.2)} />
+                {[
+                  [+d.x1, +d.z1],
+                  [+d.x2, +d.z2],
+                ].map(([x, z], i) => (
+                  <line key={i} x1={x - uz * tick} y1={z + ux * tick} x2={x + uz * tick} y2={z - ux * tick} stroke={colour} strokeWidth={onScreen(0.02, 1.2)} />
+                ))}
+                <text
+                  x={mx}
+                  y={mz}
+                  fontSize={font}
+                  fill={colour}
+                  textAnchor="middle"
+                  dominantBaseline="middle"
+                  transform={`rotate(${angle} ${mx} ${mz})`}
+                  pointerEvents="none"
+                >
+                  {d.name ? `${d.name}: ` : ""}
+                  {formatLength(len, unit)}
+                </text>
+              </g>
+            );
+          })}
+        {cadPick?.points?.length > 0 && (
+          <g pointerEvents="none" className="cad-pick">
+            {cadPick.points.length > 1 && (
+              <polyline
+                points={cadPick.points.map((q) => `${q.x},${q.z}`).join(" ")}
+                fill="none"
+                stroke="#2563eb"
+                strokeWidth={onScreen(0.03, 1.5)}
+                strokeDasharray={`${4 * mPerPx} ${3 * mPerPx}`}
+              />
+            )}
+            {cadPick.points.map((q, i) => (
+              <circle key={`cp-${i}`} cx={q.x} cy={q.z} r={onScreen(0.08, 4)} fill="#2563eb" />
+            ))}
+          </g>
+        )}
         {(shown("openings") ? doors : []).map((d, i) => opening(d, i, "door"))}
         {(shown("openings") ? windows : []).map((w, i) => opening(w, i, "window"))}
         {logGrid &&

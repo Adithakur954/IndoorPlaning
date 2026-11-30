@@ -39,6 +39,17 @@ This is the working plan and status record for the CAD upgrade. Each phase is ma
 | RF penetration identical before/after | done | test "RF scene walls are identical" (wall/door/window meshes byte-equal) |
 | Validation | done | `validateTopology`, `topologyIssues` (logged on project open) |
 
+### 1b. Engineering correctness (continuation from cc63377) — done
+
+| Requirement | Status | Where / test (`test/cadEngineering.test.js`) |
+| --- | --- | --- |
+| Per-wall thickness | done | `src/utils/wallSolids.js`: wall `thickness` → material `thicknessM` → plan `wallThickness` → 0.2 m. Used by the 2D drawing (real-width footprints), 3D view, report 3D picture, RF export (a wall with its own thickness gets its own mesh and `thicknessM`, so Sionna uses it), room net area and the Properties field. A plan without per-wall thickness exports exactly as before. |
+| Shared-wall conflicts (legacy adoption, a wall drawn over another) | done | the dropped wall's material/height/thickness is kept in `plan.wallConflicts` with a warning (never lost silently); the room panel offers "Keep …" / "Use …" (`resolveWallConflict`: cuts the kept wall so only the shared stretch changes; a legacy neighbour is converted to walls first; the boundary keeps its own material). Unsettled conflicts are listed in RF export warnings. |
+| Router `partitionToSlab` / per-room ceiling for wall-bound rooms | done | `src/infra/core/planGeometry.js` gives each loose wall the wall-bound rooms that list it as owners |
+| Openings crossed by a new wall | done | kept whole on the side holding its centre and flagged `needsReview` with a note; narrowed only when wider than what is left (keeps `originalWidth`). Openings of a wall merged into a legacy room's side move onto that side (`rescueOrphanOpenings`). |
+| Prediction invalidation | audited | every transaction changes `rooms`/`interiorWalls`/`doors`/`windows`, all part of `planStamp`/`buildingStamp`/`cellularStamp`; the test covers add/move/delete/thickness/material, and that re-deriving rooms does not invalidate. The stamp format is unchanged, so saved results of existing projects do not go stale on upgrade. |
+| RF consistency across split / merge / move / adoption | done | test compares exported wall/door/window surface area per radio material and thickness |
+
 ### 2. Drawing, snapping and editing — partial
 
 - **Done:** continuous connected wall drawing (click corner after corner; ends on Esc, right-click, "End walls" or closing the loop); central snapping engine `src/utils/cadSnap.js` (endpoint, midpoint, intersection, nearest-on-wall, perpendicular, 15° angle, grid; priority order; tolerance in screen pixels); Alt = temporary snap off, Shift = straight 0/90°; configurable grid 1 cm – 1 m (Ribbon "Grid", saved in preferences); snap indicators with labels, alignment guide, live length/angle; typed dimensions while drawing (`4.5`, `4.5<30`, `@dx,dz` + Enter, display units honoured); live preview of the rooms the wall would create or split (computed by the real engine, nothing committed); wall length / angle / height fields in Properties; dragging a wall end moves the junction; drag end commits topology in the same undo step (2D and 3D).
@@ -47,7 +58,8 @@ This is the working plan and status record for the CAD upgrade. Each phase is ma
 ### 3. Synchronized architectural geometry — partial
 
 - **Done:** both views read the same walls; wall-bound room floors (with holes) in 3D; room metrics (area, perimeter, volume, wall lengths/materials, adjacent rooms, shared walls) in the room panel with per-wall material editing.
-- **Open:** explicit junction (mitre) geometry instead of overlapping extrusions; per-wall thickness in 3D/RF (a `thickness` field is preserved but not yet rendered or exported — plan/material thickness still applies); slab/ceiling derivation per room; selection outlines in 3D; editing walls directly in 3D.
+- **Done (continuation):** joined wall corners from one footprint model (`wallFootprints`): L corners mitred; an in-line pair runs through a T/X junction and the other walls stop at its face; an unsplit T stops at the host's face; free ends are square; very sharp corners fall back to square (no spikes). 2D draws these footprints; 3D and the report picture extrude them, cut around doors and windows, batched one mesh per material. The selected wall (or a wall-bound room's walls) is highlighted in 3D.
+- **Open:** slab/ceiling derivation per room; professional 3D transform controls; editing walls directly in 3D.
 
 ### 4. Floors, RF and cable integration — open
 
@@ -77,14 +89,15 @@ Measured with `node scripts/bench-topology.mjs N` (N×N grid of rooms, Node 24, 
 
 ## Known limitations
 
-- Router wall policies use room `owners` from `buildWalls()`; walls of wall-bound rooms come through as loose walls without owners, so per-room `partitionToSlab` overrides do not apply to them yet.
-- Adopting a legacy room next to another legacy room: the shared side stays with the neighbour (the adopted copy is dropped as a duplicate), so a differing material on the adopted side is lost for that stretch. The case is reported as a warning only when openings are involved.
-- An opening crossed by a new wall stays on the piece holding its centre (clamped); a warning is returned but the opening is not resized.
+- Junctions are computed per node. Where three or more walls meet without an in-line pair (e.g. three walls at 120°), corners are mitred pairwise: exact for two walls, close for more.
+- RF surfaces remain centre-line quads with a thickness attribute (the Sionna convention); the mitred solids are for display and reports.
+- Settling a conflict against the building boundary is refused: the boundary keeps its own material.
 - "Make room from walls" (manual legacy conversion) is refused for walls that already bound a room; rotating or moving a wall-bound room moves its shared walls, which reshapes neighbours.
 - Undefined-identifier lint is not available in this repo (no ESLint/TypeScript); edited components were checked by SSR rendering only.
 
 ## Validation (this phase)
 
-- `npm test` (2026-11-30): 496 tests, 496 passed, 0 failed, 0 skipped (baseline before this phase: 459).
+- `npm test` (2026-11-30, priority 1 increment): 513 tests, 513 passed, 0 failed.
+- `npm test` (2026-11-30, topology phase): 496 tests, 496 passed, 0 failed, 0 skipped (baseline before this phase: 459).
 - `npm run build`: passing; existing chunk-size warnings unchanged; no dependency added.
 - New/changed tests: `test/geometryTopology.test.js` (32), `test/cadEditing.test.js` (13).

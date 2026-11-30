@@ -14,6 +14,7 @@ import {
 import { buildWalls } from "./wallGraph.js";
 import { looseWallPieces } from "./wallPieces.js";
 import { sanitizeOverrides } from "./materialModel.js";
+import { ownThickness } from "./wallSolids.js";
 
 // Plan space is Y-up with the floor on the X/Z plane (as in Plan3D).
 // Sionna RT / Mitsuba is Z-up. (x, y, z) -> (x, -z, y) is a pure rotation, so
@@ -47,25 +48,36 @@ class MeshSet {
   constructor() {
     this.groups = new Map();
   }
-  group(role, material) {
-    const key = `${role}__${material}`;
+  // `thickness` (metres) only for walls with their own thickness: they get a
+  // mesh of their own so the radio material uses that thickness
+  group(role, material, thickness = null) {
+    const key =
+      thickness == null
+        ? `${role}__${material}`
+        : `${role}__${material}__t${Math.round(thickness * 1000)}mm`;
     if (!this.groups.has(key))
-      this.groups.set(key, { role, material, positions: [], indices: [] });
+      this.groups.set(key, { key, role, material, thickness, positions: [], indices: [] });
     return this.groups.get(key);
   }
   // Points are plan-space [x, y, z]; stored in scene space.
-  quad(role, material, p0, p1, p2, p3) {
-    const g = this.group(role, material),
+  quad(role, material, p0, p1, p2, p3, thickness = null) {
+    const g = this.group(role, material, thickness),
       base = g.positions.length / 3;
     for (const p of [p0, p1, p2, p3]) g.positions.push(...toScene(...p));
     g.indices.push(base, base + 1, base + 2, base, base + 2, base + 3);
   }
-  polygon(role, material, points, y) {
+  // a flat surface; `holes` (rings) are left open (a shaft or courtyard of a
+  // room found from walls: the room inside it has its own surface)
+  polygon(role, material, points, y, holes = []) {
+    const rings = holes.filter((h) => h?.length >= 3);
     const contour = points.map((p) => new THREE.Vector2(p.x, p.z));
-    const triangles = THREE.ShapeUtils.triangulateShape(contour, []);
+    const holeContours = rings.map((h) => h.map((p) => new THREE.Vector2(p.x, p.z)));
+    const triangles = THREE.ShapeUtils.triangulateShape(contour, holeContours);
     const g = this.group(role, material),
       base = g.positions.length / 3;
-    for (const p of points) g.positions.push(...toScene(p.x, y, p.z));
+    // the triangulation indexes the contour then the holes, as it left them
+    // (it drops a repeated closing point in place)
+    for (const p of [...contour, ...holeContours.flat()]) g.positions.push(...toScene(p.x, y, p.y));
     for (const t of triangles)
       g.indices.push(base + t[0], base + t[1], base + t[2]);
   }
@@ -184,6 +196,12 @@ function validate(plan, floors) {
             `Room "${room.name}" is taller than the gap to "${next.name}".`,
           );
   }
+  // shared walls drawn twice with different properties, not yet settled
+  for (const c of plan.wallConflicts || [])
+    if (floors.some((f) => f.id === c.floorId))
+      warnings.push(
+        `A wall was drawn twice with different properties (${c.keptMaterial} kept, ${c.lostMaterial} dropped); the ${c.keptMaterial} wall is simulated. Settle it in the room's panel.`,
+      );
   for (const item of [...plan.doors, ...plan.windows])
     if (
       item.wallId
@@ -258,9 +276,9 @@ export async function buildSceneFiles(plan, options = {}) {
         if (nestedInside.has(room.id)) continue;
         const pts = pointsOf(room),
           height = Number(room.height) || 3;
-        meshes.polygon("slab", "concrete", pts, y0);
+        meshes.polygon("slab", "concrete", pts, y0, room.holes || []);
         if (floor === top)
-          meshes.polygon("ceiling", "concrete", pts, y0 + height);
+          meshes.polygon("ceiling", "concrete", pts, y0 + height, room.holes || []);
       }
     // Walls: shared walls, walls on the boundary and walls of rooms inside
     // other rooms are merged into one wall each (see wallGraph.js).
@@ -313,14 +331,24 @@ export async function buildSceneFiles(plan, options = {}) {
         y0 + y,
         +w.z1 + ((w.z2 - w.z1) * t) / (length || 1),
       ];
+      // a wall with its own thickness (different from its material's) is
+      // exported as its own mesh carrying that thickness
+      const own = ownThickness(w);
+      const mat = w.material || "drywall";
+      const custom =
+        own != null &&
+        Math.abs(own - (materialOverrides[mat]?.thicknessM ?? wallThicknessM)) > 1e-6
+          ? own
+          : null;
       for (const p of pieces) {
         meshes.quad(
           "interior-wall",
-          w.material || "drywall",
+          mat,
           at(p.from, p.bottom),
           at(p.to, p.bottom),
           at(p.to, p.top),
           at(p.from, p.top),
+          custom,
         );
         stats.wallPieces++;
       }
@@ -371,20 +399,22 @@ export async function buildSceneFiles(plan, options = {}) {
   const meshEntries = [];
   const radioMaterials = new Set();
   for (const g of [...meshes.groups.values()].sort((a, b) =>
-    `${a.role}${a.material}`.localeCompare(`${b.role}${b.material}`),
+    `${a.role}${a.material}`.localeCompare(`${b.role}${b.material}`) ||
+    (a.thickness ?? -1) - (b.thickness ?? -1),
   )) {
     if (!g.indices.length) continue;
+    const suffix = g.thickness == null ? "" : `-t${Math.round(g.thickness * 1000)}mm`;
     const material = radioName(g.material),
-      file = `meshes/${g.role}__${g.material}.ply`;
+      file = `meshes/${g.key}.ply`;
     files[file] = writePly(g);
     radioMaterials.add(material);
     meshEntries.push({
-      shapeId: `mesh-${g.role}-${g.material}`,
+      shapeId: `mesh-${g.role}-${g.material}${suffix}`,
       file,
       role: g.role,
       planMaterial: g.material,
       radioMaterial: material,
-      thicknessM: thicknessFor(g.role, g.material),
+      thicknessM: g.thickness ?? thicknessFor(g.role, g.material),
       vertices: g.positions.length / 3,
       triangles: g.indices.length / 3,
     });

@@ -26,13 +26,15 @@ def noise_per_re_dbm(scs_khz: float, noise_figure_db: float) -> float:
 
 
 def cell_grids(rss_w: np.ndarray, sector_of: np.ndarray, n_sectors: int, rsrp_offset_db: float,
-               noise_re_dbm: float) -> dict:
+               noise_re_dbm: float, receiver_adjustment_db: float = 0.0) -> dict:
     """rss_w: (antennas, ny, nx) received carrier power in watts; sector_of: (antennas,) sector index."""
     shape = rss_w.shape[1:]
     per_sector_w = np.zeros((n_sectors, *shape))
     for i, s in enumerate(sector_of):
         per_sector_w[s] += rss_w[i]
-    re_scale = 10.0 ** (-rsrp_offset_db / 10.0)
+    # Apply handset gain and body loss equally to wanted and interfering
+    # signals. Receiver noise and the displayed coverage margin are separate.
+    re_scale = 10.0 ** ((receiver_adjustment_db - rsrp_offset_db) / 10.0)
     per_sector_re_w = per_sector_w * re_scale
     best = per_sector_re_w.argmax(axis=0)
     best_w = np.take_along_axis(per_sector_re_w, best[None], 0)[0]

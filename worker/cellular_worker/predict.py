@@ -71,6 +71,7 @@ def run(job: CellularJob) -> dict:
     sector_index = {s["id"]: k for k, s in enumerate(job.sectors)}
     sector_of = np.array([sector_index[a.sector_id] for a in job.antennas])
     noise_re = noise_per_re_dbm(job.carrier.scs_khz, job.ue_noise_figure_db)
+    rx_adjustment = job.ue_antenna_gain_dbi - job.ue_body_loss_db
 
     (out_dir / "maps").mkdir(parents=True, exist_ok=True)
     summaries = []
@@ -113,7 +114,7 @@ def run(job: CellularJob) -> dict:
             rss[members] = part
         dr.sync_thread()
         seconds = time.time() - t0
-        g = cell_grids(rss, sector_of, len(job.sectors), job.carrier.rsrp_offset_db, noise_re)
+        g = cell_grids(rss, sector_of, len(job.sectors), job.carrier.rsrp_offset_db, noise_re, rx_adjustment)
         best = g["bestRsrpDbm"]
         file_name = f"{floor['id']}__cell_{int(round(job.carrier.freq_mhz))}MHz.json"
         payload = {
@@ -163,6 +164,12 @@ def run(job: CellularJob) -> dict:
                                    "rsrpOffsetDb": job.carrier.rsrp_offset_db},
         "sectors": job.sectors,
         "antennaCount": len(job.antennas),
+        "receiver": {
+            "antennaGainDbi": job.ue_antenna_gain_dbi,
+            "bodyLossDb": job.ue_body_loss_db,
+            "netAdjustmentDb": round(rx_adjustment, 3),
+            "noiseFigureDb": job.ue_noise_figure_db,
+        },
         "patterns": patterns_used,
         "backend": backend,
         "versions": {"sionna-rt": version("sionna-rt"), "mitsuba": mi.__version__, "drjit": dr.__version__,
@@ -180,7 +187,8 @@ def run(job: CellularJob) -> dict:
             "SINR: the best cell's RSRP over the other cells of this carrier (taken as fully loaded) plus thermal "
             f"noise of one subcarrier and a {job.ue_noise_figure_db:g} dB handset noise figure. Interference from "
             "outdoor sites is not included.",
-            "Handset antenna isotropic (0 dBi), vertically polarised; no fading, people or unmodelled furniture.",
+            "Handset antenna isotropic and vertically polarised. Configured handset gain and body loss apply "
+            "to received signal power; no random fading, people or unmodelled furniture.",
             "ITU-R P.2040 material properties with assumed thicknesses; not calibrated to measurements. "
             "Doors are modelled closed.",
         ],

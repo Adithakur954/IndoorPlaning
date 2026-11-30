@@ -20,14 +20,14 @@ export function reviewItems(plan, floorId) {
       id: x.id,
       title: x.detectedKind === "opening" ? "Opening (door or window?)" : "Door",
       confidence: x.confidence,
-      notes: [],
+      notes: x.reviewNotes || [],
     })),
     ...plan.windows.filter(on).map((x) => ({
       type: "window",
       id: x.id,
       title: "Window",
       confidence: x.confidence,
-      notes: [],
+      notes: x.reviewNotes || [],
     })),
     ...plan.interiorWalls.filter(on).map((x) => ({
       type: "wall",

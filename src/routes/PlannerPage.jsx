@@ -76,6 +76,17 @@ import {
   topologyIssues,
 } from "../utils/geometryTopology.js";
 import { migratePlan } from "../utils/planSchema.js";
+import { parseThickness } from "../utils/wallSolids.js";
+import {
+  addArcWall,
+  alignWalls,
+  curveWallIds,
+  extendWall,
+  mirrorWalls,
+  offsetWalls,
+  trimWall,
+  wallAt,
+} from "../utils/cadTools.js";
 import {
   createHistory,
   recordEdit,
@@ -227,6 +238,10 @@ export default function PlannerPage() {
     // snapping grid (metres); endpoint / midpoint / crossing / wall / angle
     // snapping is on whenever Snap is
     [snapGrid, setSnapGrid] = useState(0.5),
+    // several items selected at once (Shift+click, Shift+drag a box)
+    [multi, setMulti] = useState([]),
+    // the clicks a CAD tool has collected so far (arc, mirror, offset, align)
+    [cadPick, setCadPick] = useState(null),
     [showRoomNames, setShowRoomNames] = useState(true),
     [showFurnitureNames, setShowFurnitureNames] = useState(true),
     [showWifiNames, setShowWifiNames] = useState(true),
@@ -697,8 +712,11 @@ export default function PlannerPage() {
                   ? (plan.cellular?.cables || []).find((x) => x.id === selected.id)
                 : selected?.type === "boundary"
                   ? (plan.boundaries || []).find((x) => x.id === selected.id)
-                  : null;
+                  : selected?.type === "dimension"
+                    ? (plan.dimensions || []).find((x) => x.id === selected.id)
+                    : null;
   const listKey = {
+    dimension: "dimensions",
     room: "rooms",
     door: "doors",
     window: "windows",
@@ -741,6 +759,23 @@ export default function PlannerPage() {
         changedIds: moved.interiorWalls.filter((x) => old.get(x.id) !== x).map((x) => x.id),
       });
       mutate(() => result.plan);
+      return;
+    }
+    if (selected.type === "wall" && key === "thickness") {
+      const parsed = parseThickness(value);
+      if (parsed.error) {
+        setMessage(parsed.error);
+        return;
+      }
+      // thickness changes no topology (walls join on their centre lines)
+      mutate((p) => ({
+        ...p,
+        interiorWalls: p.interiorWalls.map((w) => {
+          if (w.id !== selected.id) return w;
+          const { thickness: _old, ...rest } = w;
+          return parsed.value == null ? rest : { ...w, thickness: parsed.value };
+        }),
+      }));
       return;
     }
     const bound = selected.type === "room" && wallBoundRoom(planRef.current, selected.id);
@@ -907,7 +942,180 @@ export default function PlannerPage() {
       }),
     }));
   };
+  // every wall the current selection stands for: selected walls, and the
+  // walls of selected rooms found from walls
+  const selectionWallIds = (p = planRef.current) => {
+    const items = multi.length ? multi : selected ? [selected] : [];
+    const ids = new Set();
+    for (const it of items) {
+      if (it.type === "wall") ids.add(it.id);
+      if (it.type === "room") {
+        const r = p.rooms.find((x) => x.id === it.id && x.wallBound);
+        for (const id of r?.wallIds || []) if (p.interiorWalls.some((w) => w.id === id)) ids.add(id);
+      }
+    }
+    return [...ids];
+  };
+  const toggleMulti = (entity) => {
+    setMulti((list) => {
+      const base = list.length ? list : selected && selected.type !== entity.type ? [selected] : selected ? [selected] : [];
+      const has = base.some((x) => x.type === entity.type && x.id === entity.id);
+      return has ? base.filter((x) => !(x.type === entity.type && x.id === entity.id)) : [...base, entity];
+    });
+    setSelected(entity);
+  };
+  // a box on the plan selects the walls, rooms, furniture and sources fully inside it
+  const boxSelect = (box) => {
+    const p = planRef.current;
+    const inBox = (x, z) => x >= box.minX && x <= box.maxX && z >= box.minZ && z <= box.maxZ;
+    const found = [
+      ...p.interiorWalls
+        .filter((w) => w.floorId === floorId && inBox(+w.x1, +w.z1) && inBox(+w.x2, +w.z2))
+        .map((w) => ({ type: "wall", id: w.id })),
+      ...p.rooms
+        .filter((r) => r.floorId === floorId && pointsOf(r).every((q) => inBox(q.x, q.z)))
+        .map((r) => ({ type: "room", id: r.id })),
+      ...p.furniture
+        .filter((f) => f.floorId === floorId && inBox(+f.x, +f.z) && inBox(+f.x + +f.width, +f.z + +f.depth))
+        .map((f) => ({ type: "furniture", id: f.id })),
+      ...p.sources
+        .filter((s) => s.floorId === floorId && inBox(+s.x, +s.z))
+        .map((s) => ({ type: "source", id: s.id })),
+    ];
+    setMulti(found);
+    setSelected(found[0] || null);
+    setMessage(found.length ? `${found.length} item(s) selected. Delete removes them; Mirror, Offset and Align use the walls.` : "Nothing lies fully inside the box.");
+  };
+  // Delete with several items selected: walls in one topology transaction, the rest removed
+  const deleteMulti = () => {
+    const p0 = planRef.current;
+    const wallIds = multi.filter((x) => x.type === "wall").map((x) => x.id);
+    let next = wallIds.length ? deleteWalls(p0, wallIds, uid).plan : p0;
+    const drop = (type) => new Set(multi.filter((x) => x.type === type).map((x) => x.id));
+    const rooms = drop("room"),
+      furniture = drop("furniture"),
+      sources = drop("source");
+    next = {
+      ...next,
+      rooms: next.rooms.filter((r) => !rooms.has(r.id)),
+      furniture: next.furniture.filter((f) => !furniture.has(f.id)),
+      sources: next.sources.filter((s) => !sources.has(s.id)),
+      doors: next.doors.filter((d) => !rooms.has(d.roomId)),
+      windows: next.windows.filter((w) => !rooms.has(w.roomId)),
+      ...(next.cellular?.cables?.some((c) => sources.has(c.from) || sources.has(c.to))
+        ? { cellular: { ...next.cellular, cables: next.cellular.cables.filter((c) => !sources.has(c.from) && !sources.has(c.to)) } }
+        : {}),
+    };
+    mutate(() => next);
+    setMessage(`${multi.length} item(s) deleted.`);
+    setMulti([]);
+    setSelected(null);
+  };
+  // CAD tools: each click arrives here; a tool that needs several clicks keeps them in cadPick
+  const CAD_TOOLS = ["arcwall", "trim", "extend", "offset", "mirror", "align", "measure"];
+  const runCadTool = (kind, p) => {
+    const p0 = planRef.current;
+    const hit = wallAt(p0, floorId, p, 0.35);
+    const finish = (result, done) => {
+      if (result.error) {
+        setMessage(result.error);
+        return false;
+      }
+      mutate(() => result.plan);
+      setMessage([done, ...(result.warnings || []).slice(0, 1)].filter(Boolean).join(" "));
+      return true;
+    };
+    if (kind === "trim") {
+      if (!hit) return setMessage("Click on the part of a wall to trim.");
+      finish(trimWall(p0, hit.wall.id, p, uid), "Wall trimmed back to its crossings.");
+      return;
+    }
+    if (kind === "extend") {
+      if (!hit) return setMessage("Click near the end of a wall to extend it.");
+      finish(extendWall(p0, hit.wall.id, p, uid), "Wall extended to the next wall.");
+      return;
+    }
+    if (kind === "offset") {
+      // first click: the wall; second click: where its copy goes (distance on the grid)
+      if (!cadPick?.wallId) {
+        if (!hit) return setMessage("Click the wall to offset.");
+        setCadPick({ tool: kind, wallId: hit.wall.id, points: [] });
+        setMessage("Now click where the parallel copy goes.");
+        return;
+      }
+      const w = p0.interiorWalls.find((x) => x.id === cadPick.wallId);
+      setCadPick(null);
+      if (!w) return;
+      const len = Math.hypot(w.x2 - w.x1, w.z2 - w.z1) || 1;
+      const dist = Math.abs(((w.x2 - w.x1) * (p.z - w.z1) - (w.z2 - w.z1) * (p.x - w.x1)) / len);
+      const step = snap && snapGrid > 0 ? snapGrid : 0;
+      const d = step ? Math.max(step, Math.round(dist / step) * step) : dist;
+      finish(offsetWalls(p0, [w.id], d, uid, { toward: p }), `Parallel wall added ${d.toFixed(2)} m away.`);
+      return;
+    }
+    if (kind === "align") {
+      if (!cadPick?.wallId) {
+        if (!hit) return setMessage("Click the reference wall to align to.");
+        setCadPick({ tool: kind, wallId: hit.wall.id, points: [] });
+        setMessage("Now click each wall to line up with it (Esc ends).");
+        return;
+      }
+      if (!hit) return setMessage("Click a wall to align.");
+      finish(alignWalls(p0, [hit.wall.id], cadPick.wallId, uid), "Wall aligned.");
+      return;
+    }
+    if (kind === "mirror") {
+      const ids = selectionWallIds(p0);
+      if (!ids.length) return setMessage("Select the walls to mirror first (Shift+click or Shift+drag a box), then pick the mirror line.");
+      const points = [...(cadPick?.points || []), p];
+      if (points.length < 2) {
+        setCadPick({ tool: kind, points });
+        setMessage("Click the second point of the mirror line.");
+        return;
+      }
+      setCadPick(null);
+      finish(mirrorWalls(p0, ids, { a: points[0], b: points[1] }, uid, { copy: true }), `${ids.length} wall(s) mirrored.`);
+      return;
+    }
+    if (kind === "measure") {
+      // two clicks: a dimension line kept on the plan (select it, Delete removes it)
+      if (!cadPick?.points?.length) {
+        setCadPick({ tool: kind, points: [p] });
+        setMessage("Click the second point to measure to.");
+        return;
+      }
+      const a = cadPick.points[0];
+      setCadPick(null);
+      const length = Math.hypot(p.x - a.x, p.z - a.z);
+      if (length < 1e-3) return;
+      const dim = { id: uid(), floorId, x1: a.x, z1: a.z, x2: p.x, z2: p.z };
+      mutate((q) => ({ ...q, dimensions: [...(q.dimensions || []), dim] }));
+      setSelected({ type: "dimension", id: dim.id });
+      setMessage(`Distance ${length.toFixed(3)} m (dx ${(p.x - a.x).toFixed(3)}, dz ${(p.z - a.z).toFixed(3)}).`);
+      return;
+    }
+    if (kind === "arcwall") {
+      const points = [...(cadPick?.points || []), p];
+      if (points.length < 3) {
+        setCadPick({ tool: kind, points });
+        setMessage(points.length === 1 ? "Click where the curved wall ends." : "Click a point the curve passes through.");
+        return;
+      }
+      setCadPick(null);
+      finish(
+        addArcWall(p0, { floorId, material: "drywall", height: 3 }, points[0], points[1], points[2], uid),
+        "Curved wall added.",
+      );
+    }
+  };
+  useEffect(() => {
+    setCadPick(null);
+  }, [tool, floorId]);
   const deleteObj = () => {
+    if (multi.length > 1) {
+      deleteMulti();
+      return;
+    }
     if (!selected) return;
     const id = selected.id;
     if (selected.type === "dascable") {
@@ -918,8 +1126,9 @@ export default function PlannerPage() {
     const list = listKey[selected.type];
     if (selected.type === "wall") {
       // a removed wall takes its doors and windows with it; rooms it divided
-      // merge, a room it closed goes, split walls it ended on join up again
-      const result = deleteWalls(planRef.current, [id], uid);
+      // merge, a room it closed goes, split walls it ended on join up again.
+      // A curved wall goes as a whole.
+      const result = deleteWalls(planRef.current, curveWallIds(planRef.current, id), uid);
       mutate(() => result.plan);
       setSelected(null);
       if (Object.keys(result.mergedInto || {}).length)
@@ -944,9 +1153,11 @@ export default function PlannerPage() {
   };
   editKeys.current = {
     active: tab === "design",
-    selected: Boolean(selected && obj),
+    selected: Boolean((selected && obj) || multi.length > 1),
     remove: () => deleteObj(),
     cancel: () => {
+      setCadPick(null);
+      setMulti([]);
       setCableFrom(null);
       setCablePoints([]);
       setCablePick(null);
@@ -1144,6 +1355,10 @@ export default function PlannerPage() {
   };
   const place = (kind, p) => {
     if (kind === "select") return;
+    if (CAD_TOOLS.includes(kind)) {
+      runCadTool(kind, p);
+      return;
+    }
     if (kind === "rectangle" || kind === "circle" || kind === "polygon") {
       let room = {
         id: uid(),
@@ -1270,9 +1485,13 @@ export default function PlannerPage() {
               : `${result.rooms.length} rooms created from connected walls.`,
         );
       } else {
-        setSelected({ type: "wall", id: result.wallIds[result.wallIds.length - 1] || w.id });
+        if (result.wallIds.length)
+          setSelected({ type: "wall", id: result.wallIds[result.wallIds.length - 1] });
         if (result.warnings?.length) setMessage(result.warnings[0]);
       }
+      // a wall drawn over another with other properties: say so, even when rooms changed
+      if (result.rooms.length && result.conflicts?.length)
+        setMessage((m) => `${m} ${result.warnings.find((x) => /merged into it/.test(x)) || ""}`.trim());
     }
     if (kind === "door" || kind === "window") {
       const openingWidth = kind === "door" ? 0.9 : 1.2;
@@ -1502,12 +1721,24 @@ export default function PlannerPage() {
   };
   const move = (type, id, dx, dz) => {
     const key = listKey[type];
+    if (type === "dimension") {
+      mutate((p) => ({
+        ...p,
+        dimensions: (p.dimensions || []).map((d) =>
+          d.id === id ? { ...d, x1: +d.x1 + dx, z1: +d.z1 + dz, x2: +d.x2 + dx, z2: +d.z2 + dz } : d,
+        ),
+      }));
+      return;
+    }
     if (type === "wall" || wallBoundRoom(planRef.current, id)) {
       // the moves of one drag are one undo step, however slow the drag
       const continuing = Boolean(dragStart.current);
       noteDragStart();
+      // dragging one of several selected walls moves them all
+      const group = multi.some((x) => x.type === type && x.id === id) ? selectionWallIds() : null;
       mutate(
         (p) => {
+          if (group?.length) return moveWalls(p, group, dx, dz);
           if (type === "wall") return moveWalls(p, [id], dx, dz);
           const room = wallBoundRoom(p, id);
           return room ? moveWallBoundRoom(p, room, dx, dz) : p;
@@ -2578,6 +2809,10 @@ Cancel: ${what} of the optimised design instead.`,
     setSnap,
     snapGrid,
     endDrag,
+    multi,
+    toggleMulti,
+    boxSelect,
+    cadPick,
     isStatic: plan.property?.static !== false,
     showRoomNames,
     showFurnitureNames,
