@@ -563,6 +563,7 @@ export default function PlannerPage() {
   const cellular = useCellularPrediction({
     plan,
     mutate,
+    floorId,
     showOnMap: () => setPanelMode("cellular"),
   });
   // One RSRP / SINR choice: the legend's KPI and the cellular map follow each other.
@@ -660,6 +661,7 @@ export default function PlannerPage() {
       workspace,
       // the cellular map changes with its run, carrier, metric and targets
       cellular.show,
+      cellular.comparisonView,
       cellular.result,
       cellular.carrierId,
       cellular.metric,

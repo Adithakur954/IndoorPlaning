@@ -10,6 +10,11 @@
 //   PERF=30   ... an N x N room grid: drag latency, 3D draw calls, heap
 //                 (APP=http://127.0.0.1:3001 measures the production build)
 //   PROFILE=2d|3d with PERF: CPU profile of the drag / orbit
+//   WIFI=1    ... Wi-Fi cabling drawn in 3D from the design's route3d
+//   SOFTWARE_GL=1 runs WebGL on SwiftShader (CPU) instead of the GPU: for
+//                 functional checks where the GPU process cannot start. Its
+//                 frame rates are not GPU benchmarks. The browser sandbox is
+//                 left on either way.
 // CHROME (path) and CHROME_PROFILE (a scratch folder) can be set.
 import { spawn } from "node:child_process";
 import { mkdirSync, writeFileSync, rmSync } from "node:fs";
@@ -84,6 +89,17 @@ if (process.env.PERF) {
   const built = addWalls(plan, walls, () => `p${++k}`).plan;
   Object.assign(plan, built);
 }
+if (process.env.WIFI) {
+  const rm = (id, x) => ({ id, floorId: "level-1", name: id, shape: "rectangle", x, z: 0, width: 5, depth: 6, height: 3 });
+  plan.rooms = [rm("A", 0), rm("B", 5)];
+  plan.doors = [{ id: "d", floorId: "level-1", roomId: "A", wallSide: "east", offset: 4, width: 1, height: 2.1 }];
+  plan.sources = [{ id: "ap1", floorId: "level-1", kind: "wifi", name: "AP-1", x: 9.25, z: 0.75, heightM: 2.5, txPowerDbm: 20, freqMHz: 5000 }];
+  plan.cabling = {
+    racks: [{ id: "rack1", name: "Rack 1", floorId: "level-1", x: 0.75, z: 0.75, connectorHeightM: 1.2 }],
+    risers: [],
+    pathway: { trayHeightsM: { "level-1": 2.9 } },
+  };
+}
 const created = await (
   await fetch(`${API}/projects`, {
     method: "POST",
@@ -102,6 +118,7 @@ const chrome = spawn(
     `--user-data-dir=${profile}`,
     "--window-size=1600,1000",
     "--enable-unsafe-swiftshader",
+    ...(process.env.SOFTWARE_GL ? ["--disable-gpu", "--use-angle=swiftshader"] : []),
     "--no-first-run",
     "--no-default-browser-check",
     // Node's WebSocket client sends an Origin header. Recent Chrome releases
@@ -242,6 +259,42 @@ try {
     writeFileSync(join(OUT, name), Buffer.from(r.data, "base64"));
   };
 
+  if (process.env.WIFI) {
+    const renderer = async () =>
+      evaluate(`(() => { const c = document.querySelector(".plan3d canvas"); const gl = c && (c.getContext("webgl2") || c.getContext("webgl")); const d = gl && gl.getExtension("WEBGL_debug_renderer_info"); return d ? gl.getParameter(d.UNMASKED_RENDERER_WEBGL) : "unknown"; })()`);
+    // the design the 3D view draws, computed by the app's own module in the page
+    const design = await evaluate(`(async () => {
+      const { designWifiCabling } = await import("/src/infra/wifi/design.js");
+      const r = await fetch("/api/projects/${projectId}").then((x) => x.json());
+      const p = r.plan;
+      const d = designWifiCabling({ plan: p, racks: p.cabling.racks, risers: p.cabling.risers, pathway: p.cabling.pathway });
+      const run = d.runs[0];
+      return { basis: run.lengthBasis, link: run.permanentLinkM, first: run.route3d.points[0], last: run.route3d.points.at(-1), n: run.route3d.points.length };
+    })()`);
+    check("Wi-Fi run uses stated heights", design.basis === "route", JSON.stringify(design));
+    check("route starts at the patch panel and ends at the AP", Math.abs(design.first.y - 1.2) < 1e-6 && Math.abs(design.last.y - 2.5) < 1e-6);
+    await clickText("View", ".ribbon-tabs button");
+    const cablesOn = await evaluate(`(() => { const l = [...document.querySelectorAll("label")].find((x) => x.textContent.includes("Cables (Wi-Fi")); const i = l && l.querySelector("input"); if (!i) return false; if (!i.checked) i.click(); return true; })()`);
+    check("Wi-Fi cables layer on", cablesOn);
+    await clickText("3D", ".ribbon-big");
+    await waitFor(`!!document.querySelector(".plan3d canvas")`, 15000);
+    await sleep(3500);
+    console.log(`NOTE WebGL renderer: ${await renderer()}`);
+    await shot("wifi-cables-3d.png");
+    const knownWarning = /synchronously unmount a root while React was already rendering/;
+    const fatal = errors.filter((e) => !knownWarning.test(String(e)));
+    check("Wi-Fi 3D: no page errors", fatal.length === 0, fatal.map((e) => String(e).slice(0, 200)).join(" || "));
+    // the Cabling page: the route data inputs and each run's length basis
+    await send("Page.navigate", { url: `${APP}/projects/${projectId}/cabling` });
+    check("Cabling page opens", await waitFor(`document.body.innerText.includes("Patch panel height")`, 30000));
+    const text = await evaluate("document.body.innerText");
+    check("tray height input shown", /Tray height on Level 1/.test(text));
+    check("patch panel height shows the stated 1.2 m", await evaluate(`[...document.querySelectorAll("label.field")].some((l) => /Patch panel height/.test(l.textContent) && l.querySelector("input")?.value === "1.2")`));
+    await shot("cabling-panel.png");
+    const fatal2 = errors.filter((e) => !knownWarning.test(String(e)));
+    check("Cabling page: no page errors", fatal2.length === 0, fatal2.map((e) => String(e).slice(0, 200)).join(" || "));
+    throw new Error("done");
+  }
   if (process.env.EXPORTS) {
     // the plan of this run, built with the real engine in the page itself
     const out = await evaluate(`(async () => {

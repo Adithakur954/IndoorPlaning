@@ -25,6 +25,7 @@ const LINK_BUDGET = (what) => `iBwave Horizontal Link Budget Report, 5G SISO des
 const splitter = (id, ways, insertionLossDb, model) => ({
   id,
   name: `${ways}-way splitter`,
+  fromMHz: 698, toMHz: 3800, connectorFamily: "N",
   ways,
   excessLossDb: insertionLossDb - 10 * Math.log10(ways),
   datasheetInsertionLossDb: insertionLossDb,
@@ -36,6 +37,7 @@ const splitter = (id, ways, insertionLossDb, model) => ({
 const coupler = (couplingDb, throughLossDb, model) => ({
   id: `c${couplingDb}`,
   name: `${couplingDb} dB coupler`,
+  fromMHz: 698, toMHz: 3800, connectorFamily: "N",
   couplingDb,
   tapLossDb: couplingDb,
   throughLossDb,

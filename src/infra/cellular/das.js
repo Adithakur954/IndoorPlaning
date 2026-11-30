@@ -89,48 +89,88 @@ export function cableRoute(plan, cable) {
  */
 export function cableRoute3D(plan, cable) {
   const route = cableRoute(plan, cable);
-  if (route.length < 2) return { points: [], estimated: true };
+  if (route.length < 2) return { points: [], estimated: true, issues: ["the cable's start or end part is missing"] };
   const source = plan.sources.find((s) => s.id === cable.from);
   const target = plan.sources.find((s) => s.id === cable.to);
+  const issues = [];
   const explicitHeight = (item) =>
-    item && item.heightM != null && Number.isFinite(Number(item.heightM)) && Number(item.heightM) >= 0
+    item && item.heightM != null && item.heightM !== "" && Number.isFinite(Number(item.heightM)) && Number(item.heightM) >= 0
       ? Number(item.heightM)
       : null;
+  // a part's connector: its stated position for the port (offsets in metres
+  // from the part: dx, dz, dyM), else the part's own point
+  const connector = (part, port) => {
+    const c = port && part?.connectors?.[port];
+    if (!c) return null;
+    const off = (v) => (Number.isFinite(Number(v)) ? Number(v) : 0);
+    return { dx: off(c.dx), dz: off(c.dz), dy: off(c.dyM) };
+  };
+  const outConn = connector(source, cable.port || "out1");
+  const inConn = connector(target, target?.kind === "cellular" ? "ant" : "in");
   const sourceHeight = explicitHeight(source);
-  const specifiedRouteHeight = cable.routeHeightM != null && Number.isFinite(Number(cable.routeHeightM))
+  const specifiedRouteHeight = cable.routeHeightM != null && cable.routeHeightM !== "" && Number.isFinite(Number(cable.routeHeightM))
     ? Number(cable.routeHeightM)
     : null;
   const bendHeights = (cable.points || []).map(explicitHeight);
   const specifiedBendsComplete = bendHeights.length > 0 && bendHeights.every((h) => h != null);
   const routeHeightM = specifiedRouteHeight ?? bendHeights.find((h) => h != null) ?? sourceHeight ?? DEFAULT_ROUTE_HEIGHT_M;
   const estimatedRouteHeight = specifiedRouteHeight == null && !specifiedBendsComplete;
+  // floor levels: a missing floor or an invalid elevation is reported (0 m used)
+  const elevationOf = (floorId) => {
+    const f = plan.floors?.find((x) => x.id === floorId);
+    if (!f) {
+      const text = `a route point is on floor "${floorId}", which is not in the plan (0 m used)`;
+      if (!issues.includes(text)) issues.push(text);
+      return 0;
+    }
+    if (f.elevation == null || f.elevation === "" || !Number.isFinite(Number(f.elevation))) {
+      const text = `${f.name || f.id} has no valid elevation (0 m used)`;
+      if (!issues.includes(text)) issues.push(text);
+      return 0;
+    }
+    return Number(f.elevation);
+  };
   const points = [];
   const addPoint = (p, heightAboveFloorM, estimated = false) => {
-    const elevation = Number(plan.floors?.find((f) => f.id === p.floorId)?.elevation) || 0;
     points.push({
       ...p,
       heightAboveFloorM,
-      y: elevation + heightAboveFloorM,
+      y: elevationOf(p.floorId) + heightAboveFloorM,
       estimated,
     });
   };
-  const sourcePoint = route[0];
-  const sourceMount = sourceHeight ?? DEFAULT_ROUTE_HEIGHT_M;
+  const sourcePoint = outConn ? { ...route[0], x: route[0].x + outConn.dx, z: route[0].z + outConn.dz } : route[0];
+  const sourceMount = (sourceHeight ?? DEFAULT_ROUTE_HEIGHT_M) + (outConn?.dy || 0);
   addPoint(sourcePoint, sourceMount, sourceHeight == null);
   if (Math.abs(sourceMount - routeHeightM) > 1e-9)
     addPoint(sourcePoint, routeHeightM, estimatedRouteHeight);
-  for (let i = 1; i < route.length - 1; i++) {
-    const bendHeight = bendHeights[i - 1];
-    addPoint(route[i], bendHeight ?? routeHeightM, bendHeight == null && estimatedRouteHeight);
+  const targetPoint = inConn
+    ? { ...route[route.length - 1], x: route[route.length - 1].x + inConn.dx, z: route[route.length - 1].z + inConn.dz }
+    : route[route.length - 1];
+  const middle = [...route.slice(1, -1).map((p, i) => ({ p, h: bendHeights[i] })), { p: targetPoint, h: null }];
+  for (let i = 0; i < middle.length; i++) {
+    const { p, h } = middle[i];
+    const height = h ?? routeHeightM;
+    const prev = points[points.length - 1];
+    // a change of floor between two different plan points is ambiguous (a
+    // straight diagonal through the slab is not a cable route): the cable is
+    // taken up / down at the point where it leaves the floor, then across
+    if (prev && prev.floorId !== p.floorId && Math.hypot(prev.x - p.x, prev.z - p.z) > 1e-6) {
+      issues.push(
+        `the route changes floor between (${prev.x.toFixed(2)}, ${prev.z.toFixed(2)}) and (${p.x.toFixed(2)}, ${p.z.toFixed(2)}): taken vertically at the first point. Add a bend at the shaft on both floors.`,
+      );
+      addPoint({ ...p, x: prev.x, z: prev.z }, height, true);
+    }
+    const isTarget = i === middle.length - 1;
+    addPoint(p, height, isTarget ? estimatedRouteHeight : h == null && estimatedRouteHeight);
   }
-  const targetPoint = route[route.length - 1];
-  const targetMount = explicitHeight(target) ?? DEFAULT_ROUTE_HEIGHT_M;
-  addPoint(targetPoint, routeHeightM, estimatedRouteHeight);
+  const targetMount = (explicitHeight(target) ?? DEFAULT_ROUTE_HEIGHT_M) + (inConn?.dy || 0);
   if (Math.abs(targetMount - routeHeightM) > 1e-9 || explicitHeight(target) == null)
     addPoint(targetPoint, targetMount, explicitHeight(target) == null);
   return {
     points,
-    estimated: estimatedRouteHeight || sourceHeight == null || explicitHeight(target) == null,
+    issues,
+    estimated: estimatedRouteHeight || sourceHeight == null || explicitHeight(target) == null || issues.length > 0,
   };
 }
 
@@ -224,7 +264,7 @@ export function newCable(plan, fromId, toId, id, { cableId = "auto", points = []
 // Port power of every antenna fed by a source, for one band (carrier).
 // { antennas: { id: { powerDbm, pathLossDb, steps, sourceId } }, nodeInputDbm, warnings, errors }
 export function dasPowers(plan, carrier) {
-  const out = { antennas: {}, nodeInputDbm: {}, warnings: [], errors: [] };
+  const out = { antennas: {}, nodeInputDbm: {}, warnings: [], routeWarnings: [], errors: [] };
   if (!carrier) return out;
   const parts = dasParts(plan);
   const cables = cellularOf(plan).cables;
@@ -258,14 +298,14 @@ export function dasPowers(plan, carrier) {
         cableId: c.cableId || DEFAULT_CABLE_ID,
         lengthM: cableLengthM(plan, c),
         connectors: Number.isFinite(Number(c.connectors)) ? Number(c.connectors) : 2,
-        // the engine needs the port of a coupler output (through / tap); other ports are labels
-        ...(items.get(c.from)?.dasType === "coupler" ? { port: c.port || "through" } : {}),
+        ...(items.get(c.from)?.dasType === "coupler" ? { port: c.port || "through" } : { port: c.port }),
       }));
     for (const cable of cables.filter((c) => ids.has(c.from) && ids.has(c.to)))
-      if (cableLengthEstimated(plan, cable))
-        out.warnings.push(
-          `${nameOf(cable.from)} to ${nameOf(cable.to)}: cable length and calculated loss use an estimated 3D route height.`,
-        );
+      if (cableLengthEstimated(plan, cable)) {
+        const warning = `${nameOf(cable.from)} to ${nameOf(cable.to)}: cable length and calculated loss use an estimated 3D route height.`;
+        out.warnings.push(warning);
+        out.routeWarnings.push(warning);
+      }
     const power = Number(source.powerDbm?.[carrier.id] ?? source.defaultPowerDbm ?? DEFAULT_SOURCE_POWER_DBM);
     try {
       const r = computeDownlink({

@@ -114,11 +114,15 @@ export async function wifiWorkbook(design, { title = "Wi-Fi cabling design", pro
     { header: "Edited by hand", key: "edited", width: 14 },
     { header: "Unconfirmed wall crossings", key: "crossings", width: 24 },
     { header: "Permitted crossings", key: "permittedCrossings", width: 20 }, { header: "Pathway", key: "pathwayStatus", width: 12 },
+    // what the length rests on: installed (measured), route (stated heights) or estimated
+    { header: "Length basis", key: "lengthBasis", width: 13 }, { header: "Extra cable (m)", key: "extraM", width: 14 },
+    { header: "Height notes", key: "heightNotesText", width: 50 },
     { header: "Check", key: "check", width: 12 },
   ];
   sched.getRow(1).font = { bold: true };
   sched.views = [{ state: "frozen", ySplit: 1 }];
-  for (const r of design.runs) sched.addRow({ ...r, conduitM: r.layers?.conduitM ?? 0, edited: r.edited ? "yes" : "" });
+  for (const r of design.runs)
+    sched.addRow({ ...r, conduitM: r.layers?.conduitM ?? 0, edited: r.edited ? "yes" : "", heightNotesText: (r.heightNotes || []).join("; ") });
 
   const checks = wb.addWorksheet("Checks");
   checks.columns = [{ header: "Severity", key: "severity", width: 10 }, { header: "Item", key: "item", width: 24 }, { header: "Message", key: "message", width: 110 }];
@@ -265,9 +269,9 @@ export async function wifiPptx(design, { title = "Wi-Fi cabling design", project
   for (let i = 0; i < design.runs.length; i += perRuns) {
     s = pptx.addSlide();
     header(s, `Cable schedule${design.runs.length > perRuns ? ` (${Math.floor(i / perRuns) + 1}/${Math.ceil(design.runs.length / perRuns)})` : ""}`);
-    const table = [["AP", "Floor", "Rack", "Route (m)", "Link (m)", "Channel (m)", "PoE (W)", "AP V", "Check"].map((t) => ({ text: t, options: { bold: true } }))];
+    const table = [["AP", "Floor", "Rack", "Route (m)", "Link (m)", "Basis", "Channel (m)", "PoE (W)", "AP V", "Check"].map((t) => ({ text: t, options: { bold: true } }))];
     for (const r of design.runs.slice(i, i + perRuns))
-      table.push([r.apName, r.floorId, r.rackId, String(r.horizontalM), String(r.permanentLinkM), String(r.channelM), String(r.portPowerW), String(r.pdVoltageV ?? "-"), r.check]);
+      table.push([r.apName, r.floorId, r.rackId, String(r.horizontalM), String(r.permanentLinkM), r.lengthBasis || "-", String(r.channelM), String(r.portPowerW), String(r.pdVoltageV ?? "-"), r.check]);
     s.addTable(table, { x: 0.6, y: 1.0, w: 12.1, fontSize: 11, border: { type: "solid", color: "CBD5E1", pt: 1 } });
   }
 

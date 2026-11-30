@@ -19,6 +19,7 @@ import {
 import { bandEntry, bandProblems, patternFileFor } from "../../infra/cellular/antennaPattern.js";
 import { parseCatalogue, withPatternFile } from "../../infra/cellular/catalogueImport.js";
 import { AntennaFeed } from "./DasInspector.jsx";
+import DasOptimizer from "./DasOptimizer.jsx";
 import { dasParts, dasPowers } from "../../infra/cellular/das.js";
 import {
   antennaModels,
@@ -191,15 +192,17 @@ export default function CellularPanel({ plan, mutate, cellular, floorId, selecte
               <button type="button" onClick={() => cellular.setShow(!cellular.show)}>
                 {cellular.show ? "Hide map" : "Show map"}
               </button>
-              <button type="button" onClick={cellular.deleteResults} title="Forget every cellular result of this project">
+              {cellular.hasSavedResult && <button type="button" onClick={cellular.deleteResults} title="Forget saved manual cellular results">
                 Clear results
-              </button>
+              </button>}
             </div>
             {cellular.stale && (
               <p className="warn">The plan or prediction inputs changed since this run. Run the prediction again.</p>
             )}
             <p className="hint">
-              {carrier ? carrierLabel(carrier) : ""} · run {timeLabel(cellular.finishedAt)}
+              {carrier ? carrierLabel(carrier) : ""} {cellular.comparisonView
+                ? `· ${cellular.comparisonView === "manual" ? "Manual" : "Optimized"} comparison`
+                : `· run ${timeLabel(cellular.finishedAt)}`}
               {cellular.result?.backend?.device ? ` · ${cellular.result.backend.device.toUpperCase()}` : ""}
             </p>
             {receiver && (receiver.antennaGainDbi !== 0 || receiver.bodyLossDb !== 0) && (
@@ -296,6 +299,8 @@ export default function CellularPanel({ plan, mutate, cellular, floorId, selecte
           </p>
         ))}
       </section>
+
+      <DasOptimizer plan={plan} floorId={floorId} cellular={cellular} />
 
       {/* ---------- the selected antenna ---------- */}
       <section className="inspector-section">

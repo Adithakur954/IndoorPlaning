@@ -41,6 +41,7 @@ export async function designWorkbook(design, { title = "Cabling design" } = {}) 
       ["Route (m)", "horizontalM", 12], ["Drops and loops (m)", "verticalM", 18],
       ["Slack (m)", "slackM", 10], ["Permanent link (m)", "permanentLinkM", 18],
       ["Channel (m)", "channelM", 12], ["Walls crossed", "crossings", 14], ["Check", "check", 12],
+      ["Length basis", "lengthBasis", 13],
     ],
     design.runs,
   );

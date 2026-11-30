@@ -44,7 +44,12 @@ export const DEFAULT_PATHWAY = {
   noGo: [], // { id, name, floorId, polygon: [{x,z}], reason }
   // A person's edit of one AP's route: points it must pass, and whether they approved it.
   powerRoutes: [], // { id, name, floorId, points: [{x,z}] } power cabling that data cable must keep away from
-  routeEdits: {}, // { [apId]: { waypoints: [{x,z}], confirmed: boolean } }
+  // { [apId]: { waypoints: [{x,z}], confirmed: boolean, extraM?: metres of cable
+  //   added on top of the route, installedLengthM?: a measured permanent link } }
+  routeEdits: {},
+  // installed cable tray height above each floor, metres ({ [floorId]: m });
+  // a floor without one uses its ceiling minus the planning gap (an estimate)
+  trayHeightsM: {},
   columnsBlock: true, // columns on the plan stop a cable run (the void is blocked there)
   // Checks a person has made against the building; they decide the report's status.
   verification: { dimensions: false, pathways: false, equipment: false },
@@ -58,6 +63,7 @@ export const withDefaults = (p = {}) => ({
   noGo: p.noGo || [],
   powerRoutes: p.powerRoutes || [],
   routeEdits: p.routeEdits || {},
+  trayHeightsM: p.trayHeightsM || {},
   columnsBlock: p.columnsBlock !== false,
   verification: { ...DEFAULT_PATHWAY.verification, ...(p.verification || {}) },
 });
