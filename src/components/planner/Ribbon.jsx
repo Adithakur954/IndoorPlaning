@@ -46,6 +46,13 @@ const ICON_PATHS = {
   mirror: "M12 3v18M9 6 4 12l5 6zM15 6l5 6-5 6",
   align: "M4 4v16M8 8h12M8 16h8",
   measure: "M3 17 17 3l4 4L7 21zM7 13l2 2M10 10l2 2M13 7l2 2",
+  angle: "M4 20h16M4 20 16 6M10 20a6 6 0 0 0-1.8-4.2",
+  area: "M4 7l6-3 10 5-3 11H6zM9 12h6",
+  copy: "M8 8h11v12H8zM5 16V4h11",
+  paste: "M9 4h6v3H9zM6 6h3M15 6h3v14H6V6",
+  duplicate: "M4 4h10v10H4zM10 10h10v10H10z",
+  group: "M3 3h7v7H3zM14 14h7v7h-7zM10 7h4v7",
+  ungroup: "M3 3h7v7H3zM14 14h7v7h-7z",
   chevronUp: "m6 15 6-6 6 6",
   chevronDown: "m6 9 6 6 6-6",
 };
@@ -181,6 +188,8 @@ export default function Ribbon(props) {
     canUndo,
     canRedo,
     hasSelection,
+    // copy / paste / duplicate / group (PlannerPage)
+    editActions = null,
     onDelete,
     panelMode,
     openPanel,
@@ -304,6 +313,15 @@ export default function Ribbon(props) {
                   onClick={() => openPanel("selection")}
                 />
               </Group>
+              {editActions && (
+                <Group label="Edit">
+                  <Big icon="copy" label="Copy" disabled={!hasSelection} title="Copy the selection (Ctrl+C; Ctrl+X cuts)" onClick={editActions.copy} />
+                  <Big icon="paste" label="Paste" disabled={!editActions.canPaste} title="Paste on this floor (Ctrl+V)" onClick={editActions.paste} />
+                  <Big icon="duplicate" label="Duplicate" disabled={!hasSelection} title="Copy and paste the selection in one step (Ctrl+D)" onClick={editActions.duplicate} />
+                  <Big icon="group" label="Group" disabled={!editActions.canGroup} title="Group the selected items: they select, move, turn, copy and delete together (Ctrl+G)" onClick={editActions.group} />
+                  <Big icon="ungroup" label="Ungroup" disabled={!editActions.canUngroup} title="Dissolve the selected group (Ctrl+Shift+G)" onClick={editActions.ungroup} />
+                </Group>
+              )}
               <Group label="Plan" stack>
                 <Check label="Static (rooms do not move)" checked={isStatic} onChange={onStaticChange} />
                 <Check
@@ -341,6 +359,8 @@ export default function Ribbon(props) {
                 {toolBtn("mirror", "mirror", "Mirror", "Select walls (Shift+click or Shift+drag a box), then click two points of the mirror line: mirrored copies are added")}
                 {toolBtn("align", "align", "Align", "Click the reference wall, then each wall to line up with it")}
                 {toolBtn("measure", "measure", "Measure", "Click two points: a dimension line stays on the plan (select it and press Delete to remove it)")}
+                {toolBtn("measureangle", "angle", "Angle", "Click a point, the corner, then a point on the other side: the angle stays on the plan")}
+                {toolBtn("measurearea", "area", "Area", "Click corner after corner, then the first corner again: the area and perimeter stay on the plan")}
               </Group>
               <Group label="Openings">
                 {toolBtn("door", "door", "Door", "Click on a wall to add a door")}

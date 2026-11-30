@@ -1,147 +1,163 @@
-# CAD geometry and topology upgrade roadmap
-
-This is the working plan and status record for the CAD upgrade. Each phase is marked **done**, **partial** or **open**. "Done" means implemented *and* covered by automated tests; anything only checked by hand is called out.
-
-## Existing architecture (audit)
-
-- `src/models/plan.js` is the plan model: `rooms`, `interiorWalls` (loose walls), `doors`/`windows` (hosted by a room side via `roomId` + `wallSide`/`edgeIndex`, or by a loose wall via `wallId` + `offset`), `boundaries`, `furniture`, `sources`, `cellular.cables`, `wallTypes` (per-side material of rectangle rooms).
-- `src/utils/wallGraph.js` `buildWalls()` turns room and boundary edges into merged wall segments. Every consumer (2D, 3D, ray-tracing scene/GLB export, cable router, AP candidates, reports) reads `buildWalls()` **plus** `interiorWalls`. That pair is the single wall model.
-- `src/routes/PlannerPage.jsx` owns edits; `mutate()` snapshots the plan for undo/redo. `Plan2D.jsx` is the SVG editor, `Plan3D.jsx` the R3F view.
-
-## Architecture decisions (topology phase)
-
-1. **Walls are authoritative.** A room found from walls is a *face* of the planar wall graph, stored as a polygon room with `wallBound: true`, `wallIds` (the walls around it, outer loop and holes) and optional `holes`. Its walls stay in `interiorWalls` with their own material, height, RF fields and hosted openings. `buildWalls()` skips wall-bound rooms, so no wall is ever emitted twice and RF inputs are identical before/after room creation (tested byte-for-byte on the exported wall meshes).
-2. **One transaction per edit** (`applyTopology` in `src/utils/geometryTopology.js`): planarize → faces → reconcile rooms. The result replaces the plan in one `mutate`, so undo/redo restores walls, rooms and openings together.
-3. **Rooms are derived state.** After any mutation that touches walls/rooms/boundaries, `syncWallBoundRooms()` re-derives wall-bound outlines and holes from the walls (reshape only; never creates, removes or splits). This keeps 2D, 3D, RF and reports in step no matter which code path moved a wall (drag, rotate, move-with-contents, floor registration). Topology-changing work (splitting crossings, creating/splitting/merging rooms) happens only in explicit commits: wall placement, wall deletion, end of a drag, typed coordinates, rotation.
-4. **Legacy rooms are untouched until needed.** Rooms drawn with the rectangle/polygon tools keep emitting their own walls and take part in the graph as read-only edges (as do building boundaries). A legacy room is *adopted* (converted to walls via the existing `wallsFromRoom`/`openingsOntoWalls`, keeping per-side materials, height, doors and windows) only when an edit creates a face inside it, e.g. a partition across it. Open areas (`walls: false`) never take part.
-5. **Edits never renumber unrelated walls.** Wall records are split/snapped/deduplicated only where a wall changed in the transaction is involved; the graph itself is always fully planarized.
-6. **Deterministic split/merge.** Faces are matched to rooms by (a) exact wall-set signature, else (b) sampled overlapping area (bbox-pruned), then by plan order. On a split the larger share keeps the room id/name/metadata and the other face gets a copy named `Name (2)`; on a merge the room with the largest share keeps its id, others are removed (`mergedInto` is returned).
-7. **Schema version 2** (`src/utils/planSchema.js`). Version-1 data is valid version-2 data: migration only stamps `schemaVersion` and repairs malformed wall-bound fields. Nothing is converted silently; a newer schema is opened unchanged.
-
-## Phase status
-
-### 1. Robust topology transactions — done
-
-| Requirement | Status | Where / test |
-| --- | --- | --- |
-| Endpoint-to-edge (T), L, X junctions, near-miss snapping (3 cm) | done | `planarizeWalls`; tests "T-junction", "cross-junction", "near-miss" |
-| Collinear overlaps, partial shared walls, duplicate prevention | done | duplicate stretches dropped (earlier wall / boundary / legacy side wins), host re-joined; tests "collinear overlap", "partial shared", "duplicate" |
-| Stable ids: first piece keeps the id, split map returned | done | `splits` in results |
-| Rooms reference walls; walls never consumed | done | `wallBound`, `wallIds`; test "keep the walls" |
-| Per-wall material, height, thickness, RF fields preserved | done | test "mixed materials and heights" |
-| Hosted doors/windows follow splits, duplicates and moves | done | tests "survive splitting", "dropped as a duplicate", "neighbouring wall" |
-| Room split by partition / merge on partition delete | done | tests "partition splits", "deleting the partition merges" |
-| Moving shared walls / vertices updates adjacent rooms | done | `moveWalls` (T-ends slide along host walls), `moveWallEnds`; tests "moving a shared wall", "dragging a corner" |
-| Dangling walls, bridges, disconnected and invalid boundaries | done | bridges removed (Tarjan) before the face walk; tests "dangling", "bridges", "open chains" |
-| Holes, shafts, courtyards, nested loops | done | outer loops of separate components become holes of the enclosing face; `areaOf`/`inside` honour `holes`; 2D even-odd fill, 3D floor holes |
-| Partitions across legacy rooms (adoption) | done | test "rectangle tool splits it" |
-| Walls against a boundary or a legacy room | done | tests "building boundary", "existing room's side" |
-| RF penetration identical before/after | done | test "RF scene walls are identical" (wall/door/window meshes byte-equal) |
-| Validation | done | `validateTopology`, `topologyIssues` (logged on project open) |
-
-### 1b. Engineering correctness (continuation from cc63377) — done
-
-| Requirement | Status | Where / test (`test/cadEngineering.test.js`) |
-| --- | --- | --- |
-| Per-wall thickness | done | `src/utils/wallSolids.js`: wall `thickness` → material `thicknessM` → plan `wallThickness` → 0.2 m. Used by the 2D drawing (real-width footprints), 3D view, report 3D picture, RF export (a wall with its own thickness gets its own mesh and `thicknessM`, so Sionna uses it), room net area and the Properties field. A plan without per-wall thickness exports exactly as before. |
-| Shared-wall conflicts (legacy adoption, a wall drawn over another) | done | the dropped wall's material/height/thickness is kept in `plan.wallConflicts` with a warning (never lost silently); the room panel offers "Keep …" / "Use …" (`resolveWallConflict`: cuts the kept wall so only the shared stretch changes; a legacy neighbour is converted to walls first; the boundary keeps its own material). Unsettled conflicts are listed in RF export warnings. |
-| Router `partitionToSlab` / per-room ceiling for wall-bound rooms | done | `src/infra/core/planGeometry.js` gives each loose wall the wall-bound rooms that list it as owners |
-| Openings crossed by a new wall | done | kept whole on the side holding its centre and flagged `needsReview` with a note; narrowed only when wider than what is left (keeps `originalWidth`). Openings of a wall merged into a legacy room's side move onto that side (`rescueOrphanOpenings`). |
-| Prediction invalidation | audited | every transaction changes `rooms`/`interiorWalls`/`doors`/`windows`, all part of `planStamp`/`buildingStamp`/`cellularStamp`; the test covers add/move/delete/thickness/material, and that re-deriving rooms does not invalidate. The stamp format is unchanged, so saved results of existing projects do not go stale on upgrade. |
-| RF consistency across split / merge / move / adoption | done | test compares exported wall/door/window surface area per radio material and thickness |
-
-### 2. Drawing, snapping and editing — partial
-
-- **Done:** continuous connected wall drawing (click corner after corner; ends on Esc, right-click, "End walls" or closing the loop); central snapping engine `src/utils/cadSnap.js` (endpoint, midpoint, intersection, nearest-on-wall, perpendicular, 15° angle, grid; priority order; tolerance in screen pixels); Alt = temporary snap off, Shift = straight 0/90°; configurable grid 1 cm – 1 m (Ribbon "Grid", saved in preferences); snap indicators with labels, alignment guide, live length/angle; typed dimensions while drawing (`4.5`, `4.5<30`, `@dx,dz` + Enter, display units honoured); live preview of the rooms the wall would create or split (computed by the real engine, nothing committed); wall length / angle / height fields in Properties; dragging a wall end moves the junction; drag end commits topology in the same undo step (2D and 3D).
-- **Open:** parallel/extension guides; snapping in the 3D view (3D room drag still uses the 0.5 m rounding); snapping for equipment, connectors and cable pathways; trim / extend / offset / mirror / align / group / measure tools; box selection and multi-select; vertex-edit mode for wall chains; curved walls.
-
-### 3. Synchronized architectural geometry — partial
-
-- **Done:** both views read the same walls; wall-bound room floors (with holes) in 3D; room metrics (area, perimeter, volume, wall lengths/materials, adjacent rooms, shared walls) in the room panel with per-wall material editing.
-- **Done (continuation):** joined wall corners from one footprint model (`wallFootprints`): L corners mitred; an in-line pair runs through a T/X junction and the other walls stop at its face; an unsplit T stops at the host's face; free ends are square; very sharp corners fall back to square (no spikes). 2D draws these footprints; 3D and the report picture extrude them, cut around doors and windows, batched one mesh per material. The selected wall (or a wall-bound room's walls) is highlighted in 3D.
-- **Open:** slab/ceiling derivation per room; professional 3D transform controls; editing walls directly in 3D.
-
-### 4. Floors, RF and cable integration — open
-
-- Floor-local/global conversion helpers and tests; slabs, shafts, stairs, risers across floors.
-- DAS sources are filtered out of the normal 3D source rendering (`Plan3D.jsx`, `s.kind !== "das"`); investigate and integrate without duplicating the DAS overlay.
-- Invalidate prediction results on geometry change (prediction inputs already change, so hashed caches miss; explicit invalidation not yet audited).
-- 3D cable routes and consistent lengths in schedules/reports.
-- **Done (Wi-Fi 3D cable milestone, base 0be480f):** `src/infra/wifi/route3d.js` gives every Wi-Fi run one 3D centre-line (patch panel → tray → riser → tray → AP). It is used by length checks, PoE, BoQ, the Excel/PowerPoint schedules (length basis column) and `Plan3D.jsx`. Stated heights (`pathway.trayHeightsM`, `rack.connectorHeightM`, `ap.heightM`) make a `route` basis; inferred ones an `estimated` basis with `heightNotes`; `routeEdits[apId].installedLengthM` an `installed` basis; `extraM` adds cable. Bend radius is checked against stated tray fitting radii (TIA-568 4 × OD default for the cable). DAS `cableRoute3D` now reports missing floors, invalid elevations and diagonal floor changes (taken vertically), and honours stated port connector offsets. Tests: `test/wifiRoute3d.test.js`, `test/dasRouteEdges.test.js`.
-
-### 5. Rendering and measured performance — partial
-
-Measured with `node scripts/bench-topology.mjs N` (N×N grid of rooms, Node 24, this machine):
-
-| Floor | build | add partition | drag frame | drag commit | delete wall |
-| --- | --- | --- | --- | --- | --- |
-| 10×10 (220 walls, 100 rooms) | 8 ms | ~45 ms* | ~35 ms* | ~33 ms* | ~31 ms* |
-| 30×30 (1 860 walls, 900 rooms) | 37 ms | 46 ms | 19 ms | 17 ms | 15 ms |
-| 60×60 (7 320 walls, 3 600 rooms) | 281 ms | 130 ms | 65 ms | 62 ms | 46 ms |
-
-\* first calls include JIT warm-up. Before the signature/bbox fast path in reconcile, the 30×30 drag frame took 2.35 s.
-
-- **Open:** dirty-region (incremental) planarization for very large floors (drag frames above ~50 ms past ~5 000 walls); the live room preview runs one full transaction per pointer position (throttle on large floors); instancing/batching, BVH raycasting, workers; visualization modes; WebGPU only as an optional experiment later.
-
-### 6. Compatibility and validation — partial
-
-- **Done:** schema v2 + migration tests (no geometry change, idempotent, newer schema untouched, broken references repaired); save/reload equality; floor duplication relinks `wallIds`; undo/redo atomicity (`src/utils/editHistory.js`, extracted from `PlannerPage` so it can be tested).
-- **Open:** Tauri desktop build check for this phase; GLB/report visual check with wall-bound rooms on a real project; tests for multi-floor conversion and 3D cable length (phase 4).
-
-## Known limitations
-
-- Junctions are computed per node. Where three or more walls meet without an in-line pair (e.g. three walls at 120°), corners are mitred pairwise: exact for two walls, close for more.
-- RF surfaces remain centre-line quads with a thickness attribute (the Sionna convention); the mitred solids are for display and reports.
-- Settling a conflict against the building boundary is refused: the boundary keeps its own material.
-- "Make room from walls" (manual legacy conversion) is refused for walls that already bound a room; rotating or moving a wall-bound room moves its shared walls, which reshapes neighbours.
-- Undefined-identifier lint is not available in this repo (no ESLint/TypeScript); edited components were checked by SSR rendering only.
-
-## Validation (this phase)
-
-- `npm test` (2026-11-30, priority 1 increment): 513 tests, 513 passed, 0 failed.
-- `npm test` (2026-11-30, topology phase): 496 tests, 496 passed, 0 failed, 0 skipped (baseline before this phase: 459).
-- `npm run build`: passing; existing chunk-size warnings unchanged; no dependency added.
-- New/changed tests: `test/geometryTopology.test.js` (32), `test/cadEditing.test.js` (13).
-
-## Continuation audit (2026-11-30)
-
-This audit supersedes earlier **Open** labels where the source and tests already show working functionality. Those labels describe the earlier checkpoint, not the current tree.
-
-### Reconciled implementation status
-
-- **Topology and edit history:** implemented in `geometryTopology.js` and `editHistory.js`; current tests cover authoritative wall faces, splitting/merging, openings, stable identities, dirty-region drag frames and atomic undo/redo.
-- **CAD tools:** offset, mirror, trim, extend, align and segmented curved walls are implemented in `cadTools.js` and available through `Ribbon.jsx` / `PlannerPage.jsx`. Parallel and extension snaps, equipment snaps, numeric wall entry, measurement annotations, 3D dragging, Shift-drag multi-selection and floor duplication also exist. The browser E2E attempt is currently blocked before app navigation by Chrome's GPU process failure, so these are source/test verified, not newly browser verified.
-- **Still not verified as complete:** group/ungroup, copy/paste, persistent dimensions editing, full vertex-chain editing, 3D equipment/connector snapping, section/clipping views, direct editable curved-arc controls and constraint editing beyond drawing snaps. These remain work items; do not infer completion from the related wall tools.
-- **Floors and export geometry:** `buildingCoords.js` provides floor/global coordinate conversion, actual elevations, basement detection and exploded offsets. `Plan3D.jsx` has building/exploded floor display. `sceneExport.js` derives slabs and ceilings from room or building-boundary geometry and carries room holes into those surfaces. Cross-floor cable calculations and riser handling have unit coverage. Stairs, lift shafts, service-shaft authoring, penetrations and section/clipping controls remain incomplete or unverified.
-- **RF/DAS:** `Das3D` is integrated in `Plan3D.jsx`; DAS sources are not rendered a second time by the generic source layer. `cableRoute3D()` is now the shared centre-line for DAS 3D display and cable length. It uses equipment heights, floor elevations, explicit bend heights and vertical endpoint drops. Routes that infer their pathway height render dashed; the schematic/inspector show an approximate length and prediction results warn when loss uses an estimated route height. Equipment without a recorded mount height is labelled as estimated. Wi-Fi route height fallbacks and rack drops still need the same treatment.
-- **Wi-Fi cable display:** done. Runs carry `route3d` (the 3D route their length is measured on) and `lengthBasis`. `Plan3D.jsx` draws that route, dashed when estimated. Only results saved before this change use the legacy fallback drawing. Remaining: inputs in the Cabling panel for tray heights, rack patch-panel height, extra cable and installed length; racks drawn at their stated height.
-- **Rendering modes and measured performance:** wall solids are batched per material. Broader visualization modes (CAD, wireframe, X-ray, cable-only, equipment-only, ceiling and section views) are not all present or verified. Current topology benchmark results below are a fresh run and should not be compared directly with the previous recorded timings without accounting for runtime/JIT variation.
-
-### Validation on this machine
-
-- `npm.cmd test`: **537 tests, 536 passed, 0 failed, 1 skipped** (Node 24.16.0; 2026-11-30).
-- `npm.cmd run build`: **passed**. Vite reported the existing large main chunk, mixed static/dynamic imports and dependency warnings.
-- `cargo test --manifest-path service/Cargo.toml`: **27 passed, 0 failed**.
-- Worker `unittest`: **84 runnable tests passed, 23 skipped**. The full discovery additionally has two import errors because `shapely` is missing for `test_floorplan.py` and `test_floorplan_model.py`. Sionna-dependent cases skip because Sionna/sample scenes are unavailable. `pytest` is not installed.
-- `npm.cmd run capacity:test`: **not run to completion**; Cargo could not download `itoa 1.0.19` from `static.crates.io` because network access is unavailable.
-- `node scripts/e2e-cad-browser.mjs`: **blocked before page navigation**. Chrome starts, but its GPU process exits with Windows access denied (`-1073741790`) and closes the DevTools WebSocket. The harness now reports this as a driver failure and performs cleanup. The app/API endpoints responded before the run.
-- Tauri build: **blocked** because publisher/license keys are not configured for `prepare-desktop.mjs`; desktop smoke could not run because the release executable was therefore absent.
-- `node scripts/bench-topology.mjs`: fresh timings (milliseconds):
-
-| Grid | Build | Add partition | Dirty drag frame | Whole-floor drag frame | Commit | Delete | 1,000 snap queries | Wall draw calls / triangles |
-| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- |
-| 10×10 | 23.3 | 23.5 | 8.5 | 8.2 | 10.4 | 14.3 | 85.6 | 2 / 2,640 |
-| 30×30 | 224.5 | 277.6 | 84.8 | 81.5 | 88.3 | 132.4 | 802.9 | 2 / 22,320 |
-| 60×60 | 808.0 | 369.1 | 40.4 | 152.7 | 145.4 | 127.5 | 1,036.4 | 2 / 87,840 |
-
-### Validation (Wi-Fi 3D cable milestone, 2026-11-30)
-
-- `npm test` (final): 553 tests, 553 passed, 0 failed.
-- Cabling panel inputs for tray height per floor, rack patch-panel height, per-run extra cable and measured length; run list shows the length basis; racks draw their patch panel at the stated height (browser-checked with `WIFI=1`).
-- `npm run build`: passed. Worker unittest (project venv): 106 OK. Service Rust: 27 passed. Capacity Rust: 22 passed.
-- Browser E2E: 20/20 on the GPU; `WIFI=1` Wi-Fi 3D cabling checks pass on the GPU and with `SOFTWARE_GL=1` (SwiftShader, functional only). The earlier Chrome GPU "access denied" failure does not reproduce here; `SOFTWARE_GL=1` is the supported fallback for restricted runners.
-- Tauri build: still blocked on publisher licensing keys (not generated).
-
-### Next implementation milestone
-
-CAD tools: copy/paste and group/ungroup of selections through the topology transaction (see `CAD_IMPLEMENTATION_STATUS.md`, "Exact next task"). Then a tray bend-radius input, then 3D section/clipping.
+# CAD geometry and topology upgrade roadmap
+
+This is the working plan and status record for the CAD upgrade. Each phase is marked **done**, **partial** or **open**. "Done" means implemented *and* covered by automated tests; anything only checked by hand is called out.
+
+## Existing architecture (audit)
+
+- `src/models/plan.js` is the plan model: `rooms`, `interiorWalls` (loose walls), `doors`/`windows` (hosted by a room side via `roomId` + `wallSide`/`edgeIndex`, or by a loose wall via `wallId` + `offset`), `boundaries`, `furniture`, `sources`, `cellular.cables`, `wallTypes` (per-side material of rectangle rooms).
+- `src/utils/wallGraph.js` `buildWalls()` turns room and boundary edges into merged wall segments. Every consumer (2D, 3D, ray-tracing scene/GLB export, cable router, AP candidates, reports) reads `buildWalls()` **plus** `interiorWalls`. That pair is the single wall model.
+- `src/routes/PlannerPage.jsx` owns edits; `mutate()` snapshots the plan for undo/redo. `Plan2D.jsx` is the SVG editor, `Plan3D.jsx` the R3F view.
+
+## Architecture decisions (topology phase)
+
+1. **Walls are authoritative.** A room found from walls is a *face* of the planar wall graph, stored as a polygon room with `wallBound: true`, `wallIds` (the walls around it, outer loop and holes) and optional `holes`. Its walls stay in `interiorWalls` with their own material, height, RF fields and hosted openings. `buildWalls()` skips wall-bound rooms, so no wall is ever emitted twice and RF inputs are identical before/after room creation (tested byte-for-byte on the exported wall meshes).
+2. **One transaction per edit** (`applyTopology` in `src/utils/geometryTopology.js`): planarize → faces → reconcile rooms. The result replaces the plan in one `mutate`, so undo/redo restores walls, rooms and openings together.
+3. **Rooms are derived state.** After any mutation that touches walls/rooms/boundaries, `syncWallBoundRooms()` re-derives wall-bound outlines and holes from the walls (reshape only; never creates, removes or splits). This keeps 2D, 3D, RF and reports in step no matter which code path moved a wall (drag, rotate, move-with-contents, floor registration). Topology-changing work (splitting crossings, creating/splitting/merging rooms) happens only in explicit commits: wall placement, wall deletion, end of a drag, typed coordinates, rotation.
+4. **Legacy rooms are untouched until needed.** Rooms drawn with the rectangle/polygon tools keep emitting their own walls and take part in the graph as read-only edges (as do building boundaries). A legacy room is *adopted* (converted to walls via the existing `wallsFromRoom`/`openingsOntoWalls`, keeping per-side materials, height, doors and windows) only when an edit creates a face inside it, e.g. a partition across it. Open areas (`walls: false`) never take part.
+5. **Edits never renumber unrelated walls.** Wall records are split/snapped/deduplicated only where a wall changed in the transaction is involved; the graph itself is always fully planarized.
+6. **Deterministic split/merge.** Faces are matched to rooms by (a) exact wall-set signature, else (b) sampled overlapping area (bbox-pruned), then by plan order. On a split the larger share keeps the room id/name/metadata and the other face gets a copy named `Name (2)`; on a merge the room with the largest share keeps its id, others are removed (`mergedInto` is returned).
+7. **Schema version 2** (`src/utils/planSchema.js`). Version-1 data is valid version-2 data: migration only stamps `schemaVersion` and repairs malformed wall-bound fields. Nothing is converted silently; a newer schema is opened unchanged.
+
+## Phase status
+
+### 1. Robust topology transactions — done
+
+| Requirement | Status | Where / test |
+| --- | --- | --- |
+| Endpoint-to-edge (T), L, X junctions, near-miss snapping (3 cm) | done | `planarizeWalls`; tests "T-junction", "cross-junction", "near-miss" |
+| Collinear overlaps, partial shared walls, duplicate prevention | done | duplicate stretches dropped (earlier wall / boundary / legacy side wins), host re-joined; tests "collinear overlap", "partial shared", "duplicate" |
+| Stable ids: first piece keeps the id, split map returned | done | `splits` in results |
+| Rooms reference walls; walls never consumed | done | `wallBound`, `wallIds`; test "keep the walls" |
+| Per-wall material, height, thickness, RF fields preserved | done | test "mixed materials and heights" |
+| Hosted doors/windows follow splits, duplicates and moves | done | tests "survive splitting", "dropped as a duplicate", "neighbouring wall" |
+| Room split by partition / merge on partition delete | done | tests "partition splits", "deleting the partition merges" |
+| Moving shared walls / vertices updates adjacent rooms | done | `moveWalls` (T-ends slide along host walls), `moveWallEnds`; tests "moving a shared wall", "dragging a corner" |
+| Dangling walls, bridges, disconnected and invalid boundaries | done | bridges removed (Tarjan) before the face walk; tests "dangling", "bridges", "open chains" |
+| Holes, shafts, courtyards, nested loops | done | outer loops of separate components become holes of the enclosing face; `areaOf`/`inside` honour `holes`; 2D even-odd fill, 3D floor holes |
+| Partitions across legacy rooms (adoption) | done | test "rectangle tool splits it" |
+| Walls against a boundary or a legacy room | done | tests "building boundary", "existing room's side" |
+| RF penetration identical before/after | done | test "RF scene walls are identical" (wall/door/window meshes byte-equal) |
+| Validation | done | `validateTopology`, `topologyIssues` (logged on project open) |
+
+### 1b. Engineering correctness (continuation from cc63377) — done
+
+| Requirement | Status | Where / test (`test/cadEngineering.test.js`) |
+| --- | --- | --- |
+| Per-wall thickness | done | `src/utils/wallSolids.js`: wall `thickness` → material `thicknessM` → plan `wallThickness` → 0.2 m. Used by the 2D drawing (real-width footprints), 3D view, report 3D picture, RF export (a wall with its own thickness gets its own mesh and `thicknessM`, so Sionna uses it), room net area and the Properties field. A plan without per-wall thickness exports exactly as before. |
+| Shared-wall conflicts (legacy adoption, a wall drawn over another) | done | the dropped wall's material/height/thickness is kept in `plan.wallConflicts` with a warning (never lost silently); the room panel offers "Keep …" / "Use …" (`resolveWallConflict`: cuts the kept wall so only the shared stretch changes; a legacy neighbour is converted to walls first; the boundary keeps its own material). Unsettled conflicts are listed in RF export warnings. |
+| Router `partitionToSlab` / per-room ceiling for wall-bound rooms | done | `src/infra/core/planGeometry.js` gives each loose wall the wall-bound rooms that list it as owners |
+| Openings crossed by a new wall | done | kept whole on the side holding its centre and flagged `needsReview` with a note; narrowed only when wider than what is left (keeps `originalWidth`). Openings of a wall merged into a legacy room's side move onto that side (`rescueOrphanOpenings`). |
+| Prediction invalidation | audited | every transaction changes `rooms`/`interiorWalls`/`doors`/`windows`, all part of `planStamp`/`buildingStamp`/`cellularStamp`; the test covers add/move/delete/thickness/material, and that re-deriving rooms does not invalidate. The stamp format is unchanged, so saved results of existing projects do not go stale on upgrade. |
+| RF consistency across split / merge / move / adoption | done | test compares exported wall/door/window surface area per radio material and thickness |
+
+### 2. Drawing, snapping and editing — partial
+
+- **Done:** continuous connected wall drawing (click corner after corner; ends on Esc, right-click, "End walls" or closing the loop); central snapping engine `src/utils/cadSnap.js` (endpoint, midpoint, intersection, nearest-on-wall, perpendicular, 15° angle, grid; priority order; tolerance in screen pixels); Alt = temporary snap off, Shift = straight 0/90°; configurable grid 1 cm – 1 m (Ribbon "Grid", saved in preferences); snap indicators with labels, alignment guide, live length/angle; typed dimensions while drawing (`4.5`, `4.5<30`, `@dx,dz` + Enter, display units honoured); live preview of the rooms the wall would create or split (computed by the real engine, nothing committed); wall length / angle / height fields in Properties; dragging a wall end moves the junction; drag end commits topology in the same undo step (2D and 3D).
+- **Open:** parallel/extension guides; snapping in the 3D view (3D room drag still uses the 0.5 m rounding); snapping for equipment, connectors and cable pathways; trim / extend / offset / mirror / align / group / measure tools; box selection and multi-select; vertex-edit mode for wall chains; curved walls.
+
+### 3. Synchronized architectural geometry — partial
+
+- **Done:** both views read the same walls; wall-bound room floors (with holes) in 3D; room metrics (area, perimeter, volume, wall lengths/materials, adjacent rooms, shared walls) in the room panel with per-wall material editing.
+- **Done (continuation):** joined wall corners from one footprint model (`wallFootprints`): L corners mitred; an in-line pair runs through a T/X junction and the other walls stop at its face; an unsplit T stops at the host's face; free ends are square; very sharp corners fall back to square (no spikes). 2D draws these footprints; 3D and the report picture extrude them, cut around doors and windows, batched one mesh per material. The selected wall (or a wall-bound room's walls) is highlighted in 3D.
+- **Open:** slab/ceiling derivation per room; professional 3D transform controls; editing walls directly in 3D.
+
+### 4. Floors, RF and cable integration — open
+
+- Floor-local/global conversion helpers and tests; slabs, shafts, stairs, risers across floors.
+- DAS sources are filtered out of the normal 3D source rendering (`Plan3D.jsx`, `s.kind !== "das"`); investigate and integrate without duplicating the DAS overlay.
+- Invalidate prediction results on geometry change (prediction inputs already change, so hashed caches miss; explicit invalidation not yet audited).
+- 3D cable routes and consistent lengths in schedules/reports.
+- **Done (Wi-Fi 3D cable milestone, base 0be480f):** `src/infra/wifi/route3d.js` gives every Wi-Fi run one 3D centre-line (patch panel → tray → riser → tray → AP). It is used by length checks, PoE, BoQ, the Excel/PowerPoint schedules (length basis column) and `Plan3D.jsx`. Stated heights (`pathway.trayHeightsM`, `rack.connectorHeightM`, `ap.heightM`) make a `route` basis; inferred ones an `estimated` basis with `heightNotes`; `routeEdits[apId].installedLengthM` an `installed` basis; `extraM` adds cable. Bend radius is checked against stated tray fitting radii (TIA-568 4 × OD default for the cable). DAS `cableRoute3D` now reports missing floors, invalid elevations and diagonal floor changes (taken vertically), and honours stated port connector offsets. Tests: `test/wifiRoute3d.test.js`, `test/dasRouteEdges.test.js`.
+
+### 5. Rendering and measured performance — partial
+
+Measured with `node scripts/bench-topology.mjs N` (N×N grid of rooms, Node 24, this machine):
+
+| Floor | build | add partition | drag frame | drag commit | delete wall |
+| --- | --- | --- | --- | --- | --- |
+| 10×10 (220 walls, 100 rooms) | 8 ms | ~45 ms* | ~35 ms* | ~33 ms* | ~31 ms* |
+| 30×30 (1 860 walls, 900 rooms) | 37 ms | 46 ms | 19 ms | 17 ms | 15 ms |
+| 60×60 (7 320 walls, 3 600 rooms) | 281 ms | 130 ms | 65 ms | 62 ms | 46 ms |
+
+\* first calls include JIT warm-up. Before the signature/bbox fast path in reconcile, the 30×30 drag frame took 2.35 s.
+
+- **Open:** dirty-region (incremental) planarization for very large floors (drag frames above ~50 ms past ~5 000 walls); the live room preview runs one full transaction per pointer position (throttle on large floors); instancing/batching, BVH raycasting, workers; visualization modes; WebGPU only as an optional experiment later.
+
+### 6. Compatibility and validation — partial
+
+- **Done:** schema v2 + migration tests (no geometry change, idempotent, newer schema untouched, broken references repaired); save/reload equality; floor duplication relinks `wallIds`; undo/redo atomicity (`src/utils/editHistory.js`, extracted from `PlannerPage` so it can be tested).
+- **Open:** Tauri desktop build check for this phase; GLB/report visual check with wall-bound rooms on a real project; tests for multi-floor conversion and 3D cable length (phase 4).
+
+## Known limitations
+
+- Junctions are computed per node. Where three or more walls meet without an in-line pair (e.g. three walls at 120°), corners are mitred pairwise: exact for two walls, close for more.
+- RF surfaces remain centre-line quads with a thickness attribute (the Sionna convention); the mitred solids are for display and reports.
+- Settling a conflict against the building boundary is refused: the boundary keeps its own material.
+- "Make room from walls" (manual legacy conversion) is refused for walls that already bound a room; rotating or moving a wall-bound room moves its shared walls, which reshapes neighbours.
+- Undefined-identifier lint is not available in this repo (no ESLint/TypeScript); edited components were checked by SSR rendering only.
+
+## Validation (this phase)
+
+- `npm test` (2026-11-30, priority 1 increment): 513 tests, 513 passed, 0 failed.
+- `npm test` (2026-11-30, topology phase): 496 tests, 496 passed, 0 failed, 0 skipped (baseline before this phase: 459).
+- `npm run build`: passing; existing chunk-size warnings unchanged; no dependency added.
+- New/changed tests: `test/geometryTopology.test.js` (32), `test/cadEditing.test.js` (13).
+
+## Continuation audit (2026-11-30)
+
+This audit supersedes earlier **Open** labels where the source and tests already show working functionality. Those labels describe the earlier checkpoint, not the current tree.
+
+### Reconciled implementation status
+
+- **Topology and edit history:** implemented in `geometryTopology.js` and `editHistory.js`; current tests cover authoritative wall faces, splitting/merging, openings, stable identities, dirty-region drag frames and atomic undo/redo.
+- **CAD tools:** offset, mirror, trim, extend, align and segmented curved walls are implemented in `cadTools.js` and available through `Ribbon.jsx` / `PlannerPage.jsx`. Parallel and extension snaps, equipment snaps, numeric wall entry, measurement annotations, 3D dragging, Shift-drag multi-selection and floor duplication also exist. The browser E2E attempt is currently blocked before app navigation by Chrome's GPU process failure, so these are source/test verified, not newly browser verified.
+- **Still not verified as complete:** persistent dimensions editing (fields only), full vertex-chain editing, 3D equipment/connector snapping, section/clipping views, direct editable curved-arc controls and constraint editing beyond drawing snaps. These remain work items; do not infer completion from the related wall tools.
+- **Floors and export geometry:** `buildingCoords.js` provides floor/global coordinate conversion, actual elevations, basement detection and exploded offsets. `Plan3D.jsx` has building/exploded floor display. `sceneExport.js` derives slabs and ceilings from room or building-boundary geometry and carries room holes into those surfaces. Cross-floor cable calculations and riser handling have unit coverage. Stairs, lift shafts, service-shaft authoring, penetrations and section/clipping controls remain incomplete or unverified.
+- **RF/DAS:** `Das3D` is integrated in `Plan3D.jsx`; DAS sources are not rendered a second time by the generic source layer. `cableRoute3D()` is now the shared centre-line for DAS 3D display and cable length. It uses equipment heights, floor elevations, explicit bend heights and vertical endpoint drops. Routes that infer their pathway height render dashed; the schematic/inspector show an approximate length and prediction results warn when loss uses an estimated route height. Equipment without a recorded mount height is labelled as estimated. Wi-Fi route height fallbacks and rack drops still need the same treatment.
+- **Wi-Fi cable display:** done. Runs carry `route3d` (the 3D route their length is measured on) and `lengthBasis`. `Plan3D.jsx` draws that route, dashed when estimated. Only results saved before this change use the legacy fallback drawing. Remaining: inputs in the Cabling panel for tray heights, rack patch-panel height, extra cable and installed length; racks drawn at their stated height.
+- **Rendering modes and measured performance:** wall solids are batched per material. Broader visualization modes (CAD, wireframe, X-ray, cable-only, equipment-only, ceiling and section views) are not all present or verified. Current topology benchmark results below are a fresh run and should not be compared directly with the previous recorded timings without accounting for runtime/JIT variation.
+
+### Validation on this machine
+
+- `npm.cmd test`: **537 tests, 536 passed, 0 failed, 1 skipped** (Node 24.16.0; 2026-11-30).
+- `npm.cmd run build`: **passed**. Vite reported the existing large main chunk, mixed static/dynamic imports and dependency warnings.
+- `cargo test --manifest-path service/Cargo.toml`: **27 passed, 0 failed**.
+- Worker `unittest`: **84 runnable tests passed, 23 skipped**. The full discovery additionally has two import errors because `shapely` is missing for `test_floorplan.py` and `test_floorplan_model.py`. Sionna-dependent cases skip because Sionna/sample scenes are unavailable. `pytest` is not installed.
+- `npm.cmd run capacity:test`: **not run to completion**; Cargo could not download `itoa 1.0.19` from `static.crates.io` because network access is unavailable.
+- `node scripts/e2e-cad-browser.mjs`: **blocked before page navigation**. Chrome starts, but its GPU process exits with Windows access denied (`-1073741790`) and closes the DevTools WebSocket. The harness now reports this as a driver failure and performs cleanup. The app/API endpoints responded before the run.
+- Tauri build: **blocked** because publisher/license keys are not configured for `prepare-desktop.mjs`; desktop smoke could not run because the release executable was therefore absent.
+- `node scripts/bench-topology.mjs`: fresh timings (milliseconds):
+
+| Grid | Build | Add partition | Dirty drag frame | Whole-floor drag frame | Commit | Delete | 1,000 snap queries | Wall draw calls / triangles |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- |
+| 10×10 | 23.3 | 23.5 | 8.5 | 8.2 | 10.4 | 14.3 | 85.6 | 2 / 2,640 |
+| 30×30 | 224.5 | 277.6 | 84.8 | 81.5 | 88.3 | 132.4 | 802.9 | 2 / 22,320 |
+| 60×60 | 808.0 | 369.1 | 40.4 | 152.7 | 145.4 | 127.5 | 1,036.4 | 2 / 87,840 |
+
+### Validation (Wi-Fi 3D cable milestone, 2026-11-30)
+
+- `npm test` (final): 553 tests, 553 passed, 0 failed.
+- Cabling panel inputs for tray height per floor, rack patch-panel height, per-run extra cable and measured length; run list shows the length basis; racks draw their patch panel at the stated height (browser-checked with `WIFI=1`).
+- `npm run build`: passed. Worker unittest (project venv): 106 OK. Service Rust: 27 passed. Capacity Rust: 22 passed.
+- Browser E2E: 20/20 on the GPU; `WIFI=1` Wi-Fi 3D cabling checks pass on the GPU and with `SOFTWARE_GL=1` (SwiftShader, functional only). The earlier Chrome GPU "access denied" failure does not reproduce here; `SOFTWARE_GL=1` is the supported fallback for restricted runners.
+- Tauri build: still blocked on publisher licensing keys (not generated).
+
+### CAD editing milestone 1: copy / paste and groups — done (2026-11-30)
+
+- `src/utils/clipboard.js` (copy, cut, paste, duplicate) and `src/utils/groups.js` (group, ungroup, select / move / turn / copy / delete as one, groups follow wall splits). Pasted walls go through `addWalls` in one transaction; a room found from walls is re-made from its pasted walls with its settings; doors, windows, side materials, DAS cables and groups are relinked to new ids.
+- Shortcuts Ctrl+C/X/V/D/G and Ctrl+Shift+G, Ribbon Edit group, and properties-panel selection actions. Every operation is one undo step.
+- Tests: `test/clipboardGroups.test.js` (8). `npm test` 567/567; build passes; browser E2E 27/27, with group, copy/paste, group drag and undo checks.
+
+### CAD editing milestone 2 — partial (2026-11-30)
+
+- **Done:**
+  - tray fitting bend-radius field;
+  - riser extra vertical length and joined-floor controls (in the Wi-Fi route and length);
+  - dimension point handles with snapping;
+  - angle and area measurements (`src/utils/measure.js`).
+- **Tests:** `test/measure.test.js`, plus riser coverage in `test/wifiRoute3d.test.js`. `npm test` 572/572; browser E2E 33/33.
+- **Open:** curved-wall handles and radius editing; wall-chain vertex editing; parallel/perpendicular/length constraints; 3D connector snapping.
+
+### Next implementation milestone
+
+Finish milestone 2 (curved-wall handles, constraints, 3D connector snapping), then architectural objects (milestone 3). See `CAD_IMPLEMENTATION_STATUS.md`, "Exact next task".

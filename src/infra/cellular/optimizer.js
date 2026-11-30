@@ -5,6 +5,7 @@ import { dbmToMw } from "./engine/rf.js";
 import { cellularAntennas, cellularOf } from "./model.js";
 import { confirmedFloorRoutes } from "./optimizerRoutes.js";
 import { DAS_TERMINATION } from "./optimizerTopology.js";
+import { allowedDasPart, dasPassivePool } from "./optimizerParts.js";
 
 const EPS = 1e-6;
 const MAX_PASSES = 4;
@@ -24,11 +25,6 @@ function moreUseful(next, best) {
   for (let i = 0; i < next.length; i++)
     if (Math.abs(next[i] - best[i]) > EPS) return next[i] < best[i];
   return false;
-}
-
-function hasBand(part, freqMHz) {
-  return (!Number.isFinite(part.fromMHz) || freqMHz >= part.fromMHz) &&
-    (!Number.isFinite(part.toMHz) || freqMHz <= part.toMHz);
 }
 
 export function dasFloorPowerComparison(manual, optimized, floorId, carrierId) {
@@ -136,6 +132,7 @@ export function dasFloorBoq(plan, floorId) {
 // link budget used in manual mode, including the antennas on other floors.
 export function optimizeDasFloor(plan, { floorId, carrierId, target, reuseManualRoutes = false }) {
   const cellular = cellularOf(plan);
+  const policy = cellular.optimizationParts;
   const carrier = cellular.carriers.find((entry) => entry.id === carrierId);
   if (!carrier || !plan.floors.some((floor) => floor.id === floorId)) throw Error("Select a floor and carrier.");
   if (target && !(Number.isFinite(target.min) && Number.isFinite(target.max) && target.min <= target.max))
@@ -224,7 +221,8 @@ export function optimizeDasFloor(plan, { floorId, carrierId, target, reuseManual
     if (!points && !reuseManualRoutes) continue;
     mutableCables.add(cable.id);
     const existing = catalogue.cables[cable.cableId];
-    const replacements = Object.values(catalogue.cables).filter((part) => !part.fixedLengthM && !existing?.fixedLengthM);
+    const replacements = Object.values(catalogue.cables).filter((part) => !part.fixedLengthM && !existing?.fixedLengthM &&
+      allowedDasPart(policy, "cables", part.id));
     const variant = (current, patch) => (design) => ({
       ...design,
       cellular: { ...design.cellular, cables: cellularOf(design).cables.map((edge) => edge.id === current.id ? { ...edge, ...patch } : edge) },
@@ -233,7 +231,8 @@ export function optimizeDasFloor(plan, { floorId, carrierId, target, reuseManual
       const current = cellularOf(design).cables.find((edge) => edge.id === cable.id);
       const choices = replacements.filter((part) => part.id !== current.cableId).map((part) => variant(current, { cableId: part.id }));
       if (points && current.optimizedRoute !== "confirmed") {
-        for (const part of [existing, ...replacements.filter((part) => part.id !== existing?.id)].filter(Boolean))
+        for (const part of [existing, ...replacements.filter((part) => part.id !== existing?.id)]
+          .filter((part) => part && allowedDasPart(policy, "cables", part.id)))
           choices.push(variant(current, { cableId: part.id, points, specifiedLengthM: undefined, optimizedRoute: "confirmed" }));
       }
       return choices;
@@ -242,9 +241,9 @@ export function optimizeDasFloor(plan, { floorId, carrierId, target, reuseManual
   for (const node of plan.sources.filter((item) => item.floorId === floorId && !item.locked && SUPPORTED_PART[item.dasType])) {
     const outgoing = cellular.cables.filter((edge) => edge.from === node.id);
     if (!outgoing.length || outgoing.some((edge) => !mutableCables.has(edge.id))) continue;
-    const replacements = Object.entries(SUPPORTED_PART).flatMap(([dasType, group]) =>
-      Object.values(catalogue[group]).filter((part) => outgoing.length <= (part.ways ?? 2) &&
-        activeCarriers.every((band) => hasBand(part, band.freqMHz))).map((part) => ({ dasType, partId: part.id })));
+    const replacements = dasPassivePool(catalogue, activeCarriers, policy)
+      .filter(({ part }) => outgoing.length <= (part.ways ?? 2))
+      .map(({ part, type }) => ({ dasType: type, partId: part.id }));
     options.push((design) => {
       const current = design.sources.find((item) => item.id === node.id);
       const currentEdges = cellularOf(design).cables.filter((edge) => edge.from === node.id);

@@ -1,4 +1,6 @@
 import { dasFloorBoq, dasFloorEngineering, dasFloorPowerComparison } from "./optimizer.js";
+import { dasCatalogue } from "./das.js";
+import { DAS_APPROVAL_GROUPS } from "./optimizerParts.js";
 
 export async function dasEngineeringWorkbook({ manual, optimized, floorId, carrierId, search, layout }) {
   const module = await import("exceljs/dist/exceljs.min.js");
@@ -13,10 +15,12 @@ export async function dasEngineeringWorkbook({ manual, optimized, floorId, carri
     page.addRows(rows);
   };
   const carrier = optimized.cellular.carriers.find((item) => item.id === carrierId);
+  const policy = optimized.cellular.optimizationParts;
   sheet("Summary", [["Item", 35], ["Value", 65]], [
     ["Floor", optimized.floors.find((floor) => floor.id === floorId)?.name],
     ["Carrier", `${carrier.operator || carrier.name || ""} ${carrier.freqMHz} MHz`.trim()],
     ["Report status", "Engineering proposal for review"],
+    ["New equipment and substitutions", policy?.mode === "approved" ? "Approved parts only" : "Eligible catalogue parts"],
     ["Predicted coverage status", search?.outcome ?? "Layout search was not run"],
     ["Predicted layouts", search?.trials],
     ["RSRP threshold (dBm)", layout?.rsrpThreshold],
@@ -26,6 +30,12 @@ export async function dasEngineeringWorkbook({ manual, optimized, floorId, carri
     ["Maximum EIRP (dBm)", layout?.target?.max],
     ["Cable lengths with inferred heights", engineering.cableRuns.filter((run) => run.estimated).length],
   ]);
+  if (policy?.mode === "approved") {
+    const catalogue = dasCatalogue(optimized);
+    sheet("Approved parts", [["Group", 24], ["Catalogue ID", 30], ["Model", 38], ["Source", 55]],
+      Object.entries(DAS_APPROVAL_GROUPS).flatMap(([group, name]) => (policy[group] || []).map((id) =>
+        [name, id, catalogue[group][id]?.model || catalogue[group][id]?.name, catalogue[group][id]?.source])));
+  }
   sheet("BoQ", [["Group", 18], ["Catalogue ID", 22], ["Part or material", 43], ["Qty", 10], ["Unit", 10], ["Basis", 60], ["Source", 58]],
     dasFloorBoq(optimized, floorId).map((row) => [row.group, row.partId, row.name, row.qty, row.unit, row.basis, row.source]));
   sheet("Cable schedule", [["From", 25], ["Port", 14], ["To", 25], ["Cable type", 20], ["Length (m)", 14], ["Estimated length", 18]],

@@ -1,8 +1,11 @@
 import { couplerTapLossDb, couplerThroughLossDb, lossAtFrequency, splitterLossDb } from "./passive.js";
+import { supportsDasBands } from "./partCompatibility.js";
 
 // Datasheet matrices can supply a measured loss per input/output pair. The
 // existing single-input catalogue remains usable for legacy designs.
 export function passivePortLossDb(part, type, input, output, freqMHz) {
+  if (!supportsDasBands(part, [{ freqMHz }]))
+    throw Error(`${part.name || part.id}: ${freqMHz} MHz is outside the specified frequency range`);
   if (part.portLosses) {
     const loss = part.portLosses[input]?.[output];
     if (Number.isFinite(loss) && loss >= 0) return loss;

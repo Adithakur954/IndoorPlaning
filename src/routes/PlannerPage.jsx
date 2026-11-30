@@ -77,6 +77,19 @@ import {
 } from "../utils/geometryTopology.js";
 import { migratePlan } from "../utils/planSchema.js";
 import { parseThickness } from "../utils/wallSolids.js";
+import { copySelection, pasteClipboard } from "../utils/clipboard.js";
+import { dimensionValue, moveDimension, setDimensionPoint } from "../utils/measure.js";
+import {
+  deleteItems,
+  expandSelection,
+  followGroupEdits,
+  groupItems,
+  groupOf,
+  liveMembers,
+  moveItems,
+  rotateItems,
+  ungroup,
+} from "../utils/groups.js";
 import {
   addArcWall,
   alignWalls,
@@ -296,8 +309,9 @@ export default function PlannerPage() {
     if (recordEdit(history.current, planRef.current, { merge })) syncHistory();
     setPlan((old) => {
       const next = typeof fn === "function" ? fn(old) : fn;
-      // rooms found from walls always follow their walls, whatever moved them
-      return syncWallBoundRooms(next, old);
+      // rooms found from walls always follow their walls, whatever moved them;
+      // groups keep the pieces of a split wall and drop deleted members
+      return followGroupEdits(old, syncWallBoundRooms(next, old));
     });
     setSaveState("Unsaved");
   }, []);
@@ -356,12 +370,27 @@ export default function PlannerPage() {
       )
         return;
       const k = e.key.toLowerCase();
+      const c = undoKeys.current.clipboard;
       if (k === "z" && !e.shiftKey) {
         e.preventDefault();
         undoKeys.current.undo();
       } else if (k === "y" || (k === "z" && e.shiftKey)) {
         e.preventDefault();
         undoKeys.current.redo();
+      } else if (c && k === "c" && !e.shiftKey) {
+        if (c.copySel()) e.preventDefault();
+      } else if (c && k === "x" && !e.shiftKey) {
+        if (c.copySel({ cut: true })) e.preventDefault();
+      } else if (c && k === "v" && !e.shiftKey) {
+        e.preventDefault();
+        c.pasteSel();
+      } else if (c && k === "d" && !e.shiftKey) {
+        e.preventDefault();
+        c.duplicateSel();
+      } else if (c && k === "g") {
+        e.preventDefault();
+        if (e.shiftKey) c.ungroupSel();
+        else c.groupSel();
       }
     };
     window.addEventListener("keydown", onKey);
@@ -984,37 +1013,94 @@ export default function PlannerPage() {
         .filter((s) => s.floorId === floorId && inBox(+s.x, +s.z))
         .map((s) => ({ type: "source", id: s.id })),
     ];
-    setMulti(found);
-    setSelected(found[0] || null);
-    setMessage(found.length ? `${found.length} item(s) selected. Delete removes them; Mirror, Offset and Align use the walls.` : "Nothing lies fully inside the box.");
+    // a group touched by the box is selected whole
+    const all = expandSelection(p, found);
+    setMulti(all);
+    setSelected(all[0] || null);
+    setMessage(all.length ? `${all.length} item(s) selected. Delete removes them; Ctrl+G groups them; Mirror, Offset and Align use the walls.` : "Nothing lies fully inside the box.");
   };
-  // Delete with several items selected: walls in one topology transaction, the rest removed
+  // Delete with several items selected (or a group): one topology transaction
   const deleteMulti = () => {
-    const p0 = planRef.current;
-    const wallIds = multi.filter((x) => x.type === "wall").map((x) => x.id);
-    let next = wallIds.length ? deleteWalls(p0, wallIds, uid).plan : p0;
-    const drop = (type) => new Set(multi.filter((x) => x.type === type).map((x) => x.id));
-    const rooms = drop("room"),
-      furniture = drop("furniture"),
-      sources = drop("source");
-    next = {
-      ...next,
-      rooms: next.rooms.filter((r) => !rooms.has(r.id)),
-      furniture: next.furniture.filter((f) => !furniture.has(f.id)),
-      sources: next.sources.filter((s) => !sources.has(s.id)),
-      doors: next.doors.filter((d) => !rooms.has(d.roomId)),
-      windows: next.windows.filter((w) => !rooms.has(w.roomId)),
-      ...(next.cellular?.cables?.some((c) => sources.has(c.from) || sources.has(c.to))
-        ? { cellular: { ...next.cellular, cables: next.cellular.cables.filter((c) => !sources.has(c.from) && !sources.has(c.to)) } }
-        : {}),
-    };
+    const next = deleteItems(planRef.current, multi, uid);
     mutate(() => next);
     setMessage(`${multi.length} item(s) deleted.`);
     setMulti([]);
     setSelected(null);
   };
+  // ---- copy / paste / duplicate / group ----------------------------------------
+  // what the current selection stands for: several items, a group, or one item
+  const currentItems = () => {
+    const base = multi.length ? multi : selected ? [selected] : [];
+    return expandSelection(planRef.current, base.filter((x) => ["wall", "room", "furniture", "source"].includes(x.type)));
+  };
+  const clipboard = useRef({ data: null, pastes: 0 });
+  const copySel = ({ cut = false } = {}) => {
+    const items = currentItems();
+    const data = copySelection(planRef.current, items);
+    if (!data) {
+      setMessage("Select walls, rooms, furniture or equipment to copy.");
+      return false;
+    }
+    clipboard.current = { data, pastes: 0 };
+    if (cut) {
+      mutate(() => deleteItems(planRef.current, items, uid));
+      setMulti([]);
+      setSelected(null);
+    }
+    setMessage(`${items.length} item(s) ${cut ? "cut" : "copied"}. Ctrl+V pastes them.`);
+    return true;
+  };
+  const pasteSel = (data = clipboard.current.data) => {
+    if (!data) {
+      setMessage("Nothing copied yet: select items and press Ctrl+C.");
+      return;
+    }
+    // each paste lands one grid step further (2 steps of the snapping grid, at least 1 m)
+    const step = Math.max(1, (snap && snapGrid > 0 ? snapGrid : 0.5) * 2);
+    const k = ++clipboard.current.pastes;
+    const sameFloor = data.floorId === floorId;
+    const out = pasteClipboard(planRef.current, data, {
+      floorId,
+      dx: sameFloor ? step * k : 0,
+      dz: sameFloor ? step * k : 0,
+      makeId: uid,
+    });
+    if (out.error) {
+      clipboard.current.pastes--;
+      setMessage(out.error);
+      return;
+    }
+    mutate(() => out.plan);
+    setMulti(out.items);
+    setSelected(out.items[0] || null);
+    setMessage(`${out.items.length} item(s) pasted${out.warnings.length ? `. ${out.warnings[0]}` : "."}`);
+  };
+  const duplicateSel = () => {
+    const data = copySelection(planRef.current, currentItems());
+    if (!data) return setMessage("Select items to duplicate.");
+    const saved = clipboard.current;
+    clipboard.current = { data, pastes: 0 };
+    pasteSel(data);
+    clipboard.current = saved;
+  };
+  const groupSel = () => {
+    const result = groupItems(planRef.current, currentItems(), uid);
+    if (result.error) return setMessage(result.error);
+    mutate(() => result.plan);
+    setMulti(result.group.members);
+    setMessage(`${result.group.name}: ${result.group.members.length} items grouped. Click any of them to select the group.`);
+  };
+  const ungroupSel = () => {
+    const g = groupOf(planRef.current, selected) || (multi.length ? groupOf(planRef.current, multi[0]) : null);
+    if (!g) return setMessage("The selection is not a group.");
+    mutate((p) => ungroup(p, g.id));
+    setMulti([]);
+    setMessage(`${g.name} ungrouped.`);
+  };
+  const selectedGroup = selected ? groupOf(plan, selected) : null;
+  undoKeys.current.clipboard = { copySel, pasteSel, duplicateSel, groupSel, ungroupSel };
   // CAD tools: each click arrives here; a tool that needs several clicks keeps them in cadPick
-  const CAD_TOOLS = ["arcwall", "trim", "extend", "offset", "mirror", "align", "measure"];
+  const CAD_TOOLS = ["arcwall", "trim", "extend", "offset", "mirror", "align", "measure", "measureangle", "measurearea"];
   const runCadTool = (kind, p) => {
     const p0 = planRef.current;
     const hit = wallAt(p0, floorId, p, 0.35);
@@ -1096,6 +1182,40 @@ export default function PlannerPage() {
       setMessage(`Distance ${length.toFixed(3)} m (dx ${(p.x - a.x).toFixed(3)}, dz ${(p.z - a.z).toFixed(3)}).`);
       return;
     }
+    if (kind === "measureangle") {
+      // three clicks: a point on the first ray, the vertex, a point on the second ray
+      const points = [...(cadPick?.points || []), p];
+      if (points.length < 3) {
+        setCadPick({ tool: kind, points });
+        setMessage(points.length === 1 ? "Click the corner (vertex) of the angle." : "Click a point on the second side.");
+        return;
+      }
+      setCadPick(null);
+      const dim = { id: uid(), floorId, kind: "angle", points };
+      const deg = dimensionValue(dim).value;
+      if (deg == null) return setMessage("The three points must be different.");
+      mutate((q) => ({ ...q, dimensions: [...(q.dimensions || []), dim] }));
+      setSelected({ type: "dimension", id: dim.id });
+      setMessage(`Angle ${deg.toFixed(2)}°.`);
+      return;
+    }
+    if (kind === "measurearea") {
+      // corner by corner; clicking the first corner again closes the area
+      const points = cadPick?.points || [];
+      const closes = points.length >= 3 && Math.hypot(p.x - points[0].x, p.z - points[0].z) < 0.05;
+      if (!closes) {
+        setCadPick({ tool: kind, points: [...points, p] });
+        setMessage(points.length >= 2 ? "Click the next corner, or the first corner to close the area." : "Click the next corner.");
+        return;
+      }
+      setCadPick(null);
+      const dim = { id: uid(), floorId, kind: "area", points };
+      const m = dimensionValue(dim);
+      mutate((q) => ({ ...q, dimensions: [...(q.dimensions || []), dim] }));
+      setSelected({ type: "dimension", id: dim.id });
+      setMessage(`Area ${m.value.toFixed(2)} m², perimeter ${m.perimeter.toFixed(2)} m.`);
+      return;
+    }
     if (kind === "arcwall") {
       const points = [...(cadPick?.points || []), p];
       if (points.length < 3) {
@@ -1169,6 +1289,9 @@ export default function PlannerPage() {
   const selectEntity = (entity) => {
     setSelected(entity);
     setPanelMode("selection");
+    // a member of a group selects the whole group
+    const g = entity ? groupOf(planRef.current, entity) : null;
+    setMulti(g ? liveMembers(planRef.current, g) : []);
   };
   const openRightPanel = (mode) => {
     if (mode === "prediction") setMapMode("prediction");
@@ -1604,6 +1727,11 @@ export default function PlannerPage() {
     );
   const rotateSelected = (deg) => {
     if (!selected) return;
+    // several items or a group: turned together about their centre, one step
+    if (multi.length > 1) {
+      mutate((p) => rotateItems(p, multi, deg, uid));
+      return;
+    }
     if (selected.type === "room") {
       const room = plan.rooms.find((r) => r.id === selected.id);
       if (!room) return;
@@ -1723,12 +1851,18 @@ export default function PlannerPage() {
   };
   const move = (type, id, dx, dz) => {
     const key = listKey[type];
+    // dragging one of several selected items (or a group member) moves them all:
+    // walls through moveWalls, committed at the end of the drag like a wall drag
+    if (multi.length > 1 && multi.some((x) => x.type === type && x.id === id)) {
+      const continuing = Boolean(dragStart.current);
+      noteDragStart();
+      mutate((p) => moveItems(p, multi, dx, dz), { merge: continuing });
+      return;
+    }
     if (type === "dimension") {
       mutate((p) => ({
         ...p,
-        dimensions: (p.dimensions || []).map((d) =>
-          d.id === id ? { ...d, x1: +d.x1 + dx, z1: +d.z1 + dz, x2: +d.x2 + dx, z2: +d.z2 + dz } : d,
-        ),
+        dimensions: (p.dimensions || []).map((d) => (d.id === id ? moveDimension(d, dx, dz) : d)),
       }));
       return;
     }
@@ -2815,6 +2949,22 @@ Cancel: ${what} of the optimised design instead.`,
     toggleMulti,
     boxSelect,
     cadPick,
+    // a dimension's point dragged to p (snapped in Plan2D); one undo step per drag
+    moveDimensionPoint: (id, index, p, continuing) =>
+      mutate(
+        (q) => ({ ...q, dimensions: (q.dimensions || []).map((d) => (d.id === id ? setDimensionPoint(d, index, p) : d)) }),
+        { merge: continuing },
+      ),
+    // the selection's copy / group actions, for the properties panel
+    selectionActions: {
+      copy: () => copySel(),
+      cut: () => copySel({ cut: true }),
+      duplicate: duplicateSel,
+      group: groupSel,
+      ungroup: ungroupSel,
+      remove: deleteObj,
+      groupName: selectedGroup?.name || null,
+    },
     isStatic: plan.property?.static !== false,
     showRoomNames,
     showFurnitureNames,
@@ -3095,7 +3245,17 @@ Cancel: ${what} of the optimised design instead.`,
               onRedo={redo}
               canUndo={historySize.past > 0}
               canRedo={historySize.future > 0}
-              hasSelection={Boolean(selected && obj)}
+              hasSelection={Boolean((selected && obj) || multi.length > 1)}
+              editActions={{
+                copy: () => copySel(),
+                paste: () => pasteSel(),
+                duplicate: duplicateSel,
+                group: groupSel,
+                ungroup: ungroupSel,
+                canPaste: Boolean(clipboard.current.data),
+                canGroup: multi.length > 1 && !(selectedGroup && liveMembers(plan, selectedGroup).length === multi.length),
+                canUngroup: Boolean(selectedGroup),
+              }}
               onDelete={deleteObj}
               panelMode={panelMode}
               openPanel={openRightPanel}

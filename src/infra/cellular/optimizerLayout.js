@@ -4,9 +4,10 @@ import { bandEntry, patternFileFor } from "./antennaPattern.js";
 import { cableLengthM, cableProblem, dasCatalogue, dasPowers, newCable, outputPorts } from "./das.js";
 import { cellularAntennas, cellularOf, newAntennaFields } from "./model.js";
 import { confirmedFloorRoutes, dasObstructedRoom } from "./optimizerRoutes.js";
-import { compatibleDasCables, dasBranchAlternatives, DAS_TERMINATION } from "./optimizerTopology.js";
+import { compatibleDasCables, dasBranchAlternatives, dasGroupedBranches, DAS_TERMINATION } from "./optimizerTopology.js";
 import { dbmToMw } from "./engine/rf.js";
 import { passiveOutputs, passivePortLossDb } from "./engine/ports.js";
+import { allowedDasPart, dasPassivePool } from "./optimizerParts.js";
 
 const MIN_SEPARATION_M = 1;
 
@@ -35,6 +36,7 @@ export function dasLayoutAlternatives(plan, {
   if (!routes.count) throw Error("Add confirmed pathways with endpoint access drops before refining the antenna layout.");
   const geometry = floorRoutingInput(plan, floorId, plan.cabling?.pathway);
   const cellular = cellularOf(plan);
+  const policy = cellular.optimizationParts;
   const carrier = cellular.carriers.find((entry) => entry.id === carrierId);
   const sector = cellular.sectors.find((entry) => entry.id === sectorId);
   if (!carrier || !sector || (Array.isArray(carrier.sectorIds) && !carrier.sectorIds.includes(sectorId)))
@@ -53,18 +55,21 @@ export function dasLayoutAlternatives(plan, {
   const feasible = mounts.filter(allowed);
   if (!feasible.length) throw Error("No supplied mounting point lies inside an accessible area of this floor.");
   const gain = (model, band) => patternFileFor(model, band.freqMHz)?.gainDbi ?? bandEntry(model, band.freqMHz)?.gainDbi;
-  const isValid = (candidate, antenna) => {
+  const isValid = (candidate, proposedAntennas) => {
+    const changed = new Set(proposedAntennas.map(({ id }) => id));
     const totalMw = new Map();
     const nextConfig = cellularOf(candidate);
     const generated = candidate.sources.filter((node) => node.floorId === floorId && node.terminateUnusedOutputs);
     const valid = budgets.every(({ band, before }) => {
       const next = dasPowers(candidate, band);
-      const feed = next.antennas[antenna.id];
-      const source = items.get(feed?.sourceId);
-      const eirp = feed?.powerDbm + gain(catalogue.antennas[antenna.antennaModelId], band);
-      if (next.errors.length || next.warnings.some((warning) => !before.warnings.includes(warning) && !next.routeWarnings.includes(warning)) ||
-        !Number.isFinite(source?.powerDbm?.[band.id] ?? source?.defaultPowerDbm) || !Number.isFinite(eirp) ||
-        (band.id === carrierId && target && (eirp < target.min - 1e-6 || eirp > target.max + 1e-6))) return false;
+      if (next.errors.length || next.warnings.some((warning) => !before.warnings.includes(warning) && !next.routeWarnings.includes(warning))) return false;
+      for (const antenna of proposedAntennas) {
+        const feed = next.antennas[antenna.id];
+        const source = items.get(feed?.sourceId);
+        const eirp = feed?.powerDbm + gain(catalogue.antennas[antenna.antennaModelId], band);
+        if (!Number.isFinite(source?.powerDbm?.[band.id] ?? source?.defaultPowerDbm) || !Number.isFinite(eirp) ||
+          (band.id === carrierId && target && (eirp < target.min - 1e-6 || eirp > target.max + 1e-6))) return false;
+      }
       for (const node of generated) {
         const part = (node.dasType === "coupler" ? catalogue.couplers : catalogue.splitters)[node.partId];
         if (!part || !Number.isFinite(next.nodeInputDbm[node.id])) return false;
@@ -85,7 +90,7 @@ export function dasLayoutAlternatives(plan, {
         }
       }
       return Object.entries(before.antennas).every(([id, old]) => {
-        if (id === antenna.id) return true;
+        if (changed.has(id)) return true;
         const after = next.antennas[id];
         if (!after || old.sourceId !== after.sourceId) return false;
         if (Math.abs(old.powerDbm - after.powerDbm) <= 1e-6) return true;
@@ -116,7 +121,7 @@ export function dasLayoutAlternatives(plan, {
   const shaftSites = allowShaftEquipment ? feeders.filter((node) => node.dasType === "riser") : [];
   const sites = [...new Map([...equipmentMounts.filter(allowed), ...cabinetSites, ...shaftSites]
     .map((site) => [`${site.x},${site.z}`, { ...site, floorId }])).values()];
-  const cableTypes = compatibleDasCables(catalogue, sendingBands);
+  const cableTypes = compatibleDasCables(catalogue, sendingBands, false, policy);
 
   function rootId(id) {
     const seen = new Set();
@@ -138,7 +143,31 @@ export function dasLayoutAlternatives(plan, {
 
   const defaultFields = newAntennaFields(plan);
   const reference = antennas.find((antenna) => antenna.sectorId === sectorId);
+  const modelIds = [reference?.antennaModelId, defaultFields.antennaModelId, ...(policy?.antennas || [])];
+  const modelId = modelIds.find((id) => allowedDasPart(policy, "antennas", id) &&
+    sendingBands.every((band) => Number.isFinite(gain(catalogue.antennas[id], band))));
+  const antennaAt = (p) => ({
+    ...defaultFields, ...p, floorId, sectorId, id: `das-opt-antenna-${floorId}-${p.x}-${p.z}`, optimizedAntenna: true,
+    antennaModelId: modelId, mount: reference && reference.antennaModelId === modelId ? reference.mount : catalogue.antennas[modelId]?.type === "panel" ? "wall" : "ceiling",
+    azimuthDeg: reference?.azimuthDeg ?? defaultFields.azimuthDeg,
+    downtiltDeg: reference?.downtiltDeg ?? defaultFields.downtiltDeg,
+    heightM: reference?.heightM ?? 3, name: `A${antennas.length + 1} (proposed)`,
+  });
+  const portsFor = (from) => outputPorts(plan, from).filter((port, i) =>
+    from.dasType !== "source" || i < (from.outputCount ?? 1));
+  const inputAt = (from, port) => {
+    const type = from.dasType;
+    const part = ({ splitter: catalogue.splitters, coupler: catalogue.couplers,
+      riser: catalogue.risers, combiner: catalogue.inline })[type]?.[from.partId];
+    try {
+      const loss = part ? passivePortLossDb(part, type, "in", port.id, carrier.freqMHz) : 0;
+      return primary.nodeInputDbm[from.id] - loss;
+    } catch {
+      return NaN;
+    }
+  };
   const alternatives = [];
+  const pendingGroups = [];
   for (const p of feasible) {
     if (allowMove || refinementOnly) {
       for (const antenna of antennas.filter((item) => item.sectorId === sectorId && !item.locked &&
@@ -147,14 +176,15 @@ export function dasLayoutAlternatives(plan, {
         if (!edge || edge.locked || proximity(p, antenna.id) || Math.hypot(p.x - antenna.x, p.z - antenna.z) < MIN_SEPARATION_M) continue;
         const moved = { ...antenna, ...p };
         const points = routes.route(items.get(edge.from), moved);
-        if (!points || catalogue.cables[edge.cableId]?.fixedLengthM) continue;
+        if (!points || catalogue.cables[edge.cableId]?.fixedLengthM ||
+          !allowedDasPart(policy, "cables", edge.cableId)) continue;
         const candidate = {
           ...plan,
           sources: plan.sources.map((item) => item.id === antenna.id ? moved : item),
           cellular: { ...plan.cellular, cables: cellular.cables.map((cable) => cable.id === edge.id
             ? { ...cable, points, specifiedLengthM: undefined, optimizedRoute: "confirmed" } : cable) },
         };
-        if (isValid(candidate, moved)) {
+        if (isValid(candidate, [moved])) {
           const cable = candidate.cellular.cables.find((run) => run.id === edge.id);
           alternatives.push({ plan: candidate, label: `Move ${antenna.name}`,
             mount: `${antenna.id}@${p.x},${p.z}`, metres: cableLengthM(candidate, cable) });
@@ -163,21 +193,13 @@ export function dasLayoutAlternatives(plan, {
     }
     if (refinementOnly || proximity(p)) continue;
     const pointId = `${floorId}-${p.x}-${p.z}`;
-    const antenna = {
-      ...defaultFields, ...p, floorId, sectorId, id: `das-opt-antenna-${pointId}`, optimizedAntenna: true,
-      antennaModelId: reference?.antennaModelId ?? defaultFields.antennaModelId,
-      mount: reference?.mount ?? defaultFields.mount,
-      azimuthDeg: reference?.azimuthDeg ?? defaultFields.azimuthDeg,
-      downtiltDeg: reference?.downtiltDeg ?? defaultFields.downtiltDeg,
-      heightM: reference?.heightM ?? 3,
-      name: `A${antennas.length + 1} (proposed)`,
-    };
+    const antenna = antennaAt(p);
     if (items.has(antenna.id) || ![antenna.antennaModelId, antenna.mount].every(Boolean)) continue;
+    pendingGroups.push(antenna);
     const next = { ...plan, sources: [...plan.sources, antenna] };
     for (const from of feeders) {
       const points = routes.route(from, antenna);
-      const ports = outputPorts(plan, from).filter((port, i) =>
-        (from.dasType !== "source" || i < (from.outputCount ?? 1)));
+      const ports = portsFor(from);
       if (points && !cableProblem(next, from.id, antenna.id)) {
         for (const { id: port, cableId: occupied } of ports) {
           if (occupied) continue;
@@ -187,7 +209,7 @@ export function dasLayoutAlternatives(plan, {
               ...next,
               cellular: { ...next.cellular, cables: [...cellular.cables, { ...edge, optimizedRoute: "confirmed" }] },
             };
-            if (isValid(candidate, antenna))
+            if (isValid(candidate, [antenna]))
               alternatives.push({ plan: candidate, label: `Add ${antenna.name} from ${from.name}`,
                 mount: antenna.id, metres: cableLengthM(candidate, edge), addedParts: 0 });
           }
@@ -195,18 +217,68 @@ export function dasLayoutAlternatives(plan, {
       }
       // Evaluate the passive insertion with the existing feeder port loss.
       for (const port of ports) {
-        const type = from.dasType;
-        const part = ({ splitter: catalogue.splitters, coupler: catalogue.couplers,
-          riser: catalogue.risers, combiner: catalogue.inline })[type]?.[from.partId];
-        const loss = part ? passivePortLossDb(part, type, "in", port.id, carrier.freqMHz) : 0;
         const options = dasBranchAlternatives(plan, {
-          feeder: from, ports: [port], antenna, routes, sites, catalogue, bands: sendingBands, cableTypes, target,
+          feeder: from, ports: [port], antenna, routes, sites, catalogue, bands: sendingBands, cableTypes, target, policy,
           gainDbi: gain(catalogue.antennas[antenna.antennaModelId], carrier),
-          inputDbm: primary.nodeInputDbm[from.id] - loss,
+          inputDbm: inputAt(from, port),
         });
-        for (const candidate of options) if (isValid(candidate.plan, antenna)) alternatives.push(candidate);
+        for (const candidate of options) if (isValid(candidate.plan, [antenna])) alternatives.push(candidate);
       }
     }
   }
-  return alternatives.sort((a, b) => (a.addedParts ?? 0) - (b.addedParts ?? 0) || a.metres - b.metres);
+  if (pendingGroups.length > 1) {
+    const byId = new Map(pendingGroups.map((antenna) => [antenna.id, antenna]));
+    for (const from of feeders) for (const port of portsFor(from)) {
+      const groups = dasGroupedBranches(plan, {
+        feeder: from, port, antennas: pendingGroups, firstNumber: antennas.length + 1, routes, sites, catalogue,
+        bands: sendingBands, cableTypes, target, policy, gainDbi: gain(catalogue.antennas[modelId], carrier), inputDbm: inputAt(from, port),
+      });
+      const byMount = new Map();
+      for (const group of groups) {
+        if (!byMount.has(group.mount)) byMount.set(group.mount, []);
+        byMount.get(group.mount).push(group);
+      }
+      for (const variants of byMount.values()) {
+        variants.sort((a, b) => a.addedParts - b.addedParts || a.metres - b.metres);
+        const chosen = variants.find((option) => isValid(option.plan, option.antennaIds.map((id) => byId.get(id))));
+        if (chosen) alternatives.push(chosen);
+      }
+    }
+  }
+  if (refinementOnly && target) {
+    const keep = (candidate, anchor, label) => {
+      if (!isValid(candidate, [])) return;
+      const evaluated = dasPowers(candidate, carrier).antennas;
+      const improvement = antennas.reduce((sum, item) => sum +
+        ((evaluated[item.id]?.powerDbm ?? 0) - (primary.antennas[item.id]?.powerDbm ?? 0)), 0);
+      if (improvement <= 1e-6) return;
+      alternatives.push({ plan: candidate, label, mount: `${anchor.id}@power`, metres: 0, powerIncrease: improvement });
+    };
+    for (const edge of cellular.cables) {
+      const from = items.get(edge.from), to = items.get(edge.to);
+      if (edge.locked || !to?.optimizedAntenna || to.locked || to.floorId !== floorId ||
+        to.sectorId !== sectorId || from?.floorId !== floorId || catalogue.cables[edge.cableId]?.fixedLengthM) continue;
+      for (const part of cableTypes.filter((entry) => entry.id !== edge.cableId)) {
+        keep({
+          ...plan, cellular: { ...plan.cellular, cables: cellular.cables.map((cable) =>
+            cable.id === edge.id ? { ...cable, cableId: part.id } : cable) },
+        }, to, `Rebalance ${to.name} using ${part.name}`);
+      }
+    }
+    const parts = dasPassivePool(catalogue, sendingBands, policy);
+    for (const node of feeders.filter((item) => item.terminateUnusedOutputs)) {
+      const current = (node.dasType === "coupler" ? catalogue.couplers : catalogue.splitters)[node.partId];
+      const anchor = antennas.find((antenna) => antenna.optimizedAntenna &&
+        primary.antennas[antenna.id]?.steps.some((step) => step.id === node.id || step.id.startsWith(`${node.id}->`)));
+      if (!current || !anchor) continue;
+      for (const { part, type } of parts.filter(({ type }) => type === node.dasType)) {
+        if (part.id === current.id || part.ways !== current.ways) continue;
+        keep({
+          ...plan, sources: plan.sources.map((item) => item.id === node.id ? { ...item, partId: part.id } : item),
+        }, anchor, `Rebalance ${node.name} using ${part.name}`);
+      }
+    }
+  }
+  return alternatives.sort((a, b) => (b.powerIncrease ?? 0) - (a.powerIncrease ?? 0) ||
+    (a.addedParts ?? 0) - (b.addedParts ?? 0) || a.metres - b.metres);
 }
