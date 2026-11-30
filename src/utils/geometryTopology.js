@@ -1,25 +1,82 @@
-import { areaOf, isNestedIn, pointsOf } from "./geometry.js";
-import { openingsOntoRoom } from "./wallRoom.js";
+// Authoritative wall topology for one floor.
+//
+// Walls (`plan.interiorWalls`) are the engineering source of truth: each keeps
+// its own material, height, thickness, RF properties and hosted doors/windows.
+// A room found from walls is a *face* of the planar wall graph: it is stored as
+// a polygon room with `wallBound: true` and the ids of the walls around it
+// (`wallIds`). Such a room emits no walls of its own (see wallGraph.js), so the
+// 2D view, the 3D view, the ray-tracing export, the router and the reports all
+// keep reading the very same wall records before and after a room is created.
+//
+// Every edit runs as one transaction over the floor:
+//   1. planarize: split walls where they cross or where an end lands on another
+//      wall (T, L, X junctions), snap near-miss ends onto the wall they touch,
+//      drop pieces that duplicate an existing wall (collinear overlaps), and
+//      move hosted openings onto the piece they now sit on;
+//   2. faces: walk the half-edge graph after removing bridges (dangling walls
+//      and walls joining two separate loops never bound a face), attach the
+//      outer loops of separate components as holes of the face around them;
+//   3. reconcile: match the new faces against the existing wall-bound rooms by
+//      overlapping area, deterministically keeping ids, names and metadata on a
+//      split, a merge or a reshape.
+// Building boundaries and rooms drawn with the room tools ("legacy" rooms,
+// whose edges are their walls) take part in the graph as read-only edges. A
+// legacy room is converted to walls ("adopted") only when an edit creates a
+// face inside it, so that a partition can split it.
 
-const MIN_WALL_LENGTH = 0.015;
-const MIN_ROOM_AREA = 0.25;
+import { pointsOf } from "./geometry.js";
+import { mergeTwoWalls, openingsOntoWalls, wallsFromRoom } from "./wallRoom.js";
 
-const finitePoint = (x, z) =>
-  Number.isFinite(Number(x)) && Number.isFinite(Number(z));
-const lengthOf = (wall) =>
-  Math.hypot(
-    Number(wall.x2) - Number(wall.x1),
-    Number(wall.z2) - Number(wall.z1),
-  );
+export const TOPOLOGY_TOLERANCE = 0.03; // metres: ends closer than this meet
+export const MIN_WALL_LENGTH = 0.015;
+export const MIN_ROOM_AREA = 0.25;
 
-function signedArea(points) {
+const num = (v) => Number(v) || 0;
+const finite = (...values) => values.every((v) => Number.isFinite(Number(v)));
+const wallLength = (w) =>
+  Math.hypot(num(w.x2) - num(w.x1), num(w.z2) - num(w.z1));
+const cross = (ax, az, bx, bz) => ax * bz - az * bx;
+const dist = (a, b) => Math.hypot(a.x - b.x, a.z - b.z);
+export const isWallBound = (room) => Boolean(room?.wallBound);
+const onFloor = (floorId) => (item) => item.floorId === floorId;
+
+// ---- small polygon helpers ---------------------------------------------------
+
+export function signedArea(points) {
+  let sum = 0;
+  for (let i = 0; i < points.length; i++) {
+    const p = points[i],
+      q = points[(i + 1) % points.length];
+    sum += p.x * q.z - q.x * p.z;
+  }
+  return sum / 2;
+}
+
+function ringContains(ring, x, z) {
+  let yes = false;
+  for (let i = 0, j = ring.length - 1; i < ring.length; j = i++)
+    if (
+      ring[i].z > z !== ring[j].z > z &&
+      x <
+        ((ring[j].x - ring[i].x) * (z - ring[i].z)) / (ring[j].z - ring[i].z) +
+          ring[i].x
+    )
+      yes = !yes;
+  return yes;
+}
+
+/** Is (x, z) inside the outer ring and outside every hole? */
+export function faceContains(face, x, z) {
   return (
-    points.reduce((sum, p, i) => {
-      const q = points[(i + 1) % points.length];
-      return sum + p.x * q.z - q.x * p.z;
-    }, 0) / 2
+    ringContains(face.points, x, z) &&
+    !(face.holes || []).some((h) => ringContains(h, x, z))
   );
 }
+
+const roomRings = (room) => ({
+  points: pointsOf(room),
+  holes: room.holes || [],
+});
 
 function removeCollinear(points) {
   let result = points;
@@ -29,278 +86,1597 @@ function removeCollinear(points) {
     result = result.filter((p, i) => {
       const a = result[(i - 1 + result.length) % result.length];
       const b = result[(i + 1) % result.length];
-      const cross = (p.x - a.x) * (b.z - p.z) - (p.z - a.z) * (b.x - p.x);
+      const c = cross(p.x - a.x, p.z - a.z, b.x - p.x, b.z - p.z);
       const dot = (p.x - a.x) * (b.x - p.x) + (p.z - a.z) * (b.z - p.z);
-      const collinear = Math.abs(cross) <= 1e-8 && dot >= -1e-8;
-      if (collinear) changed = true;
-      return !collinear;
+      const straight =
+        Math.abs(c) <= 1e-9 * Math.max(1, dist(a, b) ** 2) && dot >= 0;
+      if (straight && !changed) {
+        changed = true;
+        return false;
+      }
+      return true;
     });
   }
   return result;
 }
 
-function makeVertexRegistry(tolerance) {
+/** A point guaranteed inside the face (and outside its holes), or null. */
+export function interiorPoint(face) {
+  const rings = [face.points, ...(face.holes || [])];
+  const zs = face.points.map((p) => p.z);
+  const minZ = Math.min(...zs),
+    maxZ = Math.max(...zs);
+  let best = null;
+  for (const f of [0.5, 0.31, 0.69, 0.17, 0.83, 0.42, 0.58, 0.08, 0.92]) {
+    const z = minZ + (maxZ - minZ) * f;
+    const xs = [];
+    for (const ring of rings)
+      for (let i = 0; i < ring.length; i++) {
+        const a = ring[i],
+          b = ring[(i + 1) % ring.length];
+        if (a.z > z !== b.z > z)
+          xs.push(a.x + ((z - a.z) * (b.x - a.x)) / (b.z - a.z));
+      }
+    xs.sort((p, q) => p - q);
+    for (let i = 0; i + 1 < xs.length; i += 2) {
+      const width = xs[i + 1] - xs[i];
+      if (!best || width > best.width)
+        best = { width, x: (xs[i] + xs[i + 1]) / 2, z };
+    }
+  }
+  return best && best.width > 1e-6 ? { x: best.x, z: best.z } : null;
+}
+
+// Sample points spread over a face (grid + one interior point); each sample
+// stands for an equal share of the face's area.
+function faceSamples(face, target = 160) {
+  const xs = face.points.map((p) => p.x),
+    zs = face.points.map((p) => p.z);
+  const minX = Math.min(...xs),
+    maxX = Math.max(...xs),
+    minZ = Math.min(...zs),
+    maxZ = Math.max(...zs);
+  const step = Math.max(
+    1e-3,
+    Math.sqrt(((maxX - minX) * (maxZ - minZ)) / target),
+  );
+  const out = [];
+  for (let x = minX + step / 2; x < maxX; x += step)
+    for (let z = minZ + step / 2; z < maxZ; z += step)
+      if (faceContains(face, x, z)) out.push({ x, z });
+  const inner = interiorPoint(face);
+  if (inner) out.push(inner);
+  return out;
+}
+
+// ---- vertex clustering -----------------------------------------------------------
+
+function vertexRegistry(tolerance) {
   const vertices = [];
   const buckets = new Map();
   const cell = Math.max(tolerance, 1e-6);
-  const key = (x, z) => `${Math.floor(x / cell)},${Math.floor(z / cell)}`;
+  const key = (cx, cz) => `${cx},${cz}`;
   return {
     vertices,
     get(point) {
       const x = Number(point.x),
         z = Number(point.z);
-      const [cx, cz] = key(x, z).split(",").map(Number);
+      const cx = Math.floor(x / cell),
+        cz = Math.floor(z / cell);
       let nearest = null;
       for (let ix = cx - 1; ix <= cx + 1; ix++)
         for (let iz = cz - 1; iz <= cz + 1; iz++)
-          for (const index of buckets.get(`${ix},${iz}`) || []) {
-            const v = vertices[index];
-            const distance = Math.hypot(v.x - x, v.z - z);
-            if (
-              distance <= tolerance &&
-              (!nearest || distance < nearest.distance)
-            )
-              nearest = { index, distance };
+          for (const index of buckets.get(key(ix, iz)) || []) {
+            const d = Math.hypot(vertices[index].x - x, vertices[index].z - z);
+            if (d <= tolerance && (!nearest || d < nearest.d))
+              nearest = { index, d };
           }
       if (nearest) return nearest.index;
       const index = vertices.push({ x, z }) - 1;
-      const bucket = key(x, z);
-      if (!buckets.has(bucket)) buckets.set(bucket, []);
-      buckets.get(bucket).push(index);
+      const k = key(cx, cz);
+      if (!buckets.has(k)) buckets.set(k, []);
+      buckets.get(k).push(index);
       return index;
     },
   };
 }
 
+// ---- planarization ------------------------------------------------------------------
+
+const segOf = (w, virtual, active) => ({
+  id: w.id,
+  a: { x: num(w.x1), z: num(w.z1) },
+  b: { x: num(w.x2), z: num(w.z2) },
+  virtual,
+  active,
+});
+
+// Split parameters and end snaps of every segment against every other one. A
+// split or snap is "active" when one of the two segments is active (part of the
+// edit); only active ones change wall records, all of them shape the graph.
+function relateSegments(segs, tol) {
+  const splits = segs.map(() => []); // [{ t, active }]
+  const snaps = segs.map(() => ({})); // { a?: point, b?: point } (active only)
+  const order = segs
+    .map((s, i) => ({
+      i,
+      lo: Math.min(s.a.x, s.b.x) - tol,
+      hi: Math.max(s.a.x, s.b.x) + tol,
+    }))
+    .sort((p, q) => p.lo - q.lo);
+  const len = segs.map((s) => dist(s.a, s.b));
+  const at = (s, t) => ({
+    x: s.a.x + (s.b.x - s.a.x) * t,
+    z: s.a.z + (s.b.z - s.a.z) * t,
+  });
+  const touch = (i, t, point, active) => {
+    if (t * len[i] <= tol) {
+      if (active && !segs[i].virtual && !snaps[i].a) snaps[i].a = point;
+    } else if ((1 - t) * len[i] <= tol) {
+      if (active && !segs[i].virtual && !snaps[i].b) snaps[i].b = point;
+    } else splits[i].push({ t, active });
+  };
+  for (let m = 0; m < order.length; m++) {
+    const i = order[m].i,
+      P = segs[i];
+    const pMinZ = Math.min(P.a.z, P.b.z) - tol,
+      pMaxZ = Math.max(P.a.z, P.b.z) + tol;
+    for (let n = m + 1; n < order.length && order[n].lo <= order[m].hi; n++) {
+      const j = order[n].i,
+        Q = segs[j];
+      if (P.virtual && Q.virtual) continue; // read-only edges only matter against walls
+      if (Math.max(Q.a.z, Q.b.z) < pMinZ || Math.min(Q.a.z, Q.b.z) > pMaxZ)
+        continue;
+      const active = P.active || Q.active;
+      const rx = P.b.x - P.a.x,
+        rz = P.b.z - P.a.z,
+        sx = Q.b.x - Q.a.x,
+        sz = Q.b.z - Q.a.z;
+      const denom = cross(rx, rz, sx, sz);
+      const qpx = Q.a.x - P.a.x,
+        qpz = Q.a.z - P.a.z;
+      if (Math.abs(denom) / (len[i] * len[j]) > 1e-4) {
+        const t = cross(qpx, qpz, sx, sz) / denom,
+          u = cross(qpx, qpz, rx, rz) / denom;
+        if (
+          t * len[i] < -tol ||
+          (t - 1) * len[i] > tol ||
+          u * len[j] < -tol ||
+          (u - 1) * len[j] > tol
+        )
+          continue;
+        const tc = Math.max(0, Math.min(1, t)),
+          uc = Math.max(0, Math.min(1, u));
+        // the junction is where the two lines meet: a near-miss end snaps onto it
+        const X = at(P, t);
+        touch(i, tc, X, active);
+        touch(j, uc, X, active);
+        continue;
+      }
+      // parallel: only collinear segments (within tolerance) interact
+      const off = (p) =>
+        Math.abs(cross(rx, rz, p.x - P.a.x, p.z - P.a.z)) / len[i];
+      if (off(Q.a) > tol || off(Q.b) > tol) continue;
+      const tOn = (s, l, p) =>
+        ((p.x - s.a.x) * (s.b.x - s.a.x) + (p.z - s.a.z) * (s.b.z - s.a.z)) /
+        (l * l);
+      for (const p of [Q.a, Q.b]) {
+        const t = tOn(P, len[i], p);
+        if (t * len[i] > tol && (1 - t) * len[i] > tol)
+          splits[i].push({ t, active });
+      }
+      for (const p of [P.a, P.b]) {
+        const u = tOn(Q, len[j], p);
+        if (u * len[j] > tol && (1 - u) * len[j] > tol)
+          splits[j].push({ t: u, active });
+      }
+    }
+  }
+  return { splits, snaps, len };
+}
+
+function cutsOf(list, len, tol) {
+  const ts = list.map((s) => s.t).sort((p, q) => p - q);
+  const cuts = [];
+  for (const t of ts) {
+    const prev = cuts.length ? cuts[cuts.length - 1] : 0;
+    if ((t - prev) * len > tol && (1 - t) * len > tol) cuts.push(t);
+  }
+  return cuts;
+}
+
+// Where an opening of the original wall lands: the piece holding its centre.
+// targets: [{ id, from, to, map(offsetOnOriginal) -> offset on target, length }]
+function rehostOpening(o, targets, warnings) {
+  const width = num(o.width);
+  const centre = num(o.offset) + width / 2;
+  let t = targets.find((p) => centre >= p.from - 1e-9 && centre <= p.to + 1e-9);
+  if (!t)
+    t = targets.reduce((best, p) => {
+      const d = Math.min(Math.abs(centre - p.from), Math.abs(centre - p.to));
+      return !best || d < best.d ? { ...p, d } : best;
+    }, null);
+  if (!t) return o;
+  if (width > t.length + 1e-6)
+    warnings.push(
+      `Opening ${o.id} is wider than the wall piece it sits on after a split.`,
+    );
+  const offset = Math.max(
+    0,
+    Math.min(Math.max(0, t.length - width), t.map(num(o.offset), width)),
+  );
+  return t.id === o.wallId && Math.abs(offset - num(o.offset)) < 1e-9
+    ? o
+    : { ...o, wallId: t.id, offset };
+}
+
 /**
- * Find bounded planar faces in a set of endpoint-connected wall segments.
- * Intersections are currently expected to be explicit endpoints; the CAD
- * transaction layer can split edges at intersections before passing them in.
- * Returned faces contain original wall IDs so the caller can preserve model
- * identity when turning a loop into a room.
+ * Planarize the walls of one floor against each other and against read-only
+ * edges (building boundary, legacy room sides).
+ *
+ * walls: wall records; on a duplicate the earlier wall wins, and a wall
+ *   duplicating a read-only edge is dropped (that edge already is a wall).
+ * virtual: read-only edges [{ id, x1, z1, x2, z2 }].
+ * active: Set of ids of walls taking part in the edit (default: all). Wall
+ *   records are only split, snapped or dropped where an active wall is
+ *   involved, so an edit never renumbers unrelated walls. The graph is always
+ *   fully split.
+ * apply: false leaves every wall record untouched (pointer drags).
+ *
+ * Returns { walls, edges: [{ a, b, va, vb, ids, virtual }], vertices,
+ *   splits: { [oldId]: [pieceIds] }, removed: [ids], doors, windows, warnings }.
  */
-export function detectEnclosedFaces(
+export function planarizeWalls(
   walls,
-  { tolerance = 0.03, minArea = MIN_ROOM_AREA } = {},
+  virtual = [],
+  {
+    tolerance = TOPOLOGY_TOLERANCE,
+    makeId,
+    apply = true,
+    active = null,
+    doors = [],
+    windows = [],
+  } = {},
 ) {
-  if (!Array.isArray(walls) || walls.length < 3) return [];
-  const registry = makeVertexRegistry(Math.max(0, Number(tolerance) || 0));
-  const edges = [];
-  const edgeKeys = new Set();
+  const tol = Math.max(1e-6, Number(tolerance) || TOPOLOGY_TOLERANCE);
+  const warnings = [];
+  const usable = (w) =>
+    w?.id && finite(w.x1, w.z1, w.x2, w.z2) && wallLength(w) >= MIN_WALL_LENGTH;
+  const isActive = (id) => apply && (!active || active.has(id));
+  const segs = [
+    ...virtual.filter(usable).map((e) => segOf(e, true, false)),
+    ...walls.filter(usable).map((w) => segOf(w, false, isActive(w.id))),
+  ];
+  const { splits, snaps, len } = relateSegments(segs, tol);
+  const registry = vertexRegistry(tol);
+  const along = (s, t) => ({
+    x: s.a.x + (s.b.x - s.a.x) * t,
+    z: s.a.z + (s.b.z - s.a.z) * t,
+  });
 
-  for (const wall of walls) {
-    if (
-      !wall?.id ||
-      !finitePoint(wall.x1, wall.z1) ||
-      !finitePoint(wall.x2, wall.z2)
-    )
-      continue;
-    if (lengthOf(wall) < MIN_WALL_LENGTH) continue;
-    const a = registry.get({ x: wall.x1, z: wall.z1 });
-    const b = registry.get({ x: wall.x2, z: wall.z2 });
-    if (a === b) continue;
-    const key = a < b ? `${a}:${b}` : `${b}:${a}`;
-    if (edgeKeys.has(key)) continue;
-    edgeKeys.add(key);
-    edges.push({ a, b, wallId: wall.id });
-  }
-  if (edges.length < 3) return [];
+  // data pieces: active cuts and snaps only
+  const dataPieces = segs.map((s, i) => {
+    if (s.virtual || !apply) return [];
+    const start = snaps[i].a || s.a,
+      end = snaps[i].b || s.b;
+    const stops = [
+      0,
+      ...cutsOf(
+        splits[i].filter((c) => c.active),
+        len[i],
+        tol,
+      ),
+      1,
+    ];
+    const point = (t) => (t === 0 ? start : t === 1 ? end : along(s, t));
+    const out = [];
+    for (let k = 0; k + 1 < stops.length; k++) {
+      const a = point(stops[k]),
+        b = point(stops[k + 1]);
+      if (dist(a, b) < MIN_WALL_LENGTH) continue;
+      out.push({
+        seg: i,
+        t0: stops[k],
+        t1: stops[k + 1],
+        a,
+        b,
+        id: null,
+        dropped: false,
+        host: null,
+      });
+    }
+    return out;
+  });
+  // graph pieces: every cut; each maps to the data piece that contains it
+  const edgeByKey = new Map();
+  const graphPieces = [];
+  segs.forEach((s, i) => {
+    const start = (apply && snaps[i].a) || s.a,
+      end = (apply && snaps[i].b) || s.b;
+    const stops = [0, ...cutsOf(splits[i], len[i], tol), 1];
+    const point = (t) => (t === 0 ? start : t === 1 ? end : along(s, t));
+    for (let k = 0; k + 1 < stops.length; k++) {
+      const a = point(stops[k]),
+        b = point(stops[k + 1]);
+      if (dist(a, b) < MIN_WALL_LENGTH) continue;
+      const va = registry.get(a),
+        vb = registry.get(b);
+      if (va === vb) continue;
+      const mid = (stops[k] + stops[k + 1]) / 2;
+      const data =
+        dataPieces[i].find((d) => mid >= d.t0 && mid <= d.t1) || null;
+      const key = va < vb ? `${va}:${vb}` : `${vb}:${va}`;
+      const piece = { seg: i, va, vb, data, edge: null, duplicate: false };
+      const edge = edgeByKey.get(key);
+      if (edge) {
+        piece.edge = edge;
+        piece.duplicate = true;
+        edge.pieces.push(piece);
+      } else {
+        const created = {
+          va,
+          vb,
+          owner: piece,
+          pieces: [piece],
+          virtual: s.virtual,
+        };
+        edgeByKey.set(key, created);
+        piece.edge = created;
+      }
+      graphPieces.push(piece);
+    }
+  });
 
-  const halfEdges = [];
-  const outgoing = registry.vertices.map(() => []);
-  for (const edge of edges) {
-    const forward = halfEdges.length;
-    halfEdges.push({
-      from: edge.a,
-      to: edge.b,
-      twin: forward + 1,
-      wallId: edge.wallId,
-    });
-    halfEdges.push({
-      from: edge.b,
-      to: edge.a,
-      twin: forward,
-      wallId: edge.wallId,
-    });
-    outgoing[edge.a].push(forward);
-    outgoing[edge.b].push(forward + 1);
+  let outWalls = walls,
+    outDoors = doors,
+    outWindows = windows;
+  const splitMap = {};
+  const removed = [];
+  if (apply) {
+    // a stretch already owned by an earlier wall or a read-only edge is dropped
+    // from the later wall, when the later wall is part of the edit
+    for (const piece of graphPieces)
+      if (piece.duplicate && piece.data && segs[piece.seg].active) {
+        piece.data.dropped = true;
+        piece.data.host = piece.edge.owner;
+      }
+    const segIndex = new Map(
+      segs.map((s, i) => [s.virtual ? `v:${s.id}` : s.id, i]),
+    );
+    outWalls = [];
+    for (const w of walls) {
+      const i = segIndex.get(w.id);
+      if (i === undefined) {
+        outWalls.push(w);
+        continue;
+      }
+      const list = dataPieces[i];
+      const unchanged =
+        list.length === 1 &&
+        !list[0].dropped &&
+        list[0].t0 === 0 &&
+        list[0].t1 === 1 &&
+        !snaps[i].a &&
+        !snaps[i].b;
+      if (unchanged) {
+        list[0].id = w.id;
+        outWalls.push(w);
+        continue;
+      }
+      let first = true;
+      for (const d of list) {
+        if (d.dropped) continue;
+        d.id = first ? w.id : makeId ? makeId() : `${w.id}~${d.t0.toFixed(6)}`;
+        first = false;
+        outWalls.push({
+          ...w,
+          id: d.id,
+          x1: d.a.x,
+          z1: d.a.z,
+          x2: d.b.x,
+          z2: d.b.z,
+        });
+      }
+      splitMap[w.id] = list.filter((d) => !d.dropped).map((d) => d.id);
+      if (!splitMap[w.id].length) removed.push(w.id);
+    }
+    // openings follow their stretch, now that every piece has its final id
+    for (const w of walls) {
+      const i = segIndex.get(w.id);
+      if (i === undefined || !splitMap[w.id]) continue;
+      if (
+        !outDoors.some((o) => o.wallId === w.id) &&
+        !outWindows.some((o) => o.wallId === w.id)
+      )
+        continue;
+      const s = segs[i];
+      const targets = [];
+      for (const d of dataPieces[i]) {
+        const from = d.t0 * len[i],
+          to = d.t1 * len[i];
+        if (!d.dropped) {
+          targets.push({
+            id: d.id,
+            from,
+            to,
+            length: dist(d.a, d.b),
+            map: (offset) => offset - from,
+          });
+          continue;
+        }
+        const host = d.host?.data;
+        if (!host?.id) continue; // the stretch is a boundary / legacy room side
+        const hs = segs[host.seg];
+        const hostLen = dist(host.a, host.b);
+        const ux = (host.b.x - host.a.x) / (hostLen || 1),
+          uz = (host.b.z - host.a.z) / (hostLen || 1);
+        const sameWay =
+          (hs.b.x - hs.a.x) * (s.b.x - s.a.x) +
+            (hs.b.z - hs.a.z) * (s.b.z - s.a.z) >
+          0;
+        targets.push({
+          id: host.id,
+          from,
+          to,
+          length: hostLen,
+          map: (offset, width) => {
+            // the opening's start point on the original wall, measured along the host
+            const p = along(s, offset / len[i]);
+            const q = along(s, (offset + width) / len[i]);
+            const ta = (p.x - host.a.x) * ux + (p.z - host.a.z) * uz,
+              tb = (q.x - host.a.x) * ux + (q.z - host.a.z) * uz;
+            return sameWay ? ta : Math.min(ta, tb);
+          },
+        });
+      }
+      if (targets.length) {
+        outDoors = outDoors.map((o) =>
+          o.wallId === w.id ? rehostOpening(o, targets, warnings) : o,
+        );
+        outWindows = outWindows.map((o) =>
+          o.wallId === w.id ? rehostOpening(o, targets, warnings) : o,
+        );
+      } else
+        warnings.push(
+          `Wall ${w.id} duplicates an existing room side or boundary; its openings were left unchanged.`,
+        );
+    }
   }
-  for (let vertex = 0; vertex < outgoing.length; vertex++) {
-    outgoing[vertex].sort((left, right) => {
-      const a = registry.vertices[halfEdges[left].to];
-      const b = registry.vertices[halfEdges[right].to];
-      const origin = registry.vertices[vertex];
-      return (
-        Math.atan2(a.z - origin.z, a.x - origin.x) -
-        Math.atan2(b.z - origin.z, b.x - origin.x)
-      );
-    });
-  }
+  const edges = [...edgeByKey.values()].map((e) => {
+    const ids = [];
+    for (const p of e.pieces) {
+      const s = segs[p.seg];
+      if (s.virtual || !apply) ids.push(s.id);
+      else if (p.data && !p.data.dropped && p.data.id) ids.push(p.data.id);
+    }
+    return {
+      a: registry.vertices[e.va],
+      b: registry.vertices[e.vb],
+      va: e.va,
+      vb: e.vb,
+      ids: [...new Set(ids)],
+      virtual: e.virtual,
+    };
+  });
+  // ends of dropped duplicate stretches: the wall that stays may have been cut
+  // there only because of the duplicate, and can join up again
+  const dropPoints = apply
+    ? dataPieces
+        .flat()
+        .filter((d) => d.dropped)
+        .flatMap((d) => [d.a, d.b])
+    : [];
+  return {
+    walls: outWalls,
+    edges,
+    vertices: registry.vertices,
+    splits: splitMap,
+    removed,
+    dropPoints,
+    doors: outDoors,
+    windows: outWindows,
+    warnings,
+  };
+}
 
-  const visited = new Set();
-  const faces = [];
-  for (let start = 0; start < halfEdges.length; start++) {
-    if (visited.has(start)) continue;
-    const cycle = [];
-    const cycleEdges = [];
+// ---- faces -------------------------------------------------------------------------
+
+// Bridges (edges on no cycle: dangling walls, walls joining separate loops).
+function bridgeEdges(vertexCount, edges) {
+  const adj = Array.from({ length: vertexCount }, () => []);
+  edges.forEach((e, i) => {
+    adj[e.va].push([e.vb, i]);
+    adj[e.vb].push([e.va, i]);
+  });
+  const disc = new Array(vertexCount).fill(-1),
+    low = new Array(vertexCount).fill(0);
+  const bridges = new Set();
+  let time = 0;
+  for (let root = 0; root < vertexCount; root++) {
+    if (disc[root] >= 0 || !adj[root].length) continue;
+    const stack = [[root, -1, 0]];
+    disc[root] = low[root] = time++;
+    while (stack.length) {
+      const top = stack[stack.length - 1];
+      const [v, parentEdge] = top;
+      if (top[2] < adj[v].length) {
+        const [w, ei] = adj[v][top[2]++];
+        if (ei === parentEdge) continue;
+        if (disc[w] < 0) {
+          disc[w] = low[w] = time++;
+          stack.push([w, ei, 0]);
+        } else low[v] = Math.min(low[v], disc[w]);
+      } else {
+        stack.pop();
+        if (stack.length) {
+          const u = stack[stack.length - 1][0];
+          low[u] = Math.min(low[u], low[v]);
+          if (low[v] > disc[u]) bridges.add(parentEdge);
+        }
+      }
+    }
+  }
+  return bridges;
+}
+
+/**
+ * Bounded faces of a planar edge set (as returned by planarizeWalls).
+ * Each face: { points, holes: [points], area, ids: [source ids on its outer
+ * loop and holes], edges: [{ a, b, ids }], key }.
+ */
+export function facesFromEdges(
+  edges,
+  vertices,
+  { minArea = MIN_ROOM_AREA } = {},
+) {
+  const bridges = bridgeEdges(vertices.length, edges);
+  const live = edges.filter((_, i) => !bridges.has(i));
+  if (live.length < 3) return [];
+  // components (union-find) so that a separate loop can become a hole
+  const parent = vertices.map((_, i) => i);
+  const find = (i) => (parent[i] === i ? i : (parent[i] = find(parent[i])));
+  for (const e of live) parent[find(e.va)] = find(e.vb);
+
+  const half = [];
+  const outgoing = vertices.map(() => []);
+  for (const e of live) {
+    const f = half.length;
+    half.push({ from: e.va, to: e.vb, twin: f + 1, edge: e });
+    half.push({ from: e.vb, to: e.va, twin: f, edge: e });
+    outgoing[e.va].push(f);
+    outgoing[e.vb].push(f + 1);
+  }
+  outgoing.forEach((list, v) => {
+    const o = vertices[v];
+    const angle = (h) =>
+      Math.atan2(vertices[half[h].to].z - o.z, vertices[half[h].to].x - o.x);
+    list.sort((p, q) => angle(p) - angle(q));
+  });
+  const visited = new Uint8Array(half.length);
+  const cycles = [];
+  for (let start = 0; start < half.length; start++) {
+    if (visited[start]) continue;
+    const loop = [];
     let current = start;
     let closed = false;
-    for (let steps = 0; steps <= halfEdges.length; steps++) {
-      if (visited.has(current)) {
+    for (let steps = 0; steps <= half.length; steps++) {
+      if (visited[current]) {
         closed = current === start;
         break;
       }
-      visited.add(current);
-      const half = halfEdges[current];
-      cycle.push(registry.vertices[half.from]);
-      cycleEdges.push(half);
-      const around = outgoing[half.to];
-      const twinAt = around.indexOf(half.twin);
-      if (twinAt < 0 || !around.length) break;
-      // Take the clockwise neighbor of the incoming reverse edge. This keeps
-      // the face on the left and walks each planar face once per orientation.
-      current = around[(twinAt - 1 + around.length) % around.length];
+      visited[current] = 1;
+      loop.push(current);
+      const h = half[current];
+      const around = outgoing[h.to];
+      const at = around.indexOf(h.twin);
+      current = around[(at - 1 + around.length) % around.length];
     }
-    if (!closed || cycle.length < 3) continue;
-    const points = removeCollinear(cycle);
-    const signed = signedArea(points);
-    // The unbounded exterior face has the opposite winding.
-    if (signed <= minArea) continue;
-    const area = areaOf({ shape: "polygon", polygonPoints: points });
-    if (area < minArea) continue;
-    faces.push({
-      points,
-      area,
-      wallIds: [...new Set(cycleEdges.map((edge) => edge.wallId))],
+    if (!closed || loop.length < 3) continue;
+    const pts = loop.map((h) => vertices[half[h].from]);
+    cycles.push({
+      points: pts,
+      signed: signedArea(pts),
+      component: find(half[loop[0]].from),
+      edges: loop.map((h) => half[h].edge),
     });
   }
-  return faces;
+  const faces = cycles
+    .filter((c) => c.signed > 1e-9)
+    .map((c) => ({
+      points: removeCollinear(c.points),
+      outerArea: c.signed,
+      component: c.component,
+      holes: [],
+      holeEdges: [],
+      edges: c.edges,
+    }));
+  // outer loops of components (negative winding) are holes of the smallest face
+  // of another component that contains them
+  for (const c of cycles) {
+    if (c.signed >= -1e-9 || -c.signed < minArea) continue;
+    const probe = interiorPoint({ points: c.points }) || c.points[0];
+    let host = null;
+    for (const f of faces)
+      if (
+        f.component !== c.component &&
+        f.outerArea > -c.signed &&
+        ringContains(f.points, probe.x, probe.z)
+      )
+        if (!host || f.outerArea < host.outerArea) host = f;
+    if (host) {
+      host.holes.push(removeCollinear([...c.points].reverse()));
+      host.holeEdges.push(...c.edges);
+    }
+  }
+  return faces
+    .map((f) => {
+      const holeArea = f.holes.reduce((s, h) => s + Math.abs(signedArea(h)), 0);
+      const all = [...f.edges, ...f.holeEdges];
+      const ids = [...new Set(all.flatMap((e) => e.ids))];
+      const min = f.points.reduce((m, p) =>
+        p.x < m.x - 1e-9 || (Math.abs(p.x - m.x) <= 1e-9 && p.z < m.z) ? p : m,
+      );
+      return {
+        points: f.points.map((p) => ({ x: p.x, z: p.z })),
+        holes: f.holes.map((h) => h.map((p) => ({ x: p.x, z: p.z }))),
+        area: f.outerArea - holeArea,
+        outerArea: f.outerArea,
+        ids,
+        edges: all.map((e) => ({
+          a: e.a,
+          b: e.b,
+          ids: e.ids,
+          virtual: e.virtual,
+        })),
+        key: `${min.x.toFixed(4)},${min.z.toFixed(4)}:${f.outerArea.toFixed(4)}`,
+      };
+    })
+    .filter((f) => f.area >= minArea)
+    .sort((p, q) => (p.key < q.key ? -1 : p.key > q.key ? 1 : 0));
 }
 
-/** Add a loose wall and convert newly closed wall loops into room entities. */
-export function addWallAndDetectRooms(
-  plan,
-  wall,
-  makeId,
-  { tolerance = 0.03 } = {},
+/**
+ * Bounded faces of a set of wall-like segments ({ id, x1, z1, x2, z2 }), after
+ * planarizing them (crossings and T-junctions become graph vertices).
+ * Each face lists `wallIds`: the ids of the segments around it.
+ */
+export function detectEnclosedFaces(
+  walls,
+  { tolerance = TOPOLOGY_TOLERANCE, minArea = MIN_ROOM_AREA } = {},
 ) {
-  const length = lengthOf(wall);
+  if (!Array.isArray(walls) || walls.length < 3) return [];
+  const { edges, vertices } = planarizeWalls(walls, [], {
+    tolerance,
+    apply: false,
+  });
+  return facesFromEdges(edges, vertices, { minArea }).map((f) => ({
+    ...f,
+    wallIds: f.ids,
+  }));
+}
+
+// ---- read-only edges -----------------------------------------------------------------
+
+const ROOM_EDGE = "__room:";
+const BOUNDARY_EDGE = "__boundary:";
+export const isVirtualId = (id) =>
+  typeof id === "string" &&
+  (id.startsWith(ROOM_EDGE) || id.startsWith(BOUNDARY_EDGE));
+const ringEdges = (prefix, id, floorId, points) =>
+  points.map((a, i) => {
+    const b = points[(i + 1) % points.length];
+    return {
+      id: `${prefix}${id}:${i}`,
+      floorId,
+      x1: a.x,
+      z1: a.z,
+      x2: b.x,
+      z2: b.z,
+      owner: id,
+    };
+  });
+
+function virtualEdges(plan, floorId) {
+  const out = [];
+  for (const b of (plan.boundaries || []).filter(onFloor(floorId)))
+    if (b.points?.length >= 3)
+      out.push(
+        ...ringEdges(
+          BOUNDARY_EDGE,
+          b.id,
+          floorId,
+          pointsOf({ shape: "polygon", polygonPoints: b.points }),
+        ),
+      );
+  // a room whose sides are its walls; an open area (walls: false, e.g. a
+  // courtyard receiver mask) has no walls and takes no part
+  for (const r of (plan.rooms || []).filter(onFloor(floorId)))
+    if (!isWallBound(r) && r.walls !== false)
+      out.push(...ringEdges(ROOM_EDGE, r.id, floorId, pointsOf(r)));
+  return out;
+}
+
+// ---- legacy room adoption --------------------------------------------------------------
+
+/** Convert a legacy room (whose sides are its walls) into walls + a wall-bound room. */
+export function adoptRoom(plan, roomId, makeId) {
+  const room = (plan.rooms || []).find((r) => r.id === roomId);
+  if (!room || isWallBound(room)) return { plan, walls: [] };
+  const walls = wallsFromRoom(room, plan.wallTypes || {}, makeId);
+  if (walls.error) return { plan, walls: [], error: walls.error };
+  return {
+    walls,
+    plan: {
+      ...plan,
+      rooms: plan.rooms.map((r) =>
+        r.id === roomId
+          ? {
+              ...r,
+              shape: "polygon",
+              polygonPoints: pointsOf(r),
+              wallBound: true,
+              wallIds: walls.map((w) => w.id),
+            }
+          : r,
+      ),
+      interiorWalls: [...(plan.interiorWalls || []), ...walls],
+      doors: openingsOntoWalls(room, walls, plan.doors || []),
+      windows: openingsOntoWalls(room, walls, plan.windows || []),
+      wallTypes: Object.fromEntries(
+        Object.entries(plan.wallTypes || {}).filter(
+          ([k]) => !k.startsWith(`${roomId}:`),
+        ),
+      ),
+    },
+  };
+}
+
+// ---- reconciliation ----------------------------------------------------------------
+
+// Start the outline at the corner nearest the room's previous first corner, so
+// corner numbers (vertex handles, edge indices) stay put while walls move.
+function alignTo(points, previous) {
+  const first = previous?.[0];
+  if (!first || points.length < 3) return points;
+  let best = 0;
+  points.forEach((p, i) => {
+    if (dist(p, first) < dist(points[best], first)) best = i;
+  });
+  return best ? [...points.slice(best), ...points.slice(0, best)] : points;
+}
+
+function roomFromFace(faceIn, base, realIds) {
+  const face = {
+    ...faceIn,
+    points: alignTo(faceIn.points, base.wallBound ? base.polygonPoints : null),
+  };
+  const xs = face.points.map((p) => p.x),
+    zs = face.points.map((p) => p.z);
+  const room = {
+    ...base,
+    shape: "polygon",
+    polygonPoints: face.points.map((p) => ({ x: p.x, z: p.z })),
+    x: Math.min(...xs),
+    z: Math.min(...zs),
+    width: Math.max(...xs) - Math.min(...xs),
+    depth: Math.max(...zs) - Math.min(...zs),
+    wallBound: true,
+    wallIds: face.ids.filter((id) => realIds.has(id)),
+  };
+  if (face.holes.length) room.holes = face.holes;
+  else delete room.holes;
+  return room;
+}
+
+const uniqueName = (taken, base) => {
+  if (!taken.has(base)) return base;
+  for (let n = 2; ; n++)
+    if (!taken.has(`${base} (${n})`)) return `${base} (${n})`;
+};
+
+function samePolygon(room, next) {
+  const a = room.polygonPoints || [],
+    b = next.polygonPoints;
   if (
-    !finitePoint(wall?.x1, wall?.z1) ||
-    !finitePoint(wall?.x2, wall?.z2) ||
-    length < MIN_WALL_LENGTH
+    a.length !== b.length ||
+    JSON.stringify(room.holes || []) !== JSON.stringify(next.holes || [])
   )
-    return { plan, added: false, error: "Draw a wall at least 1.5 cm long." };
-  const floorWalls = (plan.interiorWalls || []).filter(
-    (item) => item.floorId === wall.floorId,
+    return false;
+  return a.every(
+    (p, i) => Math.abs(p.x - b[i].x) < 1e-9 && Math.abs(p.z - b[i].z) < 1e-9,
   );
-  const duplicate = floorWalls.some(
-    (item) =>
-      (Math.hypot(
-        Number(item.x1) - Number(wall.x1),
-        Number(item.z1) - Number(wall.z1),
-      ) <= tolerance &&
-        Math.hypot(
-          Number(item.x2) - Number(wall.x2),
-          Number(item.z2) - Number(wall.z2),
-        ) <= tolerance) ||
-      (Math.hypot(
-        Number(item.x1) - Number(wall.x2),
-        Number(item.z1) - Number(wall.z2),
-      ) <= tolerance &&
-        Math.hypot(
-          Number(item.x2) - Number(wall.x1),
-          Number(item.z2) - Number(wall.z1),
-        ) <= tolerance),
+}
+
+/**
+ * Match faces to the floor's wall-bound rooms. Deterministic:
+ *  - pairs are ranked by overlapping area, then by the room's order in the plan;
+ *  - each room keeps at most one face (the largest overlap) and each face at
+ *    most one room id; a split's other faces become new rooms copying the
+ *    metadata of the room they came from; a merge keeps the id of the room
+ *    with the largest share and removes the others;
+ *  - a face that overlaps no room becomes a room only when it is bounded by a
+ *    wall changed in this transaction.
+ */
+function reconcile(
+  plan,
+  floorId,
+  faces,
+  { makeId, changed, realIds, preview },
+) {
+  const rooms = plan.rooms || [];
+  const bound = rooms
+    .map((r, index) => ({ r, index }))
+    .filter(({ r }) => r.floorId === floorId && isWallBound(r));
+  const candidates = faces.filter((f) => f.ids.some((id) => realIds.has(id)));
+  const pairs = [];
+  // fast path: a face bounded by exactly a room's walls is that room (a
+  // reshape keeps the wall set; a split or a merge always changes it)
+  const signature = (list) => [...list].sort().join("|");
+  const bySignature = new Map();
+  const byWall = new Map();
+  const boxes = new Map();
+  for (const entry of bound) {
+    const sig = signature(entry.r.wallIds || []);
+    if (!bySignature.has(sig)) bySignature.set(sig, []);
+    bySignature.get(sig).push(entry);
+    for (const id of entry.r.wallIds || []) {
+      if (!byWall.has(id)) byWall.set(id, []);
+      byWall.get(id).push(entry);
+    }
+    const pts = pointsOf(entry.r);
+    boxes.set(entry.r.id, {
+      minX: Math.min(...pts.map((p) => p.x)),
+      maxX: Math.max(...pts.map((p) => p.x)),
+      minZ: Math.min(...pts.map((p) => p.z)),
+      maxZ: Math.max(...pts.map((p) => p.z)),
+    });
+  }
+  const direct = new Set();
+  candidates.forEach((face, fi) => {
+    const same =
+      bySignature.get(signature(face.ids.filter((id) => realIds.has(id)))) ||
+      [];
+    if (same.length === 1 && !direct.has(same[0].r.id)) {
+      direct.add(same[0].r.id);
+      pairs.push({
+        fi,
+        roomId: same[0].r.id,
+        index: same[0].index,
+        overlap: 1e12 + face.area,
+        direct: true,
+      });
+      face.direct = true;
+    }
+  });
+  candidates.forEach((face, fi) => {
+    if (face.direct) return;
+    const xs = face.points.map((p) => p.x),
+      zs = face.points.map((p) => p.z);
+    const fb = {
+      minX: Math.min(...xs),
+      maxX: Math.max(...xs),
+      minZ: Math.min(...zs),
+      maxZ: Math.max(...zs),
+    };
+    const near = bound.filter(({ r }) => {
+      if (direct.has(r.id)) return false;
+      const b = boxes.get(r.id);
+      return (
+        b.maxX > fb.minX &&
+        b.minX < fb.maxX &&
+        b.maxZ > fb.minZ &&
+        b.minZ < fb.maxZ
+      );
+    });
+    const sharing = new Set(
+      face.ids
+        .flatMap((id) => byWall.get(id) || [])
+        .filter(({ r }) => !direct.has(r.id)),
+    );
+    if (!near.length && !sharing.size) return;
+    const samples = near.length ? faceSamples(face) : [];
+    const share = face.area / Math.max(1, samples.length);
+    const hitRooms = new Set();
+    for (const { r, index } of near) {
+      const rings = roomRings(r);
+      let hits = 0;
+      for (const s of samples) if (faceContains(rings, s.x, s.z)) hits++;
+      if (hits) {
+        pairs.push({ fi, roomId: r.id, index, overlap: hits * share });
+        hitRooms.add(r.id);
+      }
+    }
+    // no common area (the walls were moved far, e.g. by a whole-floor
+    // transform): the walls they share still tie the face to the room
+    for (const { r, index } of sharing) {
+      if (hitRooms.has(r.id)) continue;
+      const own = new Set(r.wallIds || []);
+      const common = face.ids.filter((id) => own.has(id)).length;
+      if (common && common * 2 >= Math.min(own.size, face.ids.length))
+        pairs.push({
+          fi,
+          roomId: r.id,
+          index,
+          overlap: common * 1e-9,
+          byWalls: true,
+        });
+    }
+  });
+  pairs.sort(
+    (p, q) => q.overlap - p.overlap || p.index - q.index || p.fi - q.fi,
   );
-  if (duplicate)
+  const faceRoom = new Map(),
+    roomFace = new Map();
+  for (const p of pairs) {
+    if (faceRoom.has(p.fi) || roomFace.has(p.roomId)) continue;
+    faceRoom.set(p.fi, p.roomId);
+    roomFace.set(p.roomId, p.fi);
+  }
+  const byId = new Map(rooms.map((r) => [r.id, r]));
+  const taken = new Set(rooms.map((r) => r.name));
+  const updated = new Map();
+  const created = [];
+  const mergedInto = {};
+  const splitFrom = {};
+  candidates.forEach((face, fi) => {
+    const keep = faceRoom.get(fi);
+    if (keep) {
+      const old = byId.get(keep);
+      const next = roomFromFace(face, old, realIds);
+      updated.set(
+        keep,
+        samePolygon(old, next) &&
+          JSON.stringify(old.wallIds) === JSON.stringify(next.wallIds)
+          ? old
+          : next,
+      );
+      return;
+    }
+    const parentPair = pairs.find((p) => p.fi === fi && !p.byWalls);
+    if (!parentPair && !face.ids.some((id) => changed.has(id))) return;
+    if (preview) return; // a drag only reshapes existing rooms
+    const parent = parentPair && byId.get(parentPair.roomId);
+    const heights = face.ids
+      .map((id) => plan.interiorWalls.find((w) => w.id === id))
+      .map((w) => Number(w?.height))
+      .filter((h) => h > 0);
+    const base = parent
+      ? {
+          ...parent,
+          id: makeId(),
+          name: uniqueName(taken, parent.name || "Room"),
+        }
+      : {
+          id: makeId(),
+          floorId,
+          name: uniqueName(taken, `Room ${rooms.length + created.length + 1}`),
+          material: "drywall",
+          height: heights.length ? Math.max(...heights) : 3,
+        };
+    taken.add(base.name);
+    const room = roomFromFace(face, base, realIds);
+    if (parent) splitFrom[room.id] = parent.id;
+    created.push(room);
+  });
+  const removed = [];
+  for (const { r } of bound) {
+    if (updated.has(r.id)) continue;
+    if (preview) continue; // keep the room while dragging; the final commit decides
+    removed.push(r.id);
+    const into = pairs.find(
+      (p) => p.roomId === r.id && !p.byWalls && faceRoom.has(p.fi),
+    );
+    if (into) mergedInto[r.id] = faceRoom.get(into.fi);
+  }
+  const gone = new Set(removed);
+  const nextRooms = [];
+  for (const r of rooms) {
+    if (gone.has(r.id)) continue;
+    nextRooms.push(updated.get(r.id) || r);
+  }
+  nextRooms.push(...created);
+  return {
+    rooms: nextRooms,
+    created,
+    updated: [...updated.entries()]
+      .filter(([id, r]) => r !== byId.get(id))
+      .map(([id]) => id),
+    removed,
+    mergedInto,
+    splitFrom,
+  };
+}
+
+// ---- transactions ------------------------------------------------------------------------
+
+/** Collinear, end-to-end, otherwise identical walls meeting at a free vertex merge. */
+function mergeAtVertices(
+  walls,
+  points,
+  tol,
+  doors,
+  windows,
+  allowed = () => true,
+) {
+  let list = walls,
+    d = doors,
+    w = windows;
+  const compatible = (a, b) => {
+    const strip = ({ id, name, x1, z1, x2, z2, ...rest }) =>
+      JSON.stringify(Object.entries(rest).sort());
+    return strip(a) === strip(b);
+  };
+  for (const p of points) {
+    const ends = list.filter(
+      (x) =>
+        dist({ x: num(x.x1), z: num(x.z1) }, p) <= tol ||
+        dist({ x: num(x.x2), z: num(x.z2) }, p) <= tol,
+    );
+    if (ends.length !== 2) continue;
+    const [a, b] = ends;
+    const ax = num(a.x2) - num(a.x1),
+      az = num(a.z2) - num(a.z1),
+      bx = num(b.x2) - num(b.x1),
+      bz = num(b.z2) - num(b.z1);
+    if (
+      Math.abs(cross(ax, az, bx, bz)) /
+        (Math.hypot(ax, az) * Math.hypot(bx, bz)) >
+      1e-4
+    )
+      continue;
+    if (!compatible(a, b) || !allowed(a, b)) continue;
+    const first = list.indexOf(a) < list.indexOf(b) ? a : b,
+      second = first === a ? b : a;
+    const doorsMerged = mergeTwoWalls(first, second, d);
+    const windowsMerged = mergeTwoWalls(first, second, w);
+    d = doorsMerged.items;
+    w = windowsMerged.items;
+    list = list
+      .filter((x) => x.id !== second.id)
+      .map((x) => (x.id === first.id ? doorsMerged.wall : x));
+  }
+  return { walls: list, doors: d, windows: w };
+}
+
+/**
+ * Run one topology transaction on a floor.
+ *
+ * plan: the plan *after* the caller's wall edit (walls added/moved/removed).
+ * changedIds: walls created or reshaped by the edit (new faces they bound may
+ *   become rooms).
+ * mergeAt: points where walls were removed; compatible collinear walls meeting
+ *   there are merged back into one.
+ * preview: no wall splitting, no room created or removed (pointer drags).
+ *
+ * Returns { plan, created, updated, removed, mergedInto, splits, warnings }.
+ */
+export function applyTopology(
+  plan,
+  floorId,
+  {
+    makeId,
+    changedIds = [],
+    mergeAt = [],
+    tolerance = TOPOLOGY_TOLERANCE,
+    preview = false,
+  } = {},
+) {
+  const tol = tolerance;
+  let working = plan;
+  const changed = new Set(changedIds);
+  const warnings = [];
+  let splits = {};
+  if (!preview && mergeAt.length) {
+    const floorWalls = working.interiorWalls.filter(onFloor(floorId));
+    const merged = mergeAtVertices(
+      floorWalls,
+      mergeAt,
+      tol,
+      working.doors || [],
+      working.windows || [],
+    );
+    working = {
+      ...working,
+      interiorWalls: replaceFloorWalls(
+        working.interiorWalls,
+        floorId,
+        merged.walls,
+      ),
+      doors: merged.doors,
+      windows: merged.windows,
+    };
+  }
+  for (let pass = 0; pass < 4; pass++) {
+    const floorWalls = working.interiorWalls.filter(onFloor(floorId));
+    const pl = planarizeWalls(floorWalls, virtualEdges(working, floorId), {
+      tolerance: tol,
+      makeId,
+      apply: !preview,
+      active: changed,
+      doors: working.doors || [],
+      windows: working.windows || [],
+    });
+    for (const [old, ids] of Object.entries(pl.splits))
+      if (changed.has(old)) ids.forEach((id) => changed.add(id));
+    const faces = facesFromEdges(pl.edges, pl.vertices);
+    const realIds = new Set(pl.walls.filter(onFloor(floorId)).map((w) => w.id));
+    if (!preview) {
+      // a face inside a legacy room needs that room as walls first (so it can split)
+      const legacy = (working.rooms || []).filter(
+        (r) =>
+          r.floorId === floorId &&
+          !isWallBound(r) &&
+          r.shape !== "circle" &&
+          r.walls !== false,
+      );
+      const adopt = new Set();
+      for (const face of faces) {
+        if (!face.ids.some((id) => changed.has(id))) continue;
+        const probe = interiorPoint(face);
+        if (!probe) continue;
+        for (const r of legacy) {
+          const ownFace = face.ids.every((id) =>
+            id.startsWith(`${ROOM_EDGE}${r.id}:`),
+          );
+          if (!ownFace && faceContains(roomRings(r), probe.x, probe.z))
+            adopt.add(r.id);
+        }
+      }
+      if (adopt.size && pass < 3) {
+        for (const id of adopt) {
+          const result = adoptRoom(working, id, makeId);
+          if (result.error) warnings.push(result.error);
+          working = result.plan;
+          result.walls.forEach((w) => changed.add(w.id));
+        }
+        continue;
+      }
+    }
+    splits = mergeSplits(splits, pl.splits);
+    warnings.push(...pl.warnings);
+    if (!preview && pl.dropPoints.length && pass < 3) {
+      // only pieces of one original wall join again (a new wall continuing an
+      // old one in line stays its own wall)
+      const origin = new Map();
+      for (const [old, pieces] of Object.entries(pl.splits))
+        for (const p of pieces) origin.set(p, old);
+      const sameOrigin = (a, b) =>
+        (origin.get(a.id) || a.id) === (origin.get(b.id) || b.id);
+      const merged = mergeAtVertices(
+        pl.walls.filter(onFloor(floorId)),
+        pl.dropPoints,
+        tol,
+        pl.doors,
+        pl.windows,
+        sameOrigin,
+      );
+      if (merged.walls.length !== pl.walls.length) {
+        working = {
+          ...working,
+          interiorWalls: replaceFloorWalls(
+            working.interiorWalls,
+            floorId,
+            merged.walls,
+          ),
+          doors: merged.doors,
+          windows: merged.windows,
+        };
+        continue;
+      }
+    }
+    working = {
+      ...working,
+      interiorWalls: preview
+        ? working.interiorWalls
+        : replaceFloorWalls(working.interiorWalls, floorId, pl.walls),
+      doors: pl.doors,
+      windows: pl.windows,
+    };
+    const rec = reconcile(working, floorId, faces, {
+      makeId,
+      changed,
+      realIds,
+      preview,
+    });
+    return {
+      plan: { ...working, rooms: rec.rooms },
+      created: rec.created,
+      updated: rec.updated,
+      removed: rec.removed,
+      mergedInto: rec.mergedInto,
+      splitFrom: rec.splitFrom,
+      splits,
+      warnings,
+    };
+  }
+  return {
+    plan: working,
+    created: [],
+    updated: [],
+    removed: [],
+    mergedInto: {},
+    splitFrom: {},
+    splits,
+    warnings,
+  };
+}
+
+// split maps of successive passes, composed: old id -> final piece ids
+function mergeSplits(first, second) {
+  const out = {};
+  for (const [id, pieces] of Object.entries(first))
+    out[id] = pieces.flatMap((p) => second[p] || [p]);
+  for (const [id, pieces] of Object.entries(second))
+    if (!(id in out)) out[id] = pieces;
+  return out;
+}
+
+function replaceFloorWalls(all, floorId, floorWalls) {
+  const out = [];
+  let inserted = false;
+  for (const w of all || []) {
+    if (w.floorId !== floorId) out.push(w);
+    else if (!inserted) {
+      out.push(...floorWalls);
+      inserted = true;
+    }
+  }
+  if (!inserted) out.push(...floorWalls);
+  return out;
+}
+
+const endsMeet = (wall, other, tol) => {
+  const p = [
+    [num(wall.x1), num(wall.z1), num(other.x1), num(other.z1)],
+    [num(wall.x2), num(wall.z2), num(other.x2), num(other.z2)],
+    [num(wall.x1), num(wall.z1), num(other.x2), num(other.z2)],
+    [num(wall.x2), num(wall.z2), num(other.x1), num(other.z1)],
+  ];
+  return (
+    (Math.hypot(p[0][0] - p[0][2], p[0][1] - p[0][3]) <= tol &&
+      Math.hypot(p[1][0] - p[1][2], p[1][1] - p[1][3]) <= tol) ||
+    (Math.hypot(p[2][0] - p[2][2], p[2][1] - p[2][3]) <= tol &&
+      Math.hypot(p[3][0] - p[3][2], p[3][1] - p[3][3]) <= tol)
+  );
+};
+
+/**
+ * Add one or more walls (a connected chain) and update rooms.
+ * Returns { plan, added, error?, rooms: created rooms, wallIds: final ids of
+ * the new walls' pieces, ...applyTopology result }.
+ */
+export function addWalls(
+  plan,
+  walls,
+  makeId,
+  { tolerance = TOPOLOGY_TOLERANCE } = {},
+) {
+  const list = (Array.isArray(walls) ? walls : [walls]).filter(Boolean);
+  for (const w of list)
+    if (!finite(w.x1, w.z1, w.x2, w.z2) || wallLength(w) < MIN_WALL_LENGTH)
+      return { plan, added: false, error: "Draw a wall at least 1.5 cm long." };
+  const floorId = list[0]?.floorId;
+  const existing = (plan.interiorWalls || []).filter(onFloor(floorId));
+  if (list.every((w) => existing.some((x) => endsMeet(w, x, tolerance))))
     return {
       plan,
       added: false,
       error: "A wall already exists along that segment.",
     };
-
-  const walls = [...(plan.interiorWalls || []), wall];
-  const roomEdges = (plan.rooms || [])
-    .filter((room) => room.floorId === wall.floorId)
-    .flatMap((room) => {
-      const points = pointsOf(room);
-      return points.map((a, index) => {
-        const b = points[(index + 1) % points.length];
-        return {
-          id: `__room-edge:${room.id}:${index}`,
-          floorId: room.floorId,
-          x1: a.x,
-          z1: a.z,
-          x2: b.x,
-          z2: b.z,
-          material: room.material || "drywall",
-          height: room.height,
-        };
-      });
-    });
-  const graphWalls = [...walls, ...roomEdges];
-  const faces = detectEnclosedFaces(
-    graphWalls.filter((item) => item.floorId === wall.floorId),
-    { tolerance },
-  )
-    .filter((face) => face.wallIds.includes(wall.id))
-    .filter((face) => {
-      const shape = { shape: "polygon", polygonPoints: face.points };
-      return !(plan.rooms || []).some(
-        (room) => room.floorId === wall.floorId && isNestedIn(shape, room),
-      );
-    });
-  if (!faces.length)
-    return { plan: { ...plan, interiorWalls: walls }, added: true, rooms: [] };
-
-  const byId = new Map(graphWalls.map((item) => [item.id, item]));
-  const usedIds = new Set(faces.flatMap((face) => face.wallIds));
-  let rooms = [...(plan.rooms || [])];
-  let doors = plan.doors || [];
-  let windows = plan.windows || [];
-  const created = [];
-  for (const face of faces) {
-    const sourceWalls = face.wallIds.map((id) => byId.get(id)).filter(Boolean);
-    const xs = face.points.map((point) => point.x),
-      zs = face.points.map((point) => point.z);
-    const counts = new Map();
-    for (const source of sourceWalls) {
-      const material = source.material || "drywall";
-      counts.set(material, (counts.get(material) || 0) + 1);
-    }
-    const material =
-      [...counts].sort((a, b) => b[1] - a[1])[0]?.[0] || "drywall";
-    const room = {
-      id: makeId(),
-      floorId: wall.floorId,
-      name: `Room ${rooms.length + 1}`,
-      shape: "polygon",
-      x: Math.min(...xs),
-      z: Math.min(...zs),
-      width: Math.max(...xs) - Math.min(...xs),
-      depth: Math.max(...zs) - Math.min(...zs),
-      height:
-        Math.max(...sourceWalls.map((item) => Number(item.height) || 0), 0) ||
-        3,
-      material,
-      polygonPoints: face.points.map((point) => ({ x: point.x, z: point.z })),
-    };
-    rooms.push(room);
-    doors = openingsOntoRoom(room, sourceWalls, doors);
-    windows = openingsOntoRoom(room, sourceWalls, windows);
-    created.push(room);
-  }
-
-  return {
-    plan: {
-      ...plan,
-      rooms,
-      doors,
-      windows,
-      interiorWalls: walls.filter((item) => !usedIds.has(item.id)),
-    },
-    added: true,
-    rooms: created,
+  const next = {
+    ...plan,
+    interiorWalls: [...(plan.interiorWalls || []), ...list],
   };
+  const result = applyTopology(next, floorId, {
+    makeId,
+    changedIds: list.map((w) => w.id),
+    tolerance,
+  });
+  const finalIds = list.flatMap((w) => result.splits[w.id] || [w.id]);
+  const present = new Set(result.plan.interiorWalls.map((w) => w.id));
+  const wallIds = finalIds.filter((id) => present.has(id));
+  if (!wallIds.length)
+    return {
+      plan,
+      added: false,
+      error: "A wall already exists along that segment.",
+    };
+  return { ...result, added: true, rooms: result.created, wallIds };
+}
+
+/** Backwards-compatible single-wall entry point. */
+export function addWallAndDetectRooms(plan, wall, makeId, options) {
+  return addWalls(plan, [wall], makeId, options);
+}
+
+/** Delete walls (and their openings); rooms bounded by them merge or disappear. */
+export function deleteWalls(
+  plan,
+  ids,
+  makeId,
+  { tolerance = TOPOLOGY_TOLERANCE } = {},
+) {
+  const gone = new Set(ids);
+  const removedWalls = (plan.interiorWalls || []).filter((w) => gone.has(w.id));
+  if (!removedWalls.length)
+    return {
+      plan,
+      created: [],
+      updated: [],
+      removed: [],
+      mergedInto: {},
+      warnings: [],
+    };
+  const floorId = removedWalls[0].floorId;
+  const mergeAt = removedWalls.flatMap((w) => [
+    { x: num(w.x1), z: num(w.z1) },
+    { x: num(w.x2), z: num(w.z2) },
+  ]);
+  const next = {
+    ...plan,
+    interiorWalls: plan.interiorWalls.filter((w) => !gone.has(w.id)),
+    doors: (plan.doors || []).filter((d) => !gone.has(d.wallId)),
+    windows: (plan.windows || []).filter((w) => !gone.has(w.wallId)),
+  };
+  return applyTopology(next, floorId, { makeId, mergeAt, tolerance });
+}
+
+// Openings of a wall whose ends moved stay where they were in the plan.
+function keepOpeningsInPlace(items, before, after) {
+  const old = new Map(before.map((w) => [w.id, w]));
+  const now = new Map(after.map((w) => [w.id, w]));
+  return items.map((o) => {
+    const a = old.get(o.wallId),
+      b = now.get(o.wallId);
+    if (!a || !b || a === b) return o;
+    const la = wallLength(a) || 1,
+      lb = wallLength(b) || 1;
+    const sx = num(a.x1) + ((num(a.x2) - num(a.x1)) * num(o.offset)) / la,
+      sz = num(a.z1) + ((num(a.z2) - num(a.z1)) * num(o.offset)) / la;
+    const t =
+      ((sx - num(b.x1)) * (num(b.x2) - num(b.x1)) +
+        (sz - num(b.z1)) * (num(b.z2) - num(b.z1))) /
+      (lb * lb);
+    const offset = Math.max(
+      0,
+      Math.min(Math.max(0, lb - num(o.width)), t * lb),
+    );
+    return Math.abs(offset - num(o.offset)) < 1e-12 ? o : { ...o, offset };
+  });
+}
+
+/**
+ * Move wall ends. `moves`: [{ x, z, dx, dz }] — every wall end of the floor at
+ * (x, z) moves by (dx, dz), so walls joined at a vertex stay joined.
+ * `carried`: ids of walls dragged as a whole (their openings ride along);
+ * openings of other walls keep their position in the plan.
+ */
+export function moveWallEnds(
+  plan,
+  floorId,
+  moves,
+  { tolerance = TOPOLOGY_TOLERANCE, carried = [] } = {},
+) {
+  const carry = new Set(carried);
+  const before = (plan.interiorWalls || []).filter(onFloor(floorId));
+  const shift = (x, z) => {
+    for (const m of moves)
+      if (Math.hypot(x - m.x, z - m.z) <= tolerance)
+        return [x + m.dx, z + m.dz];
+    return null;
+  };
+  const after = before.map((w) => {
+    const a = shift(num(w.x1), num(w.z1)),
+      b = shift(num(w.x2), num(w.z2));
+    if (!a && !b) return w;
+    return {
+      ...w,
+      ...(a ? { x1: a[0], z1: a[1] } : {}),
+      ...(b ? { x2: b[0], z2: b[1] } : {}),
+    };
+  });
+  const moved = after.filter((w, i) => w !== before[i] && !carry.has(w.id));
+  const keep = (items) =>
+    keepOpeningsInPlace(
+      items,
+      before.filter((w) => !carry.has(w.id)),
+      moved,
+    );
+  return {
+    ...plan,
+    interiorWalls: replaceFloorWalls(plan.interiorWalls, floorId, after),
+    doors: keep(plan.doors || []),
+    windows: keep(plan.windows || []),
+  };
+}
+
+/**
+ * Translate walls by (dx, dz). An end that sits on a straight run of two other
+ * walls (a T-junction) slides along that run, so a partition moves along its
+ * host walls instead of bending them; other joined ends drag their neighbours.
+ */
+export function moveWalls(
+  plan,
+  ids,
+  dx,
+  dz,
+  { tolerance = TOPOLOGY_TOLERANCE } = {},
+) {
+  const set = new Set(ids);
+  const walls = (plan.interiorWalls || []).filter((w) => set.has(w.id));
+  if (!walls.length) return plan;
+  const floorId = walls[0].floorId;
+  const floorWalls = plan.interiorWalls.filter(onFloor(floorId));
+  const points = [];
+  for (const w of walls)
+    for (const p of [
+      { x: num(w.x1), z: num(w.z1) },
+      { x: num(w.x2), z: num(w.z2) },
+    ])
+      if (!points.some((q) => dist(p, q) <= tolerance)) points.push(p);
+  const moves = points.map((p) => {
+    const others = floorWalls.filter(
+      (w) =>
+        !set.has(w.id) &&
+        (dist({ x: num(w.x1), z: num(w.z1) }, p) <= tolerance ||
+          dist({ x: num(w.x2), z: num(w.z2) }, p) <= tolerance),
+    );
+    if (others.length === 2) {
+      const [a, b] = others;
+      const ax = num(a.x2) - num(a.x1),
+        az = num(a.z2) - num(a.z1),
+        bx = num(b.x2) - num(b.x1),
+        bz = num(b.z2) - num(b.z1);
+      const la = Math.hypot(ax, az);
+      if (
+        la &&
+        Math.abs(cross(ax, az, bx, bz)) / (la * Math.hypot(bx, bz)) < 1e-4
+      ) {
+        const ux = ax / la,
+          uz = az / la,
+          along = dx * ux + dz * uz;
+        return { ...p, dx: ux * along, dz: uz * along };
+      }
+    }
+    return { ...p, dx, dz };
+  });
+  return moveWallEnds(plan, floorId, moves, { tolerance, carried: ids });
+}
+
+// ---- metrics --------------------------------------------------------------------------------
+
+/** Area, perimeter, volume, wall lengths, adjacency and shared walls of a room. */
+export function roomMetrics(plan, room) {
+  const outer = pointsOf(room);
+  const holes = room.holes || [];
+  const perimeterOf = (ring) =>
+    ring.reduce((s, p, i) => s + dist(p, ring[(i + 1) % ring.length]), 0);
+  const area =
+    Math.abs(signedArea(outer)) -
+    holes.reduce((s, h) => s + Math.abs(signedArea(h)), 0);
+  const height = Number(room.height) || 3;
+  const walls = isWallBound(room)
+    ? (room.wallIds || [])
+        .map((id) => (plan.interiorWalls || []).find((w) => w.id === id))
+        .filter(Boolean)
+    : [];
+  const wallIds = new Set(walls.map((w) => w.id));
+  const adjacent = (plan.rooms || []).filter(
+    (r) =>
+      r.id !== room.id &&
+      r.floorId === room.floorId &&
+      isWallBound(r) &&
+      (r.wallIds || []).some((id) => wallIds.has(id)),
+  );
+  const shared = [...wallIds].filter((id) =>
+    adjacent.some((r) => r.wallIds.includes(id)),
+  );
+  return {
+    area,
+    perimeter:
+      perimeterOf(outer) + holes.reduce((s, h) => s + perimeterOf(h), 0),
+    ceilingHeight: height,
+    volume: area * height,
+    walls: walls.map((w) => ({
+      id: w.id,
+      length: wallLength(w),
+      material: w.material || "drywall",
+      height: Number(w.height) || 3,
+    })),
+    adjacentRoomIds: adjacent.map((r) => r.id),
+    sharedWallIds: shared,
+  };
+}
+
+/**
+ * Check a floor's wall-bound rooms against the walls: every referenced wall
+ * exists and the room polygon is still a face of the wall graph.
+ */
+export function validateTopology(
+  plan,
+  floorId,
+  { tolerance = TOPOLOGY_TOLERANCE } = {},
+) {
+  const issues = [];
+  const walls = new Set((plan.interiorWalls || []).map((w) => w.id));
+  for (const r of (plan.rooms || []).filter(
+    (x) => x.floorId === floorId && isWallBound(x),
+  )) {
+    const missing = (r.wallIds || []).filter(
+      (id) => !walls.has(id) && !isVirtualId(id),
+    );
+    if (missing.length)
+      issues.push({ roomId: r.id, issue: "missing-walls", ids: missing });
+    if (Math.abs(signedArea(pointsOf(r))) < MIN_ROOM_AREA)
+      issues.push({ roomId: r.id, issue: "degenerate" });
+  }
+  const pl = planarizeWalls(
+    (plan.interiorWalls || []).filter(onFloor(floorId)),
+    virtualEdges(plan, floorId),
+    {
+      tolerance,
+      apply: false,
+    },
+  );
+  const faces = facesFromEdges(pl.edges, pl.vertices);
+  for (const r of (plan.rooms || []).filter(
+    (x) => x.floorId === floorId && isWallBound(x),
+  )) {
+    const probe = interiorPoint(roomRings(r));
+    const face = probe && faces.find((f) => faceContains(f, probe.x, probe.z));
+    if (
+      !face ||
+      Math.abs(
+        face.area -
+          (Math.abs(signedArea(pointsOf(r))) -
+            (r.holes || []).reduce((s, h) => s + Math.abs(signedArea(h)), 0)),
+      ) > 0.01
+    )
+      issues.push({ roomId: r.id, issue: "not-a-face" });
+  }
+  return issues;
+}
+
+/**
+ * Re-derive the outline (and holes) of wall-bound rooms from their walls on
+ * every floor whose walls, rooms or boundary changed between `before` and
+ * `plan`. Never creates, removes or splits anything: it keeps the derived
+ * room geometry in step with walls moved by any edit (drag, rotate, move with
+ * contents, floor registration ...). Commits happen through applyTopology.
+ */
+export function syncWallBoundRooms(plan, before = null) {
+  const rooms = plan.rooms || [];
+  if (!rooms.some(isWallBound)) return plan;
+  if (
+    before &&
+    plan.interiorWalls === before.interiorWalls &&
+    plan.rooms === before.rooms &&
+    plan.boundaries === before.boundaries
+  )
+    return plan;
+  const floors = [...new Set(rooms.filter(isWallBound).map((r) => r.floorId))];
+  let out = plan;
+  for (const floorId of floors) {
+    if (before) {
+      const same = (key) => {
+        const a = (plan[key] || []).filter(onFloor(floorId)),
+          b = (before[key] || []).filter(onFloor(floorId));
+        return a.length === b.length && a.every((x, i) => x === b[i]);
+      };
+      if (same("interiorWalls") && same("rooms") && same("boundaries"))
+        continue;
+    }
+    out = applyTopology(out, floorId, { preview: true }).plan;
+  }
+  return out;
+}
+
+/** Floors whose wall-bound rooms no longer match their walls (for load-time checks). */
+export function topologyIssues(plan) {
+  const floors = [
+    ...new Set((plan.rooms || []).filter(isWallBound).map((r) => r.floorId)),
+  ];
+  return floors.flatMap((floorId) =>
+    validateTopology(plan, floorId).map((issue) => ({ floorId, ...issue })),
+  );
 }

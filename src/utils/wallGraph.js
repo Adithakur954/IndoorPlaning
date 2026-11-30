@@ -14,7 +14,9 @@ const ANGLE_TOLERANCE = 1e-3;
 const MIN_LENGTH = 0.015;
 
 export function buildWalls(plan, floorId) {
-  const rooms = plan.rooms.filter((r) => r.floorId === floorId);
+  // a room found from walls (wallBound) has no walls of its own: its walls are
+  // the interior walls around it, read by every consumer as loose walls
+  const rooms = plan.rooms.filter((r) => r.floorId === floorId && !r.wallBound);
   const doors = plan.doors.filter((d) => d.floorId === floorId);
   const windows = plan.windows.filter((w) => w.floorId === floorId);
   const segments = [];
@@ -56,7 +58,10 @@ export function buildWalls(plan, floorId) {
   // the boundary first, so it wins the material of a wall it shares with rooms
   for (const outline of boundaryAreas(plan, floorId))
     addEdges(outline, { type: "boundary" });
-  for (const room of rooms) addEdges(room, { type: "room" });
+  // Open areas can keep a polygon for the receiver mask without enclosing it.
+  for (const room of rooms) {
+    if (room.walls !== false) addEdges(room, { type: "room" });
+  }
 
   // ---- group segments on the same line -----------------------------------
   const groups = [];

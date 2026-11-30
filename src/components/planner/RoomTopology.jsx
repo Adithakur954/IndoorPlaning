@@ -1,0 +1,84 @@
+import React from "react";
+import Field from "../ui/Field.jsx";
+import { roomMetrics } from "../../utils/geometryTopology.js";
+import {
+  formatArea,
+  formatLength,
+  useMeasurementUnit,
+} from "../../utils/measurementUnits.jsx";
+
+const MATERIALS = ["drywall", "wood", "glass", "brick", "concrete", "metal"];
+
+// A room found from walls: its measurements and the walls around it, each with
+// its own material (a wall shared with another room is one wall for both).
+export default function RoomTopology({ room, plan, mutate, onSelectWall }) {
+  const unit = useMeasurementUnit();
+  if (!room?.wallBound) return null;
+  const m = roomMetrics(plan, room);
+  const names = new Map((plan.rooms || []).map((r) => [r.id, r.name || r.id]));
+  const sharedWith = (wallId) =>
+    (plan.rooms || [])
+      .filter(
+        (r) =>
+          r.id !== room.id && r.wallBound && (r.wallIds || []).includes(wallId),
+      )
+      .map((r) => names.get(r.id));
+  const setMaterial = (wallId, material) =>
+    mutate((p) => ({
+      ...p,
+      interiorWalls: p.interiorWalls.map((w) =>
+        w.id === wallId ? { ...w, material } : w,
+      ),
+    }));
+  return (
+    <div className="room-materials room-topology">
+      <h4>Room from walls</h4>
+      <div className="mini-stat">
+        Area {formatArea(m.area, unit, 2)} · perimeter{" "}
+        {formatLength(m.perimeter, unit)} · volume{" "}
+        {(m.volume * (unit === "ft" ? 35.3147 : 1)).toFixed(1)}{" "}
+        {unit === "ft" ? "ft³" : "m³"}
+      </div>
+      <div className="mini-stat">
+        Ceiling height {formatLength(m.ceilingHeight, unit)}
+        {room.holes?.length
+          ? ` · ${room.holes.length} opening(s) in the floor area (shaft / courtyard)`
+          : ""}
+      </div>
+      {m.adjacentRoomIds.length > 0 && (
+        <div className="mini-stat">
+          Next to: {m.adjacentRoomIds.map((id) => names.get(id)).join(", ")}
+        </div>
+      )}
+      <small className="hint">
+        The outline follows these walls. Move a wall or a corner to reshape the
+        room; draw a wall across it to split it, delete a dividing wall to merge
+        rooms.
+      </small>
+      {m.walls.map((w, i) => {
+        const shared = sharedWith(w.id);
+        return (
+          <React.Fragment key={w.id}>
+            <Field
+              label={`Wall ${i + 1} · ${formatLength(w.length, unit)} · ${formatLength(w.height, unit)} high${
+                shared.length ? ` (shared with ${shared.join(", ")})` : ""
+              }`}
+              value={w.material}
+              options={MATERIALS}
+              onChange={(value) => setMaterial(w.id, value)}
+            />
+            {onSelectWall && (
+              <button
+                type="button"
+                className="link-button"
+                onClick={() => onSelectWall(w.id)}
+              >
+                Select wall {i + 1}
+              </button>
+            )}
+          </React.Fragment>
+        );
+      })}
+    </div>
+  );
+}

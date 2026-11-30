@@ -6,6 +6,7 @@ import React, { useEffect, useState } from "react";
 import Plan2D from "../planner/Plan2D.jsx";
 import Plan3D from "../planner/Plan3D.jsx";
 import RoomMaterials from "../planner/RoomMaterials.jsx";
+import RoomTopology from "../planner/RoomTopology.jsx";
 import { EditorToolOptions } from "../planner/EditorMenu.jsx";
 import Field from "../ui/Field.jsx";
 import { formatArea, useMeasurementUnit } from "../../utils/measurementUnits.jsx";
@@ -42,6 +43,8 @@ export default function DesignPanel({
   floorId,
   snap,
   setSnap,
+  snapGrid,
+  endDrag,
   isStatic,
   showRoomNames,
   showFurnitureNames = true,
@@ -223,8 +226,22 @@ export default function DesignPanel({
       : null;
   const polygonVertices =
     selected?.type === "room" && obj?.shape === "polygon" ? pointsOf(obj) : [];
-  const roomFieldKeys =
-    obj?.shape === "circle"
+  // a wall's exact length and direction (degrees counter-clockwise from +x on
+  // screen); typing them moves its second end
+  const wallDims =
+    selected?.type === "wall" && obj
+      ? {
+          length: Math.round(Math.hypot(num(obj.x2) - num(obj.x1), num(obj.z2) - num(obj.z1)) * 1e4) / 1e4,
+          angleDeg:
+            Math.round(
+              (((Math.atan2(-(num(obj.z2) - num(obj.z1)), num(obj.x2) - num(obj.x1)) * 180) / Math.PI + 360) % 360) * 100,
+            ) / 100,
+        }
+      : null;
+  const roomFieldKeys = obj?.wallBound
+    ? // the outline comes from the walls: x / z move them, the rest is edited on the walls
+      ["name", "x", "z", "height", "apMounting", "receiverGrid"]
+    : obj?.shape === "circle"
       ? ["name", "shape", "x", "z", "radius", "height", "material", "apMounting", "receiverGrid"]
       : obj?.shape === "polygon"
         ? ["name", "shape", "x", "z", "height", "material", "apMounting", "receiverGrid"]
@@ -337,6 +354,8 @@ export default function DesignPanel({
                 floorId,
                 tool,
                 snap,
+                snapGrid,
+                onDragEnd: endDrag,
                 isStatic,
                 showRoomNames,
                 showFurnitureNames,
@@ -384,6 +403,7 @@ export default function DesignPanel({
                 floorId,
                 tool,
                 snap,
+                onDragEnd: endDrag,
                 isStatic,
                 showRoomNames,
                 showFurnitureNames,
@@ -543,7 +563,7 @@ export default function DesignPanel({
                       : selected.type === "boundary"
                         ? ["name", "height", "material"]
                       : selected.type === "wall"
-                        ? ["name", "x1", "z1", "x2", "z2", "material"]
+                        ? ["name", "x1", "z1", "x2", "z2", "length", "angleDeg", "height", "material"]
                         : selected.type === "furniture"
                           ? ["name", "x", "z", "width", "depth", "height"]
                           : obj.wallId
@@ -582,9 +602,15 @@ export default function DesignPanel({
                         label={key === "heightM" ? "Mounting height" : key.replace(/([A-Z])/g, " $1")}
                         measurement={[
                           "x", "z", "width", "depth", "height", "radius", "heightM",
-                          "x1", "x2", "z1", "z2", "offset", "sillHeight",
+                          "x1", "x2", "z1", "z2", "offset", "sillHeight", "length",
                         ].includes(key) ? "length" : undefined}
-                        value={obj[key] ?? ""}
+                        value={
+                          wallDims && key in wallDims
+                            ? wallDims[key]
+                            : selected.type === "wall" && key === "height"
+                              ? (obj.height ?? 3)
+                              : (obj[key] ?? "")
+                        }
                         type={
                           [
                             "x",
@@ -605,6 +631,8 @@ export default function DesignPanel({
                             "z2",
                             "offset",
                             "sillHeight",
+                            "length",
+                            "angleDeg",
                           ].includes(key)
                             ? "number"
                             : "text"
@@ -731,7 +759,7 @@ export default function DesignPanel({
                     }
                   />
                 )}
-                {selected.type === "room" && obj.shape === "polygon" && (
+                {selected.type === "room" && obj.shape === "polygon" && !obj.wallBound && (
                   <section className="polygon-editor">
                     <div className="polygon-editor-heading">
                       <strong>Custom polygon</strong>
@@ -802,6 +830,14 @@ export default function DesignPanel({
                 )}
                 {selected.type === "room" && (
                   <RoomMaterials room={obj} plan={plan} mutate={mutate} />
+                )}
+                {selected.type === "room" && obj.wallBound && (
+                  <RoomTopology
+                    room={obj}
+                    plan={plan}
+                    mutate={mutate}
+                    onSelectWall={(id) => setSelected({ type: "wall", id })}
+                  />
                 )}
                 {selected.type === "source" && obj.kind === "das" && (
                   <>
@@ -946,7 +982,7 @@ export default function DesignPanel({
                     Make room from walls
                   </button>
                 )}
-                {selected.type === "room" && obj.shape !== "circle" && (
+                {selected.type === "room" && obj.shape !== "circle" && !obj.wallBound && (
                   <button
                     type="button"
                     className="secondary-button"
@@ -956,7 +992,7 @@ export default function DesignPanel({
                     Split into {(obj.shape === "polygon" ? obj.polygonPoints?.length : 4) || 4} walls
                   </button>
                 )}
-                {selected.type === "room" && (
+                {selected.type === "room" && !obj.wallBound && (
                   <button
                     type="button"
                     className="secondary-button"

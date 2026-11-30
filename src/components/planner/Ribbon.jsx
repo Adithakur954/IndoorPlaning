@@ -82,6 +82,22 @@ function Small({ icon, label, active, disabled, title, onClick }) {
     </button>
   );
 }
+// the snapping grid: from millimetre-level detail to metres
+const GRID_CHOICES = [0.01, 0.05, 0.1, 0.25, 0.5, 1];
+function SnapGrid({ value, onChange, disabled }) {
+  return (
+    <label className="ribbon-check" title="Snapping grid">
+      <span>Grid</span>
+      <select value={String(value)} disabled={disabled || !onChange} onChange={(e) => onChange?.(Number(e.target.value))}>
+        {GRID_CHOICES.map((g) => (
+          <option key={g} value={String(g)}>
+            {g < 1 ? `${Math.round(g * 1000) / 10} cm` : `${g} m`}
+          </option>
+        ))}
+      </select>
+    </label>
+  );
+}
 function Check({ label, checked, onChange, title }) {
   return (
     <label className="ribbon-check" title={title || label}>
@@ -151,6 +167,8 @@ export default function Ribbon(props) {
     setTool,
     snap,
     setSnap,
+    snapGrid = 0.5,
+    setSnapGrid,
     onUndo,
     onRedo,
     canUndo,
@@ -281,7 +299,13 @@ export default function Ribbon(props) {
               </Group>
               <Group label="Plan" stack>
                 <Check label="Static (rooms do not move)" checked={isStatic} onChange={onStaticChange} />
-                <Check label="Snap to 0.5 m" checked={snap} onChange={setSnap} />
+                <Check
+                  label="Snap"
+                  checked={snap}
+                  onChange={setSnap}
+                  title="Snap to wall ends, midpoints, crossings, walls, 15° angles and the grid (hold Alt to draw freely, Shift for straight walls)"
+                />
+                <SnapGrid value={snapGrid} onChange={setSnapGrid} disabled={!snap} />
                 <Check label="Show measurements" checked={showMeasurements} onChange={onShowMeasurementsChange} />
               </Group>
               <Group label="Rooms">
@@ -300,7 +324,7 @@ export default function Ribbon(props) {
               </Group>
               <Group label="Building">
                 {toolBtn("boundary", "boundary", "Boundary", "Draw the building outline")}
-                {toolBtn("wall", "wall", "Wall", "Draw a wall: click its start, then its end")}
+                {toolBtn("wall", "wall", "Wall", "Draw connected walls: click corner after corner (Esc ends). Closed walls become rooms automatically.")}
               </Group>
               <Group label="Openings">
                 {toolBtn("door", "door", "Door", "Click on a wall to add a door")}
@@ -308,7 +332,13 @@ export default function Ribbon(props) {
               </Group>
               <Group label="Contents">{toolBtn("furniture", "furniture", "Furniture")}</Group>
               <Group label="Options" stack>
-                <Check label="Snap to 0.5 m" checked={snap} onChange={setSnap} />
+                <Check
+                  label="Snap"
+                  checked={snap}
+                  onChange={setSnap}
+                  title="Snap to wall ends, midpoints, crossings, walls, 15° angles and the grid (hold Alt to draw freely, Shift for straight walls)"
+                />
+                <SnapGrid value={snapGrid} onChange={setSnapGrid} disabled={!snap} />
                 <Check label="Show measurements" checked={showMeasurements} onChange={onShowMeasurementsChange} />
               </Group>
             </>

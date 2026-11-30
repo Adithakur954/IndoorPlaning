@@ -170,6 +170,8 @@ function ShapeRoom({
   selected,
   onSelect,
   onMove,
+  // a drag ended: rooms found from walls commit their topology (same as 2D)
+  onDragEnd,
   tool,
   onPlace,
   snap,
@@ -184,18 +186,28 @@ function ShapeRoom({
     drag = useRef(null),
     { raycaster, camera, gl } = useThree();
   // build the extruded floor only when the outline changes, and free the old one
-  const outline = JSON.stringify(pointsOf(room));
+  // a room found from walls may have holes (shafts, courtyards): its floor has them too
+  const outline = JSON.stringify([pointsOf(room), ...(room.holes || [])]);
   const geometry = useMemo(() => {
     const shape = new THREE.Shape();
     // every outline in the same direction: an outline drawn the other way round (common in imported rooms)
     // made the floor's top face point down, so it was lit grey-white instead of the room colour
-    let pts = JSON.parse(outline);
-    const twice = pts.reduce((t, p, i) => t + p.x * pts[(i + 1) % pts.length].z - pts[(i + 1) % pts.length].x * p.z, 0);
-    if (twice < 0) pts = [...pts].reverse();
+    const [outer, ...holes] = JSON.parse(outline);
+    const twiceOf = (ring) => ring.reduce((t, p, i) => t + p.x * ring[(i + 1) % ring.length].z - ring[(i + 1) % ring.length].x * p.z, 0);
+    let pts = outer;
+    if (twiceOf(pts) < 0) pts = [...pts].reverse();
     pts.forEach((pt, i) =>
       i ? shape.lineTo(pt.x, pt.z) : shape.moveTo(pt.x, pt.z),
     );
     shape.closePath();
+    for (const ring of holes) {
+      if (ring.length < 3) continue;
+      const h = twiceOf(ring) > 0 ? [...ring].reverse() : ring;
+      const path = new THREE.Path();
+      h.forEach((pt, i) => (i ? path.lineTo(pt.x, pt.z) : path.moveTo(pt.x, pt.z)));
+      path.closePath();
+      shape.holes.push(path);
+    }
     const g = new THREE.ExtrudeGeometry(shape, {
       depth: 0.08,
       bevelEnabled: false,
@@ -247,6 +259,7 @@ function ShapeRoom({
         gl.domElement.style.cursor = "auto";
         if (wasDragging && e.target.hasPointerCapture(e.pointerId))
           e.target.releasePointerCapture(e.pointerId);
+        if (wasDragging) onDragEnd?.("room", room.id);
       }}
     >
       {/* Room floors lie on top of each other (an imported "Floor" with the rooms inside it), all at the same
@@ -405,6 +418,7 @@ function Scene({
   selected,
   onSelect,
   onMove,
+  onDragEnd,
   onPlace,
   tool,
   snap,
@@ -548,6 +562,7 @@ function Scene({
           selected={selected?.type === "room" && selected.id === r.id}
           onSelect={onSelect}
           onMove={onMove}
+          onDragEnd={onDragEnd}
           tool={tool}
           onPlace={onPlace}
           snap={snap}

@@ -166,7 +166,8 @@ export function generateCandidates(plan, floorId, userOptions = {}) {
 
   // ---- wall surfaces ------------------------------------------------------
   const surfaces = [];
-  for (const room of rooms)
+  // a room found from walls has no sides of its own: its walls are listed below
+  for (const room of rooms.filter((r) => !r.wallBound))
     pointsOf(room).forEach((a, i, pts) =>
       surfaces.push({
         a,
