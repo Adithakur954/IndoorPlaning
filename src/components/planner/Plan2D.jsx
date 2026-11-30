@@ -9,6 +9,7 @@ import {
 import { formatArea, formatLength, unitToMetres, useMeasurementUnit } from "../../utils/measurementUnits.jsx";
 import { buildWalls } from "../../utils/wallGraph.js";
 import { floorWallSegments, wallFootprints } from "../../utils/wallSolids.js";
+import { dimensionPoints, dimensionValue } from "../../utils/measure.js";
 import { snapPoint, snapSettings, snapTargets, typedPoint } from "../../utils/cadSnap.js";
 import { addWalls } from "../../utils/geometryTopology.js";
 import { materialColors } from "../../config/materialColors.js";
@@ -33,7 +34,7 @@ const ringPath = (pts) => (pts.length ? `M${pts.map((p) => `${p.x},${p.z}`).join
 export const roomPath = (room) => [pointsOf(room), ...(room.holes || [])].map(ringPath).join("");
 
 // tools whose clicks are CAD picks (snapped like wall drawing)
-const CAD_PICK_TOOLS = ["arcwall", "trim", "extend", "offset", "mirror", "align", "measure"];
+const CAD_PICK_TOOLS = ["arcwall", "trim", "extend", "offset", "mirror", "align", "measure", "measureangle", "measurearea"];
 
 const SNAP_LABELS = {
   endpoint: "Endpoint",
@@ -340,6 +341,8 @@ export default function Plan2D({
   onBoxSelect,
   // the points a CAD tool (curved wall, mirror line ...) has collected so far
   cadPick = null,
+  // a stored dimension's point dragged: (id, index, point, continuing)
+  onDimensionPoint,
 }) {
   const unit = useMeasurementUnit();
   const shown = (id) => !hiddenLayers.includes(id);
@@ -712,6 +715,13 @@ export default function Plan2D({
     const d = drag.current;
     if (Math.hypot(e.clientX - d.pointer.x, e.clientY - d.pointer.y) < 4)
       return;
+    if (d.type === "dimension-point") {
+      // snapped like drawing (wall ends, crossings, on-wall, grid); Alt: free
+      const c = cadPoint(e, null);
+      onDimensionPoint?.(d.id, d.index, { x: c.x, z: c.z }, d.moved);
+      d.moved = true;
+      return;
+    }
     if (d.type === "cable-bend") {
       const at = equipmentPoint(point(e, false), e, true);
       // a handle in the middle of a piece becomes a bend once it is pulled
@@ -1385,7 +1395,59 @@ export default function Plan2D({
           </g>
         )}
         {(plan.dimensions || [])
-          .filter((d) => d.floorId === floorId)
+          .filter((d) => d.floorId === floorId && d.kind)
+          .map((d) => {
+            // an angle or an area kept on the plan
+            const on = selected?.type === "dimension" && selected.id === d.id;
+            const colour = on ? "#f59e0b" : "#1d4ed8";
+            const pts = dimensionPoints(d);
+            const v = dimensionValue(d);
+            const font = Math.max(0.2, 11 * mPerPx);
+            const sw = onScreen(0.02, 1.2);
+            let label = null;
+            let shape = null;
+            if (v.kind === "angle" && pts.length === 3 && v.value != null) {
+              const [a, c, b] = pts;
+              const r = Math.min(Math.hypot(a.x - c.x, a.z - c.z), Math.hypot(b.x - c.x, b.z - c.z), onScreen(0.8, 30));
+              const a0 = Math.atan2(a.z - c.z, a.x - c.x),
+                a1 = Math.atan2(b.z - c.z, b.x - c.x);
+              let sweep = a1 - a0;
+              while (sweep > Math.PI) sweep -= 2 * Math.PI;
+              while (sweep < -Math.PI) sweep += 2 * Math.PI;
+              const end = { x: c.x + r * Math.cos(a1), z: c.z + r * Math.sin(a1) };
+              const start = { x: c.x + r * Math.cos(a0), z: c.z + r * Math.sin(a0) };
+              const mid = a0 + sweep / 2;
+              shape = (
+                <>
+                  <polyline points={`${a.x},${a.z} ${c.x},${c.z} ${b.x},${b.z}`} fill="none" stroke={colour} strokeWidth={sw} />
+                  <path d={`M${start.x},${start.z} A${r},${r} 0 0 ${sweep > 0 ? 1 : 0} ${end.x},${end.z}`} fill="none" stroke={colour} strokeWidth={sw} />
+                </>
+              );
+              label = { x: c.x + (r + font) * Math.cos(mid), z: c.z + (r + font) * Math.sin(mid), text: `${v.value.toFixed(1)}°` };
+            } else if (v.kind === "area" && pts.length >= 3) {
+              shape = (
+                <polygon points={pts.map((p) => `${p.x},${p.z}`).join(" ")} fill="rgba(29,78,216,.08)" stroke={colour}
+                  strokeWidth={sw} strokeDasharray={`${4 * mPerPx} ${3 * mPerPx}`} />
+              );
+              const cx = pts.reduce((t, p) => t + p.x, 0) / pts.length,
+                cz = pts.reduce((t, p) => t + p.z, 0) / pts.length;
+              label = { x: cx, z: cz, text: `${formatArea(v.value, unit, 2)} · ${formatLength(v.perimeter, unit)}` };
+            }
+            if (!shape) return null;
+            return (
+              <g key={`dimk-${d.id}`} className="dimension" onPointerDown={(e) => down(e, "dimension", d.id)}>
+                {shape}
+                {label && (
+                  <text x={label.x} y={label.z} fontSize={font} fill={colour} textAnchor="middle" dominantBaseline="middle" pointerEvents="none">
+                    {d.name ? `${d.name}: ` : ""}
+                    {label.text}
+                  </text>
+                )}
+              </g>
+            );
+          })}
+        {(plan.dimensions || [])
+          .filter((d) => d.floorId === floorId && !d.kind)
           .map((d) => {
             const len = Math.hypot(d.x2 - d.x1, d.z2 - d.z1);
             if (!(len > 0)) return null;
@@ -1425,6 +1487,25 @@ export default function Plan2D({
               </g>
             );
           })}
+        {/* the selected dimension's points: drag one to edit the measurement */}
+        {selected?.type === "dimension" && tool === "select" && onDimensionPoint && (() => {
+          const d = (plan.dimensions || []).find((x) => x.id === selected.id && x.floorId === floorId);
+          if (!d) return null;
+          return (
+            <g className="dimension-handles">
+              {dimensionPoints(d).map((p, i) => (
+                <circle key={i} cx={p.x} cy={p.z} r={onScreen(0.1, 5)} fill="#fff" stroke="#f59e0b" strokeWidth={onScreen(0.03, 1.5)}
+                  onPointerDown={(e) => {
+                    e.stopPropagation();
+                    drag.current = { type: "dimension-point", id: d.id, index: i, pointer: { x: e.clientX, y: e.clientY }, moved: false };
+                    e.currentTarget.setPointerCapture(e.pointerId);
+                  }}>
+                  <title>Drag to move this point (snaps to walls; Alt: free)</title>
+                </circle>
+              ))}
+            </g>
+          );
+        })()}
         {cadPick?.points?.length > 0 && (
           <g pointerEvents="none" className="cad-pick">
             {cadPick.points.length > 1 && (

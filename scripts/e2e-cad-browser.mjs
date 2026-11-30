@@ -475,6 +475,31 @@ try {
   const m3 = await message();
   check("measure shows the distance", /Distance 7\.211/.test(m3), m3);
   check("dimension drawn", (await evaluate(`document.querySelectorAll(".plan2d g.dimension").length`)) === 1);
+  // drag the dimension's far end (selected after measuring): it snaps and re-measures
+  await clickText("Home", ".ribbon-tabs button");
+  await clickText("Select", ".ribbon-big");
+  await click(3, 2); // on the dimension line: selects it and shows its handles
+  await sleep(200);
+  await mouse("mouseMoved", 6, 4);
+  await mouse("mousePressed", 6, 4);
+  for (const x of [5.5, 5, 4.5, 4]) await mouse("mouseMoved", x, 4);
+  await mouse("mouseReleased", 4, 4);
+  await sleep(300);
+  const dimText = await evaluate(`[...document.querySelectorAll(".plan2d g.dimension text")].map((t) => t.textContent).join("|")`);
+  check("dragging a dimension end re-measures it", /5\.66|5\.657/.test(dimText), dimText);
+  await clickText("Draw", ".ribbon-tabs button");
+  check("Angle tool", await clickText("Angle", ".ribbon-big"));
+  // away from the walls the later checks click on
+  await click(-1, 1);
+  await click(-2.5, 1);
+  await click(-2.5, 3);
+  await sleep(300);
+  check("angle measured", /Angle 90\.00/.test(await message()), await message());
+  check("Area tool", await clickText("Area", ".ribbon-big"));
+  for (const [x, z] of [[-2.8, 5], [-1.6, 5], [-1.6, 6.5], [-2.8, 6.5], [-2.8, 5]]) await click(x, z);
+  await sleep(300);
+  check("area measured", /Area 2\.25 m/.test(await message()), await message());
+  check("three dimensions on the plan", (await evaluate(`document.querySelectorAll(".plan2d g.dimension").length`)) === 3);
 
   // trim: cut the partition back (it runs 0..4 between the outer walls: whole piece)
   check("Trim tool", await clickText("Trim", ".ribbon-big"));
@@ -513,6 +538,49 @@ try {
   await sleep(500);
   const after = await evaluate(`document.querySelectorAll(".plan2d svg g.draggable").length`);
   check("Ctrl+Z undoes the last tool in one step", after < before, `${before} -> ${after} draggable items`);
+
+  // copy / paste / group on the real editor
+  const draggables = () => evaluate(`document.querySelectorAll(".plan2d svg g.draggable").length`);
+  const highlightedNow = () => evaluate(`document.querySelectorAll(".plan2d .multi-selection > *").length`);
+  await mouse("mouseMoved", -1, -1, 8);
+  await mouse("mousePressed", -1, -1, 8);
+  await mouse("mouseMoved", 7, 5, 8);
+  await mouse("mouseReleased", 7, 5, 8);
+  await sleep(400);
+  const boxed = await highlightedNow();
+  await key("g", "KeyG", 2, 71);
+  await sleep(400);
+  check("Ctrl+G groups the box selection", /grouped/.test(await message()), await message());
+  await key("Escape", "Escape", 0, 27);
+  await clickText("Select", ".ribbon-big");
+  await click(3, 0);
+  await sleep(400);
+  check("clicking one member selects the whole group", (await highlightedNow()) === boxed, `${await highlightedNow()} of ${boxed}`);
+  const beforePaste = await draggables();
+  await key("c", "KeyC", 2, 67);
+  check("Ctrl+C copies", /copied/.test(await message()), await message());
+  await key("v", "KeyV", 2, 86);
+  await sleep(700);
+  check("Ctrl+V pastes (walls through the topology)", /pasted/.test(await message()) && (await draggables()) > beforePaste, `${await message()} · ${beforePaste} -> ${await draggables()}`);
+  await key("z", "KeyZ", 2, 90);
+  await sleep(500);
+  check("Ctrl+Z removes the whole paste in one step", (await draggables()) === beforePaste, `${await draggables()} vs ${beforePaste}`);
+  // drag the group by one member: every member moves, one undo step
+  await click(3, 0);
+  await sleep(300);
+  const pointsBefore = await evaluate(`[...document.querySelectorAll(".plan2d .multi-selection polygon")].map((p) => p.getAttribute("points")).join("|")`);
+  await mouse("mouseMoved", 3, 0);
+  await mouse("mousePressed", 3, 0);
+  for (const z of [0.3, 0.6, 1, 1.5, 2]) await mouse("mouseMoved", 3, z);
+  await mouse("mouseReleased", 3, 2);
+  await sleep(600);
+  const pointsAfter = await evaluate(`[...document.querySelectorAll(".plan2d .multi-selection polygon")].map((p) => p.getAttribute("points")).join("|")`);
+  check("dragging a member moves the group", pointsBefore && pointsAfter && pointsBefore !== pointsAfter);
+  await key("z", "KeyZ", 2, 90);
+  await sleep(500);
+  const pointsUndone = await evaluate(`[...document.querySelectorAll(".plan2d .multi-selection polygon")].map((p) => p.getAttribute("points")).join("|")`);
+  check("the group drag is one undo step", pointsUndone === pointsBefore || (await highlightedNow()) === 0);
+  await key("Escape", "Escape", 0, 27);
 
   // 3D view renders the same walls
   await clickText("View", ".ribbon-tabs button");

@@ -175,3 +175,25 @@ test("bend radius: checked against a stated tray fitting radius (4 x OD for UTP 
   const fine = designWifiCabling({ plan, racks: [rack], pathway: tray(50) });
   assert.equal(fine.runs[0].bendCheck.ok, true);
 });
+
+test("a riser's stated extra vertical length is added to every run through it", () => {
+  const plan = {
+    floors: [
+      { id: "f1", name: "Ground", elevation: 0 },
+      { id: "f2", name: "Level 1", elevation: 3.5 },
+    ],
+    rooms: [room("A", "f1", 0, 0, 10, 6), room("U", "f2", 0, 0, 10, 6)],
+    doors: [], windows: [], interiorWalls: [], boundaries: [],
+    sources: [ap("ap2", 8.25, 4.75, { floorId: "f2", heightM: 2.6 })],
+  };
+  const riser = { id: "rs", name: "Riser", x: 5.25, z: 0.75, floorIds: ["f1", "f2"] };
+  const opts = { plan, racks: [{ ...rack, connectorHeightM: 1 }], pathway: { trayHeightsM: { f1: 2.7, f2: 3.0 } } };
+  const base = designWifiCabling({ ...opts, risers: [riser] }).runs[0];
+  const extra = designWifiCabling({ ...opts, risers: [{ ...riser, extraVerticalM: 1.5 }] }).runs[0];
+  near(extra.route3d.riserM - base.route3d.riserM, 1.5, 1e-6);
+  near(extra.route3d.centrelineM - base.route3d.centrelineM, 1.5, 1e-3);
+  near(extra.permanentLinkM - base.permanentLinkM, 1.5 * 1.05, 0.02);
+  // a riser that does not join the AP's floor is not used
+  const off = designWifiCabling({ ...opts, risers: [{ ...riser, floorIds: ["f1"] }] });
+  assert.equal(off.runs.length, 0);
+});

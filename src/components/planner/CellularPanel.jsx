@@ -300,7 +300,7 @@ export default function CellularPanel({ plan, mutate, cellular, floorId, selecte
         ))}
       </section>
 
-      <DasOptimizer plan={plan} floorId={floorId} cellular={cellular} />
+      <DasOptimizer plan={plan} floorId={floorId} cellular={cellular} setCellular={setCellular} />
 
       {/* ---------- the selected antenna ---------- */}
       <section className="inspector-section">

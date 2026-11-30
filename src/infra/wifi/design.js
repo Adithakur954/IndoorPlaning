@@ -211,7 +211,9 @@ export function designWifiCabling({
             Math.abs(
               elevationOf(ap.floorId) + trayHeightOf(ap.floorId) -
                 (elevationOf(rack.floorId) + trayHeightOf(rack.floorId)),
-            ),
+            ) +
+            // stated extra cable inside the shaft (route3d.js counts it the same way)
+            (Number(riser.extraVerticalM) > 0 ? Number(riser.extraVerticalM) : 0),
         });
       }
     }

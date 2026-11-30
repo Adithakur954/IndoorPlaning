@@ -24,16 +24,27 @@ export function dasCoverageScore(plan, floorId, map, layout) {
 function shortlist(candidates, limit) {
   const byMount = new Map();
   for (const candidate of candidates) if (!byMount.has(candidate.mount)) {
-    const antenna = candidate.plan.sources.find((item) => item.id === candidate.mount) ??
-      candidate.plan.sources.find((item) => candidate.mount.startsWith(`${item.id}@`));
-    byMount.set(candidate.mount, { candidate, antenna });
+    const antennas = candidate.antennaIds
+      ? candidate.plan.sources.filter((item) => candidate.antennaIds.includes(item.id))
+      : candidate.plan.sources.filter((item) => item.id === candidate.mount || candidate.mount.startsWith(`${item.id}@`));
+    const center = antennas.length ? {
+      x: antennas.reduce((sum, item) => sum + item.x, 0) / antennas.length,
+      z: antennas.reduce((sum, item) => sum + item.z, 0) / antennas.length,
+    } : null;
+    byMount.set(candidate.mount, { candidate, center, grouped: antennas.length > 1 });
   }
   const remaining = [...byMount.values()];
   const selected = remaining.splice(0, 1);
   while (remaining.length && selected.length < limit) {
-    const separation = ({ antenna: a }) => a ? Math.min(...selected.map(({ antenna: b }) =>
+    const separation = ({ center: a }) => a ? Math.min(...selected.map(({ center: b }) =>
       b ? Math.hypot(a.x - b.x, a.z - b.z) : Infinity)) : 0;
-    const index = remaining.reduce((best, item, i) => separation(item) > separation(remaining[best]) ? i : best, 0);
+    const grouped = !selected.at(-1).grouped;
+    const useGroups = remaining.some((entry) => entry.grouped === grouped);
+    let index = -1;
+    for (const [i, item] of remaining.entries()) {
+      if (useGroups && item.grouped !== grouped) continue;
+      if (index < 0 || separation(item) > separation(remaining[index])) index = i;
+    }
     selected.push(remaining.splice(index, 1)[0]);
   }
   return selected.map(({ candidate }) => candidate);

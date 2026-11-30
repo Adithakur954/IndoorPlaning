@@ -9,6 +9,7 @@ import { dasLayoutAlternatives, parseDasMounts } from "../src/infra/cellular/opt
 import { confirmedFloorRoutes } from "../src/infra/cellular/optimizerRoutes.js";
 import { dasFloorSeed } from "../src/infra/cellular/optimizerTopology.js";
 import { passivePortLossDb } from "../src/infra/cellular/engine/ports.js";
+import { addImportedParts, parseCsv, partsFromRows } from "../src/infra/cellular/partImport.js";
 
 const floorId = "level-1";
 const band = { id: "nr", freqMHz: 3500 };
@@ -108,6 +109,57 @@ test("a generated splitter serves more than one antenna from the same physical f
   const splitter = next.plan.sources.find((item) => item.partId === "s2");
   assert.deepEqual(next.plan.cellular.cables.filter((edge) => edge.from === splitter.id).map((edge) => edge.port).sort(), ["out1", "out2"]);
   assert.equal(dasFloorBoq(next.plan, floorId).some(({ group }) => group === "terminations"), false);
+});
+
+test("approved legacy-imported parts produce a coupler and splitter feeding multiple antennas in one candidate", () => {
+  const plan = fixture(false);
+  plan.sources[0].powerDbm.nr = 28;
+  const imported = partsFromRows(parseCsv(`type,model,ways,insertion_loss_db,coupling_db,through_loss_db,freq_min_mhz,freq_max_mhz,connector,max_power_w
+splitter,DIST-A,2,3.5,,,698,3800,N female,100
+coupler,TAP-A,,,15,0.5,698,3800,N female,100
+coupler,LOW-BAND,,,15,0.5,698,2700,N female,100
+coupler,WRONG-CONNECTOR,,,15,0.5,698,3800,4.3-10 female,100
+`));
+  assert.deepEqual(imported.errors, []);
+  plan.cellular = addImportedParts(plan.cellular, imported.parts);
+  plan.cellular.optimizationParts = {
+    mode: "approved", antennas: [newAntennaFields(plan).antennaModelId],
+    splitters: Object.keys(imported.parts.splitters), couplers: Object.keys(imported.parts.couplers),
+    cables: ["1/2", "jumper"],
+  };
+  const opts = { floorId, carrierId: band.id, sectorId: "sector-1", equipmentMounts: parseDasMounts("2,2"),
+    mounts: parseDasMounts("8,2\n10,2"), target: { min: 10, max: 15 } };
+  const candidates = dasLayoutAlternatives(plan, opts);
+  const grouped = candidates.find((candidate) => candidate.antennaIds?.length === 2 && candidate.addedParts === 2);
+  assert.ok(grouped);
+  const passiveIds = grouped.plan.sources.filter((part) => ["splitter", "coupler"].includes(part.dasType)).map((part) => part.partId);
+  assert.deepEqual(passiveIds, ["imp-co-tap-a", "imp-sp-dist-a"]);
+  assert.ok(candidates.every(({ plan }) => plan.sources.every((part) =>
+    !part.partId || passiveIds.includes(part.partId))));
+  assert.ok(grouped.plan.cellular.cables.every((cable) => plan.cellular.optimizationParts.cables.includes(cable.cableId)));
+  assert.ok(dasFloorPowerComparison(plan, grouped.plan, floorId, band.id)
+    .every((antenna) => antenna.optimizedEirpDbm >= 10 && antenna.optimizedEirpDbm <= 15));
+  plan.cellular.optimizationParts.couplers = [];
+  assert.deepEqual(dasLayoutAlternatives(plan, opts), []);
+});
+
+test("power refinement reuses approved cable types and preserves the antenna EIRP range", () => {
+  const plan = fixture();
+  const antenna = plan.sources.find(({ id }) => id === "a1");
+  antenna.optimizedAntenna = true;
+  plan.sources[0].powerDbm.nr = 11.5;
+  plan.cellular.optimizationParts = {
+    mode: "approved", antennas: [antenna.antennaModelId], splitters: [], couplers: [], cables: ["1/2", "7/8"],
+  };
+  const opts = { floorId, carrierId: band.id, sectorId: "sector-1", refinementOnly: true,
+    mounts: parseDasMounts("12,2"), target: { min: 10, max: 15 } };
+  const [balance] = dasLayoutAlternatives(plan, opts);
+  assert.ok(balance.powerIncrease > 0);
+  assert.equal(balance.plan.cellular.cables[0].cableId, "7/8");
+  assert.equal(plan.cellular.cables[0].cableId, "1/2");
+  assert.ok(dasFloorPowerComparison(plan, balance.plan, floorId, band.id)[0].optimizedEirpDbm <= 15);
+  plan.cellular.optimizationParts.cables = ["1/2"];
+  assert.deepEqual(dasLayoutAlternatives(plan, opts), []);
 });
 
 test("fresh floor seed preserves locked branches and upstream feeds for other floors", () => {

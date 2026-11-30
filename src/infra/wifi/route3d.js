@@ -174,7 +174,11 @@ export function wifiRoute3D({ legs, ap, rack, riser, heights, gridOf }) {
     centrelineM += Math.hypot(points[i].x - points[i - 1].x, points[i].y - points[i - 1].y, points[i].z - points[i - 1].z);
   const rackDropM = Math.abs(trayRack.value - port.value);
   const apDropM = Math.abs(trayAp.value - apMount.value);
-  const riserM = legs.length > 1 ? Math.abs(elevAp.value + trayAp.value - (elevRack.value + trayRack.value)) : 0;
+  // a riser may state extra vertical cable inside the shaft (offsets, loops)
+  const riserExtraM =
+    legs.length > 1 && finite(riser?.extraVerticalM) && Number(riser.extraVerticalM) > 0 ? Number(riser.extraVerticalM) : 0;
+  centrelineM += riserExtraM;
+  const riserM = legs.length > 1 ? Math.abs(elevAp.value + trayAp.value - (elevRack.value + trayRack.value)) + riserExtraM : 0;
   return {
     points,
     horizontalM,

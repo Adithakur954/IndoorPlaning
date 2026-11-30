@@ -512,6 +512,28 @@ export default function CablingPanel({ plan, floorId, mutate, optimization, proj
               <Field label="z (m)" type="number" value={r.z} onChange={(v) => patchList("risers", r.id, { z: v })} />
               <Field label="Cross-section (mm², blank = unknown)" type="number" value={r.areaMm2 ?? ""}
                 onChange={(v) => patchList("risers", r.id, { areaMm2: v > 0 ? v : undefined })} />
+              {/* cable climbing above or below the trays inside the shaft (offsets, loops):
+                  added to every run through this riser */}
+              <Field label="Extra vertical length (m)" type="number" min={0} value={r.extraVerticalM ?? ""}
+                onChange={(v) => patchList("risers", r.id, { extraVerticalM: v >= 0 ? v : undefined })} />
+            </div>
+            <div className="riser-floors">
+              <small className="hint">Floors this riser joins (none ticked = every floor):</small>
+              {plan.floors.map((f) => {
+                const on = !r.floorIds || r.floorIds.includes(f.id);
+                return (
+                  <label key={f.id} className="check">
+                    <input type="checkbox" checked={Boolean(r.floorIds) && on}
+                      onChange={(e) => {
+                        const list = new Set(r.floorIds || []);
+                        if (e.target.checked) list.add(f.id);
+                        else list.delete(f.id);
+                        patchList("risers", r.id, { floorIds: list.size ? plan.floors.map((x) => x.id).filter((id) => list.has(id)) : undefined });
+                      }} />{" "}
+                    {f.name}
+                  </label>
+                );
+              })}
             </div>
             <button type="button" onClick={() => removeFrom("risers", r.id)}>Remove riser</button>
           </div>
@@ -619,6 +641,16 @@ export default function CablingPanel({ plan, floorId, mutate, optimization, proj
             <Field label="Status" type="select" value={t.status} options={["estimated", "confirmed"]}
               optionLabels={{ estimated: "Estimated (not checked)", confirmed: "Confirmed on site" }}
               onChange={(v) => patchPathwayItem("trays", t.id, { status: v })} />
+            {/* the radius of the tray's bends (fittings): cable runs bending here are
+                checked against the cable's minimum bend radius */}
+            <Field label={t.bendRadiusMm == null ? "Bend radius of fittings (mm) · not stated: not checked" : "Bend radius of fittings (mm)"}
+              type="number" min={0} value={t.bendRadiusMm ?? ""}
+              onChange={(v) => patchPathwayItem("trays", t.id, { bendRadiusMm: v > 0 ? v : undefined })} />
+            {t.bendRadiusMm != null && (
+              <button type="button" className="link-button" onClick={() => patchPathwayItem("trays", t.id, { bendRadiusMm: undefined })}>
+                Clear the bend radius
+              </button>
+            )}
             <button type="button" onClick={() => removePathwayItem("trays", t.id)}>Remove tray</button>
           </div>
         ))}

@@ -7,10 +7,12 @@ import { createProject } from "../../services/projects.js";
 import { dasFloorSeed } from "../../infra/cellular/optimizerTopology.js";
 import { dasEngineeringWorkbook } from "../../infra/cellular/optimizerReport.js";
 import { downloadBlob } from "../../utils/sceneExport.js";
+import { dasCatalogue } from "../../infra/cellular/das.js";
+import { DAS_APPROVAL_GROUPS, dasFloorPartList, dasPassiveIssue } from "../../infra/cellular/optimizerParts.js";
 
 const format = (value, digits = 1) => Number.isFinite(value) ? value.toFixed(digits) : "—";
 
-export default function DasOptimizer({ plan, floorId, cellular }) {
+export default function DasOptimizer({ plan, floorId, cellular, setCellular }) {
   const { comparison, carrierId, threshold, metric } = cellular;
   const [minimum, setMinimum] = useState("");
   const [maximum, setMaximum] = useState("");
@@ -30,6 +32,9 @@ export default function DasOptimizer({ plan, floorId, cellular }) {
   const [exporting, setExporting] = useState(false);
   const floor = plan.floors.find((entry) => entry.id === floorId);
   const config = cellularOf(plan);
+  const partPolicy = config.optimizationParts || { mode: "catalogue" };
+  const catalogue = dasCatalogue(plan);
+  const selectedBand = config.carriers.find((carrier) => carrier.id === carrierId);
   const sectorId = sector || cellularAntennas(plan, floorId)[0]?.sectorId || config.sectors[0].id;
   const run = comparison.run?.floorId === floorId ? comparison.run : null;
   const inputs = JSON.stringify([minimum, maximum, reuse, mountText, desiredCoverage, sectorId, allowMove,
@@ -46,6 +51,10 @@ export default function DasOptimizer({ plan, floorId, cellular }) {
   const stats = matched ? dasPredictionComparison(plan, floorId, run.manual.map, run.optimized.map, { metric, threshold }) : null;
   const unit = metric === "sinr" ? "dB" : "dBm";
   const busy = Boolean(comparison.run?.phase || cellular.busy);
+
+  const setPartPolicy = (update) => setCellular((current) => ({
+    ...current, optimizationParts: update(current.optimizationParts || { mode: "catalogue" }),
+  }));
 
   function generate() {
     setError(null);
@@ -133,6 +142,42 @@ export default function DasOptimizer({ plan, floorId, cellular }) {
         <input type="checkbox" checked={reuse} disabled={busy} onChange={(event) => { setReuse(event.target.checked); comparison.setView(null); }} />
         Use existing drawn routes for preliminary hardware sizing
       </label>
+      <details>
+        <summary>Approved equipment</summary>
+        <label className="check">
+          <input type="checkbox" checked={partPolicy.mode === "approved"} disabled={busy} onChange={(event) => {
+            const mode = event.target.checked ? "approved" : "catalogue";
+            setPartPolicy((current) => ({ ...current, mode }));
+          }} />
+          Use only approved parts for new equipment and substitutions
+        </label>
+        <button type="button" disabled={busy} onClick={() => setPartPolicy(() => dasFloorPartList(plan, floorId))}>
+          Start with equipment on this floor
+        </button>
+        {partPolicy.mode === "approved" && Object.entries(DAS_APPROVAL_GROUPS).map(([group, label]) => (
+          <details key={group}>
+            <summary>{label} ({(partPolicy[group] || []).length} approved)</summary>
+            {Object.values(catalogue[group]).map((part) => {
+              const issue = ["splitters", "couplers"].includes(group) && selectedBand
+                ? dasPassiveIssue(part, [selectedBand]) : null;
+              return <label className="check" key={part.id}>
+                <input type="checkbox" disabled={busy} checked={(partPolicy[group] || []).includes(part.id)}
+                  onChange={(event) => {
+                    const checked = event.target.checked;
+                    setPartPolicy((current) => {
+                      const ids = new Set(current[group] || []);
+                      if (checked) ids.add(part.id);
+                      else ids.delete(part.id);
+                      return { ...current, [group]: [...ids] };
+                    });
+                  }} />
+                {part.model || part.name}
+                {issue && ` (${issue})`}
+              </label>;
+            })}
+          </details>
+        ))}
+      </details>
       <details>
         <summary>Refine antenna layout</summary>
         <div className="inspector-fields">
