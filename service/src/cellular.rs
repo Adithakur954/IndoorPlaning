@@ -97,6 +97,13 @@ pub fn parse(body: &Value) -> Result<CellularRequest, String> {
         Some(v) if v.is_object() => v.clone(),
         Some(_) => return Err("settings must be an object".into()),
     };
+    for (key, min, max) in [("ueAntennaGainDbi", -20.0, 30.0), ("ueBodyLossDb", 0.0, 40.0)] {
+        if let Some(value) = settings.get(key) {
+            if !value.as_f64().is_some_and(|v| (min..=max).contains(&v)) {
+                return Err(format!("{key} must be a number between {min} and {max}"));
+            }
+        }
+    }
     Ok(CellularRequest {
         scene_id: scene_id.to_string(),
         fresh,
@@ -183,6 +190,8 @@ mod tests {
             Box::new(|r| r["sectors"] = json!("s1")),
             Box::new(|r| r["extra"] = json!(1)),
             Box::new(|r| r["fresh"] = json!("yes")),
+            Box::new(|r| r["settings"]["ueAntennaGainDbi"] = json!("2.1")),
+            Box::new(|r| r["settings"]["ueBodyLossDb"] = json!(-1)),
         ];
         for change in cases {
             let mut r = request();
@@ -203,5 +212,11 @@ mod tests {
         );
         assert_ne!(a.fingerprint("v1"), b.fingerprint("v1"));
         assert_ne!(a.fingerprint("v1"), a.fingerprint("v2"));
+        let mut profiled = request();
+        profiled["settings"]["ueAntennaGainDbi"] = json!(2.1);
+        profiled["settings"]["ueBodyLossDb"] = json!(3);
+        let profile = parse(&profiled).unwrap();
+        assert_ne!(a.fingerprint("v1"), profile.fingerprint("v1"));
+        assert_eq!(profile.worker_job("/scene", "/out")["settings"]["ueBodyLossDb"], 3);
     }
 }

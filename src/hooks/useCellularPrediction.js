@@ -10,7 +10,7 @@ import { deleteJob } from "../services/maintenance.js";
 import { licensedFeatures, submitCellularPrediction } from "../services/cellular.js";
 import { buildingStamp, isMissingResult } from "../utils/savedResults.js";
 import { buildCellularRequest } from "../infra/cellular/request.js";
-import { cellularOf, mapRanges } from "../infra/cellular/model.js";
+import { cellularCoverageThreshold, cellularOf, mapRanges } from "../infra/cellular/model.js";
 import { cellStats, cellularCells } from "../infra/cellular/mapCells.js";
 
 // What a carrier's result depends on: the building and the cellular job inputs.
@@ -134,7 +134,7 @@ export function useCellularPrediction({ plan, mutate, showOnMap }) {
   };
 
   const ranges = useMemo(() => mapRanges(plan, metric, activeId), [plan, metric, activeId]);
-  const threshold = metric === "sinr" ? Number(c.settings.sinrTargetDb) : Number(c.settings.rsrpTargetDbm);
+  const threshold = cellularCoverageThreshold(c.settings, metric);
   // display only (not part of the run request): smooth gradient or flat bands
   const mapStyle = c.settings.mapStyle === "bands" ? "bands" : "smooth";
   const setMapStyle = (style) =>

@@ -31,6 +31,7 @@ import OptimizationPanel from "../planner/OptimizationPanel.jsx";
 import { uid } from "../../models/plan.js";
 import { areaOf, pointsOf, resizePolygonPoints } from "../../utils/geometry.js";
 import { num } from "../../utils/number.js";
+import { ownThickness, wallThicknessOf } from "../../utils/wallSolids.js";
 import { distanceAlongWall, mergeableWalls, roomOutlineFromWalls } from "../../utils/wallRoom.js";
 
 export default function DesignPanel({
@@ -45,6 +46,10 @@ export default function DesignPanel({
   setSnap,
   snapGrid,
   endDrag,
+  multi = [],
+  toggleMulti,
+  boxSelect,
+  cadPick = null,
   isStatic,
   showRoomNames,
   showFurnitureNames = true,
@@ -236,6 +241,8 @@ export default function DesignPanel({
             Math.round(
               (((Math.atan2(-(num(obj.z2) - num(obj.z1)), num(obj.x2) - num(obj.x1)) * 180) / Math.PI + 360) % 360) * 100,
             ) / 100,
+          // its own thickness, else what its material / the plan gives it
+          thickness: wallThicknessOf(obj, plan),
         }
       : null;
   const roomFieldKeys = obj?.wallBound
@@ -356,6 +363,10 @@ export default function DesignPanel({
                 snap,
                 snapGrid,
                 onDragEnd: endDrag,
+                multi,
+                onToggleMulti: toggleMulti,
+                onBoxSelect: boxSelect,
+                cadPick,
                 isStatic,
                 showRoomNames,
                 showFurnitureNames,
@@ -403,6 +414,8 @@ export default function DesignPanel({
                 floorId,
                 tool,
                 snap,
+                snapGrid,
+                onMoveShapePart: moveShapePart,
                 onDragEnd: endDrag,
                 isStatic,
                 showRoomNames,
@@ -560,10 +573,12 @@ export default function DesignPanel({
                           "azimuthDeg",
                           "beamwidthDeg",
                         ]
+                      : selected.type === "dimension"
+                        ? ["name", "x1", "z1", "x2", "z2"]
                       : selected.type === "boundary"
                         ? ["name", "height", "material"]
                       : selected.type === "wall"
-                        ? ["name", "x1", "z1", "x2", "z2", "length", "angleDeg", "height", "material"]
+                        ? ["name", "x1", "z1", "x2", "z2", "length", "angleDeg", "height", "thickness", "material"]
                         : selected.type === "furniture"
                           ? ["name", "x", "z", "width", "depth", "height"]
                           : obj.wallId
@@ -599,10 +614,18 @@ export default function DesignPanel({
                           : "up";
                     const field = (
                       <Field
-                        label={key === "heightM" ? "Mounting height" : key.replace(/([A-Z])/g, " $1")}
+                        label={
+                          key === "heightM"
+                            ? "Mounting height"
+                            : selected.type === "wall" && key === "thickness"
+                              ? ownThickness(obj) == null
+                                ? "thickness (material default)"
+                                : "thickness"
+                              : key.replace(/([A-Z])/g, " $1")
+                        }
                         measurement={[
                           "x", "z", "width", "depth", "height", "radius", "heightM",
-                          "x1", "x2", "z1", "z2", "offset", "sillHeight", "length",
+                          "x1", "x2", "z1", "z2", "offset", "sillHeight", "length", "thickness",
                         ].includes(key) ? "length" : undefined}
                         value={
                           wallDims && key in wallDims
@@ -633,6 +656,7 @@ export default function DesignPanel({
                             "sillHeight",
                             "length",
                             "angleDeg",
+                            "thickness",
                           ].includes(key)
                             ? "number"
                             : "text"
@@ -736,8 +760,9 @@ export default function DesignPanel({
                 {obj?.needsReview && (
                   <div className="review-note">
                     <small>
-                      Read from the drawing with {Math.round((obj.confidence ?? 0) * 100)}%
-                      confidence. Check it against the picture.
+                      {obj.reviewNotes?.length
+                        ? obj.reviewNotes.join(" ")
+                        : `Read from the drawing with ${Math.round((obj.confidence ?? 0) * 100)}% confidence. Check it against the picture.`}
                     </small>
                     <button type="button" onClick={() => patchObj("needsReview", false)}>
                       Confirm

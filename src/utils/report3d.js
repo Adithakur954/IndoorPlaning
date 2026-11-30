@@ -6,6 +6,7 @@
 import * as THREE from "three";
 import { bbox, boundaryAreas, pointsOf } from "./geometry.js";
 import { buildWalls } from "./wallGraph.js";
+import { floorWallSolids } from "./wallSolids.js";
 import { heatmapCanvas } from "./heatmapImage.js";
 import { materialColors, materialLabels } from "../config/materialColors.js";
 
@@ -24,6 +25,9 @@ const slab = (shape, y, color) => {
   if (pts.length < 3) return null;
   // the shape is drawn in (x, -z) and laid flat: after rotateX(-90°) it lies at (x, y, z)
   const s = new THREE.Shape(pts.map((p) => new THREE.Vector2(p.x, -p.z)));
+  // a shaft or courtyard of a room found from walls stays open
+  for (const ring of shape.holes || [])
+    if (ring.length >= 3) s.holes.push(new THREE.Path(ring.map((p) => new THREE.Vector2(p.x, -p.z))));
   const g = new THREE.ShapeGeometry(s);
   g.rotateX(-Math.PI / 2);
   const m = new THREE.Mesh(
@@ -31,19 +35,6 @@ const slab = (shape, y, color) => {
     new THREE.MeshLambertMaterial({ color, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: 1 }),
   );
   m.position.y = y;
-  return m;
-};
-
-const wallBox = (a, b, from, to, bottom, top, thickness, color) => {
-  const len = Math.hypot(b.x - a.x, b.z - a.z);
-  if (len < 1e-6 || to - from < 0.01 || top - bottom < 0.01) return null;
-  const ux = (b.x - a.x) / len,
-    uz = (b.z - a.z) / len;
-  const mid = (from + to) / 2;
-  const g = new THREE.BoxGeometry(to - from, top - bottom, thickness);
-  const m = new THREE.Mesh(g, new THREE.MeshLambertMaterial({ color }));
-  m.position.set(a.x + ux * mid, (bottom + top) / 2, a.z + uz * mid);
-  m.rotation.y = -Math.atan2(uz, ux);
   return m;
 };
 
@@ -137,28 +128,24 @@ async function draw3d({ plan, floorId, cells = [], ranges = [], aps = [], title 
     scene.add(plane);
   }
 
-  // walls: real height, a thickness that stays visible on a large building
-  const overrides = plan.materialOverrides || {};
-  const thicknessOf = (m) =>
-    Math.max(Number(overrides[m]?.thicknessM) || Number(plan.wallThickness) || 0.2, span / 450);
+  // walls: real height and each wall's own thickness (never thinner than stays
+  // visible on a large building), corners joined, doors and windows cut out:
+  // the same solids as the 3D view (wallSolids.js)
   const usedMaterials = new Set();
-  for (const w of buildWalls(plan, floorId)) {
-    const mat = w.material || "drywall";
-    usedMaterials.add(mat);
-    const color = materialColors[mat] || materialColors.drywall;
-    for (const p of w.pieces?.length ? w.pieces : [{ from: 0, to: w.length, bottom: 0, top: w.height }]) {
-      const box = wallBox(w.a, w.b, p.from, p.to, p.bottom, p.top, thicknessOf(mat), color);
-      if (box) scene.add(box);
-    }
-  }
-  for (const w of (plan.interiorWalls || []).filter((x) => x.floorId === floorId)) {
-    const mat = w.material || "drywall";
-    usedMaterials.add(mat);
-    const a = { x: +w.x1, z: +w.z1 },
-      b = { x: +w.x2, z: +w.z2 };
-    const box = wallBox(a, b, 0, Math.hypot(b.x - a.x, b.z - a.z), 0, Number(w.height) || 3, thicknessOf(mat),
-      materialColors[mat] || materialColors.drywall);
-    if (box) scene.add(box);
+  for (const g of floorWallSolids(plan, floorId, {
+    merged: buildWalls(plan, floorId),
+    minThickness: span / 450,
+  })) {
+    usedMaterials.add(g.material);
+    const geometry = new THREE.BufferGeometry();
+    geometry.setAttribute("position", new THREE.BufferAttribute(g.positions, 3));
+    geometry.computeVertexNormals();
+    scene.add(
+      new THREE.Mesh(
+        geometry,
+        new THREE.MeshLambertMaterial({ color: materialColors[g.material] || materialColors.drywall }),
+      ),
+    );
   }
 
   // access points: a marker at mounting height, a thin stem to the floor and the name above

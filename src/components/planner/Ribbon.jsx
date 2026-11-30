@@ -39,6 +39,13 @@ const ICON_PATHS = {
   image: "M3 3h18v18H3zM8.5 10a1.5 1.5 0 1 0 0-3 1.5 1.5 0 0 0 0 3M21 15l-5-5L5 21",
   report: "M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8zM14 3v5h5M9 13h6M9 17h6",
   compare: "M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8zM14 3v5h5M9 18v-4M12 18v-7M15 18v-5",
+  arcwall: "M4 20A16 16 0 0 1 20 4M3 18l3 3M18 3l3 3",
+  trim: "M6 4l12 16M4 14h16M8 8l3-3",
+  extend: "M3 12h12M15 8l4 4-4 4M21 4v16",
+  offset: "M4 18 18 4M8 20 20 8",
+  mirror: "M12 3v18M9 6 4 12l5 6zM15 6l5 6-5 6",
+  align: "M4 4v16M8 8h12M8 16h8",
+  measure: "M3 17 17 3l4 4L7 21zM7 13l2 2M10 10l2 2M13 7l2 2",
   chevronUp: "m6 15 6-6 6 6",
   chevronDown: "m6 9 6 6 6-6",
 };
@@ -325,6 +332,15 @@ export default function Ribbon(props) {
               <Group label="Building">
                 {toolBtn("boundary", "boundary", "Boundary", "Draw the building outline")}
                 {toolBtn("wall", "wall", "Wall", "Draw connected walls: click corner after corner (Esc ends). Closed walls become rooms automatically.")}
+                {toolBtn("arcwall", "arcwall", "Curved wall", "Curved wall: click its start, its end, then a point it passes through")}
+              </Group>
+              <Group label="Modify">
+                {toolBtn("trim", "trim", "Trim", "Click the part of a wall to cut back to the walls it crosses")}
+                {toolBtn("extend", "extend", "Extend", "Click near a wall end to run it to the next wall")}
+                {toolBtn("offset", "offset", "Offset", "Click a wall, then where its parallel copy goes")}
+                {toolBtn("mirror", "mirror", "Mirror", "Select walls (Shift+click or Shift+drag a box), then click two points of the mirror line: mirrored copies are added")}
+                {toolBtn("align", "align", "Align", "Click the reference wall, then each wall to line up with it")}
+                {toolBtn("measure", "measure", "Measure", "Click two points: a dimension line stays on the plan (select it and press Delete to remove it)")}
               </Group>
               <Group label="Openings">
                 {toolBtn("door", "door", "Door", "Click on a wall to add a door")}

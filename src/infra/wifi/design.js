@@ -463,8 +463,17 @@ export function designWifiCabling({
       // "estimated": the route depends on an unconfirmed assumption
       pathwayStatus: edit?.confirmed ? "confirmed" : stated && crossings === 0 ? "stated" : "estimated",
       check,
-      // one polyline per floor the cable passes through
-      paths: pick.legs.map((leg) => ({ floorId: leg.floorId, points: pointsOf(leg.floorId, leg.route) })),
+      // one polyline per floor the cable passes through, at the tray height its
+      // length was computed with; the ends say what they connect (AP drop, rack
+      // drop, riser), so the 3D view draws the same cable the schedule counts
+      paths: pick.legs.map((leg) => ({
+        floorId: leg.floorId,
+        points: pointsOf(leg.floorId, leg.route),
+        trayHeightM: round(trayHeightOf(leg.floorId)),
+        from: leg.from === pick.rack ? "rack" : leg.from === pick.riser ? "riser" : "ap",
+        to: leg.to === ap ? "ap" : leg.to === pick.riser ? "riser" : "rack",
+        rackDropM: rules.rackDropM,
+      })),
     });
   }
 

@@ -25,7 +25,13 @@
 // face inside it, so that a partition can split it.
 
 import { pointsOf } from "./geometry.js";
-import { mergeTwoWalls, openingsOntoWalls, wallsFromRoom } from "./wallRoom.js";
+import {
+  mergeTwoWalls,
+  openingsOntoRoom,
+  openingsOntoWalls,
+  wallsFromRoom,
+} from "./wallRoom.js";
+import { insetRing, ownThickness, wallThicknessOf } from "./wallSolids.js";
 
 export const TOPOLOGY_TOLERANCE = 0.03; // metres: ends closer than this meet
 export const MIN_WALL_LENGTH = 0.015;
@@ -297,17 +303,106 @@ function rehostOpening(o, targets, warnings) {
       return !best || d < best.d ? { ...p, d } : best;
     }, null);
   if (!t) return o;
-  if (width > t.length + 1e-6)
-    warnings.push(
-      `Opening ${o.id} is wider than the wall piece it sits on after a split.`,
+  // a new wall through the opening: it stays on the side holding its centre,
+  // flagged for review (never silently moved or cut)
+  const start = num(o.offset),
+    end = start + width;
+  const crossed = targets.some(
+    (p) =>
+      (p.from > start + 1e-6 && p.from < end - 1e-6) ||
+      (p.to > start + 1e-6 && p.to < end - 1e-6),
+  );
+  const notes = [];
+  let fitWidth = width;
+  if (width > t.length + 1e-6) {
+    // wider than what is left of its wall: it would hang past the corner
+    fitWidth = Math.round(t.length * 1e4) / 1e4;
+    notes.push(
+      `A wall now crosses this ${o.kind || "opening"}; it was narrowed from ${width} m to ${fitWidth} m to fit its wall. Check it.`,
     );
+    warnings.push(
+      `Opening ${o.id} was narrowed from ${width} m to ${fitWidth} m: a wall now crosses it.`,
+    );
+  } else if (crossed) {
+    notes.push(
+      "A wall now crosses this opening; it was kept on the side holding its centre. Check it.",
+    );
+    warnings.push(`A wall now crosses opening ${o.id}; it was kept on one side and marked for review.`);
+  }
   const offset = Math.max(
     0,
-    Math.min(Math.max(0, t.length - width), t.map(num(o.offset), width)),
+    Math.min(Math.max(0, t.length - fitWidth), t.map(num(o.offset), width)),
   );
-  return t.id === o.wallId && Math.abs(offset - num(o.offset)) < 1e-9
-    ? o
-    : { ...o, wallId: t.id, offset };
+  if (!notes.length && t.id === o.wallId && Math.abs(offset - num(o.offset)) < 1e-9)
+    return o;
+  return {
+    ...o,
+    wallId: t.id,
+    offset,
+    ...(notes.length
+      ? {
+          width: fitWidth,
+          ...(fitWidth !== width ? { originalWidth: o.originalWidth ?? width } : {}),
+          needsReview: true,
+          reviewNotes: [...(o.reviewNotes || []), ...notes],
+        }
+      : {}),
+  };
+}
+
+// Openings whose wall was dropped this transaction as a duplicate of a legacy
+// room's side move onto that side (as room openings); one lying on the
+// building boundary (which carries no openings) stays as it was, flagged.
+function rescueOrphanOpenings(plan, floorId, beforeWalls, warnings) {
+  const wallIds = new Set((plan.interiorWalls || []).map((w) => w.id));
+  const oldWalls = new Map(beforeWalls.map((w) => [w.id, w]));
+  const legacy = (plan.rooms || []).filter(
+    (r) => r.floorId === floorId && !isWallBound(r) && r.walls !== false && r.shape !== "circle",
+  );
+  const fix = (o) => {
+    if (!o.wallId || wallIds.has(o.wallId) || !oldWalls.has(o.wallId)) return o;
+    const w = oldWalls.get(o.wallId);
+    const len = wallLength(w) || 1;
+    const at = (d) => ({
+      x: num(w.x1) + ((num(w.x2) - num(w.x1)) * d) / len,
+      z: num(w.z1) + ((num(w.z2) - num(w.z1)) * d) / len,
+    });
+    const s = at(num(o.offset)),
+      e = at(num(o.offset) + num(o.width));
+    const onEdge = (r) => {
+      const pts = pointsOf(r);
+      return pts.some((a, i) => {
+        const b = pts[(i + 1) % pts.length];
+        const l = dist(a, b) || 1;
+        const off = (p) =>
+          Math.abs((b.x - a.x) * (p.z - a.z) - (b.z - a.z) * (p.x - a.x)) / l;
+        return off(s) <= TOPOLOGY_TOLERANCE && off(e) <= TOPOLOGY_TOLERANCE;
+      });
+    };
+    const room = legacy.find(onEdge);
+    if (room) {
+      warnings.push(
+        `Opening ${o.id} moved onto ${room.name || "a room"}'s side: its wall was merged into that side.`,
+      );
+      return openingsOntoRoom(room, [w], [o])[0];
+    }
+    warnings.push(
+      `Opening ${o.id}'s wall was merged into the building boundary, which carries no openings; it is kept and marked for review.`,
+    );
+    return {
+      ...o,
+      needsReview: true,
+      reviewNotes: [
+        ...(o.reviewNotes || []),
+        "Its wall was merged into the building boundary. Place it on a wall again.",
+      ],
+    };
+  };
+  return {
+    ...plan,
+    doors: (plan.doors || []).map(fix),
+    windows: (plan.windows || []).map(fix),
+  };
 }
 
 /**
@@ -536,10 +631,9 @@ export function planarizeWalls(
         outWindows = outWindows.map((o) =>
           o.wallId === w.id ? rehostOpening(o, targets, warnings) : o,
         );
-      } else
-        warnings.push(
-          `Wall ${w.id} duplicates an existing room side or boundary; its openings were left unchanged.`,
-        );
+      }
+      // else: the whole wall lay on a room side or the boundary; its openings
+      // are moved there after the transaction (rescueOrphanOpenings)
     }
   }
   const edges = [...edgeByKey.values()].map((e) => {
@@ -558,6 +652,32 @@ export function planarizeWalls(
       virtual: e.virtual,
     };
   });
+  // a dropped duplicate stretch whose wall differs from the one that stays
+  // (material, height, thickness): reported, never lost silently
+  const conflicts = [];
+  if (apply) {
+    const byId = new Map(walls.map((w) => [w.id, w]));
+    for (const d of dataPieces.flat()) {
+      if (!d.dropped || !d.host) continue;
+      const lost = byId.get(segs[d.seg].id);
+      const hs = segs[d.host.seg];
+      if (!lost || !hs) continue;
+      const kept = hs.virtual
+        ? { type: "edge", id: hs.id }
+        : { type: "wall", id: d.host.data?.id || hs.id, record: byId.get(hs.id) };
+      conflicts.push({
+        a: d.a,
+        b: d.b,
+        lost: {
+          wallId: lost.id,
+          material: lost.material || "drywall",
+          height: num(lost.height) || 3,
+          thickness: ownThickness(lost),
+        },
+        kept,
+      });
+    }
+  }
   // ends of dropped duplicate stretches: the wall that stays may have been cut
   // there only because of the duplicate, and can join up again
   const dropPoints = apply
@@ -575,6 +695,7 @@ export function planarizeWalls(
     dropPoints,
     doors: outDoors,
     windows: outWindows,
+    conflicts,
     warnings,
   };
 }
@@ -1186,8 +1307,13 @@ export function applyTopology(
       windows: merged.windows,
     };
   }
+  // conflicts of passes whose walls were committed (re-joined after a drop)
+  const carried = [];
+  // every wall seen on the floor in this transaction, for openings whose wall went
+  const passWalls = [];
   for (let pass = 0; pass < 4; pass++) {
     const floorWalls = working.interiorWalls.filter(onFloor(floorId));
+    passWalls.push(...floorWalls);
     const pl = planarizeWalls(floorWalls, virtualEdges(working, floorId), {
       tolerance: tol,
       makeId,
@@ -1251,6 +1377,7 @@ export function applyTopology(
         sameOrigin,
       );
       if (merged.walls.length !== pl.walls.length) {
+        carried.push(...pl.conflicts);
         working = {
           ...working,
           interiorWalls: replaceFloorWalls(
@@ -1272,6 +1399,22 @@ export function applyTopology(
       doors: pl.doors,
       windows: pl.windows,
     };
+    if (!preview)
+      working = rescueOrphanOpenings(working, floorId, passWalls, warnings);
+    const conflicts = preview
+      ? []
+      : recordConflicts(working, floorId, [...carried, ...pl.conflicts], makeId);
+    if (conflicts.length) {
+      working = {
+        ...working,
+        wallConflicts: [...(working.wallConflicts || []), ...conflicts],
+      };
+      for (const c of conflicts)
+        warnings.push(
+          `Wall ${c.lostWallId} (${c.lostMaterial}, ${c.lostHeight} m) lies on ${c.keptLabel} (${c.keptMaterial}, ${c.keptHeight} m) and was merged into it. ` +
+            `The ${c.keptMaterial} wall is kept; choose which one is right in the room's panel.`,
+        );
+    }
     const rec = reconcile(working, floorId, faces, {
       makeId,
       changed,
@@ -1279,6 +1422,7 @@ export function applyTopology(
       preview,
     });
     return {
+      conflicts,
       plan: { ...working, rooms: rec.rooms },
       created: rec.created,
       updated: rec.updated,
@@ -1299,6 +1443,267 @@ export function applyTopology(
     splits,
     warnings,
   };
+}
+
+// ---- shared-wall conflicts -----------------------------------------------------------
+//
+// Two walls on the same stretch are one physical wall: the earlier one (or the
+// building boundary / an existing room's side) stays. When the one dropped had
+// a different material, height or thickness, the difference is kept as a
+// record in `plan.wallConflicts` and reported, so nothing is lost silently and
+// the user can pick which wall is right (resolveWallConflict).
+
+const RECT_SIDES = ["north", "east", "south", "west"];
+
+/** The wall-like properties of a read-only edge (a legacy room side or boundary). */
+function edgeProperties(plan, edgeId) {
+  const isRoom = edgeId.startsWith(ROOM_EDGE);
+  const rest = edgeId.slice((isRoom ? ROOM_EDGE : BOUNDARY_EDGE).length);
+  const cut = rest.lastIndexOf(":");
+  const ownerId = rest.slice(0, cut),
+    index = Number(rest.slice(cut + 1));
+  if (isRoom) {
+    const r = (plan.rooms || []).find((x) => x.id === ownerId);
+    if (!r) return null;
+    const side = r.shape === "rectangle" ? RECT_SIDES[index] : "";
+    return {
+      type: "room",
+      id: ownerId,
+      edgeIndex: index,
+      side,
+      label: `a side of ${r.name || "a room"}`,
+      material:
+        (side && plan.wallTypes?.[`${r.id}:${side}`]) || r.material || "drywall",
+      height: num(r.height) || 3,
+      thickness: null,
+    };
+  }
+  const b = (plan.boundaries || []).find((x) => x.id === ownerId);
+  if (!b) return null;
+  return {
+    type: "boundary",
+    id: ownerId,
+    edgeIndex: index,
+    label: "the building boundary",
+    material: b.material || "concrete",
+    height: num(b.height) || 3,
+    thickness: null,
+  };
+}
+
+function recordConflicts(plan, floorId, raw = [], makeId) {
+  const out = [];
+  for (const c of raw) {
+    let kept;
+    if (c.kept.type === "edge") kept = edgeProperties(plan, c.kept.id);
+    else {
+      const w = c.kept.record;
+      if (!w) continue;
+      // the kept piece may have joined up again since: name the wall there now
+      const id = (plan.interiorWalls || []).some((x) => x.id === c.kept.id)
+        ? c.kept.id
+        : (plan.interiorWalls || []).find(
+            (x) =>
+              x.floorId === floorId &&
+              coversStretch(x, { x1: c.a.x, z1: c.a.z, x2: c.b.x, z2: c.b.z }, TOPOLOGY_TOLERANCE),
+          )?.id || c.kept.id;
+      kept = {
+        type: "wall",
+        id,
+        label: `wall ${id}`,
+        material: w.material || "drywall",
+        height: num(w.height) || 3,
+        thickness: ownThickness(w),
+      };
+    }
+    if (!kept) continue;
+    const differs =
+      kept.material !== c.lost.material ||
+      Math.abs(kept.height - c.lost.height) > 1e-6 ||
+      (c.lost.thickness != null &&
+        Math.abs((kept.thickness ?? -1) - c.lost.thickness) > 1e-6);
+    if (!differs) continue;
+    // one record per (dropped wall, kept wall): consecutive stretches join
+    const same = out.find(
+      (o) =>
+        o.lostWallId === c.lost.wallId &&
+        o.keptType === kept.type &&
+        o.keptId === kept.id &&
+        (dist({ x: o.x2, z: o.z2 }, c.a) < 1e-6 ||
+          dist({ x: o.x2, z: o.z2 }, c.b) < 1e-6),
+    );
+    if (same) {
+      const far = dist({ x: same.x2, z: same.z2 }, c.a) < 1e-6 ? c.b : c.a;
+      same.x2 = far.x;
+      same.z2 = far.z;
+      continue;
+    }
+    out.push({
+      id: makeId ? makeId() : `conflict-${c.lost.wallId}-${out.length}`,
+      floorId,
+      x1: c.a.x,
+      z1: c.a.z,
+      x2: c.b.x,
+      z2: c.b.z,
+      keptType: kept.type,
+      keptId: kept.id,
+      keptLabel: kept.label,
+      ...(kept.side ? { keptSide: kept.side } : {}),
+      keptMaterial: kept.material,
+      keptHeight: kept.height,
+      ...(kept.thickness != null ? { keptThickness: kept.thickness } : {}),
+      lostWallId: c.lost.wallId,
+      lostMaterial: c.lost.material,
+      lostHeight: c.lost.height,
+      ...(c.lost.thickness != null ? { lostThickness: c.lost.thickness } : {}),
+    });
+  }
+  return out;
+}
+
+// does wall w lie on (part of) the conflict's stretch
+function coversStretch(w, c, tol) {
+  const a = { x: num(w.x1), z: num(w.z1) },
+    b = { x: num(w.x2), z: num(w.z2) };
+  const len = dist(a, b);
+  if (len < 1e-9) return false;
+  const ux = (b.x - a.x) / len,
+    uz = (b.z - a.z) / len;
+  const off = (p) => Math.abs(ux * (p.z - a.z) - uz * (p.x - a.x));
+  const t = (p) => (p.x - a.x) * ux + (p.z - a.z) * uz;
+  const p = { x: c.x1, z: c.z1 },
+    q = { x: c.x2, z: c.z2 };
+  if (off(p) > tol || off(q) > tol) return false;
+  const lo = Math.min(t(p), t(q)),
+    hi = Math.max(t(p), t(q));
+  return hi > tol && lo < len - tol;
+}
+
+/**
+ * The shared-wall conflicts of a floor; with `room`, those lying on its
+ * outline (or its holes).
+ */
+export function wallConflictsOf(plan, floorId, room = null) {
+  const list = (plan.wallConflicts || []).filter((c) => c.floorId === floorId);
+  if (!room) return list;
+  const rings = [pointsOf(room), ...(room.holes || [])];
+  const edges = rings.flatMap((ring) =>
+    ring.map((a, i) => {
+      const b = ring[(i + 1) % ring.length];
+      return { x1: a.x, z1: a.z, x2: b.x, z2: b.z };
+    }),
+  );
+  return list.filter((c) =>
+    edges.some((e) => coversStretch(e, c, TOPOLOGY_TOLERANCE)),
+  );
+}
+
+/**
+ * Settle a shared-wall conflict.
+ *   choice "kept": the wall that stayed is right; the record is removed.
+ *   choice "lost": the dropped wall's material, height (the taller one) and
+ *     thickness go onto the shared stretch. A longer wall is cut so only the
+ *     shared stretch changes; a legacy room side is converted to walls first.
+ * Returns { plan, error?, warnings } (one transaction).
+ */
+export function resolveWallConflict(plan, conflictId, choice, makeId) {
+  const c = (plan.wallConflicts || []).find((x) => x.id === conflictId);
+  if (!c) return { plan, error: "That wall conflict no longer exists.", warnings: [] };
+  const without = (p) => ({
+    ...p,
+    wallConflicts: (p.wallConflicts || []).filter((x) => x.id !== conflictId),
+  });
+  if (choice === "kept") return { plan: without(plan), warnings: [] };
+  if (c.keptType === "boundary")
+    return {
+      plan,
+      error:
+        "The building boundary keeps its own material; change it on the boundary.",
+      warnings: [],
+    };
+  let working = plan;
+  if (c.keptType === "room") {
+    const adopted = adoptRoom(plan, c.keptId, makeId);
+    if (adopted.error) return { plan, error: adopted.error, warnings: [] };
+    working = applyTopology(
+      adopted.plan,
+      c.floorId,
+      { makeId, changedIds: adopted.walls.map((w) => w.id) },
+    ).plan;
+  }
+  // the wall(s) now on the stretch
+  const on = working.interiorWalls.filter(
+    (w) => w.floorId === c.floorId && coversStretch(w, c, TOPOLOGY_TOLERANCE),
+  );
+  if (!on.length)
+    return { plan, error: "No wall lies on that stretch any more.", warnings: [] };
+  const p = { x: c.x1, z: c.z1 },
+    q = { x: c.x2, z: c.z2 };
+  const nextWalls = [];
+  const changed = [];
+  let doors = working.doors || [],
+    windows = working.windows || [];
+  const warnings = [];
+  const onIds = new Set(on.map((w) => w.id));
+  for (const w of working.interiorWalls) {
+    if (!onIds.has(w.id)) {
+      nextWalls.push(w);
+      continue;
+    }
+    const a = { x: num(w.x1), z: num(w.z1) },
+      b = { x: num(w.x2), z: num(w.z2) };
+    const len = dist(a, b);
+    const ux = (b.x - a.x) / len,
+      uz = (b.z - a.z) / len;
+    const t = (r) =>
+      Math.max(0, Math.min(len, (r.x - a.x) * ux + (r.z - a.z) * uz));
+    const lo = Math.min(t(p), t(q)),
+      hi = Math.max(t(p), t(q));
+    const at = (s) => ({ x: a.x + ux * s, z: a.z + uz * s });
+    const stops = [0];
+    for (const s of [lo, hi, len])
+      if (s - stops[stops.length - 1] >= MIN_WALL_LENGTH) stops.push(s);
+      else if (s === len) stops[stops.length - 1] = len;
+    const pieces = [];
+    for (let k = 0; k + 1 < stops.length; k++) {
+      const from = stops[k],
+        to = stops[k + 1];
+      const shared = from >= lo - 1e-6 && to <= hi + 1e-6;
+      const s = at(from),
+        e = at(to);
+      const id = k === 0 ? w.id : makeId ? makeId() : `${w.id}~${k}`;
+      const piece = { ...w, id, x1: s.x, z1: s.z, x2: e.x, z2: e.z };
+      if (shared) {
+        piece.material = c.lostMaterial;
+        piece.height = Math.max(num(w.height) || 3, c.lostHeight || 3);
+        if (c.lostThickness != null) piece.thickness = c.lostThickness;
+      }
+      pieces.push({ piece, from, to });
+    }
+    nextWalls.push(...pieces.map((x) => x.piece));
+    changed.push(...pieces.map((x) => x.piece.id));
+    if (pieces.length > 1) {
+      const targets = pieces.map((x) => ({
+        id: x.piece.id,
+        from: x.from,
+        to: x.to,
+        length: x.to - x.from,
+        map: (offset) => offset - x.from,
+      }));
+      doors = doors.map((o) =>
+        o.wallId === w.id ? rehostOpening(o, targets, warnings) : o,
+      );
+      windows = windows.map((o) =>
+        o.wallId === w.id ? rehostOpening(o, targets, warnings) : o,
+      );
+    }
+  }
+  const result = applyTopology(
+    without({ ...working, interiorWalls: nextWalls, doors, windows }),
+    c.floorId,
+    { makeId, changedIds: changed },
+  );
+  return { plan: result.plan, warnings: [...warnings, ...result.warnings] };
 }
 
 // split maps of successive passes, composed: old id -> final piece ids
@@ -1357,7 +1762,14 @@ export function addWalls(
       return { plan, added: false, error: "Draw a wall at least 1.5 cm long." };
   const floorId = list[0]?.floorId;
   const existing = (plan.interiorWalls || []).filter(onFloor(floorId));
-  if (list.every((w) => existing.some((x) => endsMeet(w, x, tolerance))))
+  // the very same wall again: nothing to do. A wall with other properties on
+  // an existing one goes through the transaction, which records the conflict.
+  const sameWall = (w, x) =>
+    endsMeet(w, x, tolerance) &&
+    (w.material || "drywall") === (x.material || "drywall") &&
+    Math.abs((num(w.height) || 3) - (num(x.height) || 3)) < 1e-6 &&
+    ownThickness(w) === ownThickness(x);
+  if (list.every((w) => existing.some((x) => sameWall(w, x))))
     return {
       plan,
       added: false,
@@ -1375,12 +1787,23 @@ export function addWalls(
   const finalIds = list.flatMap((w) => result.splits[w.id] || [w.id]);
   const present = new Set(result.plan.interiorWalls.map((w) => w.id));
   const wallIds = finalIds.filter((id) => present.has(id));
-  if (!wallIds.length)
+  if (!wallIds.length) {
+    // every stretch already had a wall: with different properties the
+    // difference is kept as a conflict to settle (the walls are unchanged)
+    if (result.conflicts?.length)
+      return {
+        ...result,
+        added: true,
+        conflictOnly: true,
+        rooms: result.created,
+        wallIds: [],
+      };
     return {
       plan,
       added: false,
       error: "A wall already exists along that segment.",
     };
+  }
   return { ...result, added: true, rooms: result.created, wallIds };
 }
 
@@ -1571,8 +1994,40 @@ export function roomMetrics(plan, room) {
   const shared = [...wallIds].filter((id) =>
     adjacent.some((r) => r.wallIds.includes(id)),
   );
+  // net floor area: inside the faces of the walls, each at its own thickness
+  // (an edge with no wall of its own, e.g. a building boundary, uses the
+  // plan's thickness for its material)
+  const halfOf = (p, q) => {
+    const mid = { x: (p.x + q.x) / 2, z: (p.z + q.z) / 2 };
+    const ux = q.x - p.x,
+      uz = q.z - p.z,
+      len = Math.hypot(ux, uz) || 1;
+    for (const w of walls) {
+      const a = { x: +w.x1, z: +w.z1 },
+        b = { x: +w.x2, z: +w.z2 };
+      const wl = dist(a, b) || 1;
+      const t = ((mid.x - a.x) * (b.x - a.x) + (mid.z - a.z) * (b.z - a.z)) / (wl * wl);
+      const off = Math.abs((b.x - a.x) * (mid.z - a.z) - (b.z - a.z) * (mid.x - a.x)) / wl;
+      const parallel = Math.abs((ux * (b.z - a.z) - uz * (b.x - a.x)) / (len * wl)) < 0.02;
+      if (t > -0.01 && t < 1.01 && off < 0.05 && parallel) return wallThicknessOf(w, plan) / 2;
+    }
+    return wallThicknessOf({ material: room.material || "drywall" }, plan) / 2;
+  };
+  const ringOffsets = (ring) => ring.map((p, i) => halfOf(p, ring[(i + 1) % ring.length]));
+  const netOuter = insetRing(outer, ringOffsets(outer));
+  const netArea = netOuter
+    ? Math.max(
+        0,
+        Math.abs(signedArea(netOuter)) -
+          holes.reduce((s, h) => {
+            const grown = insetRing(h, ringOffsets(h).map((o) => -o));
+            return s + Math.abs(signedArea(grown || h));
+          }, 0),
+      )
+    : 0;
   return {
     area,
+    netArea,
     perimeter:
       perimeterOf(outer) + holes.reduce((s, h) => s + perimeterOf(h), 0),
     ceilingHeight: height,
@@ -1582,6 +2037,7 @@ export function roomMetrics(plan, room) {
       length: wallLength(w),
       material: w.material || "drywall",
       height: Number(w.height) || 3,
+      thickness: wallThicknessOf(w, plan),
     })),
     adjacentRoomIds: adjacent.map((r) => r.id),
     sharedWallIds: shared,
@@ -1665,10 +2121,92 @@ export function syncWallBoundRooms(plan, before = null) {
       };
       if (same("interiorWalls") && same("rooms") && same("boundaries"))
         continue;
+      // only walls moved (a drag frame): re-derive just the rooms around them
+      if (same("rooms") && same("boundaries")) {
+        const local = syncRegion(out, before, floorId);
+        if (local) {
+          out = local;
+          continue;
+        }
+      }
     }
     out = applyTopology(out, floorId, { preview: true }).plan;
   }
   return out;
+}
+
+// bounding box helpers for the dirty region
+const boxOfPoints = (pts) => {
+  let minX = Infinity,
+    minZ = Infinity,
+    maxX = -Infinity,
+    maxZ = -Infinity;
+  for (const p of pts) {
+    if (p.x < minX) minX = p.x;
+    if (p.z < minZ) minZ = p.z;
+    if (p.x > maxX) maxX = p.x;
+    if (p.z > maxZ) maxZ = p.z;
+  }
+  return { minX, minZ, maxX, maxZ };
+};
+const wallBox = (w) =>
+  boxOfPoints([
+    { x: num(w.x1), z: num(w.z1) },
+    { x: num(w.x2), z: num(w.z2) },
+  ]);
+const boxesMeet = (a, b, m = 0) =>
+  a.minX <= b.maxX + m && b.minX <= a.maxX + m && a.minZ <= b.maxZ + m && b.minZ <= a.maxZ + m;
+
+/**
+ * Dirty-region re-derivation for a frame in which only walls changed: the
+ * wall-bound rooms that list a changed wall (or whose area a changed wall
+ * enters) are reshaped from the walls around them only. Reshaping never
+ * changes topology, so a room's new face is bounded by its own walls (moved or
+ * not) and lies inside the region of its old outline and the moved walls.
+ * Returns the new plan, or null to fall back to the whole floor.
+ */
+function syncRegion(plan, before, floorId, { maxChanged = 400 } = {}) {
+  const now = (plan.interiorWalls || []).filter(onFloor(floorId));
+  const old = new Map((before.interiorWalls || []).filter(onFloor(floorId)).map((w) => [w.id, w]));
+  const changed = now.filter((w) => old.get(w.id) !== w);
+  const nowIds = new Set(now.map((w) => w.id));
+  const removed = [...old.keys()].filter((id) => !nowIds.has(id));
+  if (removed.length || !changed.length || changed.length > maxChanged) return null;
+  const changedIds = new Set(changed.map((w) => w.id));
+  const boxes = changed.flatMap((w) => [wallBox(w), old.has(w.id) ? wallBox(old.get(w.id)) : null]).filter(Boolean);
+  const floorRooms = (plan.rooms || []).filter(onFloor(floorId));
+  const affected = floorRooms.filter(
+    (r) =>
+      isWallBound(r) &&
+      ((r.wallIds || []).some((id) => changedIds.has(id)) ||
+        boxes.some((b) => boxesMeet(boxOfPoints(pointsOf(r)), b, TOPOLOGY_TOLERANCE))),
+  );
+  if (!affected.length) return plan;
+  const region = [...boxes, ...affected.map((r) => boxOfPoints(pointsOf(r)))].reduce((a, b) => ({
+    minX: Math.min(a.minX, b.minX),
+    minZ: Math.min(a.minZ, b.minZ),
+    maxX: Math.max(a.maxX, b.maxX),
+    maxZ: Math.max(a.maxZ, b.maxZ),
+  }));
+  const m = 2 * TOPOLOGY_TOLERANCE;
+  const sub = {
+    ...plan,
+    interiorWalls: now.filter((w) => boxesMeet(wallBox(w), region, m)),
+    rooms: floorRooms.filter(
+      (r) => affected.includes(r) || (!isWallBound(r) && boxesMeet(boxOfPoints(pointsOf(r)), region, m)),
+    ),
+    boundaries: (plan.boundaries || []).filter(onFloor(floorId)),
+  };
+  const result = applyTopology(sub, floorId, { preview: true }).plan;
+  const updated = new Map(result.rooms.filter((r) => isWallBound(r)).map((r) => [r.id, r]));
+  let touched = false;
+  const rooms2 = plan.rooms.map((r) => {
+    const u = affected.includes(r) && updated.get(r.id);
+    if (!u || u === r) return r;
+    touched = true;
+    return u;
+  });
+  return touched ? { ...plan, rooms: rooms2 } : plan;
 }
 
 /** Floors whose wall-bound rooms no longer match their walls (for load-time checks). */

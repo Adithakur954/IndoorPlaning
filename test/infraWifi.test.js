@@ -291,3 +291,14 @@ test("cables share a trunk: tray is shorter, every cable keeps its own length", 
   near(cable, shared.runs.reduce((s, r) => s + r.permanentLinkM, 0), 0.05);
   assert.ok(cable > shared.trayM * 2);
 });
+
+test("cable paths carry the tray height, rack drop and end kinds their length was computed with (3D view)", () => {
+  const design = designWifiCabling({ plan: twoRooms([ap("ap1", 9.25, 0.75)]), racks: [rack] });
+  const [path] = design.runs[0].paths;
+  // tray 0.3 m under the 3 m ceiling; AP drop 2.7 - 2.5 = 0.2 m as in verticalM
+  near(path.trayHeightM, 2.7, 1e-9, "tray");
+  assert.equal(path.from, "rack");
+  assert.equal(path.to, "ap");
+  assert.equal(path.rackDropM, DEFAULT_WIFI_RULES.rackDropM);
+  near(path.trayHeightM - 2.5 + path.rackDropM + 3, design.runs[0].verticalM, 1e-6, "drops + loops");
+});

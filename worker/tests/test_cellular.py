@@ -52,6 +52,13 @@ class JobChecks(unittest.TestCase):
         job = CellularJob.from_dict(job_dict("o", [antenna("a", (4, -4, 2.7))], {"omni": parametric(5, 360, 70)}))
         self.assertEqual(job.carrier.resource_blocks, 100)
         self.assertEqual(len(job.patterns["omni"].h), 360)
+        self.assertEqual(job.ue_antenna_gain_dbi, 0.0)
+        self.assertEqual(job.ue_body_loss_db, 0.0)
+
+    def test_receiver_profile_is_read(self):
+        job = CellularJob.from_dict(job_dict("o", [antenna("a", (4, -4, 2.7))],
+            {"omni": parametric(5, 360, 70)}, ueAntennaGainDbi=2.1, ueBodyLossDb=3))
+        self.assertAlmostEqual(job.ue_antenna_gain_dbi - job.ue_body_loss_db, -0.9)
 
     def test_rejects_bad_input(self):
         good = job_dict("o", [antenna("a", (4, -4, 2.7))], {"omni": parametric(5, 360, 70)})
@@ -61,6 +68,7 @@ class JobChecks(unittest.TestCase):
             (lambda j: j["antennas"][0].update(position=[1, 2]), "three numbers"),
             (lambda j: j["carrier"].update(rsrpOffsetDb=20), "does not match"),
             (lambda j: j["patterns"]["omni"].update(h=[0] * 10), "needs 360"),
+            (lambda j: j["settings"].update(ueBodyLossDb=-1), "ueBodyLossDb"),
             (lambda j: j.update(antennas=[]), "at least one antenna"),
             (lambda j: j.update(mode="optimize"), "not a cellular job"),
         ]:
@@ -71,6 +79,15 @@ class JobChecks(unittest.TestCase):
 
 
 class Maths(unittest.TestCase):
+    def test_receiver_adjustment_scales_all_sectors_once(self):
+        rss = np.array([[[4e-6]], [[1e-6]]])
+        args = (rss, np.array([0, 1]), 2, 30.0, -90)
+        original = cell_grids(*args)
+        revised = cell_grids(*args, receiver_adjustment_db=-0.9)
+        np.testing.assert_allclose(revised["perSectorRsrpDbm"], original["perSectorRsrpDbm"] - 0.9)
+        self.assertEqual(int(revised["bestSector"][0, 0]), 0)
+        self.assertLess(float(revised["sinrDb"][0, 0]), float(original["sinrDb"][0, 0]))
+
     def test_sector_power_adds_and_rsrp_offset(self):
         # two antennas of one sector, 1 mW each: 2 mW = 3.01 dBm; RSRP = 3.01 - 10log10(1200)
         rss = np.full((2, 1, 1), 1e-3)

@@ -9,6 +9,7 @@ import {
   syncWallBoundRooms,
 } from "../src/utils/geometryTopology.js";
 import { snapPoint, snapSettings, snapTargets } from "../src/utils/cadSnap.js";
+import { floorWallSegments, floorWallSolids, wallFootprints } from "../src/utils/wallSolids.js";
 
 const N = Number(process.argv[2]) || 30;
 const S = 4; // room size, metres
@@ -80,8 +81,20 @@ time("add one partition (split a room)", () =>
     makeId,
   ),
 );
-time("drag frame: move one wall + re-derive rooms", () =>
+time("drag frame: move one wall + re-derive rooms (dirty region)", () =>
   syncWallBoundRooms(moveWalls(plan, [mid.id], 0.1, 0.1), plan),
+);
+time("drag frame, whole floor (before the dirty region)", () =>
+  applyTopology(moveWalls(plan, [mid.id], 0.1, 0.1), "f", { preview: true }),
+);
+time("wall footprints with joined corners (2D)", () =>
+  wallFootprints(floorWallSegments(plan, "f", [])),
+);
+const solids = time("wall solids batched per material (3D)", () =>
+  floorWallSolids(plan, "f", { merged: [] }),
+);
+console.log(
+  `  3D: ${solids.length} draw calls for walls, ${solids.reduce((n, g) => n + g.positions.length / 9, 0)} triangles`,
 );
 time("drag end: commit topology", () =>
   applyTopology(moveWalls(plan, [mid.id], 0.1, 0.1), "f", {

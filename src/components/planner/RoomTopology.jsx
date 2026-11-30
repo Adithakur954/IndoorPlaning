@@ -1,6 +1,11 @@
 import React from "react";
 import Field from "../ui/Field.jsx";
-import { roomMetrics } from "../../utils/geometryTopology.js";
+import {
+  resolveWallConflict,
+  roomMetrics,
+  wallConflictsOf,
+} from "../../utils/geometryTopology.js";
+import { uid } from "../../models/plan.js";
 import {
   formatArea,
   formatLength,
@@ -13,7 +18,14 @@ const MATERIALS = ["drywall", "wood", "glass", "brick", "concrete", "metal"];
 // its own material (a wall shared with another room is one wall for both).
 export default function RoomTopology({ room, plan, mutate, onSelectWall }) {
   const unit = useMeasurementUnit();
+  const [conflictError, setConflictError] = React.useState("");
   if (!room?.wallBound) return null;
+  const conflicts = wallConflictsOf(plan, room.floorId, room);
+  const settle = (id, choice) => {
+    const result = resolveWallConflict(plan, id, choice, uid);
+    setConflictError(result.error || "");
+    if (!result.error) mutate(() => result.plan);
+  };
   const m = roomMetrics(plan, room);
   const names = new Map((plan.rooms || []).map((r) => [r.id, r.name || r.id]));
   const sharedWith = (wallId) =>
@@ -34,7 +46,8 @@ export default function RoomTopology({ room, plan, mutate, onSelectWall }) {
     <div className="room-materials room-topology">
       <h4>Room from walls</h4>
       <div className="mini-stat">
-        Area {formatArea(m.area, unit, 2)} · perimeter{" "}
+        Area {formatArea(m.area, unit, 2)} (net inside walls{" "}
+        {formatArea(m.netArea, unit, 2)}) · perimeter{" "}
         {formatLength(m.perimeter, unit)} · volume{" "}
         {(m.volume * (unit === "ft" ? 35.3147 : 1)).toFixed(1)}{" "}
         {unit === "ft" ? "ft³" : "m³"}
@@ -50,6 +63,30 @@ export default function RoomTopology({ room, plan, mutate, onSelectWall }) {
           Next to: {m.adjacentRoomIds.map((id) => names.get(id)).join(", ")}
         </div>
       )}
+      {conflicts.map((c) => (
+        <div className="review-note" key={c.id}>
+          <small>
+            Two walls were drawn on the same{" "}
+            {formatLength(Math.hypot(c.x2 - c.x1, c.z2 - c.z1), unit)} stretch:{" "}
+            {c.keptLabel} ({c.keptMaterial}, {formatLength(c.keptHeight, unit)}{" "}
+            high) was kept; the other was {c.lostMaterial},{" "}
+            {formatLength(c.lostHeight, unit)} high
+            {c.lostThickness != null
+              ? `, ${formatLength(c.lostThickness, unit)} thick`
+              : ""}
+            . Which is right?
+          </small>
+          <button type="button" onClick={() => settle(c.id, "kept")}>
+            Keep {c.keptMaterial}
+          </button>
+          {c.keptType !== "boundary" && (
+            <button type="button" onClick={() => settle(c.id, "lost")}>
+              Use {c.lostMaterial}
+            </button>
+          )}
+        </div>
+      ))}
+      {conflictError && <small className="hint">{conflictError}</small>}
       <small className="hint">
         The outline follows these walls. Move a wall or a corner to reshape the
         room; draw a wall across it to split it, delete a dividing wall to merge
@@ -60,7 +97,7 @@ export default function RoomTopology({ room, plan, mutate, onSelectWall }) {
         return (
           <React.Fragment key={w.id}>
             <Field
-              label={`Wall ${i + 1} · ${formatLength(w.length, unit)} · ${formatLength(w.height, unit)} high${
+              label={`Wall ${i + 1} · ${formatLength(w.length, unit)} · ${formatLength(w.height, unit)} high · ${formatLength(w.thickness, unit)} thick${
                 shared.length ? ` (shared with ${shared.join(", ")})` : ""
               }`}
               value={w.material}

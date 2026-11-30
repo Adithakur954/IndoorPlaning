@@ -17,7 +17,7 @@ import {
   patternGainDbi,
 } from "../src/infra/cellular/antennaPattern.js";
 import { buildCellularRequest, orientationDeg } from "../src/infra/cellular/request.js";
-import { cellularOf, predictionProblems } from "../src/infra/cellular/model.js";
+import { cellularCoverageThreshold, cellularOf, IBWAVE_RECEIVER_PRESET, predictionProblems } from "../src/infra/cellular/model.js";
 
 const near = (a, b, tol = 0.01) => assert.ok(Math.abs(a - b) <= tol, `expected ${b}, got ${a}`);
 
@@ -157,6 +157,22 @@ test("a carrier sent by one sector only leaves the other sector's antennas out",
   const { request } = buildCellularRequest(plan, "c1");
   assert.deepEqual(request.antennas.map((a) => a.id), ["a2"]);
   assert.deepEqual(request.sectors.map((s) => s.id), ["s1"]);
+});
+
+test("receiver settings change the RF request and coverage margins only change the target", () => {
+  const plan = cellPlan();
+  const { request: original } = buildCellularRequest(plan, "c1");
+  assert.equal(original.settings.ueAntennaGainDbi, undefined);
+  plan.cellular.settings = { rsrpTargetDbm: -95, rsrpMarginDb: 5, fastFadingMarginDb: 3 };
+  assert.equal(cellularCoverageThreshold(cellularOf(plan).settings, "rsrp"), -87);
+  assert.equal(cellularCoverageThreshold(cellularOf(plan).settings, "sinr"), 5);
+  assert.deepEqual(buildCellularRequest(plan, "c1").request, original);
+  Object.assign(plan.cellular.settings, IBWAVE_RECEIVER_PRESET);
+  const revised = buildCellularRequest(plan, "c1").request;
+  assert.deepEqual(revised.settings, { ...original.settings, ueAntennaGainDbi: 2.1, ueBodyLossDb: 3 });
+  assert.deepEqual(revised.antennas, original.antennas);
+  plan.cellular.settings.ueBodyLossDb = -1;
+  assert.match(buildCellularRequest(plan, "c1").problems[0], /body loss/);
 });
 
 test("problems are reported in words instead of running a wrong prediction", () => {

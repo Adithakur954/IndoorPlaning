@@ -20,7 +20,9 @@ const isRect = (r) => !r.shape || r.shape === "rectangle";
 const shapesOf = (plan, floorId) => [
   ...boundaryAreas(plan, floorId).map((b) => ({ ...b, type: "boundary" })),
   ...plan.rooms
-    .filter((r) => r.floorId === floorId && r.shape !== "circle")
+    // a room found from walls has no walls of its own (its walls are loose
+    // walls, kept apart by the topology engine)
+    .filter((r) => r.floorId === floorId && r.shape !== "circle" && !r.wallBound)
     .map((r) => ({ ...r, type: "room" })),
 ];
 

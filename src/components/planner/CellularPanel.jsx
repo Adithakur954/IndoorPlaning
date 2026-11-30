@@ -23,6 +23,7 @@ import { dasParts, dasPowers } from "../../infra/cellular/das.js";
 import {
   antennaModels,
   cellularAntennas,
+  IBWAVE_RECEIVER_PRESET,
   SIMPLE_RSRP_EDGES,
   cellularOf,
   defaultAntennaModel,
@@ -101,6 +102,7 @@ export default function CellularPanel({ plan, mutate, cellular, floorId, selecte
   const selectedModel = selected ? models[selected.antennaModelId] : null;
   const stats = cellular.hasResult ? cellular.statsFor(floorId) : null;
   const unit = cellular.metric === "sinr" ? "dB" : "dBm";
+  const receiver = cellular.result?.receiver;
 
   const addCatalogue = (text, name) => {
     const { antennas, errors } = parseCatalogue(text);
@@ -194,12 +196,15 @@ export default function CellularPanel({ plan, mutate, cellular, floorId, selecte
               </button>
             </div>
             {cellular.stale && (
-              <p className="warn">The plan or the antennas changed since this run: the map is out of date. Run it again.</p>
+              <p className="warn">The plan or prediction inputs changed since this run. Run the prediction again.</p>
             )}
             <p className="hint">
               {carrier ? carrierLabel(carrier) : ""} · run {timeLabel(cellular.finishedAt)}
               {cellular.result?.backend?.device ? ` · ${cellular.result.backend.device.toUpperCase()}` : ""}
             </p>
+            {receiver && (receiver.antennaGainDbi !== 0 || receiver.bodyLossDb !== 0) && (
+              <p className="hint">Handset gain {fmt(receiver.antennaGainDbi)} dBi · body loss {fmt(receiver.bodyLossDb)} dB</p>
+            )}
             {stats ? (
               <table className="mini-table">
                 <tbody>
@@ -755,6 +760,19 @@ export default function CellularPanel({ plan, mutate, cellular, floorId, selecte
           ].map(([key, label]) => (
             <Field key={key} label={label} type="number" value={c.settings[key]} onChange={(v) => patchSettings({ [key]: Number(v) })} />
           ))}
+          <Field label="Handset antenna gain (dBi)" type="number" value={c.settings.ueAntennaGainDbi}
+            onChange={(v) => patchSettings({ ueAntennaGainDbi: Number(v) })} />
+          <Field label="Handset body loss (dB)" type="number" min={0} value={c.settings.ueBodyLossDb}
+            onChange={(v) => patchSettings({ ueBodyLossDb: Number(v) })} />
+          <div className="button-row">
+            <button type="button" onClick={() => patchSettings(IBWAVE_RECEIVER_PRESET)}>iBwave receiver preset</button>
+            <button type="button" onClick={() => patchSettings({ ueAntennaGainDbi: 0, ueBodyLossDb: 0 })}>Reset receiver</button>
+          </div>
+          <Field label="RSRP coverage margin (dB)" type="number" min={0} value={c.settings.rsrpMarginDb}
+            onChange={(v) => patchSettings({ rsrpMarginDb: Math.max(0, Number(v)) })} />
+          <Field label="Fast fading allowance (dB)" type="number" min={0} value={c.settings.fastFadingMarginDb}
+            onChange={(v) => patchSettings({ fastFadingMarginDb: Math.max(0, Number(v)) })} />
+          <small className="hint">Receiver gain and body loss apply to the next run across all floors. Both margins raise the coverage threshold only.</small>
           {carrier && (
             <>
               <div className="segmented" role="group" aria-label="RSRP colours">

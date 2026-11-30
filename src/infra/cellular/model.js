@@ -28,9 +28,13 @@ export const DEFAULT_SETTINGS = {
   samplesPerTx: 1_000_000,
   diffraction: false,
   ueNoiseFigureDb: 7, // handset receiver noise figure, for SINR
+  ueAntennaGainDbi: 0,
+  ueBodyLossDb: 0,
   defaultAntennaPowerDbm: 15, // power at a new antenna's port until the DAS network sets it
   defaultAntennaModelId: null, // antenna model of a new antenna (null: the built-in omni)
   rsrpTargetDbm: -95,
+  rsrpMarginDb: 0,
+  fastFadingMarginDb: 0,
   sinrTargetDb: 5,
   // Legacy project-wide RSRP settings. New overrides live on the carrier.
   rsrpEdgesDbm: [-120, -114.78, -105.05, -99.78, -94.91, -84.78, -79.65, -74.52, -69.65, -60],
@@ -41,6 +45,14 @@ export const DEFAULT_SETTINGS = {
   // the design tool's legend), "bands" gives one flat colour per band
   mapStyle: "smooth",
 };
+
+export const IBWAVE_RECEIVER_PRESET = { ueAntennaGainDbi: 2.1, ueBodyLossDb: 3 };
+
+export function cellularCoverageThreshold(settings, metric) {
+  if (metric === "sinr") return Number(settings.sinrTargetDb);
+  return Number(settings.rsrpTargetDbm) + Math.max(0, Number(settings.rsrpMarginDb) || 0) +
+    Math.max(0, Number(settings.fastFadingMarginDb) || 0);
+}
 
 // LTE RSRP report scale, lowest band first.
 export const RSRP_LEGEND = {

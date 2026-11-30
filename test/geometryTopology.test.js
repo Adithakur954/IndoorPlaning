@@ -605,8 +605,18 @@ test("walls against a building boundary make rooms; the boundary is not copied i
     plan.rooms.map((r) => areaOf(r)).sort((a, b) => a - b),
     [40, 56],
   );
-  // a wall drawn on the boundary is a duplicate
-  assert.equal(addWalls(plan, [wall("dup", 0, 0, 5, 0)], ids()).added, false);
+  // a wall drawn on the boundary is a duplicate: the same material is refused;
+  // another material is kept as a conflict record (walls unchanged)
+  assert.equal(
+    addWalls(plan, [wall("dup", 0, 0, 5, 0, { material: "concrete" })], ids()).added,
+    false,
+  );
+  const other = addWalls(plan, [wall("dup", 0, 0, 5, 0)], ids());
+  assert.equal(other.conflictOnly, true);
+  assert.deepEqual(other.plan.interiorWalls, plan.interiorWalls);
+  assert.equal(other.plan.wallConflicts.length, 1);
+  assert.equal(other.plan.wallConflicts[0].keptType, "boundary");
+  assert.equal(other.plan.wallConflicts[0].lostMaterial, "brick");
 });
 
 // ---- holes and nesting ------------------------------------------------------------

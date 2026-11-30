@@ -126,16 +126,19 @@ export function isNestedIn(inner, outer) {
   );
 }
 
-const areasOverlap = (ra, rb) => {
-  const a = bbox(ra),
-    b = bbox(rb);
+const boxesOverlap = (a, b) => {
   const loX = Math.max(a.minX, b.minX),
     hiX = Math.min(a.maxX, b.maxX),
     loZ = Math.max(a.minZ, b.minZ),
     hiZ = Math.min(a.maxZ, b.maxZ);
   // touching or sharing a wall is not an overlap
-  if (hiX - loX <= TOUCH_TOLERANCE || hiZ - loZ <= TOUCH_TOLERANCE)
-    return false;
+  if (hiX - loX <= TOUCH_TOLERANCE || hiZ - loZ <= TOUCH_TOLERANCE) return null;
+  return { loX, hiX, loZ, hiZ };
+};
+const areasOverlapIn = (ra, rb, a, b) => {
+  const o = boxesOverlap(a, b);
+  if (!o) return false;
+  const { loX, hiX, loZ, hiZ } = o;
   const n = 9;
   for (let u = 0; u < n; u++)
     for (let v = 0; v < n; v++) {
@@ -146,35 +149,55 @@ const areasOverlap = (ra, rb) => {
   return false;
 };
 
+// Pairs of rooms (i < j) whose bounding boxes overlap by more than a touch,
+// found with a sweep along x (each box computed once): only these can overlap
+// or nest. Keeps the pairwise checks fast on floors with thousands of rooms.
+function candidatePairs(rooms) {
+  const boxes = rooms.map(bbox);
+  const order = boxes.map((_, i) => i).sort((p, q) => boxes[p].minX - boxes[q].minX);
+  const pairs = [];
+  for (let k = 0; k < order.length; k++) {
+    const i = order[k];
+    for (let m = k + 1; m < order.length; m++) {
+      const j = order[m];
+      if (boxes[j].minX >= boxes[i].maxX - TOUCH_TOLERANCE) break;
+      if (boxesOverlap(boxes[i], boxes[j])) pairs.push(i < j ? [i, j] : [j, i]);
+    }
+  }
+  pairs.sort((p, q) => p[0] - q[0] || p[1] - q[1]);
+  return { pairs, boxes };
+}
+
 // Pairs [inner, outer] where one room lies completely inside another (for
 // example the building shell drawn as a room with the rooms in it).
 export function nestedRooms(rooms) {
-  const pairs = [];
-  for (let i = 0; i < rooms.length; i++)
-    for (let j = 0; j < rooms.length; j++) {
-      if (i === j || !areasOverlap(rooms[i], rooms[j])) continue;
-      if (!isNestedIn(rooms[i], rooms[j])) continue;
-      // identical rooms are a real overlap, not nesting
-      if (isNestedIn(rooms[j], rooms[i]) && j < i) continue;
-      if (isNestedIn(rooms[j], rooms[i])) continue;
-      pairs.push([rooms[i], rooms[j]]);
-    }
-  return pairs;
+  const { pairs, boxes } = candidatePairs(rooms);
+  const out = [];
+  for (const [i, j] of pairs) {
+    if (!areasOverlapIn(rooms[i], rooms[j], boxes[i], boxes[j])) continue;
+    const iInJ = isNestedIn(rooms[i], rooms[j]),
+      jInI = isNestedIn(rooms[j], rooms[i]);
+    // identical rooms (each inside the other) are a real overlap, not nesting
+    if (iInJ && !jInI) out.push({ key: i * rooms.length + j, pair: [rooms[i], rooms[j]] });
+    if (jInI && !iInJ) out.push({ key: j * rooms.length + i, pair: [rooms[j], rooms[i]] });
+  }
+  // in the order of the inner room, then the outer one (as listed in the plan)
+  return out.sort((a, b) => a.key - b.key).map((x) => x.pair);
 }
 
 // Rooms that really overlap (partly, or identical). Rooms that only touch or
 // share a wall, and rooms nested inside another, are not reported.
 export function overlapWarnings(rooms) {
   const out = [];
-  const nested = nestedRooms(rooms);
-  const isPair = (a, b) =>
-    nested.some(([x, y]) => (x === a && y === b) || (x === b && y === a));
-  for (let i = 0; i < rooms.length; i++)
-    for (let j = i + 1; j < rooms.length; j++) {
-      if (isPair(rooms[i], rooms[j])) continue;
-      if (areasOverlap(rooms[i], rooms[j]))
-        out.push(`${rooms[i].name} overlaps ${rooms[j].name}`);
-    }
+  const nested = new Set(
+    nestedRooms(rooms).flatMap(([a, b]) => [`${rooms.indexOf(a)}:${rooms.indexOf(b)}`, `${rooms.indexOf(b)}:${rooms.indexOf(a)}`]),
+  );
+  const { pairs, boxes } = candidatePairs(rooms);
+  for (const [i, j] of pairs) {
+    if (nested.has(`${i}:${j}`)) continue;
+    if (areasOverlapIn(rooms[i], rooms[j], boxes[i], boxes[j]))
+      out.push(`${rooms[i].name} overlaps ${rooms[j].name}`);
+  }
   return out;
 }
 

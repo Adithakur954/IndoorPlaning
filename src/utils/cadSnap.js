@@ -11,10 +11,13 @@ import { pointsOf } from "./geometry.js";
 
 export const SNAP_KINDS = [
   "endpoint",
+  "equipment",
   "intersection",
   "midpoint",
   "perpendicular",
   "nearest",
+  "extension",
+  "parallel",
   "angle",
   "grid",
 ];
@@ -24,10 +27,14 @@ export const DEFAULT_SNAP = Object.freeze({
   enabled: true,
   grid: 0.5, // metres
   endpoint: true,
+  equipment: true, // access points, antennas and DAS parts (when collected)
   midpoint: true,
   intersection: true,
   nearest: true,
   perpendicular: true,
+  extension: true, // on the line of a wall, past its end
+  parallel: true, // drawing parallel to a nearby wall
+  parallelToleranceDeg: 2,
   angle: true,
   angleStep: 15, // degrees
   tolerancePx: 10, // screen pixels
@@ -47,8 +54,12 @@ export function snapSettings(preferences = {}, overrides = {}) {
 
 const num = (v) => Number(v) || 0;
 
-/** Snap targets of one floor: { points: [{ x, z, kind }], segments: [{ a, b, id, kind }] }. */
-export function snapTargets(plan, floorId) {
+/**
+ * Snap targets of one floor: { points: [{ x, z, kind, id? }], segments: [{ a, b, id, kind }] }.
+ * `equipment`: also the access points, antennas and DAS parts (for cable
+ * bends and equipment moves; `excludeId` leaves the item being moved out).
+ */
+export function snapTargets(plan, floorId, { equipment = false, excludeId = null } = {}) {
   const segments = [];
   for (const w of (plan.interiorWalls || []).filter(
     (x) => x.floorId === floorId,
@@ -89,6 +100,10 @@ export function snapTargets(plan, floorId) {
     seen.add(key);
     points.push({ x: p.x, z: p.z, kind });
   };
+  if (equipment)
+    for (const s of plan.sources || [])
+      if (s.floorId === floorId && s.id !== excludeId && Number.isFinite(Number(s.x)) && Number.isFinite(Number(s.z)))
+        points.push({ x: Number(s.x), z: Number(s.z), kind: "equipment", id: s.id });
   for (const s of segments) {
     add(s.a, "endpoint");
     add(s.b, "endpoint");
@@ -127,6 +142,7 @@ const project = (p, s) => {
 };
 
 const PRIORITY = {
+  equipment: -1, // a cable bend or a part dropped on equipment means that equipment
   endpoint: 0,
   intersection: 1,
   midpoint: 2,
@@ -218,6 +234,14 @@ export function snapPoint(
     const { d, ...rest } = best;
     return rest;
   }
+  if (settings.extension) {
+    const ext = extensionSnap(p, targets?.segments || [], tol);
+    if (ext) return ext;
+  }
+  if (settings.parallel && from) {
+    const par = parallelSnap(p, from, targets?.segments || [], settings, grid);
+    if (par) return par;
+  }
   if (settings.angle && from) {
     const ang = angleSnapped(p, from, settings.angleStep);
     if (ang) {
@@ -237,6 +261,69 @@ export function snapPoint(
     }
   }
   return { x: grid(p.x), z: grid(p.z), kind: "grid" };
+}
+
+// A point on the line of a wall past one of its ends (lining up with a wall),
+// up to the wall's own length (at least 2 m) beyond the end.
+function extensionSnap(p, segments, tol) {
+  let best = null;
+  for (const s of segments) {
+    const dx = s.b.x - s.a.x,
+      dz = s.b.z - s.a.z,
+      len = Math.hypot(dx, dz);
+    if (len < 1e-6) continue;
+    const ux = dx / len,
+      uz = dz / len;
+    const t = (p.x - s.a.x) * ux + (p.z - s.a.z) * uz;
+    const reach = Math.max(2, len);
+    if (!(t < -tol && t > -reach) && !(t > len + tol && t < len + reach)) continue;
+    const off = Math.abs((p.x - s.a.x) * -uz + (p.z - s.a.z) * ux);
+    if (off > tol || (best && off >= best.off)) continue;
+    const q = { x: s.a.x + ux * t, z: s.a.z + uz * t };
+    best = {
+      off,
+      hit: {
+        ...q,
+        kind: "extension",
+        target: s,
+        guide: { a: t < 0 ? s.a : s.b, b: q },
+      },
+    };
+  }
+  return best?.hit || null;
+}
+
+// Drawing from `from` in the direction of a wall (within a couple of degrees):
+// the point slides onto the parallel through the start; its length on the grid.
+function parallelSnap(p, from, segments, settings, grid) {
+  const dx = p.x - from.x,
+    dz = p.z - from.z,
+    length = Math.hypot(dx, dz);
+  if (length < 1e-6) return null;
+  const limit = Math.sin(((settings.parallelToleranceDeg || 2) * Math.PI) / 180);
+  const step = ((settings.angleStep || 15) * Math.PI) / 180;
+  let best = null;
+  for (const s of segments) {
+    const sx = s.b.x - s.a.x,
+      sz = s.b.z - s.a.z,
+      sl = Math.hypot(sx, sz);
+    if (sl < 1e-6) continue;
+    let ux = sx / sl,
+      uz = sz / sl;
+    if (ux * dx + uz * dz < 0) {
+      ux = -ux;
+      uz = -uz;
+    }
+    // directions on the angle steps are left to the angle snap
+    const a = Math.atan2(uz, ux);
+    if (settings.angle && Math.abs(a / step - Math.round(a / step)) < 1e-6) continue;
+    const sin = Math.abs((dx * uz - dz * ux) / length);
+    if (sin > limit || (best && sin >= best.sin)) continue;
+    const l = grid(dx * ux + dz * uz);
+    const q = { x: from.x + ux * l, z: from.z + uz * l };
+    best = { sin, hit: { ...q, kind: "parallel", target: s, guide: { a: from, b: q } } };
+  }
+  return best?.hit || null;
 }
 
 function angleSnapped(p, from, stepDeg) {
