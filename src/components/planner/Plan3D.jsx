@@ -1,7 +1,7 @@
 import { floorWallSolids, ownerOfFace } from "../../utils/wallSolids.js";
 import { snapPoint, snapSettings, snapTargets } from "../../utils/cadSnap.js";
 import { floorDrawOffset, floorStack } from "../../utils/buildingCoords.js";
-import { cableRoute } from "../../infra/cellular/das.js";
+import { cableRoute3D, DEFAULT_ROUTE_HEIGHT_M } from "../../infra/cellular/das.js";
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { Canvas, useThree } from "@react-three/fiber";
 import {
@@ -186,32 +186,25 @@ function OtherFloors({ plan, floorId, mode }) {
   );
 }
 
+const hasMountHeight = (s) => s?.heightM != null && Number.isFinite(Number(s.heightM)) && Number(s.heightM) >= 0;
+const mountHeight = (s) => hasMountHeight(s) ? Number(s.heightM) : DEFAULT_ROUTE_HEIGHT_M;
+
 // DAS parts (sources, splitters, couplers, combiners, risers) and the cables
-// between parts and antennas. A cable is drawn as its length is counted
-// (das.js cableLengthM): along its route at the height of the part it leaves
-// on each floor, and straight up or down a shaft between floors.
+// between parts and antennas. Cable geometry and length use the same 3D route
+// (das.js cableRoute3D / cableLengthM), including endpoint mounting heights
+// and floor elevations. Inferred route heights are shown as dashed estimates.
 function Das3D({ plan, floorId, mode, onSelect, tool, showLabels }) {
   const parts = plan.sources.filter((s) => s.floorId === floorId && s.kind === "das");
-  const heightOf = (s) => Number(s?.heightM) || 2.7;
-  const byId = new Map(plan.sources.map((s) => [s.id, s]));
+  const heightOf = mountHeight;
   const offset = (fid) => (fid === floorId ? 0 : mode === "floor" ? null : floorDrawOffset(plan, fid, floorId, mode));
   const cables = (plan.cellular?.cables || [])
     .map((c) => {
-      const route = cableRoute(plan, c);
-      if (route.length < 2 || !route.some((p) => p.floorId === floorId)) return null;
-      const h = heightOf(byId.get(c.from));
-      const pts = [];
-      for (let i = 0; i < route.length; i++) {
-        const p = route[i];
-        const y = offset(p.floorId);
-        if (y == null) continue; // other floors are not shown
-        const prev = route[i - 1];
-        if (prev && prev.floorId !== p.floorId && offset(prev.floorId) != null)
-          // the shaft: straight up / down at this point
-          pts.push([p.x, offset(prev.floorId) + h, p.z]);
-        pts.push([p.x, y + h, p.z]);
-      }
-      return pts.length > 1 ? { id: c.id, pts } : null;
+      const route = cableRoute3D(plan, c);
+      if (route.points.length < 2 || !route.points.some((p) => offset(p.floorId) != null)) return null;
+      const pts = route.points
+        .filter((p) => offset(p.floorId) != null)
+        .map((p) => [p.x, offset(p.floorId) + p.heightAboveFloorM, p.z]);
+      return pts.length > 1 ? { id: c.id, pts, estimated: route.estimated } : null;
     })
     .filter(Boolean);
   const colour = { source: "#0f766e", splitter: "#7c3aed", coupler: "#2563eb", combiner: "#b45309", riser: "#475569" };
@@ -253,13 +246,14 @@ function Das3D({ plan, floorId, mode, onSelect, tool, showLabels }) {
           </mesh>
           {showLabels && (
             <Html position={[0, 0.35, 0]} center style={{ whiteSpace: "nowrap", fontSize: 10, color: "#183e3a", pointerEvents: "none" }}>
-              {s.name}
+              {s.name}{hasMountHeight(s) ? "" : " · height estimated"}
             </Html>
           )}
         </group>
       ))}
       {cables.map((c) => (
-        <Line key={c.id} points={c.pts} color="#7c3aed" lineWidth={2} />
+        <Line key={c.id} points={c.pts} color="#7c3aed" lineWidth={2}
+          dashed={c.estimated} dashSize={0.3} gapSize={0.15} />
       ))}
     </group>
   );
@@ -379,7 +373,7 @@ function MoveGizmo({ plan, floorId, selected, snapAt, onMove, onDragEnd, isStati
     if (f) centre = { x: +f.x + +f.width / 2, y: 0.05, z: +f.z + +f.depth / 2 };
   } else if (type === "source") {
     const s = plan.sources.find((x) => x.id === selected.id && x.floorId === floorId && x.kind !== "das");
-    if (s) centre = { x: +s.x, y: Number(s.heightM || 2), z: +s.z };
+    if (s) centre = { x: +s.x, y: mountHeight(s), z: +s.z };
   } else if (type === "room") {
     const r = plan.rooms.find((x) => x.id === selected.id && x.floorId === floorId);
     if (r && (r.wallBound || !isStatic)) {
@@ -1227,7 +1221,7 @@ function Scene({
           onPlace={onPlace}
           snapAt={gridAt}
         >
-          <group position={[s.x, Number(s.heightM || 2), s.z]}>
+          <group position={[s.x, mountHeight(s), s.z]}>
             <mesh>
               <sphereGeometry args={[0.25, 16, 16]} />
               <meshStandardMaterial
@@ -1247,7 +1241,7 @@ function Scene({
                   pointerEvents: "none",
                 }}
               >
-                {s.name}
+                {s.name}{hasMountHeight(s) ? "" : " · height estimated"}
               </Html>
             )}
           </group>

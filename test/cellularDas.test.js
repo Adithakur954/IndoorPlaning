@@ -4,6 +4,8 @@ import { initialPlan } from "../src/models/plan.js";
 import { buildSceneFiles } from "../src/utils/sceneExport.js";
 import {
   cableLengthM,
+  cableLengthEstimated,
+  cableRoute3D,
   cableLossAt,
   cablePortLabel,
   cableProblem,
@@ -76,6 +78,7 @@ test("each connected antenna gets the source power less the cables, connectors a
   assert.ok(r.antennas.a2.powerDbm < r.antennas.a1.powerDbm, "the longer cable loses more");
   assert.equal(r.antennas.a3, undefined, "an antenna without a cable keeps its typed power");
   assert.ok(r.antennas.a1.steps.some((s) => s.kind === "splitter"));
+  assert.ok(r.warnings.some((w) => /estimated 3D route height/.test(w)));
 });
 
 test("the prediction uses the calculated port power where the network feeds the antenna", () => {
@@ -94,6 +97,59 @@ test("cables between floors add the floor height; extra length is added", () => 
   plan = { ...plan, sources: [...plan.sources, riser] };
   near(cableLengthM(plan, { from: "src", to: "r1", extraM: 2 }), 4 + 2);
   assert.ok(cableLossAt(plan, { from: "src", to: "r1", cableId: "7/8", connectors: 2 }, 3500).totalDb > 0);
+});
+
+test("DAS 3D route uses endpoint mount heights and keeps horizontal geometry", () => {
+  const plan = dasPlan();
+  const cable = { from: "src", to: "a1" };
+  const route = cableRoute3D(plan, cable);
+  assert.equal(route.estimated, true, "the horizontal route has no recorded cable elevation");
+  assert.deepEqual(route.points.map((p) => [p.x, p.y, p.z]), [[0, 3, 10], [15, 3, 5]]);
+  near(cableLengthM(plan, cable), Math.hypot(15, 5));
+  const lowerAntenna = { ...plan, sources: plan.sources.map((s) => s.id === "a1" ? { ...s, heightM: 2 } : s) };
+  near(cableLengthM(lowerAntenna, cable), Math.hypot(15, 5) + 1);
+});
+
+test("DAS route length includes vertical floor travel and endpoint drops", () => {
+  let plan = dasPlan();
+  const riser = { ...newDasPart(plan, "riser", "f1", { x: 0, z: 10 }, "r1"), heightM: 2.5 };
+  plan = { ...plan, sources: [...plan.sources, riser] };
+  const cable = { from: "src", to: "r1" };
+  const route = cableRoute3D(plan, cable);
+  assert.deepEqual(route.points.map((p) => p.y), [3, 7, 6.5]);
+  near(cableLengthM(plan, cable), 4.5);
+});
+
+test("multi-floor DAS route follows explicit bend heights and flags inferred heights", () => {
+  const plan = {
+    ...dasPlan(),
+    floors: [
+      { id: "f0", name: "Ground", elevation: 0 },
+      { id: "f1", name: "First", elevation: 4 },
+      { id: "f2", name: "Second", elevation: 8 },
+    ],
+    sources: dasPlan().sources.map((s) => s.id === "a1" ? { ...s, floorId: "f2", x: 3, z: 4, heightM: 1.5 } : s),
+  };
+  const cable = {
+    from: "src",
+    to: "a1",
+    points: [
+      { floorId: "f0", x: 3, z: 10, heightM: 2.2 },
+      { floorId: "f1", x: 3, z: 10, heightM: 2.2 },
+      { floorId: "f1", x: 3, z: 0, heightM: 2.2 },
+      { floorId: "f2", x: 3, z: 0, heightM: 2.2 },
+    ],
+  };
+  const route = cableRoute3D(plan, cable);
+  assert.deepEqual(route.points.map((p) => p.y), [3, 2.2, 2.2, 6.2, 6.2, 10.2, 10.2, 9.5]);
+  assert.equal(route.estimated, false);
+  assert.equal(cableLengthEstimated(plan, cable), false);
+  near(cableLengthM(plan, cable), 0.8 + 3 + 4 + 10 + 4 + 4 + 0.7);
+  const estimated = cableRoute3D(plan, { ...cable, points: cable.points.map(({ heightM, ...p }) => p) });
+  assert.equal(estimated.estimated, true);
+  assert.equal(estimated.points[1].estimated, true);
+  assert.equal(cableLengthEstimated(plan, { ...cable, points: cable.points.map(({ heightM, ...p }) => p) }), true);
+  assert.equal(cableLengthEstimated(plan, { ...cable, specifiedLengthM: 24 }), false);
 });
 
 test("a riser cable defaults to the 7/8 feeder; a combiner adds its datasheet loss", () => {

@@ -77,6 +77,7 @@ test("a DAS cable between floors is counted with the real rise (the 3D view draw
   };
   const route = cableRoute(das, das.cellular.cables[0]);
   assert.deepEqual(route.map((p) => p.floorId), ["b1", "b1", "l1", "l1"]);
-  // 4 m along the basement, 6.5 m up the shaft, 3 m on level 1
-  assert.ok(Math.abs(cableLengthM(das, das.cellular.cables[0]) - (4 + 6.5 + 3)) < 1e-9);
+  // 4 m along the basement, 6.5 m up the shaft, a 0.2 m drop to the
+  // antenna mounting height, then 3 m across level 1.
+  assert.ok(Math.abs(cableLengthM(das, das.cellular.cables[0]) - (4 + 6.5 + 0.2 + 3)) < 1e-9);
 });

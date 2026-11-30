@@ -13,6 +13,7 @@ import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   DAS_TYPES,
   cableLengthM,
+  cableLengthEstimated,
   cableLossAt,
   cablePortLabel,
   cableProblem,
@@ -338,7 +339,7 @@ export function ImportDialog({ plan, shown, shownCables, catalogue, startFloorId
                           </span>
                           <span className="das-import-type">Cable</span>
                           <span className="das-import-model">{catalogue.cables[c.cableId]?.name || c.cableId}</span>
-                          <span className="das-import-cables">{cableLengthM(plan, c).toFixed(1)} m</span>
+                          <span className="das-import-cables">{cableLengthEstimated(plan, c) ? "≈" : ""}{cableLengthM(plan, c).toFixed(1)} m</span>
                           {r.on && <em>On plan</em>}
                         </label>
                       );
@@ -677,7 +678,7 @@ export default function DasSchematic({ plan, mutate, uid, carrier, onOpenFloor, 
                     </text>
                   )}
                   <text x={x1 + 5} y={y1 + 13} className="das-edge-len">
-                    {cableLengthM(plan, c).toFixed(1)} m
+                    {cableLengthEstimated(plan, c) ? "≈" : ""}{cableLengthM(plan, c).toFixed(1)} m
                   </text>
                 </g>
               );
@@ -821,7 +822,7 @@ export default function DasSchematic({ plan, mutate, uid, carrier, onOpenFloor, 
                   Connectors
                   <input type="number" min={0} value={cable.connectors ?? 2} onChange={(e) => updateCable(cable.id, { connectors: Number(e.target.value) || 0 })} />
                 </label>
-                <p className="das-inspector-note">Length {cableLengthM(plan, cable).toFixed(1)} m</p>
+                <p className="das-inspector-note">Length {cableLengthEstimated(plan, cable) ? "≈" : ""}{cableLengthM(plan, cable).toFixed(1)} m{cableLengthEstimated(plan, cable) ? " · estimated route height" : ""}</p>
                 {carrier &&
                   (() => {
                     const l = cableLossAt(plan, cable, carrier.freqMHz);

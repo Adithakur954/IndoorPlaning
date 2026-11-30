@@ -101,3 +101,38 @@ Measured with `node scripts/bench-topology.mjs N` (N×N grid of rooms, Node 24, 
 - `npm test` (2026-11-30, topology phase): 496 tests, 496 passed, 0 failed, 0 skipped (baseline before this phase: 459).
 - `npm run build`: passing; existing chunk-size warnings unchanged; no dependency added.
 - New/changed tests: `test/geometryTopology.test.js` (32), `test/cadEditing.test.js` (13).
+
+## Continuation audit (2026-11-30)
+
+This audit supersedes earlier **Open** labels where the source and tests already show working functionality. Those labels describe the earlier checkpoint, not the current tree.
+
+### Reconciled implementation status
+
+- **Topology and edit history:** implemented in `geometryTopology.js` and `editHistory.js`; current tests cover authoritative wall faces, splitting/merging, openings, stable identities, dirty-region drag frames and atomic undo/redo.
+- **CAD tools:** offset, mirror, trim, extend, align and segmented curved walls are implemented in `cadTools.js` and available through `Ribbon.jsx` / `PlannerPage.jsx`. Parallel and extension snaps, equipment snaps, numeric wall entry, measurement annotations, 3D dragging, Shift-drag multi-selection and floor duplication also exist. The browser E2E attempt is currently blocked before app navigation by Chrome's GPU process failure, so these are source/test verified, not newly browser verified.
+- **Still not verified as complete:** group/ungroup, copy/paste, persistent dimensions editing, full vertex-chain editing, 3D equipment/connector snapping, section/clipping views, direct editable curved-arc controls and constraint editing beyond drawing snaps. These remain work items; do not infer completion from the related wall tools.
+- **Floors and export geometry:** `buildingCoords.js` provides floor/global coordinate conversion, actual elevations, basement detection and exploded offsets. `Plan3D.jsx` has building/exploded floor display. `sceneExport.js` derives slabs and ceilings from room or building-boundary geometry and carries room holes into those surfaces. Cross-floor cable calculations and riser handling have unit coverage. Stairs, lift shafts, service-shaft authoring, penetrations and section/clipping controls remain incomplete or unverified.
+- **RF/DAS:** `Das3D` is integrated in `Plan3D.jsx`; DAS sources are not rendered a second time by the generic source layer. `cableRoute3D()` is now the shared centre-line for DAS 3D display and cable length. It uses equipment heights, floor elevations, explicit bend heights and vertical endpoint drops. Routes that infer their pathway height render dashed; the schematic/inspector show an approximate length and prediction results warn when loss uses an estimated route height. Equipment without a recorded mount height is labelled as estimated. Wi-Fi route height fallbacks and rack drops still need the same treatment.
+- **Wi-Fi cable display:** design routes carry tray height and pathway status; estimated routes are dashed. `Plan3D.jsx` retains legacy fallback heights for older route results and uses a fixed rack-drop fallback. Reconcile those with authoritative rack/AP mounting data and preserve an explicit estimate state before treating 3D lengths as installed lengths.
+- **Rendering modes and measured performance:** wall solids are batched per material. Broader visualization modes (CAD, wireframe, X-ray, cable-only, equipment-only, ceiling and section views) are not all present or verified. Current topology benchmark results below are a fresh run and should not be compared directly with the previous recorded timings without accounting for runtime/JIT variation.
+
+### Validation on this machine
+
+- `npm.cmd test`: **537 tests, 536 passed, 0 failed, 1 skipped** (Node 24.16.0; 2026-11-30).
+- `npm.cmd run build`: **passed**. Vite reported the existing large main chunk, mixed static/dynamic imports and dependency warnings.
+- `cargo test --manifest-path service/Cargo.toml`: **27 passed, 0 failed**.
+- Worker `unittest`: **84 runnable tests passed, 23 skipped**. The full discovery additionally has two import errors because `shapely` is missing for `test_floorplan.py` and `test_floorplan_model.py`. Sionna-dependent cases skip because Sionna/sample scenes are unavailable. `pytest` is not installed.
+- `npm.cmd run capacity:test`: **not run to completion**; Cargo could not download `itoa 1.0.19` from `static.crates.io` because network access is unavailable.
+- `node scripts/e2e-cad-browser.mjs`: **blocked before page navigation**. Chrome starts, but its GPU process exits with Windows access denied (`-1073741790`) and closes the DevTools WebSocket. The harness now reports this as a driver failure and performs cleanup. The app/API endpoints responded before the run.
+- Tauri build: **blocked** because publisher/license keys are not configured for `prepare-desktop.mjs`; desktop smoke could not run because the release executable was therefore absent.
+- `node scripts/bench-topology.mjs`: fresh timings (milliseconds):
+
+| Grid | Build | Add partition | Dirty drag frame | Whole-floor drag frame | Commit | Delete | 1,000 snap queries | Wall draw calls / triangles |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- |
+| 10×10 | 23.3 | 23.5 | 8.5 | 8.2 | 10.4 | 14.3 | 85.6 | 2 / 2,640 |
+| 30×30 | 224.5 | 277.6 | 84.8 | 81.5 | 88.3 | 132.4 | 802.9 | 2 / 22,320 |
+| 60×60 | 808.0 | 369.1 | 40.4 | 152.7 | 145.4 | 127.5 | 1,036.4 | 2 / 87,840 |
+
+### Next implementation milestone
+
+Use the Wi-Fi design's AP mount heights, tray heights, rack elevations and rack drops as one 3D cable route, replacing legacy fallback values where authoritative data exists. Mark any remaining inferred heights and lengths as estimates. Verify that schedule and report lengths use that same route representation and are not presented as verified installed lengths without a confirmed route. Add regression tests for horizontal, vertical and multi-floor Wi-Fi routes.

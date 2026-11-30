@@ -10,6 +10,7 @@ import {
   DAS_TYPES,
   DEFAULT_SOURCE_POWER_DBM,
   cableLengthM,
+  cableLengthEstimated,
   cableLossAt,
   connectorOf,
   dasCatalogue,
@@ -154,6 +155,7 @@ export function DasCableInspector({ plan, cable, mutate, cellular, onDelete }) {
       cellular: { ...p.cellular, cables: (p.cellular?.cables || []).map((x) => (x.id === cable.id ? { ...x, ...fields } : x)) },
     }));
   const lengthM = cableLengthM(plan, cable);
+  const lengthEstimated = cableLengthEstimated(plan, cable);
   const hasSpecifiedLength = Number.isFinite(cable.specifiedLengthM) && cable.specifiedLengthM >= 0;
   const loss = carrier ? cableLossAt(plan, cable, carrier.freqMHz) : null;
   const ports = from ? outputPorts(plan, from) : [];
@@ -198,9 +200,11 @@ export function DasCableInspector({ plan, cable, mutate, cellular, onDelete }) {
         Connectors: {connectorOf(from)} → {connectorOf(to)}.
       </p>
       <p className="hint">
-        Length {fmt(lengthM)} m {hasSpecifiedLength
+        Length {lengthEstimated ? "≈" : ""}{fmt(lengthM)} m {lengthEstimated
+          ? "(estimated: cable route height is not fully recorded)."
+          : hasSpecifiedLength
           ? "(specified cable length)."
-          : `(along the plan${from && to && from.floorId !== to.floorId ? " plus the floor height" : ""}${Number(cable.extraM) ? ` with ${fmt(Number(cable.extraM))} m adjustment` : ""}).`}
+          : `(along the 3D route${Number(cable.extraM) ? ` with ${fmt(Number(cable.extraM))} m adjustment` : ""}).`}
         {loss && !loss.error && carrier
           ? ` Loss at ${carrierLabel(carrier)}: cable ${fmt(loss.cableDb)} dB + connectors ${fmt(loss.connectorsDb)} dB = ${fmt(loss.totalDb)} dB.`
           : ""}
