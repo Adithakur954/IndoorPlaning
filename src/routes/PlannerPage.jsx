@@ -65,6 +65,7 @@ import {
 } from "../services/simulation.js";
 import { COMPARED_BANDS, planForBand } from "../utils/bandVariants.js";
 import { mergeSharedWall, snapCollidingWalls } from "../utils/wallMerge.js";
+import { addWallAndDetectRooms } from "../utils/geometryTopology.js";
 import {
   distanceAlongWall,
   mergeTwoWalls,
@@ -1168,8 +1169,22 @@ export default function PlannerPage() {
         ...p,
         material: "drywall",
       };
-      mutate((old) => ({ ...old, interiorWalls: [...old.interiorWalls, w] }));
-      setSelected({ type: "wall", id: w.id });
+      const result = addWallAndDetectRooms(plan, w, uid);
+      if (!result.added) {
+        setMessage(result.error);
+        return;
+      }
+      mutate(() => result.plan);
+      if (result.rooms.length) {
+        selectEntity({ type: "room", id: result.rooms[0].id });
+        setMessage(
+          result.rooms.length === 1
+            ? `${result.rooms[0].name} created from connected walls.`
+            : `${result.rooms.length} rooms created from connected walls.`,
+        );
+      } else {
+        setSelected({ type: "wall", id: w.id });
+      }
     }
     if (kind === "door" || kind === "window") {
       const openingWidth = kind === "door" ? 0.9 : 1.2;
