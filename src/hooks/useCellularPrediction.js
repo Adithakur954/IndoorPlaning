@@ -12,11 +12,12 @@ import { buildingStamp, isMissingResult } from "../utils/savedResults.js";
 import { buildCellularRequest } from "../infra/cellular/request.js";
 import { cellularCoverageThreshold, cellularOf, mapRanges } from "../infra/cellular/model.js";
 import { cellStats, cellularCells } from "../infra/cellular/mapCells.js";
+import { useDasComparison } from "./useDasComparison.js";
 
 // What a carrier's result depends on: the building and the cellular job inputs.
 export const cellularStamp = (plan, request) => JSON.stringify([buildingStamp(plan), request || null]);
 
-export function useCellularPrediction({ plan, mutate, showOnMap }) {
+export function useCellularPrediction({ plan, mutate, showOnMap, floorId }) {
   const [licensed, setLicensed] = useState(null); // null until known
   const [carrierId, setCarrierId] = useState(null);
   const [metric, setMetric] = useState("rsrp");
@@ -45,6 +46,11 @@ export function useCellularPrediction({ plan, mutate, showOnMap }) {
     : carriers.some((x) => x.id === saved?.carrierId)
       ? saved.carrierId
       : carriers[0]?.id || null;
+  const comparison = useDasComparison(plan, activeId, () => {
+    setShow(true);
+    showOnMap?.();
+  });
+  const comparisonMap = comparison.run?.floorId === floorId ? comparison.run?.[comparison.view] : null;
   const built = useMemo(() => (activeId ? buildCellularRequest(plan, activeId) : { problems: [] }), [plan, activeId]);
   const stamp = useMemo(() => cellularStamp(plan, built.request), [plan, built.request]);
   const savedRun = activeId ? saved?.runs?.[activeId] : null;
@@ -83,6 +89,7 @@ export function useCellularPrediction({ plan, mutate, showOnMap }) {
   const runPrediction = async () => {
     if (busy || !activeId) return;
     showOnMap?.();
+    comparison.setView(null);
     const { problems, request, notes = [] } = buildCellularRequest(plan, activeId);
     if (problems.length) {
       setRun({ error: problems.join(" ") });
@@ -145,7 +152,8 @@ export function useCellularPrediction({ plan, mutate, showOnMap }) {
 
   // heatmap cells of one floor for the map (empty when nothing is loaded)
   const cellsFor = (floorId) => {
-    const map = current?.maps?.[floorId];
+    const map = comparison.run?.floorId === floorId && comparison.view
+      ? comparison.run[comparison.view].map : current?.maps?.[floorId];
     if (!map) return [];
     const areas = [...plan.rooms.filter((r) => r.floorId === floorId), ...boundaryAreas(plan, floorId)];
     const skip = plan.rooms.filter((r) => r.floorId === floorId && r.receiverGrid === "excluded");
@@ -167,10 +175,13 @@ export function useCellularPrediction({ plan, mutate, showOnMap }) {
     setFresh,
     note,
     busy,
-    stale,
+    stale: comparisonMap ? false : stale,
     problems: built.problems || [],
-    result: current?.result || null,
-    hasResult: Boolean(current),
+    result: comparisonMap?.result || current?.result || null,
+    hasResult: Boolean(comparisonMap || current),
+    hasSavedResult: Boolean(current),
+    comparison,
+    comparisonView: comparisonMap ? comparison.view : null,
     finishedAt: savedRun?.finishedAt || null,
     ranges,
     threshold,

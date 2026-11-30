@@ -1,60 +1,55 @@
 # CAD implementation status
 
 **Updated:** 2026-11-30  
-**Base commit:** `2a877820c0049cdebc847b2409402ccbf4336c6c`  
-**Working tree:** base was clean; continuation changes are in `scripts/e2e-cad-browser.mjs`, `src/components/planner/Plan3D.jsx`, `src/components/planner/DasInspector.jsx`, `src/components/planner/DasSchematic.jsx`, `src/infra/cellular/das.js`, `test/cellularDas.test.js`, `test/buildingCoords.test.js`, this file and `CAD_GEOMETRY_ROADMAP.md`.
+**Base commit:** `0be480f89d3eb9a7fd1733aae890467fe3a811cc`  
+**Working tree:** this session's changes are in `src/components/panels/CablingPanel.jsx`, `src/infra/wifi/route3d.js` (new), `src/infra/wifi/design.js`, `src/infra/wifi/racks.js`, `src/infra/wifi/exports.js`, `src/infra/core/excel.js`, `src/infra/core/pathway.js`, `src/infra/cellular/das.js`, `src/components/planner/Plan3D.jsx`, `src/components/planner/DasInspector.jsx`, `scripts/e2e-cad-browser.mjs`, `test/wifiRoute3d.test.js` (new), `test/dasRouteEdges.test.js` (new), this file and `CAD_GEOMETRY_ROADMAP.md`. The uncommitted DAS optimizer files (`src/infra/cellular/optimizer*.js`, `src/components/planner/DasOptimizer.jsx`, `src/hooks/useDasComparison.js`, `test/dasOptimizer.test.js`, and edits in `CellularPanel.jsx`, `useCellularPrediction.js`, `PlannerPage.jsx`) belong to separate in-progress work and were not touched.
 
-## Completed milestone: implementation recovery and validation
+## Completed milestone: authoritative Wi-Fi 3D cable engineering
 
-- Reconciled the older roadmap with current source and tests. Existing topology, edit history, CAD wall tools, multi-floor helpers, floor slabs/ceilings, DAS view and cable route behavior are documented in `CAD_GEOMETRY_ROADMAP.md`.
-- Updated the CAD browser driver to allow its Node WebSocket origin in Chrome and to fail pending commands clearly when Chrome closes the DevTools connection. This replaces an unresolved top-level await with a reported driver error and allows the `finally` cleanup to run.
-- Removed temporary test projects created by the failed browser runs.
-- Recorded fresh 10×10, 30×30 and 60×60 topology benchmark results in the roadmap.
+- **One route model.** `src/infra/wifi/route3d.js` (`wifiHeights`, `wifiRoute3D`, `wifiLinkLengths`, `legPolyline`) is the Wi-Fi counterpart of DAS `cableRoute3D`. Each run is one 3D centre-line in building coordinates: rack patch-panel connector → tray (rack floor) → riser (vertical at the riser position, tray to tray) → tray (AP floor) → AP mount. The horizontal polyline is built from the router's own cells and Manhattan hops, so its length equals the router's `horizontalM` exactly, including edited waypoint routes.
+- **Authoritative heights, estimates marked.** Tray height: `pathway.trayHeightsM[floorId]`, else ceiling − `trayBelowCeilingM`. AP: `ap.heightM`, else `DEFAULT_AP_HEIGHT_M` (2.7 m). Rack port: `rack.connectorHeightM`, else tray − `rackDropM`. Floor elevation: a missing floor or invalid elevation is reported. Every inferred value adds a reason to `run.heightNotes`, and the run's `lengthBasis` is `estimated`. All heights stated gives `route`; a measured `routeEdits[apId].installedLengthM` gives `installed` (with a warning when it differs from the routed length by more than 10 %).
+- **Every consumer uses it.** Permanent link = (3D centre-line + AP and rack loops + `routeEdits[apId].extraM`) × (1 + slack). Length checks, PoE (channel length), BoQ cable metres/boxes/ties, the Excel and PowerPoint schedules (new "Length basis", "Extra cable", "Height notes" columns) and the 3D view all read the same run. Candidate ranking uses the same heights (riser vertical = tray-to-tray including different tray heights per floor). With default data the totals equal the previous formula (existing tests unchanged).
+- **3D view.** `Plan3D.jsx` draws `run.route3d.points` (patch panel, tray, riser, AP drop), on other floors too in the building/exploded views. It is dashed when the length basis or pathway is an estimate. Results saved before this change keep the legacy drawing, which is documented as such.
+- **Bend radius.** The cable minimum is the catalogue's `minBendRadiusMm`, else 4 × outside diameter (TIA-568 installed 4-pair UTP: 30 mm for Cat6A). It is checked against stated tray fitting radii (`catalogue.passive.tray.bendRadiusMm` or a drawn tray's `bendRadiusMm`). An undersized fitting is an error; with no fitting radius the result is `bendCheck.ok = null` (not checked). Bends are counted per run.
+- **Rack suggestion** uses the same AP-height default instead of 0 m.
+- **DAS edge cases** (`cableRoute3D`): missing floor references and invalid elevations are reported (`issues`) and make the route an estimate instead of silently using 0 m. A floor change between two different plan points is no longer a diagonal through the slab: the cable is taken vertically at the leaving point and the issue asks for a bend at the shaft. Stated per-port connector offsets (`part.connectors[port] = { dx, dz, dyM }`) move the cable ends to the ports. The DAS inspector shows the issues.
 
-## Completed milestone: authoritative DAS cable elevations
+## Completed milestone: Wi-Fi route data inputs
 
-- Added `cableRoute3D()` in `src/infra/cellular/das.js` as the shared centre-line for length calculations and 3D rendering.
-- Route geometry includes equipment mounting points, floor elevations, explicit route bend heights and vertical drops at endpoints. Intermediate floor transitions use the provided route points, so risers stay vertical when their positions align.
-- `cableLengthM()` measures the same 3D polyline plus the entered extra length. Explicit installed lengths and catalogue jumper lengths retain their existing override behavior.
-- Inferred route elevations produce an `estimated` flag and dashed 3D cable rendering. `cableLengthEstimated()` identifies estimates in the DAS inspector and schematic with an approximate marker; explicit cable lengths and catalogue jumper lengths remain identified as known inputs. DAS prediction results also warn when calculated loss uses an estimated 3D route height. DAS equipment with missing mounting height uses the documented 2.7 m fallback and is labelled as estimated.
-- Added horizontal, vertical and multi-floor regression coverage, and updated the existing multi-floor route length expectation to include the explicit antenna drop.
+- Cabling panel (`src/components/panels/CablingPanel.jsx`): per rack "Patch panel height" (`rack.connectorHeightM`); per floor "Tray height on <floor>" (`pathway.trayHeightsM[floorId]`); per selected AP "Extra cable" (`routeEdits[apId].extraM`) and "Installed (measured) length" (`installedLengthM`). Each set value has a "use the planning default" / "clear" action. The label says which default applies when nothing is stated.
+- The selected AP shows its length basis and height notes. The run table has a "Length" column (measured / stated heights / estimated, with the notes as a tooltip). An edit holding only extra or measured lengths is kept.
+- 3D: the rack cabinet shows its patch panel at the stated height (where the cable route starts).
+- Browser check (`WIFI=1`): Cabling page opens, tray height input shown, patch panel shows the stated 1.2 m, no page errors.
 
-## Validation
+## Validation (this milestone)
 
-- JavaScript: `npm.cmd test` — 537 tests, 536 passed, 0 failed, 1 skipped.
-- Targeted DAS/floor coordinate tests: 20 passed, 0 failed.
-- Production: `npm.cmd run build` — passed; existing Vite chunk and dependency warnings remain.
-- Rust service: `cargo test --manifest-path service/Cargo.toml` — 27 passed, 0 failed.
-- Python worker: 84 runnable `unittest` tests passed, 23 skipped. Full discovery cannot import two floorplan suites because `shapely` is unavailable. Sionna cases skip because Sionna/sample scenes are unavailable. `pytest` is not installed.
-- Capacity Rust tests: blocked because Cargo could not download `itoa 1.0.19` from `static.crates.io` in this network-restricted environment.
-- Browser E2E: blocked before app navigation. Chrome's GPU process exits with Windows access denied (`-1073741790`), closing the DevTools WebSocket. The harness now reports the driver failure and cleans up rather than hanging. The local app/API endpoints responded.
-- Tauri build: blocked in `prepare-desktop.mjs` because publisher keys are not configured (`DESKTOP_LICENSE_PUBLIC_KEY_FILE` / private licensing keys). No license keys were generated. Desktop smoke could not start because the release executable was not produced (`ENOENT`).
-- Detailed topology benchmark and source/feature reconciliation: see `CAD_GEOMETRY_ROADMAP.md`.
+- `npm test` (final): **553 tests, 553 passed, 0 failed, 0 skipped.** (Mid-milestone, 2 tests in the separate uncommitted `test/dasOptimizer.test.js` failed identically with and without this work; they pass now after that work was updated.)
+- New tests: `test/wifiRoute3d.test.js` (8: horizontal, stated heights, missing AP height, multi-floor riser with different tray heights and no diagonal segments, extra cable and installed length, waypoint routes, invalid elevation, bend radius) and `test/dasRouteEdges.test.js` (4).
+- `npm run build`: passed (existing chunk-size warnings).
+- Worker: `worker/.venv/Scripts/python.exe -m unittest discover -s tests`: **106 tests, OK**. `shapely` is installed in the project venv; the earlier failure came from using another interpreter.
+- Rust: `cargo test --manifest-path service/Cargo.toml`: **27 passed**. `cargo test --release --manifest-path capacity/Cargo.toml`: **22 passed** (crates available here).
+- Browser E2E (`node scripts/e2e-cad-browser.mjs`, Chrome headless, GPU ANGLE/D3D11): **20/20**. `WIFI=1`: Wi-Fi route uses stated heights, starts at the 1.2 m patch panel, ends at the AP, cables drawn in 3D, no page errors. `SOFTWARE_GL=1 WIFI=1`: same checks pass on SwiftShader (renderer reported). The only console message is the known React warning on 3D unmount, also present on cc63377.
+
+## Blockers
+
+- **Chrome GPU process "access denied" (-1073741790):** does not reproduce in this environment (GPU and SwiftShader runs both pass). It belongs to the restricted sandbox of the earlier session. For such environments, run the driver with `SOFTWARE_GL=1`: WebGL on SwiftShader, browser sandbox left on, functional results only (not GPU performance).
+- **Tauri desktop build:** still requires the publisher licensing keys (`DESKTOP_LICENSE_PUBLIC_KEY_FILE` and private keys) for `prepare-desktop.mjs`. Keys were not generated or modified. Not run.
+- **Sionna / sample scenes:** needed for full-scene worker simulation runs; the unit suite passes.
 
 ## Partially complete / pending
 
-- The current validated core includes authoritative wall topology, room detection, wall editing, snaps, openings, undo/redo, floor coordinate conversion, slabs/ceilings in export, DAS rendering and 2D cable schedules.
-- Remaining CAD items needing implementation or verification include group/ungroup, copy/paste, editing persistent dimensions, full wall-chain vertex editing, 3D equipment/connector snapping, section/clipping views and direct curved-arc control.
-- Architectural additions needing implementation include stairs, lift/service shafts, penetrations and associated editing controls.
-- Wi-Fi 3D cables use route tray heights when available, but legacy fallback heights and rack drops remain. The DAS route length and 3D geometry now share 3D coordinates, but a route is only physically verified when its route heights and bends are recorded.
-- Performance work is still needed for costly large-floor topology commits and snapping; broad render modes and production browser performance measurements remain unverified.
-- Tauri desktop build and smoke validation have not yet run.
-
-## Known blockers and risks
-
-- Chrome/WebGL validation requires a runner where the GPU process can start. Current headless Chrome logs Windows access denied and exits before page navigation.
-- Install/enable the worker's declared Python geometry dependency (`shapely`) and provide Sionna plus sample scenes to run the skipped/full worker cases.
-- Capacity crate tests need the uncached Rust crate available or network access to crates.io.
-- The 60×60 benchmark shows a 40 ms dirty-region drag frame versus 153 ms for a full-floor frame, but final commit (145 ms) and 1,000 snap queries (1,036 ms) remain expensive.
+- CAD tools still to implement or verify: group/ungroup, copy/paste, editing persistent dimensions in place, full wall-chain vertex editing, direct curved-arc control handles, constraint editing.
+- Architecture: stairs, lift/service shafts as objects, penetrations (slab/wall) with editing controls.
+- 3D: connector snapping for equipment ports, section/clipping tools, broader visualization modes (wireframe, X-ray, cable-only, equipment-only, ceiling view).
+- Performance: large-floor topology commit (~100–145 ms at 60×60) and 1,000 snap queries (~0.5–1 s); 2D SVG DOM size on 3,600-room floors.
+- Wi-Fi: riser positions have no height data of their own (risers run tray to tray); tray fitting radii can be stated on drawn trays only through data (`bendRadiusMm`), not yet in the tray UI.
 
 ## Architectural decisions preserved
 
-- `geometryTopology.js` remains the authoritative planar wall and room engine; edits preserve stable wall identities and hosted openings.
-- Topology-changing user operations remain atomic so undo/redo restores walls, rooms and openings together.
-- RF calculations and existing project schema/backward-compatibility behavior are preserved.
-- WebGL remains the production 3D backend.
-- No new dependencies were added.
+- `geometryTopology.js` remains the authoritative wall/room engine; topology edits stay atomic for undo/redo.
+- Wi-Fi and DAS cables each have one 3D route that is the single source of length and drawing.
+- RF calculations, project schema and saved-result stamps are unchanged; WebGL remains the 3D backend; no dependencies added.
 
 ## Exact next task
 
-Bring Wi-Fi cable rendering and length calculations onto one explicit 3D route using AP mounting heights, tray heights, rack elevations and rack drops. Preserve `estimated` status for routes with inferred elevations, then add horizontal, vertical and multi-floor regression tests and reconcile schedule/report lengths with the route's stated engineering basis.
+CAD tools milestone: copy/paste of the current selection (single or Shift/box multi-selection: walls, rooms, furniture, equipment) and group/ungroup. Pasted walls must go through `addWalls` in one transaction (crossings split, rooms found), with hosted doors/windows copied and relinked. Groups (`plan.groups: [{ id, floorId, members }]`) must select and move as one, through `moveWalls` plus `endDrag` for walls. Add unit tests for paste topology and undo atomicity, and extend `scripts/e2e-cad-browser.mjs`. After that: a bend-radius field on drawn trays in the Cabling panel, then section/clipping in 3D.

@@ -10,12 +10,8 @@
 // A coupler has at most one "through" and one "tap" child. A splitter has as
 // many children as it has ways. An edge is one cable run plus its connectors.
 
-import {
-  cableLossDb,
-  couplerTapLossDb,
-  couplerThroughLossDb,
-  splitterLossDb,
-} from "./passive.js";
+import { cableLossDb } from "./passive.js";
+import { passivePortLossDb } from "./ports.js";
 import { dbmToMw, mwToDbm, thermalNoiseDbm, wattsToDbm } from "./rf.js";
 
 function childrenOf(network) {
@@ -39,7 +35,7 @@ function part(catalogue, group, id, nodeId) {
 }
 
 // Loss a node adds to the branch leaving through the given edge.
-function nodeLossDb(node, nodeId, edge, edgeCount, catalogue) {
+function nodeLossDb(node, nodeId, edge, edgeIndex, edgeCount, catalogue, freqMHz) {
   switch (node.type) {
     case "bts":
     case "antenna":
@@ -48,21 +44,21 @@ function nodeLossDb(node, nodeId, edge, edgeCount, catalogue) {
       return catalogue.risers?.[node.partId]?.lossDb ?? 0;
     case "coupler": {
       const coupler = part(catalogue, "couplers", node.partId, nodeId);
-      if (edge.port === "tap") return couplerTapLossDb(coupler);
-      if (edge.port === "through") return couplerThroughLossDb(coupler);
+      if (edge.port === "tap" || edge.port === "through")
+        return passivePortLossDb(coupler, node.type, "in", edge.port, freqMHz);
       throw new Error(`coupler ${nodeId}: each outgoing edge needs port "through" or "tap"`);
     }
     case "splitter": {
       const splitter = part(catalogue, "splitters", node.partId, nodeId);
       if (edgeCount > splitter.ways)
         throw new Error(`splitter ${nodeId} has ${edgeCount} outputs but is a ${splitter.ways}-way part`);
-      return splitterLossDb(splitter);
+      return passivePortLossDb(splitter, node.type, "in", edge.port ?? `out${edgeIndex + 1}`, freqMHz);
     }
     case "inline": {
       const inline = part(catalogue, "inline", node.partId, nodeId);
       if (inline.outputs && edgeCount > inline.outputs)
         throw new Error(`node ${nodeId} has ${edgeCount} outputs but allows ${inline.outputs}`);
-      return inline.lossDb;
+      return passivePortLossDb(inline, node.type, "in", edge.port ?? "out", freqMHz);
     }
     default:
       throw new Error(`node ${nodeId} has unknown type "${node.type}"`);
@@ -122,10 +118,10 @@ export function computeDownlink({ network, catalogue, freqMHz, btsPowerDbm }) {
       if (out.length) throw new Error(`antenna ${nodeId} cannot have outgoing cables`);
       return;
     }
-    for (const edge of out) {
+    for (const [edgeIndex, edge] of out.entries()) {
       let p = powerDbm;
       const next = [...steps];
-      const nodeLoss = nodeLossDb(node, nodeId, edge, out.length, catalogue);
+      const nodeLoss = nodeLossDb(node, nodeId, edge, edgeIndex, out.length, catalogue, freqMHz);
       if (nodeLoss) {
         p -= nodeLoss;
         next.push({ kind: node.type, id: nodeId, port: edge.port ?? null, lossDb: nodeLoss, powerAfterDbm: p });

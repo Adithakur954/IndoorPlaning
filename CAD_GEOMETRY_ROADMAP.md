@@ -67,6 +67,7 @@ This is the working plan and status record for the CAD upgrade. Each phase is ma
 - DAS sources are filtered out of the normal 3D source rendering (`Plan3D.jsx`, `s.kind !== "das"`); investigate and integrate without duplicating the DAS overlay.
 - Invalidate prediction results on geometry change (prediction inputs already change, so hashed caches miss; explicit invalidation not yet audited).
 - 3D cable routes and consistent lengths in schedules/reports.
+- **Done (Wi-Fi 3D cable milestone, base 0be480f):** `src/infra/wifi/route3d.js` gives every Wi-Fi run one 3D centre-line (patch panel → tray → riser → tray → AP). It is used by length checks, PoE, BoQ, the Excel/PowerPoint schedules (length basis column) and `Plan3D.jsx`. Stated heights (`pathway.trayHeightsM`, `rack.connectorHeightM`, `ap.heightM`) make a `route` basis; inferred ones an `estimated` basis with `heightNotes`; `routeEdits[apId].installedLengthM` an `installed` basis; `extraM` adds cable. Bend radius is checked against stated tray fitting radii (TIA-568 4 × OD default for the cable). DAS `cableRoute3D` now reports missing floors, invalid elevations and diagonal floor changes (taken vertically), and honours stated port connector offsets. Tests: `test/wifiRoute3d.test.js`, `test/dasRouteEdges.test.js`.
 
 ### 5. Rendering and measured performance — partial
 
@@ -113,7 +114,7 @@ This audit supersedes earlier **Open** labels where the source and tests already
 - **Still not verified as complete:** group/ungroup, copy/paste, persistent dimensions editing, full vertex-chain editing, 3D equipment/connector snapping, section/clipping views, direct editable curved-arc controls and constraint editing beyond drawing snaps. These remain work items; do not infer completion from the related wall tools.
 - **Floors and export geometry:** `buildingCoords.js` provides floor/global coordinate conversion, actual elevations, basement detection and exploded offsets. `Plan3D.jsx` has building/exploded floor display. `sceneExport.js` derives slabs and ceilings from room or building-boundary geometry and carries room holes into those surfaces. Cross-floor cable calculations and riser handling have unit coverage. Stairs, lift shafts, service-shaft authoring, penetrations and section/clipping controls remain incomplete or unverified.
 - **RF/DAS:** `Das3D` is integrated in `Plan3D.jsx`; DAS sources are not rendered a second time by the generic source layer. `cableRoute3D()` is now the shared centre-line for DAS 3D display and cable length. It uses equipment heights, floor elevations, explicit bend heights and vertical endpoint drops. Routes that infer their pathway height render dashed; the schematic/inspector show an approximate length and prediction results warn when loss uses an estimated route height. Equipment without a recorded mount height is labelled as estimated. Wi-Fi route height fallbacks and rack drops still need the same treatment.
-- **Wi-Fi cable display:** design routes carry tray height and pathway status; estimated routes are dashed. `Plan3D.jsx` retains legacy fallback heights for older route results and uses a fixed rack-drop fallback. Reconcile those with authoritative rack/AP mounting data and preserve an explicit estimate state before treating 3D lengths as installed lengths.
+- **Wi-Fi cable display:** done. Runs carry `route3d` (the 3D route their length is measured on) and `lengthBasis`. `Plan3D.jsx` draws that route, dashed when estimated. Only results saved before this change use the legacy fallback drawing. Remaining: inputs in the Cabling panel for tray heights, rack patch-panel height, extra cable and installed length; racks drawn at their stated height.
 - **Rendering modes and measured performance:** wall solids are batched per material. Broader visualization modes (CAD, wireframe, X-ray, cable-only, equipment-only, ceiling and section views) are not all present or verified. Current topology benchmark results below are a fresh run and should not be compared directly with the previous recorded timings without accounting for runtime/JIT variation.
 
 ### Validation on this machine
@@ -133,6 +134,14 @@ This audit supersedes earlier **Open** labels where the source and tests already
 | 30×30 | 224.5 | 277.6 | 84.8 | 81.5 | 88.3 | 132.4 | 802.9 | 2 / 22,320 |
 | 60×60 | 808.0 | 369.1 | 40.4 | 152.7 | 145.4 | 127.5 | 1,036.4 | 2 / 87,840 |
 
+### Validation (Wi-Fi 3D cable milestone, 2026-11-30)
+
+- `npm test` (final): 553 tests, 553 passed, 0 failed.
+- Cabling panel inputs for tray height per floor, rack patch-panel height, per-run extra cable and measured length; run list shows the length basis; racks draw their patch panel at the stated height (browser-checked with `WIFI=1`).
+- `npm run build`: passed. Worker unittest (project venv): 106 OK. Service Rust: 27 passed. Capacity Rust: 22 passed.
+- Browser E2E: 20/20 on the GPU; `WIFI=1` Wi-Fi 3D cabling checks pass on the GPU and with `SOFTWARE_GL=1` (SwiftShader, functional only). The earlier Chrome GPU "access denied" failure does not reproduce here; `SOFTWARE_GL=1` is the supported fallback for restricted runners.
+- Tauri build: still blocked on publisher licensing keys (not generated).
+
 ### Next implementation milestone
 
-Use the Wi-Fi design's AP mount heights, tray heights, rack elevations and rack drops as one 3D cable route, replacing legacy fallback values where authoritative data exists. Mark any remaining inferred heights and lengths as estimates. Verify that schedule and report lengths use that same route representation and are not presented as verified installed lengths without a confirmed route. Add regression tests for horizontal, vertical and multi-floor Wi-Fi routes.
+CAD tools: copy/paste and group/ungroup of selections through the topology transaction (see `CAD_IMPLEMENTATION_STATUS.md`, "Exact next task"). Then a tray bend-radius input, then 3D section/clipping.
