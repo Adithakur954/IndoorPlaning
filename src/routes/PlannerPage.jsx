@@ -25,6 +25,7 @@ import {
   rotateBuilding,
   rotateFurniture,
   rotateInteriorWall,
+  rotateParts,
   rotateRoom,
   rotationLosesData,
 } from "../utils/rotate.js";
@@ -65,7 +66,22 @@ import {
 } from "../services/simulation.js";
 import { COMPARED_BANDS, planForBand } from "../utils/bandVariants.js";
 import { mergeSharedWall, snapCollidingWalls } from "../utils/wallMerge.js";
-import { addWallAndDetectRooms } from "../utils/geometryTopology.js";
+import {
+  addWalls,
+  applyTopology,
+  deleteWalls,
+  moveWallEnds,
+  moveWalls,
+  syncWallBoundRooms,
+  topologyIssues,
+} from "../utils/geometryTopology.js";
+import { migratePlan } from "../utils/planSchema.js";
+import {
+  createHistory,
+  recordEdit,
+  resetHistory as clearHistory,
+  stepHistory as stepEdit,
+} from "../utils/editHistory.js";
 import {
   distanceAlongWall,
   mergeTwoWalls,
@@ -208,6 +224,9 @@ export default function PlannerPage() {
     [sidebarExpanded, setSidebarExpanded] = useState(false),
     [planView, setPlanView] = useState(false),
     [snap, setSnap] = useState(true),
+    // snapping grid (metres); endpoint / midpoint / crossing / wall / angle
+    // snapping is on whenever Snap is
+    [snapGrid, setSnapGrid] = useState(0.5),
     [showRoomNames, setShowRoomNames] = useState(true),
     [showFurnitureNames, setShowFurnitureNames] = useState(true),
     [showWifiNames, setShowWifiNames] = useState(true),
@@ -246,7 +265,7 @@ export default function PlannerPage() {
     HISTORY_GAP_MS = 500;
   const planRef = useRef(plan);
   planRef.current = plan;
-  const history = useRef({ past: [], future: [], last: 0 });
+  const history = useRef(createHistory({ limit: HISTORY_LIMIT, gapMs: HISTORY_GAP_MS }));
   const [historySize, setHistorySize] = useState({ past: 0, future: 0 });
   const syncHistory = () =>
     setHistorySize({
@@ -254,33 +273,24 @@ export default function PlannerPage() {
       future: history.current.future.length,
     });
   const resetHistory = () => {
-    history.current = { past: [], future: [], last: 0 };
+    clearHistory(history.current);
     syncHistory();
   };
-  const mutate = useCallback((fn) => {
-    const h = history.current,
-      now = Date.now();
-    if (now - h.last > HISTORY_GAP_MS) {
-      h.past.push(planRef.current);
-      if (h.past.length > HISTORY_LIMIT) h.past.shift();
-      h.future = [];
-      syncHistory();
-    }
-    h.last = now;
+  // merge: part of the previous step (a drag's later moves and its commit)
+  const mutate = useCallback((fn, { merge = false } = {}) => {
+    if (recordEdit(history.current, planRef.current, { merge })) syncHistory();
     setPlan((old) => {
       const next = typeof fn === "function" ? fn(old) : fn;
-      return next;
+      // rooms found from walls always follow their walls, whatever moved them
+      return syncWallBoundRooms(next, old);
     });
     setSaveState("Unsaved");
   }, []);
   // step through the history; view preferences are not part of an edit
-  const stepHistory = (from, to) => {
-    const h = history.current;
-    if (!h[from].length) return;
-    const current = planRef.current,
-      target = h[from].pop();
-    h[to].push(current);
-    h.last = 0;
+  const stepHistory = (from) => {
+    const current = planRef.current;
+    const target = stepEdit(history.current, from, current);
+    if (!target) return;
     syncHistory();
     setPlan({ ...target, preferences: current.preferences });
     setSaveState("Unsaved");
@@ -298,8 +308,8 @@ export default function PlannerPage() {
       ...p,
       property: { ...p.property, static: value },
     }));
-  const undo = () => stepHistory("past", "future");
-  const redo = () => stepHistory("future", "past");
+  const undo = () => stepHistory("past");
+  const redo = () => stepHistory("future");
   const undoKeys = useRef();
   // Delete / Backspace removes the selected item; Escape cancels a cable being drawn
   const editKeys = useRef();
@@ -355,6 +365,7 @@ export default function PlannerPage() {
       gridSize,
       aggregation,
       snap,
+      snapGrid,
       showRoomNames,
       showFurnitureNames,
       showWifiNames,
@@ -375,6 +386,7 @@ export default function PlannerPage() {
     gridSize,
     aggregation,
     snap,
+    snapGrid,
     showRoomNames,
     showFurnitureNames,
     showWifiNames,
@@ -428,7 +440,11 @@ export default function PlannerPage() {
       loaded.current = false;
       const item = await getProject(id);
       baseVersion.current = item.updatedAt;
-      const restored = { ...initialPlan(), ...item.plan };
+      const migrated = migratePlan({ ...initialPlan(), ...item.plan });
+      const restored = migrated.plan;
+      const issues = topologyIssues(restored);
+      if (issues.length)
+        console.warn("Rooms that no longer match their walls:", issues);
       const pref = restored.preferences || {};
       setProject(item);
       setPlan(restored);
@@ -450,6 +466,7 @@ export default function PlannerPage() {
       setGridSize(num(pref.gridSize, 1));
       setAggregation(pref.aggregation || "mean");
       setSnap(pref.snap !== false);
+      setSnapGrid(Number(pref.snapGrid) > 0 ? Number(pref.snapGrid) : 0.5);
       setShowRoomNames(pref.showRoomNames !== false);
       setShowFurnitureNames(pref.showFurnitureNames !== false);
       setShowWifiNames(pref.showWifiNames !== false);
@@ -693,6 +710,59 @@ export default function PlannerPage() {
   const patchObj = (key, value, growthDirection = 1) => {
     if (!selected) return;
     const list = listKey[selected.type];
+    // a typed wall end moves the junction there (joined walls follow), then
+    // one topology commit
+    if (selected.type === "wall" && ["x1", "z1", "x2", "z2", "length", "angleDeg"].includes(key)) {
+      const p = planRef.current;
+      const w = p.interiorWalls.find((x) => x.id === selected.id);
+      const v = Number(value);
+      if (!w || !Number.isFinite(v)) return;
+      let move;
+      if (key === "length" || key === "angleDeg") {
+        // exact length / direction: the second end moves, the first stays
+        const dx0 = +w.x2 - +w.x1,
+          dz0 = +w.z2 - +w.z1;
+        const length = key === "length" ? v : Math.hypot(dx0, dz0);
+        const angle = key === "angleDeg" ? (-v * Math.PI) / 180 : Math.atan2(dz0, dx0);
+        if (!(length >= 0.015)) return;
+        const x2 = +w.x1 + Math.cos(angle) * length,
+          z2 = +w.z1 + Math.sin(angle) * length;
+        move = { x: +w.x2, z: +w.z2, dx: x2 - +w.x2, dz: z2 - +w.z2 };
+      } else {
+        const end = key.endsWith("1") ? { x: +w.x1, z: +w.z1 } : { x: +w.x2, z: +w.z2 };
+        const d = v - (key.startsWith("x") ? end.x : end.z);
+        move = { ...end, dx: key.startsWith("x") ? d : 0, dz: key.startsWith("z") ? d : 0 };
+      }
+      if (!move.dx && !move.dz) return;
+      const moved = moveWallEnds(p, w.floorId, [move]);
+      const old = new Map(p.interiorWalls.map((x) => [x.id, x]));
+      const result = applyTopology(moved, w.floorId, {
+        makeId: uid,
+        changedIds: moved.interiorWalls.filter((x) => old.get(x.id) !== x).map((x) => x.id),
+      });
+      mutate(() => result.plan);
+      return;
+    }
+    const bound = selected.type === "room" && wallBoundRoom(planRef.current, selected.id);
+    if (bound) {
+      // its outline comes from its walls: x / z move the walls, the shape
+      // itself is edited by its walls
+      if (key !== "x" && key !== "z") {
+        if (["shape", "width", "depth", "radius", "polygonPoints"].includes(key)) return;
+        mutate((p) => ({ ...p, rooms: p.rooms.map((r) => (r.id === selected.id ? { ...r, [key]: value } : r)) }));
+        return;
+      }
+      const d = Number(value) - num(bound[key]);
+      if (!Number.isFinite(d) || !d) return;
+      const moved = moveWallBoundRoom(planRef.current, bound, key === "x" ? d : 0, key === "z" ? d : 0);
+      const old = new Map(planRef.current.interiorWalls.map((x) => [x.id, x]));
+      const result = applyTopology(moved, bound.floorId, {
+        makeId: uid,
+        changedIds: moved.interiorWalls.filter((x) => old.get(x.id) !== x).map((x) => x.id),
+      });
+      mutate(() => result.plan);
+      return;
+    }
     if (
       selected.type === "room" &&
       moveWithContents &&
@@ -846,6 +916,18 @@ export default function PlannerPage() {
       return;
     }
     const list = listKey[selected.type];
+    if (selected.type === "wall") {
+      // a removed wall takes its doors and windows with it; rooms it divided
+      // merge, a room it closed goes, split walls it ended on join up again
+      const result = deleteWalls(planRef.current, [id], uid);
+      mutate(() => result.plan);
+      setSelected(null);
+      if (Object.keys(result.mergedInto || {}).length)
+        setMessage("Wall deleted: the rooms on both sides merged into one.");
+      else if (result.removed?.length)
+        setMessage("Wall deleted: the room it closed is no longer enclosed and was removed.");
+      return;
+    }
     mutate((p) => {
       const next = { ...p, [list]: p[list].filter((x) => x.id !== id) };
       // a removed wall takes its doors and windows with it
@@ -1169,21 +1251,27 @@ export default function PlannerPage() {
         ...p,
         material: "drywall",
       };
-      const result = addWallAndDetectRooms(plan, w, uid);
+      // one transaction: split crossings and T-junctions, drop duplicated
+      // stretches, then find, split or reshape the rooms the walls enclose
+      const result = addWalls(planRef.current, [w], uid);
       if (!result.added) {
         setMessage(result.error);
         return;
       }
       mutate(() => result.plan);
+      const splitCount = Object.keys(result.splitFrom || {}).length;
       if (result.rooms.length) {
         selectEntity({ type: "room", id: result.rooms[0].id });
         setMessage(
-          result.rooms.length === 1
-            ? `${result.rooms[0].name} created from connected walls.`
-            : `${result.rooms.length} rooms created from connected walls.`,
+          splitCount
+            ? `Room split by the new wall: ${result.rooms.map((r) => r.name).join(", ")} created.`
+            : result.rooms.length === 1
+              ? `${result.rooms[0].name} created from connected walls.`
+              : `${result.rooms.length} rooms created from connected walls.`,
         );
       } else {
-        setSelected({ type: "wall", id: w.id });
+        setSelected({ type: "wall", id: result.wallIds[result.wallIds.length - 1] || w.id });
+        if (result.warnings?.length) setMessage(result.warnings[0]);
       }
     }
     if (kind === "door" || kind === "window") {
@@ -1191,7 +1279,7 @@ export default function PlannerPage() {
       const wallPlacement =
         kind === "door"
           ? findRoomWallPlacement(
-              rooms,
+              rooms.filter((r) => !r.wallBound), // rooms found from walls: their walls take openings
               p,
               openingWidth,
               Math.max(0.5, Number(plan.wallThickness) + 0.3),
@@ -1238,8 +1326,8 @@ export default function PlannerPage() {
       }
       const r =
         wallPlacement?.room ||
-        rooms.find((r) => inside(p.x, p.z, r)) ||
-        rooms.reduce((best, r) => {
+        rooms.filter((r) => !r.wallBound).find((r) => inside(p.x, p.z, r)) ||
+        rooms.filter((r) => !r.wallBound).reduce((best, r) => {
           const b = bbox(r),
             d = Math.hypot(
               p.x - (b.minX + b.maxX) / 2,
@@ -1303,11 +1391,47 @@ export default function PlannerPage() {
         ...(moveWithContents ? roomContents(plan, room).rooms : []),
       ];
       if (!confirmRotation(ids, deg)) return;
+      if (room.wallBound) {
+        // turns its walls (and contents); rooms are then found again
+        const p = planRef.current;
+        const inner = moveWithContents ? roomContents(p, room) : null;
+        const b = bbox(room);
+        const turned = rotateParts(
+          p,
+          {
+            rooms: [room.id, ...(inner?.rooms || [])],
+            furniture: inner?.furniture,
+            sources: inner?.sources,
+            walls: [...new Set([...(room.wallIds || []), ...(inner?.walls || [])])],
+          },
+          { x: (b.minX + b.maxX) / 2, z: (b.minZ + b.maxZ) / 2 },
+          deg,
+        );
+        const old = new Map(p.interiorWalls.map((x) => [x.id, x]));
+        mutate(
+          () =>
+            applyTopology(turned, room.floorId, {
+              makeId: uid,
+              changedIds: turned.interiorWalls.filter((x) => old.get(x.id) !== x).map((x) => x.id),
+            }).plan,
+        );
+        return;
+      }
       mutate((p) => rotateRoom(p, selected.id, deg, moveWithContents));
     } else if (selected.type === "furniture")
       mutate((p) => rotateFurniture(p, selected.id, deg));
-    else if (selected.type === "wall")
-      mutate((p) => rotateInteriorWall(p, selected.id, deg));
+    else if (selected.type === "wall") {
+      const p = planRef.current;
+      const w = p.interiorWalls.find((x) => x.id === selected.id);
+      if (!w) return;
+      mutate(
+        () =>
+          applyTopology(rotateInteriorWall(p, selected.id, deg), w.floorId, {
+            makeId: uid,
+            changedIds: [selected.id],
+          }).plan,
+      );
+    }
     else if (selected.type === "boundary") {
       const b = (plan.boundaries || []).find((x) => x.id === selected.id);
       if (!b) return;
@@ -1328,8 +1452,70 @@ export default function PlannerPage() {
       return;
     mutate((p) => rotateBuilding(p, deg));
   };
+  // ---- topology edits by dragging ------------------------------------------
+  // While dragging, walls joined at a vertex stay joined and rooms found from
+  // walls follow (mutate keeps them in step). When the drag ends, one commit
+  // splits new crossings and creates, splits or merges rooms, as part of the
+  // same undo step.
+  const dragStart = useRef(null);
+  const noteDragStart = () => {
+    if (!dragStart.current) dragStart.current = planRef.current;
+  };
+  const endDrag = () => {
+    const before = dragStart.current;
+    dragStart.current = null;
+    if (!before) return;
+    const now = planRef.current;
+    const old = new Map(before.interiorWalls.map((w) => [w.id, w]));
+    const changed = now.interiorWalls.filter((w) => old.get(w.id) !== w);
+    if (!changed.length) return;
+    const floors = [...new Set(changed.map((w) => w.floorId))];
+    let next = now;
+    const notes = [];
+    for (const fid of floors) {
+      const result = applyTopology(next, fid, {
+        makeId: uid,
+        changedIds: changed.filter((w) => w.floorId === fid).map((w) => w.id),
+      });
+      next = result.plan;
+      if (result.created.length) notes.push(`${result.created.length} room(s) created`);
+      if (result.removed.length) notes.push(`${result.removed.length} room(s) merged or opened`);
+    }
+    if (next !== now) mutate(() => next, { merge: true });
+    if (notes.length) setMessage(`${notes.join(", ")}.`);
+  };
+  const wallBoundRoom = (p, id) => {
+    const room = p.rooms.find((r) => r.id === id);
+    return room?.wallBound ? room : null;
+  };
+  // a room found from walls moves by moving its walls (and, if chosen, what is inside)
+  const moveWallBoundRoom = (p, room, dx, dz) => {
+    let next = p;
+    let wallIds = (room.wallIds || []).filter((wid) => p.interiorWalls.some((w) => w.id === wid));
+    if (moveWithContents) {
+      const inner = roomContents(p, room);
+      wallIds = [...new Set([...wallIds, ...inner.walls])];
+      const shifted = shiftRoomContents({ ...p, interiorWalls: [] }, room, dx, dz);
+      next = { ...shifted, interiorWalls: p.interiorWalls };
+    }
+    return moveWalls(next, wallIds, dx, dz);
+  };
   const move = (type, id, dx, dz) => {
     const key = listKey[type];
+    if (type === "wall" || wallBoundRoom(planRef.current, id)) {
+      // the moves of one drag are one undo step, however slow the drag
+      const continuing = Boolean(dragStart.current);
+      noteDragStart();
+      mutate(
+        (p) => {
+          if (type === "wall") return moveWalls(p, [id], dx, dz);
+          const room = wallBoundRoom(p, id);
+          return room ? moveWallBoundRoom(p, room, dx, dz) : p;
+        },
+        { merge: continuing },
+      );
+      return;
+    }
     mutate((plan0) => {
       const carried =
         (type === "room" || type === "boundary") && moveWithContents
@@ -1433,19 +1619,30 @@ export default function PlannerPage() {
         out[index] = { x: out[index].x + dx, z: out[index].z + dz };
       return out;
     };
+    const topologyDrag = type === "wall" || Boolean(wallBoundRoom(planRef.current, id));
+    const continuing = topologyDrag && Boolean(dragStart.current);
+    if (topologyDrag) noteDragStart();
     mutate((p) => {
-      if (type === "wall")
-        return {
-          ...p,
-          interiorWalls: p.interiorWalls.map((w) => {
-            if (w.id !== id) return w;
-            const [a, b] = shift([
-              { x: +w.x1, z: +w.z1 },
-              { x: +w.x2, z: +w.z2 },
-            ]);
-            return { ...w, x1: a.x, z1: a.z, x2: b.x, z2: b.z };
-          }),
-        };
+      if (type === "wall") {
+        const w = p.interiorWalls.find((x) => x.id === id);
+        if (!w) return p;
+        // the whole wall: slides along the walls its ends sit on
+        if (mode === "edge") return moveWalls(p, [id], dx, dz);
+        // one end: every wall joined there moves with it
+        const end = vertexIndex % 2 === 0 ? { x: +w.x1, z: +w.z1 } : { x: +w.x2, z: +w.z2 };
+        return moveWallEnds(p, w.floorId, [{ ...end, dx, dz }]);
+      }
+      const bound = type === "room" && wallBoundRoom(p, id);
+      if (bound) {
+        // a corner (or a side) of a room found from walls is a wall junction
+        const pts = pointsOf(bound);
+        const at = mode === "edge" ? [vertexIndex, (vertexIndex + 1) % pts.length] : [vertexIndex % pts.length];
+        return moveWallEnds(
+          p,
+          bound.floorId,
+          at.map((i) => ({ ...pts[i], dx, dz })),
+        );
+      }
       if (type === "boundary")
         return {
           ...p,
@@ -1501,7 +1698,7 @@ export default function PlannerPage() {
         doors: p.doors.map(toEdge),
         windows: p.windows.map(toEdge),
       };
-    });
+    }, { merge: continuing });
   };
   const importBuilding = async (file) => {
     if (!file) return;
@@ -1688,6 +1885,10 @@ export default function PlannerPage() {
   const convertRoomToBoundary = (roomId) => {
     const room = plan.rooms.find((r) => r.id === roomId);
     if (!room) return;
+    if (room.wallBound) {
+      setMessage(`${room.name} is enclosed by walls; draw the building outline with the Boundary tool instead.`);
+      return;
+    }
     const boundary = {
       id: uid(),
       floorId: room.floorId,
@@ -1714,6 +1915,11 @@ export default function PlannerPage() {
     const found = roomOutlineFromWalls(walls, wallId, tolerance);
     if (found.error) {
       setMessage(found.error);
+      return;
+    }
+    const owner = plan.rooms.find((r) => r.wallBound && (r.wallIds || []).some((id) => found.wallIds.includes(id)));
+    if (owner) {
+      setMessage(`These walls already enclose ${owner.name}: rooms are found from closed walls automatically.`);
       return;
     }
     const used = walls.filter((w) => found.wallIds.includes(w.id));
@@ -1786,6 +1992,7 @@ export default function PlannerPage() {
     }));
     selectEntity({ type: "wall", id: pieces[0].id });
     setMessage("Wall broken into two walls.");
+    // rooms found from walls now list both pieces (mutate keeps them in step)
   };
   // Two loose walls in one line become one wall (the first keeps its id, name
   // and material); doors and windows of both stay where they are.
@@ -1814,6 +2021,10 @@ export default function PlannerPage() {
   const splitRoomIntoWalls = (roomId) => {
     const room = plan.rooms.find((r) => r.id === roomId);
     if (!room) return;
+    if (room.wallBound) {
+      setMessage(`${room.name} is already made of separate walls.`);
+      return;
+    }
     const walls = wallsFromRoom(room, plan.wallTypes || {}, uid);
     if (walls.error) {
       setMessage(walls.error);
@@ -1838,6 +2049,10 @@ export default function PlannerPage() {
   // quarter whose side they sit on; the new inner walls use the room material.
   const splitRoomInFour = (roomId) => {
     const room = plan.rooms.find((r) => r.id === roomId);
+    if (room?.wallBound) {
+      setMessage(`Draw partition walls across ${room.name} to split it.`);
+      return;
+    }
     if (!room || (room.shape && room.shape !== "rectangle")) return;
     const x0 = +room.x,
       z0 = +room.z,
@@ -2361,6 +2576,8 @@ Cancel: ${what} of the optimised design instead.`,
     floorId,
     snap,
     setSnap,
+    snapGrid,
+    endDrag,
     isStatic: plan.property?.static !== false,
     showRoomNames,
     showFurnitureNames,
@@ -2634,6 +2851,8 @@ Cancel: ${what} of the optimised design instead.`,
               tool={tool}
               setTool={setTool}
               snap={snap}
+              snapGrid={snapGrid}
+              setSnapGrid={setSnapGrid}
               setSnap={setSnap}
               onUndo={undo}
               onRedo={redo}

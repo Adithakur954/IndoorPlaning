@@ -1,5 +1,6 @@
 export const uid = () => crypto.randomUUID();
 export const initialPlan = () => ({
+  schemaVersion: 2, // see utils/planSchema.js
   floors: [{ id: "level-1", name: "Level 1", elevation: 0 }],
   selectedFloorId: "level-1",
   rooms: [],

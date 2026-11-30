@@ -1,12 +1,15 @@
 import React, { useEffect, useId, useMemo, useRef, useState } from "react";
 import {
+  areaOf,
   bbox,
   boundaryAreas,
   edgeMeasures,
   pointsOf,
 } from "../../utils/geometry.js";
-import { formatArea, formatLength, useMeasurementUnit } from "../../utils/measurementUnits.jsx";
+import { formatArea, formatLength, unitToMetres, useMeasurementUnit } from "../../utils/measurementUnits.jsx";
 import { buildWalls } from "../../utils/wallGraph.js";
+import { snapPoint, snapSettings, snapTargets, typedPoint } from "../../utils/cadSnap.js";
+import { addWalls } from "../../utils/geometryTopology.js";
 import { materialColors } from "../../config/materialColors.js";
 import PlanCompass from "./PlanCompass.jsx";
 import PredictionTooltip from "./PredictionTooltip.jsx";
@@ -23,6 +26,102 @@ import {
 import { floorSourceLabels } from "../../infra/cellular/floorLabels.js";
 
 const AP_FONT = 0.4;
+
+// SVG path of a room outline with its holes (even-odd fill leaves holes open)
+const ringPath = (pts) => (pts.length ? `M${pts.map((p) => `${p.x},${p.z}`).join("L")}Z` : "");
+export const roomPath = (room) => [pointsOf(room), ...(room.holes || [])].map(ringPath).join("");
+
+const SNAP_LABELS = {
+  endpoint: "Endpoint",
+  intersection: "Intersection",
+  midpoint: "Midpoint",
+  perpendicular: "Perpendicular",
+  nearest: "On wall",
+  angle: "Angle",
+  grid: "Grid",
+  ortho: "Straight",
+};
+
+// The wall being drawn: rubber band, its length and angle, the snap marker,
+// alignment guide, typed dimensions and the rooms it would enclose.
+export function WallDrawPreview({ start, cursor, typed, preview, unit, mPerPx }) {
+  if (!cursor && !start) return null;
+  const s = Math.max(0.12, 7 * mPerPx);
+  const stroke = Math.max(0.04, 1.6 * mPerPx);
+  const font = Math.max(0.28, 12 * mPerPx);
+  const marker = (c) => {
+    const { x, z } = c;
+    switch (c.kind) {
+      case "endpoint":
+        return <rect x={x - s / 2} y={z - s / 2} width={s} height={s} fill="none" stroke="#16a34a" strokeWidth={stroke} />;
+      case "midpoint":
+        return (
+          <polygon
+            points={`${x},${z - s * 0.6} ${x + s * 0.55},${z + s * 0.4} ${x - s * 0.55},${z + s * 0.4}`}
+            fill="none"
+            stroke="#16a34a"
+            strokeWidth={stroke}
+          />
+        );
+      case "intersection":
+        return (
+          <path d={`M${x - s / 2},${z - s / 2}L${x + s / 2},${z + s / 2}M${x + s / 2},${z - s / 2}L${x - s / 2},${z + s / 2}`} stroke="#16a34a" strokeWidth={stroke} />
+        );
+      case "perpendicular":
+        return (
+          <path d={`M${x - s / 2},${z + s / 2}L${x + s / 2},${z + s / 2}M${x},${z + s / 2}L${x},${z - s / 2}`} stroke="#2563eb" strokeWidth={stroke} fill="none" />
+        );
+      case "nearest":
+        return (
+          <path d={`M${x - s / 2},${z - s / 2}L${x + s / 2},${z - s / 2}L${x - s / 2},${z + s / 2}L${x + s / 2},${z + s / 2}Z`} stroke="#16a34a" strokeWidth={stroke} fill="none" />
+        );
+      default:
+        return <circle cx={x} cy={z} r={s * 0.3} fill="#e8790a" />;
+    }
+  };
+  const length = start && cursor ? Math.hypot(cursor.x - start.x, cursor.z - start.z) : 0;
+  const angle = start && cursor ? ((Math.atan2(-(cursor.z - start.z), cursor.x - start.x) * 180) / Math.PI + 360) % 360 : 0;
+  return (
+    <g className="wall-draw-preview" pointerEvents="none">
+      {(preview || []).map((r, i) => (
+        <g key={`pv-${i}`}>
+          <path d={[r.points, ...(r.holes || [])].map(ringPath).join("")} fill="#22c55e" fillOpacity=".18" fillRule="evenodd" stroke="#16a34a" strokeWidth={stroke} strokeDasharray={`${stroke * 4} ${stroke * 3}`} />
+          <text x={r.label.x} y={r.label.z} fontSize={font} textAnchor="middle" dominantBaseline="middle" fill="#166534">
+            {r.name ? `${r.name} · ` : ""}
+            {formatArea(r.area, unit, 1)}
+          </text>
+        </g>
+      ))}
+      {cursor?.guide && (
+        <line x1={cursor.guide.a.x} y1={cursor.guide.a.z} x2={cursor.guide.b.x} y2={cursor.guide.b.z} stroke="#2563eb" strokeWidth={stroke * 0.7} strokeDasharray={`${stroke * 3} ${stroke * 3}`} />
+      )}
+      {start && cursor && (
+        <>
+          <line x1={start.x} y1={start.z} x2={cursor.x} y2={cursor.z} stroke="#e8790a" strokeWidth={Math.max(0.1, 4 * mPerPx)} strokeOpacity=".85" />
+          <text x={(start.x + cursor.x) / 2} y={(start.z + cursor.z) / 2 - font * 0.8} fontSize={font} textAnchor="middle" fill="#9a3412" className="plan-label">
+            {formatLength(length, unit)} · {angle.toFixed(1)}°
+          </text>
+        </>
+      )}
+      {start && <circle cx={start.x} cy={start.z} r={Math.max(0.1, 4 * mPerPx)} fill="#e8790a" />}
+      {cursor && marker(cursor)}
+      {cursor && cursor.kind !== "grid" && cursor.kind !== "free" && (
+        <text x={cursor.x + s} y={cursor.z - s} fontSize={font * 0.85} fill="#166534" className="plan-label">
+          {SNAP_LABELS[cursor.kind] || cursor.kind}
+          {cursor.kind === "angle" && cursor.angleDeg !== undefined ? ` ${Math.round((360 - cursor.angleDeg) % 360)}°` : ""}
+        </text>
+      )}
+      {typed && cursor && (
+        <g>
+          <rect x={cursor.x + s} y={cursor.z + s * 0.4} width={Math.max(font * 4, font * 0.62 * (typed.length + 2))} height={font * 1.5} rx={font * 0.2} fill="#fff" stroke="#e8790a" strokeWidth={stroke} />
+          <text x={cursor.x + s + font * 0.4} y={cursor.z + s * 0.4 + font * 1.05} fontSize={font} fill="#111">
+            {typed}
+          </text>
+        </g>
+      )}
+    </g>
+  );
+}
 
 function FloorDrawing({ image }) {
   const imageId = useId();
@@ -225,6 +324,10 @@ export default function Plan2D({
   splitWallId = null,
   onSplitWallAt,
   onSplitWallCancel,
+  // a drag of walls (or of a room found from walls) ended: commit its topology
+  onDragEnd,
+  // snapping grid in metres (the Snap option turns all snapping on or off)
+  snapGrid = 0.5,
 }) {
   const unit = useMeasurementUnit();
   const shown = (id) => !hiddenLayers.includes(id);
@@ -232,6 +335,10 @@ export default function Plan2D({
     drag = useRef(null),
     panDrag = useRef(null),
     [wallStart, setWallStart] = useState(null),
+    // continuous wall drawing: where the chain began, the snapped pointer, typed dimensions
+    [chainStart, setChainStart] = useState(null),
+    [wallCursor, setWallCursor] = useState(null),
+    [typed, setTyped] = useState(""),
     [poly, setPoly] = useState([]),
     [polyCursor, setPolyCursor] = useState(null),
     // rectangle being drawn: press at one corner, drag to the opposite corner
@@ -259,7 +366,12 @@ export default function Plan2D({
       setPoly([]);
       setPolyCursor(null);
     }
-    if (tool !== "wall") setWallStart(null);
+    if (tool !== "wall") {
+      setWallStart(null);
+      setChainStart(null);
+      setWallCursor(null);
+      setTyped("");
+    }
     if (tool !== "rectangle") setRectDraft(null);
   }, [tool]);
   const rawLogs = getFloorLogs(plan, floorId);
@@ -333,16 +445,114 @@ export default function Plan2D({
   const apR = Math.max(0.38, 7 * mPerPx);
   const apFont = Math.max(AP_FONT, 12 * mPerPx);
   const apStroke = Math.max(0.12, 2 * mPerPx);
+  const grid = Number(snapGrid) > 0 ? Number(snapGrid) : 0.5;
+  const onGrid = (v) => Math.round(v / grid) * grid;
   const point = (e, shouldSnap = snap) => {
     const p = svg.current.createSVGPoint();
     p.x = e.clientX;
     p.y = e.clientY;
     const q = p.matrixTransform(svg.current.getScreenCTM().inverse());
+    // Alt held: no snapping for this click
+    const on = shouldSnap && !e.altKey;
     return {
-      x: shouldSnap ? Math.round(q.x * 2) / 2 : q.x,
-      z: shouldSnap ? Math.round(q.y * 2) / 2 : q.y,
+      x: on ? onGrid(q.x) : q.x,
+      z: on ? onGrid(q.y) : q.y,
     };
   };
+  // ---- CAD snapping (walls, polygon rooms, boundary) -----------------------------
+  const targets = useMemo(
+    () => snapTargets(plan, floorId),
+    [plan.interiorWalls, plan.rooms, plan.boundaries, floorId], // eslint-disable-line react-hooks/exhaustive-deps
+  );
+  const settings = useMemo(() => snapSettings({ snap, snapGrid: grid }), [snap, grid]);
+  // the snapped point for a drawing tool; Shift draws straight (0 / 90 degrees),
+  // Alt turns snapping off while held
+  const cadPoint = (e, from) =>
+    snapPoint(point(e, false), targets, {
+      settings,
+      metresPerPixel: mPerPx,
+      from,
+      ortho: e.shiftKey,
+      disabled: e.altKey,
+    });
+  // the rooms the wall being drawn would create or reshape (computed on the
+  // real topology engine, nothing is committed)
+  const previewKey = wallStart && wallCursor ? `${wallStart.x},${wallStart.z},${wallCursor.x.toFixed(3)},${wallCursor.z.toFixed(3)}` : "";
+  const roomPreview = useMemo(() => {
+    if (!previewKey) return null;
+    let n = 0;
+    try {
+      const result = addWalls(
+        plan,
+        [{ id: "__preview-wall", floorId, x1: wallStart.x, z1: wallStart.z, x2: wallCursor.x, z2: wallCursor.z, material: "drywall" }],
+        () => `__preview-${++n}`,
+      );
+      if (!result.added) return null;
+      const changed = new Set([...result.created.map((r) => r.id), ...result.updated]);
+      return result.plan.rooms
+        .filter((r) => changed.has(r.id))
+        .map((r) => {
+          const b = bbox(r);
+          return {
+            points: pointsOf(r),
+            holes: r.holes,
+            area: areaOf(r),
+            name: r.id.startsWith("__preview") ? "" : r.name,
+            label: { x: (b.minX + b.maxX) / 2, z: (b.minZ + b.maxZ) / 2 },
+          };
+        });
+    } catch {
+      return null;
+    }
+  }, [previewKey, plan, floorId]); // eslint-disable-line react-hooks/exhaustive-deps
+  const endChain = () => {
+    setWallStart(null);
+    setChainStart(null);
+    setTyped("");
+  };
+  // place the next wall of the chain; the chain ends where it closes on its start
+  const placeWallTo = (end) => {
+    if (!wallStart) return;
+    if (Math.hypot(end.x - wallStart.x, end.z - wallStart.z) < 0.015) return;
+    onPlace("wall", { x1: wallStart.x, z1: wallStart.z, x2: end.x, z2: end.z });
+    setTyped("");
+    if (chainStart && Math.hypot(end.x - chainStart.x, end.z - chainStart.z) < 1e-6) endChain();
+    else setWallStart({ x: end.x, z: end.z });
+  };
+  // keys while drawing walls: type a length ("4.5"), length and angle ("4.5<30")
+  // or an offset ("@3,2") and Enter; Backspace edits it; Esc ends the chain
+  const drawKeys = useRef();
+  drawKeys.current = { active: tool === "wall" && Boolean(wallStart), typed, wallStart, wallCursor, placeWallTo, endChain, unit };
+  useEffect(() => {
+    const onKey = (e) => {
+      const k = drawKeys.current;
+      if (!k.active) return;
+      const target = e.target;
+      if (target && (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.isContentEditable)) return;
+      const take = () => {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+      };
+      if (e.key === "Escape") {
+        take();
+        if (k.typed) setTyped("");
+        else k.endChain();
+      } else if (e.key === "Enter") {
+        take();
+        const p = typedPoint(k.typed, k.wallStart, k.wallCursor, (v) => unitToMetres(v, k.unit));
+        if (p) k.placeWallTo(p);
+      } else if (e.key === "Backspace") {
+        if (!k.typed) return;
+        take();
+        setTyped((t) => t.slice(0, -1));
+      } else if (/^[\d.,<@ -]$/.test(e.key) && !e.ctrlKey && !e.metaKey) {
+        take();
+        setTyped((t) => (t + e.key).slice(0, 24));
+      }
+    };
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
+  }, []);
   const entity = (type, id) => ({ type, id });
   const down = (e, type, id) => {
     e.stopPropagation();
@@ -408,6 +618,12 @@ export default function Plan2D({
     return { x: x1 + dx * t, z: z1 + dz * t };
   };
   const move = (e) => {
+    if (tool === "wall" && !panDrag.current) {
+      const c = cadPoint(e, wallStart);
+      setWallCursor((old) =>
+        old && old.x === c.x && old.z === c.z && old.kind === c.kind ? old : c,
+      );
+    }
     if (splitTarget && !panDrag.current) {
       setSplitCursor(splitPoint(e));
       svg.current.style.cursor = "crosshair";
@@ -459,8 +675,8 @@ export default function Plan2D({
       // a dragged vertex / edge lands on the grid itself, not by grid steps
       ax = d.anchor?.x ?? 0,
       az = d.anchor?.z ?? 0,
-      targetX = snap ? Math.round((ax + rawX) * 2) / 2 - ax : rawX,
-      targetZ = snap ? Math.round((az + rawZ) * 2) / 2 - az : rawZ,
+      targetX = snap && !e.altKey ? onGrid(ax + rawX) - ax : rawX,
+      targetZ = snap && !e.altKey ? onGrid(az + rawZ) - az : rawZ,
       dx = targetX - d.applied.x,
       dz = targetZ - d.applied.z;
     if (dx || dz) {
@@ -468,6 +684,7 @@ export default function Plan2D({
         onMoveShapePart(d.partType, d.id, d.index, dx, dz, d.mode);
       else onMove(d.type, d.id, dx, dz);
       d.applied = { x: targetX, z: targetZ };
+      d.moved = true;
     }
   };
   const startPan = (e) => {
@@ -486,7 +703,9 @@ export default function Plan2D({
     svg.current.setPointerCapture(e.pointerId);
   };
   const up = (e) => {
+    const ended = drag.current;
     drag.current = null;
+    if (ended?.moved) onDragEnd?.(ended.type === "shape-part" ? ended.partType : ended.type, ended.id);
     if (rectDraft) {
       const end = e && e.type !== "pointercancel" ? point(e) : rectDraft.end;
       const x = Math.min(rectDraft.start.x, end.x),
@@ -509,14 +728,19 @@ export default function Plan2D({
     }
   };
   const background = (e) => {
-    const p = point(e);
     if (tool === "wall") {
-      if (wallStart) {
-        onPlace("wall", { x1: wallStart.x, z1: wallStart.z, x2: p.x, z2: p.z });
-        setWallStart(null);
-      } else setWallStart(p);
+      // walls are drawn as a connected chain: each click ends one wall and
+      // starts the next; Esc, right-click or closing the loop ends the chain
+      const c = cadPoint(e, wallStart);
+      const p = { x: c.x, z: c.z };
+      if (wallStart) placeWallTo(p);
+      else {
+        setWallStart(p);
+        setChainStart(p);
+      }
       return;
     }
+    const p = point(e);
     if (tool === "polygon" || tool === "boundary") {
       setPoly([...poly, p]);
       setPolyCursor(p);
@@ -830,7 +1054,12 @@ export default function Plan2D({
           {poly.length > 0 && (
             <span>Click to add points · double-click to finish</span>
           )}
-          {wallStart && <span>Click wall end point</span>}
+          {wallStart && (
+            <span>
+              Click the next corner · type a length (4.5), length&lt;angle (4.5&lt;30) or @dx,dz then Enter · Shift straight · Alt no snap · Esc / right-click ends
+            </span>
+          )}
+          {wallStart && <button onClick={endChain}>End walls</button>}
         </div>
       )}
       <svg
@@ -859,6 +1088,13 @@ export default function Plan2D({
         onPointerMove={move}
         onPointerUp={up}
         onPointerCancel={up}
+        onPointerLeave={() => tool === "wall" && setWallCursor(null)}
+        onContextMenu={(e) => {
+          if (tool === "wall" && wallStart) {
+            e.preventDefault();
+            endChain();
+          }
+        }}
         onDoubleClick={(e) => {
           if (
             (tool === "polygon" || tool === "boundary") &&
@@ -915,10 +1151,9 @@ export default function Plan2D({
             onPointerDown={(e) => down(e, "room", r.id)}
             className={isStatic ? "draggable static-object" : "draggable"}
           >
-            <polygon
-              points={pointsOf(r)
-                .map((p) => `${p.x},${p.z}`)
-                .join(" ")}
+            <path
+              d={roomPath(r)}
+              fillRule="evenodd"
               fill={
                 selected?.type === "room" && selected.id === r.id
                   ? "#7dd3c7"
@@ -1582,8 +1817,15 @@ export default function Plan2D({
             pointerEvents="none"
           />
         ))}
-        {wallStart && (
-          <circle cx={wallStart.x} cy={wallStart.z} r=".2" fill="#e8790a" />
+        {tool === "wall" && (
+          <WallDrawPreview
+            start={wallStart}
+            cursor={wallCursor}
+            typed={typed}
+            preview={roomPreview}
+            unit={unit}
+            mPerPx={mPerPx}
+          />
         )}
         {rectDraft && (() => {
           const x = Math.min(rectDraft.start.x, rectDraft.end.x),

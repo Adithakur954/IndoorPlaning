@@ -52,7 +52,20 @@ export function resizePolygonPoints(vertices, count) {
     };
   });
 }
+const ringArea = (pts) =>
+  Math.abs(
+    pts.reduce(
+      (sum, p, i) =>
+        sum + p.x * pts[(i + 1) % pts.length].z - pts[(i + 1) % pts.length].x * p.z,
+      0,
+    ),
+  ) / 2;
+// Holes (shafts, courtyards) of a room found from walls: rings of { x, z }.
+const holesOf = (r) => (Array.isArray(r.holes) ? r.holes.filter((h) => h?.length >= 3) : []);
 export function areaOf(r) {
+  return Math.max(0, outerAreaOf(r) - holesOf(r).reduce((s, h) => s + ringArea(h), 0));
+}
+function outerAreaOf(r) {
   const pts = pointsOf(r);
   return (
     Math.abs(
@@ -66,8 +79,7 @@ export function areaOf(r) {
     ) / 2
   );
 }
-export function inside(x, z, r) {
-  const p = pointsOf(r);
+const inRing = (p, x, z) => {
   let yes = false;
   for (let i = 0, j = p.length - 1; i < p.length; j = i++)
     if (
@@ -76,6 +88,9 @@ export function inside(x, z, r) {
     )
       yes = !yes;
   return yes;
+};
+export function inside(x, z, r) {
+  return inRing(pointsOf(r), x, z) && !holesOf(r).some((h) => inRing(h, x, z));
 }
 export function bbox(r) {
   const p = pointsOf(r);

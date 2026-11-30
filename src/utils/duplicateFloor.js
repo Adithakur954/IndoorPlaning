@@ -38,6 +38,11 @@ export function duplicateFloor(plan, sourceFloorId, { id, name, elevation, build
     return out;
   };
   if (building) {
+    // a room found from walls lists the walls around it
+    if (Array.isArray(next.rooms))
+      next.rooms = next.rooms.map((r) =>
+        r.floorId === id && Array.isArray(r.wallIds) ? { ...r, wallIds: r.wallIds.map((w) => ids.get(w) || w) } : r,
+      );
     for (const key of ["doors", "windows"]) if (Array.isArray(next[key])) next[key] = next[key].map((x) => (x.floorId === id ? relink(x) : x));
     // wall types are kept per room wall: "<roomId>:<wall>"
     const extra = {};

@@ -19,6 +19,19 @@ const room = (id, x, z, width, depth, over = {}) => ({
 const plan = (rooms, over = {}) => ({ ...initialPlan(), rooms, ...over });
 const total = (walls) => walls.reduce((s, w) => s + w.length, 0);
 
+test("an open courtyard mask does not add a wall across its open edge", () => {
+  const courtyard = room("courtyard", 2, 2, 2, 3, { receiverGrid: "excluded", walls: false });
+  const boundary = {
+    id: "shell",
+    floorId: "f",
+    points: [[0, 0], [6, 0], [6, 5], [4, 5], [4, 2], [2, 2], [2, 5], [0, 5]]
+      .map(([x, z]) => ({ x, z })),
+  };
+  const walls = buildWalls(plan([courtyard], { boundaries: [boundary] }), "f");
+  assert.equal(total(walls), 28);
+  assert.ok(walls.every((wall) => wall.owners.every((owner) => owner.type === "boundary")));
+});
+
 test("two rooms side by side have one shared wall, not two", () => {
   const walls = buildWalls(
     plan([room("a", 0, 0, 5, 4), room("b", 5, 0, 5, 4)]),
