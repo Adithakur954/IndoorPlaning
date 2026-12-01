@@ -58,6 +58,8 @@ test("a model already in the catalogue is updated, not added twice", () => {
   );
   assert.deepEqual(Object.keys(once.parts.splitters).sort(), ["imp-sp-new-2w", "s2"]);
   assert.deepEqual([once.added, once.updated, once.unchanged], [1, 1, 0]);
+  assert.equal(once.parts.splitters.s2.maxPowerW, 300);
+  assert.equal(once.parts.splitters.s2.connectorFamily, "N");
   const plan2 = { ...plan, cellular: addImportedParts({}, once.parts) };
   assert.equal(Object.values(dasCatalogue(plan2).splitters).filter((p) => p.model === "FR-SP0740-NF-6C-2W").length, 1);
   // the same file again: nothing new

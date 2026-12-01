@@ -11,6 +11,7 @@ import {
   DEFAULT_SOURCE_POWER_DBM,
   cableLengthM,
   cableLengthEstimated,
+  cableRoute3D,
   cableLossAt,
   connectorOf,
   dasCatalogue,
@@ -156,6 +157,8 @@ export function DasCableInspector({ plan, cable, mutate, cellular, onDelete }) {
     }));
   const lengthM = cableLengthM(plan, cable);
   const lengthEstimated = cableLengthEstimated(plan, cable);
+  // what makes the route uncertain: missing floors, invalid levels, a floor change without a riser point
+  const routeIssues = cableRoute3D(plan, cable).issues || [];
   const hasSpecifiedLength = Number.isFinite(cable.specifiedLengthM) && cable.specifiedLengthM >= 0;
   const loss = carrier ? cableLossAt(plan, cable, carrier.freqMHz) : null;
   const ports = from ? outputPorts(plan, from) : [];
@@ -167,6 +170,12 @@ export function DasCableInspector({ plan, cable, mutate, cellular, onDelete }) {
         </strong>
         {from && to && from.floorId !== to.floorId ? ` · ${floorName(from.floorId)} → ${floorName(to.floorId)}` : ""}
       </p>
+      {!hasSpecifiedLength &&
+        routeIssues.map((text) => (
+          <p className="hint warn" key={text}>
+            {text}
+          </p>
+        ))}
       <Field
         label="Cable"
         value={cable.cableId || "1/2"}

@@ -1,4 +1,4 @@
-# CAD implementation status
+﻿# CAD implementation status
 
 **Updated:** 2026-11-30  
 **Requested continuation commit:** `53130cc55194c4401b0bc6b3a042341d289ffaaa` (not present in this checkout).

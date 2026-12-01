@@ -10,6 +10,11 @@
 //   PERF=30   ... an N x N room grid: drag latency, 3D draw calls, heap
 //                 (APP=http://127.0.0.1:3001 measures the production build)
 //   PROFILE=2d|3d with PERF: CPU profile of the drag / orbit
+//   WIFI=1    ... Wi-Fi cabling drawn in 3D from the design's route3d
+//   SOFTWARE_GL=1 runs WebGL on SwiftShader (CPU) instead of the GPU: for
+//                 functional checks where the GPU process cannot start. Its
+//                 frame rates are not GPU benchmarks. The browser sandbox is
+//                 left on either way.
 // CHROME (path) and CHROME_PROFILE (a scratch folder) can be set.
 import { spawn } from "node:child_process";
 import { mkdirSync, writeFileSync, rmSync } from "node:fs";
@@ -84,6 +89,17 @@ if (process.env.PERF) {
   const built = addWalls(plan, walls, () => `p${++k}`).plan;
   Object.assign(plan, built);
 }
+if (process.env.WIFI) {
+  const rm = (id, x) => ({ id, floorId: "level-1", name: id, shape: "rectangle", x, z: 0, width: 5, depth: 6, height: 3 });
+  plan.rooms = [rm("A", 0), rm("B", 5)];
+  plan.doors = [{ id: "d", floorId: "level-1", roomId: "A", wallSide: "east", offset: 4, width: 1, height: 2.1 }];
+  plan.sources = [{ id: "ap1", floorId: "level-1", kind: "wifi", name: "AP-1", x: 9.25, z: 0.75, heightM: 2.5, txPowerDbm: 20, freqMHz: 5000 }];
+  plan.cabling = {
+    racks: [{ id: "rack1", name: "Rack 1", floorId: "level-1", x: 0.75, z: 0.75, connectorHeightM: 1.2 }],
+    risers: [],
+    pathway: { trayHeightsM: { "level-1": 2.9 } },
+  };
+}
 const created = await (
   await fetch(`${API}/projects`, {
     method: "POST",
@@ -102,6 +118,7 @@ const chrome = spawn(
     `--user-data-dir=${profile}`,
     "--window-size=1600,1000",
     "--enable-unsafe-swiftshader",
+    ...(process.env.SOFTWARE_GL ? ["--disable-gpu", "--use-angle=swiftshader"] : []),
     "--no-first-run",
     "--no-default-browser-check",
     // Node's WebSocket client sends an Origin header. Recent Chrome releases
@@ -242,6 +259,42 @@ try {
     writeFileSync(join(OUT, name), Buffer.from(r.data, "base64"));
   };
 
+  if (process.env.WIFI) {
+    const renderer = async () =>
+      evaluate(`(() => { const c = document.querySelector(".plan3d canvas"); const gl = c && (c.getContext("webgl2") || c.getContext("webgl")); const d = gl && gl.getExtension("WEBGL_debug_renderer_info"); return d ? gl.getParameter(d.UNMASKED_RENDERER_WEBGL) : "unknown"; })()`);
+    // the design the 3D view draws, computed by the app's own module in the page
+    const design = await evaluate(`(async () => {
+      const { designWifiCabling } = await import("/src/infra/wifi/design.js");
+      const r = await fetch("/api/projects/${projectId}").then((x) => x.json());
+      const p = r.plan;
+      const d = designWifiCabling({ plan: p, racks: p.cabling.racks, risers: p.cabling.risers, pathway: p.cabling.pathway });
+      const run = d.runs[0];
+      return { basis: run.lengthBasis, link: run.permanentLinkM, first: run.route3d.points[0], last: run.route3d.points.at(-1), n: run.route3d.points.length };
+    })()`);
+    check("Wi-Fi run uses stated heights", design.basis === "route", JSON.stringify(design));
+    check("route starts at the patch panel and ends at the AP", Math.abs(design.first.y - 1.2) < 1e-6 && Math.abs(design.last.y - 2.5) < 1e-6);
+    await clickText("View", ".ribbon-tabs button");
+    const cablesOn = await evaluate(`(() => { const l = [...document.querySelectorAll("label")].find((x) => x.textContent.includes("Cables (Wi-Fi")); const i = l && l.querySelector("input"); if (!i) return false; if (!i.checked) i.click(); return true; })()`);
+    check("Wi-Fi cables layer on", cablesOn);
+    await clickText("3D", ".ribbon-big");
+    await waitFor(`!!document.querySelector(".plan3d canvas")`, 15000);
+    await sleep(3500);
+    console.log(`NOTE WebGL renderer: ${await renderer()}`);
+    await shot("wifi-cables-3d.png");
+    const knownWarning = /synchronously unmount a root while React was already rendering/;
+    const fatal = errors.filter((e) => !knownWarning.test(String(e)));
+    check("Wi-Fi 3D: no page errors", fatal.length === 0, fatal.map((e) => String(e).slice(0, 200)).join(" || "));
+    // the Cabling page: the route data inputs and each run's length basis
+    await send("Page.navigate", { url: `${APP}/projects/${projectId}/cabling` });
+    check("Cabling page opens", await waitFor(`document.body.innerText.includes("Patch panel height")`, 30000));
+    const text = await evaluate("document.body.innerText");
+    check("tray height input shown", /Tray height on Level 1/.test(text));
+    check("patch panel height shows the stated 1.2 m", await evaluate(`[...document.querySelectorAll("label.field")].some((l) => /Patch panel height/.test(l.textContent) && l.querySelector("input")?.value === "1.2")`));
+    await shot("cabling-panel.png");
+    const fatal2 = errors.filter((e) => !knownWarning.test(String(e)));
+    check("Cabling page: no page errors", fatal2.length === 0, fatal2.map((e) => String(e).slice(0, 200)).join(" || "));
+    throw new Error("done");
+  }
   if (process.env.EXPORTS) {
     // the plan of this run, built with the real engine in the page itself
     const out = await evaluate(`(async () => {
@@ -422,6 +475,31 @@ try {
   const m3 = await message();
   check("measure shows the distance", /Distance 7\.211/.test(m3), m3);
   check("dimension drawn", (await evaluate(`document.querySelectorAll(".plan2d g.dimension").length`)) === 1);
+  // drag the dimension's far end (selected after measuring): it snaps and re-measures
+  await clickText("Home", ".ribbon-tabs button");
+  await clickText("Select", ".ribbon-big");
+  await click(3, 2); // on the dimension line: selects it and shows its handles
+  await sleep(200);
+  await mouse("mouseMoved", 6, 4);
+  await mouse("mousePressed", 6, 4);
+  for (const x of [5.5, 5, 4.5, 4]) await mouse("mouseMoved", x, 4);
+  await mouse("mouseReleased", 4, 4);
+  await sleep(300);
+  const dimText = await evaluate(`[...document.querySelectorAll(".plan2d g.dimension text")].map((t) => t.textContent).join("|")`);
+  check("dragging a dimension end re-measures it", /5\.66|5\.657/.test(dimText), dimText);
+  await clickText("Draw", ".ribbon-tabs button");
+  check("Angle tool", await clickText("Angle", ".ribbon-big"));
+  // away from the walls the later checks click on
+  await click(-1, 1);
+  await click(-2.5, 1);
+  await click(-2.5, 3);
+  await sleep(300);
+  check("angle measured", /Angle 90\.00/.test(await message()), await message());
+  check("Area tool", await clickText("Area", ".ribbon-big"));
+  for (const [x, z] of [[-2.8, 5], [-1.6, 5], [-1.6, 6.5], [-2.8, 6.5], [-2.8, 5]]) await click(x, z);
+  await sleep(300);
+  check("area measured", /Area 2\.25 m/.test(await message()), await message());
+  check("three dimensions on the plan", (await evaluate(`document.querySelectorAll(".plan2d g.dimension").length`)) === 3);
 
   // trim: cut the partition back (it runs 0..4 between the outer walls: whole piece)
   check("Trim tool", await clickText("Trim", ".ribbon-big"));
@@ -460,6 +538,49 @@ try {
   await sleep(500);
   const after = await evaluate(`document.querySelectorAll(".plan2d svg g.draggable").length`);
   check("Ctrl+Z undoes the last tool in one step", after < before, `${before} -> ${after} draggable items`);
+
+  // copy / paste / group on the real editor
+  const draggables = () => evaluate(`document.querySelectorAll(".plan2d svg g.draggable").length`);
+  const highlightedNow = () => evaluate(`document.querySelectorAll(".plan2d .multi-selection > *").length`);
+  await mouse("mouseMoved", -1, -1, 8);
+  await mouse("mousePressed", -1, -1, 8);
+  await mouse("mouseMoved", 7, 5, 8);
+  await mouse("mouseReleased", 7, 5, 8);
+  await sleep(400);
+  const boxed = await highlightedNow();
+  await key("g", "KeyG", 2, 71);
+  await sleep(400);
+  check("Ctrl+G groups the box selection", /grouped/.test(await message()), await message());
+  await key("Escape", "Escape", 0, 27);
+  await clickText("Select", ".ribbon-big");
+  await click(3, 0);
+  await sleep(400);
+  check("clicking one member selects the whole group", (await highlightedNow()) === boxed, `${await highlightedNow()} of ${boxed}`);
+  const beforePaste = await draggables();
+  await key("c", "KeyC", 2, 67);
+  check("Ctrl+C copies", /copied/.test(await message()), await message());
+  await key("v", "KeyV", 2, 86);
+  await sleep(700);
+  check("Ctrl+V pastes (walls through the topology)", /pasted/.test(await message()) && (await draggables()) > beforePaste, `${await message()} · ${beforePaste} -> ${await draggables()}`);
+  await key("z", "KeyZ", 2, 90);
+  await sleep(500);
+  check("Ctrl+Z removes the whole paste in one step", (await draggables()) === beforePaste, `${await draggables()} vs ${beforePaste}`);
+  // drag the group by one member: every member moves, one undo step
+  await click(3, 0);
+  await sleep(300);
+  const pointsBefore = await evaluate(`[...document.querySelectorAll(".plan2d .multi-selection polygon")].map((p) => p.getAttribute("points")).join("|")`);
+  await mouse("mouseMoved", 3, 0);
+  await mouse("mousePressed", 3, 0);
+  for (const z of [0.3, 0.6, 1, 1.5, 2]) await mouse("mouseMoved", 3, z);
+  await mouse("mouseReleased", 3, 2);
+  await sleep(600);
+  const pointsAfter = await evaluate(`[...document.querySelectorAll(".plan2d .multi-selection polygon")].map((p) => p.getAttribute("points")).join("|")`);
+  check("dragging a member moves the group", pointsBefore && pointsAfter && pointsBefore !== pointsAfter);
+  await key("z", "KeyZ", 2, 90);
+  await sleep(500);
+  const pointsUndone = await evaluate(`[...document.querySelectorAll(".plan2d .multi-selection polygon")].map((p) => p.getAttribute("points")).join("|")`);
+  check("the group drag is one undo step", pointsUndone === pointsBefore || (await highlightedNow()) === 0);
+  await key("Escape", "Escape", 0, 27);
 
   // 3D view renders the same walls
   await clickText("View", ".ribbon-tabs button");

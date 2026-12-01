@@ -47,6 +47,8 @@ export default function DesignPanel({
   snapGrid,
   endDrag,
   multi = [],
+  moveDimensionPoint,
+  selectionActions = null,
   toggleMulti,
   boxSelect,
   cadPick = null,
@@ -368,6 +370,7 @@ export default function DesignPanel({
                 onDragEnd: endDrag,
                 multi,
                 onToggleMulti: toggleMulti,
+                onDimensionPoint: moveDimensionPoint,
                 onBoxSelect: boxSelect,
                 cadPick,
                 isStatic,
@@ -599,7 +602,9 @@ export default function DesignPanel({
                           "beamwidthDeg",
                         ]
                       : selected.type === "dimension"
-                        ? ["name", "x1", "z1", "x2", "z2"]
+                        ? obj.kind
+                          ? ["name"] // an angle / area: edited by dragging its points on the plan
+                          : ["name", "x1", "z1", "x2", "z2"]
                       : selected.type === "boundary"
                         ? ["name", "height", "material"]
                       : selected.type === "wall"
@@ -783,6 +788,25 @@ export default function DesignPanel({
                       moves.
                     </div>
                   </>
+                )}
+                {selectionActions && multi.length > 1 && (
+                  <div className="review-note selection-actions">
+                    <small>
+                      {selectionActions.groupName
+                        ? `${selectionActions.groupName}: ${multi.length} items (click any of them to select the group)`
+                        : `${multi.length} items selected`}
+                    </small>
+                    <div className="button-row">
+                      {selectionActions.groupName ? (
+                        <button type="button" onClick={selectionActions.ungroup}>Ungroup</button>
+                      ) : (
+                        <button type="button" onClick={selectionActions.group}>Group</button>
+                      )}
+                      <button type="button" onClick={selectionActions.duplicate}>Duplicate</button>
+                      <button type="button" onClick={selectionActions.copy}>Copy</button>
+                      <button type="button" onClick={selectionActions.remove}>Delete all</button>
+                    </div>
+                  </div>
                 )}
                 {obj?.needsReview && (
                   <div className="review-note">

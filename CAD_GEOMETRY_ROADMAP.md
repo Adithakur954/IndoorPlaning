@@ -1,4 +1,4 @@
-# CAD geometry and topology upgrade roadmap
+﻿# CAD geometry and topology upgrade roadmap
 
 This is the working plan and status record for the CAD upgrade. Each phase is marked **done**, **partial** or **open**. "Done" means implemented *and* covered by automated tests; anything only checked by hand is called out.
 

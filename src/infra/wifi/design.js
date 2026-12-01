@@ -23,6 +23,7 @@ import { STATUS_TEXT, approvalSummary } from "./approval.js";
 import { DEFAULT_WIFI_CATALOGUE, DEFAULT_WIFI_RULES } from "./catalogue.js";
 import { POE_TYPES, loopResistanceOhm, poeLink } from "./ethernet.js";
 import { STANDARD_STRANDS, chooseSwitch, oversubscription, packSwitches, rackEngineering, strandsFor, usableBudgetW } from "./network.js";
+import { wifiHeights, wifiLinkLengths, wifiRoute3D } from "./route3d.js";
 
 const round = (n, d = 2) => Math.round(n * 10 ** d) / 10 ** d;
 
@@ -66,8 +67,10 @@ function floorSignature(plan, floorId, pathway, cellM) {
 }
 const label = (x) => x.name || x.id;
 
-// Permanent link: the route and drops, the fixed allowances at both ends, and
-// the slack. One formula, used by the design and by the rack suggestion.
+// Permanent link from a route length and its vertical drops (without the drop
+// at the rack), with the planning rack drop, the service loops and the slack.
+// Used by the rack suggestion, before a rack exists. The design itself
+// measures each run on its 3D route (route3d.js: wifiRoute3D / wifiLinkLengths).
 export const permanentLinkLengthM = (horizontalM, verticalM, rules) =>
   (horizontalM + verticalM + rules.rackDropM + rules.apLoopM + rules.rackLoopM) *
   (1 + rules.slackFraction);
@@ -159,15 +162,20 @@ export function designWifiCabling({
       z: grid.centerZ(Math.floor(c / grid.nx)),
     }));
   };
-  const trayHeightOf = (floorId) =>
-    dataOf(floorId).input.ceilingM - rules.trayBelowCeilingM;
+  // heights of trays, AP mounts and rack patch panels (stated or estimated),
+  // shared with the 3D route of every run
+  const heights = wifiHeights({ plan, pathway: withDefaults(pathway), rules, floorInput: (floorId) => dataOf(floorId)?.input });
+  const trayHeightOf = (floorId) => heights.tray(floorId).value;
+  const rackDropOf = (rack) => Math.abs(trayHeightOf(rack.floorId) - heights.rackPort(rack, trayHeightOf(rack.floorId)).value);
+  // a candidate's length: horizontal + every vertical (drops, riser) + loops, with slack
+  const linkOf = (c) => (c.horizontalM + c.verticalM + c.fixedM) * (1 + rules.slackFraction);
 
   // ---- every AP: its candidate routes, cheapest first ----------------------
   const candidatesFor = (ap) => {
     const out = [];
     const apFloorHasData = dataOf(ap.floorId);
     if (!apFloorHasData) return out;
-    const apDropM = Math.max(0, trayHeightOf(ap.floorId) - (Number(ap.heightM) || 0));
+    const apDropM = Math.abs(trayHeightOf(ap.floorId) - heights.ap(ap).value);
     for (const rack of racks) {
       if (!floorById.has(rack.floorId) || !dataOf(rack.floorId)) continue;
       if (rack.floorId === ap.floorId) {
@@ -178,7 +186,7 @@ export function designWifiCabling({
             riser: null,
             legs: [{ floorId: ap.floorId, route, from: rack, to: ap }],
             horizontalM: route.horizontalM,
-            verticalM: apDropM,
+            verticalM: apDropM + rackDropOf(rack),
           });
         continue;
       }
@@ -199,13 +207,19 @@ export function designWifiCabling({
           // up or down the shaft between the two trays
           verticalM:
             apDropM +
-            Math.abs(elevationOf(rack.floorId) - elevationOf(ap.floorId)),
+            rackDropOf(rack) +
+            Math.abs(
+              elevationOf(ap.floorId) + trayHeightOf(ap.floorId) -
+                (elevationOf(rack.floorId) + trayHeightOf(rack.floorId)),
+            ) +
+            // stated extra cable inside the shaft (route3d.js counts it the same way)
+            (Number(riser.extraVerticalM) > 0 ? Number(riser.extraVerticalM) : 0),
         });
       }
     }
     for (const c of out) {
-      c.fixedM = rules.rackDropM + rules.apLoopM + rules.rackLoopM;
-      c.permanentLinkM = permanentLinkLengthM(c.horizontalM, c.verticalM, rules);
+      c.fixedM = rules.apLoopM + rules.rackLoopM;
+      c.permanentLinkM = linkOf(c);
       c.slackM = c.permanentLinkM - (c.horizontalM + c.verticalM + c.fixedM);
     }
     return out.sort((a, b) => a.permanentLinkM - b.permanentLinkM);
@@ -267,7 +281,7 @@ export function designWifiCabling({
   // step does not change it.
   const refresh = (pick) => {
     pick.horizontalM = pick.legs.reduce((sum, leg) => sum + leg.route.horizontalM, 0);
-    pick.permanentLinkM = permanentLinkLengthM(pick.horizontalM, pick.verticalM, rules);
+    pick.permanentLinkM = linkOf(pick);
     pick.slackM = pick.permanentLinkM - (pick.horizontalM + pick.verticalM + pick.fixedM);
   };
   const edits = withDefaults(pathway).routeEdits;
@@ -290,6 +304,9 @@ export function designWifiCabling({
       continue;
     }
     pick.legs[0].route = joinRoutes(parts);
+    // the 3D route follows the waypoints exactly (route3d.js legPolyline)
+    pick.legs[0].parts = parts;
+    pick.legs[0].stops = stops;
     pick.legs[0].fixed = true;
     pick.edited = true;
     refresh(pick);
@@ -321,13 +338,16 @@ export function designWifiCabling({
         usedFactor: rules.trayShareFactor,
       });
       const shared = pathTo(grid, tree, leg.from, leg.to);
-      if (shared && shared.horizontalM <= leg.route.horizontalM * (1 + rules.maxDetourFraction) + 1e-9)
+      if (shared && shared.horizontalM <= leg.route.horizontalM * (1 + rules.maxDetourFraction) + 1e-9) {
         leg.route = shared;
+        delete leg.parts;
+        delete leg.stops;
+      }
       markRoute(grid, usageOf(leg.floorId), leg.route);
     }
     for (const pick of chosen.values()) {
       pick.horizontalM = pick.legs.reduce((sum, leg) => sum + leg.route.horizontalM, 0);
-      pick.permanentLinkM = permanentLinkLengthM(pick.horizontalM, pick.verticalM, rules);
+      pick.permanentLinkM = linkOf(pick);
       pick.slackM = pick.permanentLinkM - (pick.horizontalM + pick.verticalM + pick.fixedM);
     }
   }
@@ -368,8 +388,51 @@ export function designWifiCabling({
   for (const ap of aps) {
     const pick = chosen.get(ap.id);
     if (!pick) continue;
-    const permanentLinkM = pick.permanentLinkM;
-    const channelM = permanentLinkM + 2 * rules.patchCordM;
+    // the run's one 3D route: every length below (checks, PoE, schedule, BoQ)
+    // and the 3D view use it
+    const route3d = wifiRoute3D({
+      legs: pick.legs,
+      ap,
+      rack: pick.rack,
+      riser: pick.riser,
+      heights,
+      gridOf: (floorId) => dataOf(floorId).grid,
+    });
+    const lengths = wifiLinkLengths(route3d, rules, edits[ap.id]);
+    const permanentLinkM = lengths.permanentLinkM;
+    const channelM = lengths.channelM;
+    if (lengths.basis === "installed" && Math.abs(lengths.calculatedM - permanentLinkM) > Math.max(1, 0.1 * permanentLinkM))
+      violations.push({
+        severity: "warning",
+        item: label(ap),
+        message: `the installed length ${round(permanentLinkM, 1)} m differs from the routed length ${round(lengths.calculatedM, 1)} m by more than 10 %: check the route or the measurement`,
+      });
+    // bend radius: the cable's minimum (its own value, else 4 x its outside
+    // diameter for installed 4-pair UTP, TIA-568) against the radius of the
+    // tray fittings it bends through, where a fitting radius is stated
+    const cableMinBendMm = Number.isFinite(cable.minBendRadiusMm)
+      ? cable.minBendRadiusMm
+      : Number.isFinite(cable.outerDiameterMm)
+        ? 4 * cable.outerDiameterMm
+        : null;
+    const runFloors = new Set(pick.legs.map((l) => l.floorId));
+    const fittingRadii = [
+      catalogue.passive?.tray?.bendRadiusMm,
+      ...withDefaults(pathway).trays.filter((t) => runFloors.has(t.floorId)).map((t) => t.bendRadiusMm),
+    ].filter((r) => Number.isFinite(Number(r)) && r !== null && r !== "").map(Number);
+    const fittingMm = fittingRadii.length ? Math.min(...fittingRadii) : null;
+    const bendCheck = {
+      bends: route3d.bends,
+      cableMinMm: cableMinBendMm,
+      fittingMm,
+      ok: route3d.bends && cableMinBendMm != null && fittingMm != null ? fittingMm >= cableMinBendMm : null,
+    };
+    if (bendCheck.ok === false)
+      violations.push({
+        severity: "error",
+        item: label(ap),
+        message: `the route bends ${route3d.bends} time(s) through tray fittings of ${fittingMm} mm radius, below the cable's ${cableMinBendMm} mm minimum bend radius`,
+      });
     let check = "ok";
     if (permanentLinkM > rules.maxPermanentLinkM) {
       check = "too long";
@@ -440,10 +503,27 @@ export function designWifiCabling({
         : null,
       pdVoltageV: poe?.pdVoltageV != null ? round(poe.pdVoltageV, 1) : null,
       poeCableLossW: poe?.cableLossW != null ? round(poe.cableLossW, 2) : null,
-      horizontalM: round(pick.horizontalM),
-      verticalM: round(pick.verticalM + pick.fixedM),
-      slackM: round(pick.slackM),
+      horizontalM: round(route3d.horizontalM),
+      // drops at both ends, the riser, the service loops and any extra cable
+      verticalM: round(route3d.apDropM + route3d.rackDropM + route3d.riserM + lengths.fixedM + lengths.extraM),
+      slackM: round(lengths.slackM),
       permanentLinkM: round(permanentLinkM),
+      // what the length rests on: "installed" (measured), "route" (every
+      // height stated) or "estimated" (a height was inferred; see heightNotes)
+      lengthBasis: lengths.basis,
+      heightNotes: route3d.reasons,
+      extraM: round(lengths.extraM),
+      bends: route3d.bends,
+      bendCheck,
+      route3d: {
+        points: route3d.points.map((q) => ({ ...q, x: round(q.x, 4), y: round(q.y, 4), z: round(q.z, 4), heightAboveFloorM: round(q.heightAboveFloorM, 4) })),
+        centrelineM: round(route3d.centrelineM),
+        apDropM: round(route3d.apDropM),
+        rackDropM: round(route3d.rackDropM),
+        riserM: round(route3d.riserM),
+        estimated: route3d.estimated,
+        heights: route3d.heights,
+      },
       channelM: round(channelM),
       crossings,
       permittedCrossings,
@@ -472,7 +552,7 @@ export function designWifiCabling({
         trayHeightM: round(trayHeightOf(leg.floorId)),
         from: leg.from === pick.rack ? "rack" : leg.from === pick.riser ? "riser" : "ap",
         to: leg.to === ap ? "ap" : leg.to === pick.riser ? "riser" : "rack",
-        rackDropM: rules.rackDropM,
+        rackDropM: round(route3d.rackDropM),
       })),
     });
   }

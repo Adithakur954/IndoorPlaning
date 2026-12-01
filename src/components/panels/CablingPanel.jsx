@@ -43,6 +43,9 @@ const names = (group) =>
 // Wi-Fi cabling: racks, risers, the routed runs, a bill of quantities and the
 // checks. It reads the plan and stores only its own settings in plan.cabling,
 // so the rest of the project is not touched.
+// what a run's length rests on (design.js / route3d.js)
+const LENGTH_BASIS = { installed: "measured", route: "stated heights", estimated: "estimated" };
+
 export default function CablingPanel({ plan, floorId, mutate, optimization, projectName = "" }) {
   const cabling = { ...EMPTY, ...(plan.cabling || {}) };
   const rules = { ...DEFAULT_WIFI_RULES, ...cabling.rules };
@@ -107,7 +110,8 @@ export default function CablingPanel({ plan, floorId, mutate, optimization, proj
     setPathway((p) => {
       const next = fn(p.routeEdits[apId] || { waypoints: [], confirmed: false });
       const edits = { ...p.routeEdits };
-      if (!next.waypoints.length && !next.confirmed) delete edits[apId];
+      // an edit holding only an extra length or a measured length is kept too
+      if (!next.waypoints.length && !next.confirmed && next.extraM == null && next.installedLengthM == null) delete edits[apId];
       else edits[apId] = next;
       return { ...p, routeEdits: edits };
     });
@@ -463,6 +467,15 @@ export default function CablingPanel({ plan, floorId, mutate, optimization, proj
                 onChange={(v) => patchList("racks", r.id, { role: v || undefined })} />
               <Field label="x (m)" type="number" value={r.x} onChange={(v) => patchList("racks", r.id, { x: v })} />
               <Field label="z (m)" type="number" value={r.z} onChange={(v) => patchList("racks", r.id, { z: v })} />
+              {/* where the cables end: the patch panel above the floor (the 3D cable route starts here) */}
+              <Field label={r.connectorHeightM == null ? "Patch panel height (m) · not stated: tray - 2 m" : "Patch panel height (m)"}
+                type="number" min={0} value={r.connectorHeightM ?? ""}
+                onChange={(v) => patchList("racks", r.id, { connectorHeightM: v >= 0 ? v : undefined })} />
+              {r.connectorHeightM != null && (
+                <button type="button" className="link-button" onClick={() => patchList("racks", r.id, { connectorHeightM: undefined })}>
+                  Use the planning default
+                </button>
+              )}
               <Field label="Max APs (blank = any)" type="number" value={r.maxAps ?? ""}
                 onChange={(v) => patchList("racks", r.id, { maxAps: v > 0 ? v : undefined })} />
               <Field label="Space (U, blank = 42)" type="number" value={r.rackUnits ?? ""}
@@ -499,6 +512,28 @@ export default function CablingPanel({ plan, floorId, mutate, optimization, proj
               <Field label="z (m)" type="number" value={r.z} onChange={(v) => patchList("risers", r.id, { z: v })} />
               <Field label="Cross-section (mm², blank = unknown)" type="number" value={r.areaMm2 ?? ""}
                 onChange={(v) => patchList("risers", r.id, { areaMm2: v > 0 ? v : undefined })} />
+              {/* cable climbing above or below the trays inside the shaft (offsets, loops):
+                  added to every run through this riser */}
+              <Field label="Extra vertical length (m)" type="number" min={0} value={r.extraVerticalM ?? ""}
+                onChange={(v) => patchList("risers", r.id, { extraVerticalM: v >= 0 ? v : undefined })} />
+            </div>
+            <div className="riser-floors">
+              <small className="hint">Floors this riser joins (none ticked = every floor):</small>
+              {plan.floors.map((f) => {
+                const on = !r.floorIds || r.floorIds.includes(f.id);
+                return (
+                  <label key={f.id} className="check">
+                    <input type="checkbox" checked={Boolean(r.floorIds) && on}
+                      onChange={(e) => {
+                        const list = new Set(r.floorIds || []);
+                        if (e.target.checked) list.add(f.id);
+                        else list.delete(f.id);
+                        patchList("risers", r.id, { floorIds: list.size ? plan.floors.map((x) => x.id).filter((id) => list.has(id)) : undefined });
+                      }} />{" "}
+                    {f.name}
+                  </label>
+                );
+              })}
             </div>
             <button type="button" onClick={() => removeFrom("risers", r.id)}>Remove riser</button>
           </div>
@@ -529,6 +564,21 @@ export default function CablingPanel({ plan, floorId, mutate, optimization, proj
           options={SLAB}
           optionLabels={{ unknown: "Unknown", no: "No, they stop below the slab", yes: "Yes, they reach the slab" }}
           onChange={(v) => setCeiling("partitionToSlab", v)} />
+        {/* the installed tray height on this floor: cable lengths and the 3D route use it */}
+        <Field
+          label={pathway.trayHeightsM[floor.id] == null ? `Tray height on ${floor.name} (m) · not stated: ceiling - 0.3 m` : `Tray height on ${floor.name} (m)`}
+          type="number" min={0} value={pathway.trayHeightsM[floor.id] ?? ""}
+          onChange={(v) => setPathway((p) => ({ ...p, trayHeightsM: { ...p.trayHeightsM, [floor.id]: v } }))} />
+        {pathway.trayHeightsM[floor.id] != null && (
+          <button type="button" className="link-button"
+            onClick={() => setPathway((p) => {
+              const t = { ...p.trayHeightsM };
+              delete t[floor.id];
+              return { ...p, trayHeightsM: t };
+            })}>
+            Use the planning default
+          </button>
+        )}
         <details>
           <summary>Rooms that differ from this ({floor.name})</summary>
           {plan.rooms.filter((r) => r.floorId === floor.id).map((room) => {
@@ -591,6 +641,16 @@ export default function CablingPanel({ plan, floorId, mutate, optimization, proj
             <Field label="Status" type="select" value={t.status} options={["estimated", "confirmed"]}
               optionLabels={{ estimated: "Estimated (not checked)", confirmed: "Confirmed on site" }}
               onChange={(v) => patchPathwayItem("trays", t.id, { status: v })} />
+            {/* the radius of the tray's bends (fittings): cable runs bending here are
+                checked against the cable's minimum bend radius */}
+            <Field label={t.bendRadiusMm == null ? "Bend radius of fittings (mm) · not stated: not checked" : "Bend radius of fittings (mm)"}
+              type="number" min={0} value={t.bendRadiusMm ?? ""}
+              onChange={(v) => patchPathwayItem("trays", t.id, { bendRadiusMm: v > 0 ? v : undefined })} />
+            {t.bendRadiusMm != null && (
+              <button type="button" className="link-button" onClick={() => patchPathwayItem("trays", t.id, { bendRadiusMm: undefined })}>
+                Clear the bend radius
+              </button>
+            )}
             <button type="button" onClick={() => removePathwayItem("trays", t.id)}>Remove tray</button>
           </div>
         ))}
@@ -653,7 +713,21 @@ export default function CablingPanel({ plan, floorId, mutate, optimization, proj
               <small className="hint">
                 {run ? `${run.permanentLinkM} m · ${run.pathwayStatus}${run.edited ? " · edited" : ""}` : "no route"}
                 {run?.layers ? ` · tray ${run.layers.trayM} m · conduit ${run.layers.conduitM} m · penetrations ${run.layers.penetrations}` : ""}
+                {run?.lengthBasis ? ` · length: ${LENGTH_BASIS[run.lengthBasis] || run.lengthBasis}` : ""}
               </small>
+              {(run?.heightNotes || []).map((n) => (
+                <small key={n} className="hint warn">{n}</small>
+              ))}
+              <Field label="Extra cable (m)" type="number" min={0} value={edit.extraM ?? ""}
+                onChange={(v) => setRouteEdit(selectedAp, (e) => ({ ...e, extraM: v >= 0 ? v : undefined }))} />
+              <Field label="Installed (measured) length (m)" type="number" min={0} value={edit.installedLengthM ?? ""}
+                onChange={(v) => setRouteEdit(selectedAp, (e) => ({ ...e, installedLengthM: v > 0 ? v : undefined }))} />
+              {(edit.extraM != null || edit.installedLengthM != null) && (
+                <button type="button" className="link-button"
+                  onClick={() => setRouteEdit(selectedAp, ({ extraM: _x, installedLengthM: _i, ...e }) => e)}>
+                  Clear extra and measured lengths
+                </button>
+              )}
               <div className="button-row">
                 <button type="button" onClick={() => setRouteEdit(selectedAp, (e) => ({ ...e, waypoints: e.waypoints.slice(0, -1) }))} disabled={!edit.waypoints.length}>Remove last point</button>
                 <button type="button" onClick={() => setRouteEdit(selectedAp, (e) => ({ ...e, waypoints: [] }))} disabled={!edit.waypoints.length}>Clear points</button>
@@ -873,7 +947,7 @@ export default function CablingPanel({ plan, floorId, mutate, optimization, proj
                 <summary>Cable runs ({d.runs.length})</summary>
                 <table>
                   <thead>
-                    <tr><th>AP</th><th>Rack</th><th>Link (m)</th><th>AP V</th><th>Check</th></tr>
+                    <tr><th>AP</th><th>Rack</th><th>Link (m)</th><th>Length</th><th>AP V</th><th>Check</th></tr>
                   </thead>
                   <tbody>
                     {d.runs.map((r) => (
@@ -881,6 +955,7 @@ export default function CablingPanel({ plan, floorId, mutate, optimization, proj
                         <td>{r.apName}</td>
                         <td>{cabling.racks.find((x) => x.id === r.rackId)?.name}</td>
                         <td>{r.permanentLinkM}</td>
+                        <td title={(r.heightNotes || []).join("; ")}>{LENGTH_BASIS[r.lengthBasis] || r.lengthBasis || "-"}</td>
                         <td>{r.pdVoltageV ?? "-"}</td>
                         <td>{r.check}</td>
                       </tr>

@@ -1160,13 +1160,37 @@ function Scene({
       )}
       {cables && (
         <group>
-          {cables.runs.flatMap((run) =>
+          {/* a run with its 3D route (design.js / route3d.js): drawn as measured,
+              dashed when its route or heights are estimates; the other floors'
+              parts appear in the building and exploded views */}
+          {cables.runs.filter((run) => run.route3d?.points?.length > 1).flatMap((run) => {
+            const colour = run.check === "ok" ? "#1f8a4c" : run.check === "near limit" ? "#d98200" : "#c0392b";
+            const dashed = run.lengthBasis === "estimated" || run.pathwayStatus === "estimated";
+            const offsetOf = (fid) => (fid === floorId ? 0 : stackMode === "floor" ? null : floorDrawOffset(plan, fid, floorId, stackMode));
+            const pieces = [];
+            let piece = [];
+            for (const q of run.route3d.points) {
+              const off = offsetOf(q.floorId);
+              if (off == null) {
+                if (piece.length > 1) pieces.push(piece);
+                piece = [];
+                continue;
+              }
+              piece.push([q.x, off + q.heightAboveFloorM, q.z]);
+            }
+            if (piece.length > 1) pieces.push(piece);
+            return pieces.map((pts, i) => (
+              <Line key={`c3r-${run.apId}-${i}`} points={pts} color={colour} lineWidth={2}
+                dashed={dashed} dashSize={0.3} gapSize={0.15} />
+            ));
+          })}
+          {cables.runs.filter((run) => !(run.route3d?.points?.length > 1)).flatMap((run) =>
             run.paths
               .filter((p) => p.floorId === floorId && p.points.length > 1)
               .map((p, i) => {
                 const apSource = sources.find((s) => s.id === run.apId);
-                // the tray height and drops the cable length was computed with
-                // (design.js); older results without them keep the former drawing
+                // a saved result from before the 3D route: its tray height and
+                // drops, else the former planning defaults
                 const top = Number.isFinite(p.trayHeightM) ? p.trayHeightM : 2.7;
                 const a = p.points[0];
                 const b = p.points[p.points.length - 1];
@@ -1194,12 +1218,26 @@ function Scene({
                 );
               }),
           )}
-          {(racks || []).filter((r) => r.floorId === floorId).map((r) => (
-            <mesh key={`r3-${r.id}`} position={[r.x, 1, r.z]}>
-              <boxGeometry args={[0.6, 2, 0.6]} />
-              <meshStandardMaterial color="#1d4ed8" />
-            </mesh>
-          ))}
+          {(racks || []).filter((r) => r.floorId === floorId).map((r) => {
+            // the cabinet (2 m, taller when the panel sits higher) and its patch
+            // panel at the stated height, where the cable routes start
+            const panel = Number.isFinite(Number(r.connectorHeightM)) && r.connectorHeightM !== "" && r.connectorHeightM != null ? Number(r.connectorHeightM) : null;
+            const tall = Math.max(2, (panel ?? 0) + 0.3);
+            return (
+              <group key={`r3-${r.id}`}>
+                <mesh position={[r.x, tall / 2, r.z]}>
+                  <boxGeometry args={[0.6, tall, 0.6]} />
+                  <meshStandardMaterial color="#1d4ed8" transparent opacity={panel != null ? 0.55 : 1} />
+                </mesh>
+                {panel != null && (
+                  <mesh position={[r.x, panel, r.z]}>
+                    <boxGeometry args={[0.62, 0.09, 0.62]} />
+                    <meshStandardMaterial color="#f8fafc" />
+                  </mesh>
+                )}
+              </group>
+            );
+          })}
         </group>
       )}
       {overlay?.recommended?.map((r) => (
