@@ -29,6 +29,7 @@ class FloorRoutes:
         self.cache = {}
         self.areas = [[xy(p) for p in poly] for poly in geometry.get("areas", [])]
         self.zones = [[xy(p) for p in poly] for poly in geometry.get("zones", [])]
+        self.mount_zones = self.zones + [[xy(p) for p in poly] for poly in geometry.get("mountZones", [])]
         walls = [(xy(w["a"]), xy(w["b"])) for w in geometry.get("walls", []) if w.get("policy") == "blocked"]
         for trail in geometry.get("pathways", []):
             for a, b in zip(trail, trail[1:]):
@@ -40,7 +41,7 @@ class FloorRoutes:
                 self.segments.append((tuple(a), tuple(b)))
 
     def mount_allowed(self, point):
-        return any(inside(xy(point), area) for area in self.areas) and not any(inside(xy(point), zone) for zone in self.zones)
+        return any(inside(xy(point), area) for area in self.areas) and not any(inside(xy(point), zone) for zone in self.mount_zones)
 
     def route(self, start, end):
         if start["floorId"] != self.floor or end["floorId"] != self.floor:

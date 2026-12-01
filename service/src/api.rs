@@ -55,9 +55,12 @@ pub fn router(state: Shared) -> Router {
         .route("/api/simulations", post(submit))
         .route("/api/optimizations", post(submit_optimization))
         .route("/api/cellular/predictions", post(submit_cellular))
+        .route("/api/cellular/designs", post(submit_das_design))
+        .route("/api/cellular/budget", post(evaluate_das_budget))
         .route("/api/jobs/{id}/cancel", post(cancel_job))
         .route("/api/jobs/{id}", axum::routing::delete(delete_job))
         .route("/api/model-version", get(model_version))
+        .route("/api/capabilities", get(capabilities))
         .route("/api/cache", get(cache_info))
         .route("/api/cache/clear", post(cache_clear))
         .route("/api/maintenance/cleanup", post(cleanup))
@@ -439,6 +442,190 @@ async fn submit_cellular(
     ))
 }
 
+async fn evaluate_das_budget(
+    State(state): State<Shared>,
+    Json(input): Json<serde_json::Value>,
+) -> Result<Response, ApiError> {
+    use std::process::Stdio;
+    use tokio::io::AsyncWriteExt;
+
+    static BUDGETS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(2);
+    if !crate::licensing::feature_allowed(&state, "cellular").await {
+        return Err(ApiError(
+            StatusCode::FORBIDDEN,
+            "The cellular module is not included in your license.".into(),
+        ));
+    }
+    if input["network"]["sources"]
+        .as_array()
+        .is_none_or(|items| items.len() > 25_000)
+        || input["network"]["cables"]
+            .as_array()
+            .is_none_or(|items| items.len() > 25_000)
+        || (!input["carrier"].is_null()
+            && input["carrier"]["freqMHz"]
+                .as_f64()
+                .is_none_or(|frequency| frequency <= 0.0))
+    {
+        return Err(bad("invalid or oversized DAS budget input"));
+    }
+    let bytes = serde_json::to_vec(&input).map_err(internal)?;
+    let _permit = BUDGETS.try_acquire().map_err(|_| {
+        ApiError(
+            StatusCode::TOO_MANY_REQUESTS,
+            "DAS budget service is busy".into(),
+        )
+    })?;
+    let mut command = tokio::process::Command::new(&state.cfg.python);
+    #[cfg(windows)]
+    command.creation_flags(0x08000000);
+    let mut child = command
+        .args(["-m", "cellular_worker", "--das-budget"])
+        .current_dir(&state.cfg.worker_dir)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .kill_on_drop(true)
+        .spawn()
+        .map_err(internal)?;
+    let output = tokio::time::timeout(std::time::Duration::from_secs(15), async {
+        let mut stdin = child
+            .stdin
+            .take()
+            .ok_or_else(|| internal("DAS worker input is unavailable"))?;
+        stdin.write_all(&bytes).await.map_err(internal)?;
+        drop(stdin);
+        child.wait_with_output().await.map_err(internal)
+    })
+    .await
+    .map_err(|_| internal("DAS budget timed out"))??;
+    if !output.status.success() {
+        return Err(bad("Could not calculate the DAS budget. Check the equipment catalogue and cable endpoints."));
+    }
+    Ok(([(header::CONTENT_TYPE, "application/json")], output.stdout).into_response())
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct DasDesignRequest {
+    action: String,
+    scene_id: Option<String>,
+    #[serde(default)]
+    fresh: bool,
+    design: serde_json::Value,
+}
+
+async fn submit_das_design(
+    State(state): State<Shared>,
+    Json(request): Json<DasDesignRequest>,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    static NEXT_JOB: AtomicU64 = AtomicU64::new(0);
+    static DAS_ADMISSION: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+    if !crate::licensing::feature_allowed(&state, "cellular").await {
+        return Err(ApiError(
+            StatusCode::FORBIDDEN,
+            "The cellular module is not included in your license.".into(),
+        ));
+    }
+    let needs_scene = match request.action.as_str() {
+        "preview" => false,
+        "compare" | "predict" => true,
+        _ => return Err(bad("unknown DAS design action")),
+    };
+    let network = &request.design["network"];
+    if network["sources"]
+        .as_array()
+        .is_none_or(|items| items.len() > 25_000)
+        || network["cables"]
+            .as_array()
+            .is_none_or(|items| items.len() > 25_000)
+        || (request.action != "predict" && !request.design["floorId"].is_string())
+        || !request.design["profile"]["carrier"]["id"].is_string()
+        || request.design["layout"]["mounts"]
+            .as_array()
+            .is_some_and(|items| items.len() > 512)
+        || request.design["layout"]["equipmentMounts"]
+            .as_array()
+            .is_some_and(|items| items.len() > 512)
+        || request.design["layout"]["trialBudget"]
+            .as_u64()
+            .is_some_and(|limit| limit > 512)
+    {
+        return Err(bad("invalid or oversized DAS design input"));
+    }
+    let abs = |path: &std::path::Path| {
+        std::fs::canonicalize(path)
+            .map(|p| p.to_string_lossy().trim_start_matches(r"\\?\").to_string())
+    };
+    let scene = if needs_scene {
+        let scene_id = request
+            .scene_id
+            .as_deref()
+            .filter(|id| is_hex(id, 64))
+            .ok_or_else(|| bad("invalid sceneId"))?;
+        let directory = state.cfg.scene_dir(scene_id);
+        if !directory.join("scene.xml").exists() {
+            return Err(ApiError(
+                StatusCode::NOT_FOUND,
+                "unknown sceneId; upload the scene first".into(),
+            ));
+        }
+        Some(abs(&directory).map_err(internal)?)
+    } else {
+        None
+    };
+    let counter = NEXT_JOB.fetch_add(1, Ordering::Relaxed);
+    let timestamp = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_err(internal)?
+        .as_nanos();
+    let key = if request.action == "predict" && !request.fresh {
+        let model = maintenance::cellular_model_version(&state)
+            .await
+            .map_err(internal)?;
+        serde_json::to_string(&json!([
+            "das-predict",
+            model,
+            request.scene_id,
+            request.design
+        ]))
+        .map_err(internal)?
+    } else {
+        format!("das:{timestamp}:{counter}")
+    };
+    let id = hex::encode(Sha256::digest(key.as_bytes()))[..32].to_string();
+    let _admission = DAS_ADMISSION.lock().await;
+    if let Some((phase, _)) = disk_status(&state, &id).await {
+        if matches!(phase, Phase::Done | Phase::Queued | Phase::Running) {
+            return Ok(Json(
+                json!({ "id": id, "status": phase, "cached": phase == Phase::Done }),
+            ));
+        }
+    }
+    if jobs::queued_count(&state).await >= state.cfg.max_queued {
+        return Err(ApiError(
+            StatusCode::TOO_MANY_REQUESTS,
+            "the job queue is full; try again shortly".into(),
+        ));
+    }
+    let job_dir = state.cfg.job_dir(&id);
+    let output = job_dir.join("out");
+    std::fs::create_dir_all(&output).map_err(internal)?;
+    let job = json!({ "mode": "das_design", "action": request.action, "design": request.design,
+                      "output_dir": abs(&output).map_err(internal)?, "scene_dir": scene });
+    std::fs::write(
+        job_dir.join("job.json"),
+        serde_json::to_vec(&job).map_err(internal)?,
+    )
+    .map_err(internal)?;
+    jobs::set(&state, &id, Phase::Queued, None).await;
+    state.queue.send(id.clone()).map_err(internal)?;
+    Ok(Json(json!({ "id": id, "status": Phase::Queued })))
+}
+
 async fn cancel_job(
     State(state): State<Shared>,
     Path(id): Path<String>,
@@ -487,6 +674,12 @@ async fn delete_job(
 async fn model_version(State(state): State<Shared>) -> Result<Json<serde_json::Value>, ApiError> {
     let v = maintenance::model_version(&state).await.map_err(internal)?;
     Ok(Json(json!({ "modelVersion": v })))
+}
+
+/// Prediction capabilities (contracts/prediction/capabilities.schema.json).
+async fn capabilities(State(state): State<Shared>) -> Result<Json<serde_json::Value>, ApiError> {
+    let v = maintenance::capabilities(&state).await.map_err(internal)?;
+    Ok(Json(v))
 }
 
 async fn cache_info(State(state): State<Shared>) -> Json<serde_json::Value> {

@@ -11,6 +11,7 @@ import {
 import {
   bandEntry,
   msiPattern,
+  ceilingOmniV,
   parametricPattern,
   parseMsi,
   patternFor,
@@ -175,6 +176,17 @@ test("receiver settings change the RF request and coverage margins only change t
   assert.match(buildCellularRequest(plan, "c1").problems[0], /body loss/);
 });
 
+test("the RSRP shown is sent only when it is not the sector total", () => {
+  const plan = cellPlan();
+  const { request: original } = buildCellularRequest(plan, "c1");
+  assert.equal(original.settings.rsrpCombining, undefined);
+  plan.cellular.settings = { ...cellularOf(plan).settings, rsrpCombining: "strongest-antenna" };
+  const revised = buildCellularRequest(plan, "c1").request;
+  assert.deepEqual(revised.settings, { ...original.settings, rsrpCombining: "strongest-antenna" });
+  plan.cellular.settings.rsrpCombining = "sector-sum";
+  assert.deepEqual(buildCellularRequest(plan, "c1").request, original);
+});
+
 test("problems are reported in words instead of running a wrong prediction", () => {
   const plan = cellPlan();
   plan.cellular.carriers[0].freqMHz = 1500; // no datasheet row covers it
@@ -211,7 +223,17 @@ test("Wi-Fi scenes leave cellular antennas out, cellular-only and geometry-only 
 import { parseCatalogue, withPatternFile } from "../src/infra/cellular/catalogueImport.js";
 import { antennaModels, mapRanges } from "../src/infra/cellular/model.js";
 import { BUILT_IN_ANTENNA_LIST, BUILT_IN_ANTENNAS } from "../src/infra/cellular/builtInAntennas.js";
-import { cellStats, cellularCellLookup, cellularCells } from "../src/infra/cellular/mapCells.js";
+import { cellStats, cellularCellLookup, cellularCells, cellularProbe } from "../src/infra/cellular/mapCells.js";
+
+test("the prediction tooltip has no value outside the floor or in excluded areas", () => {
+  const room = { shape: "rectangle", x: 0, z: 0, width: 3, depth: 3 };
+  const excluded = { shape: "rectangle", x: 2, z: 0, width: 1, depth: 3, receiverGrid: "excluded" };
+  const probe = cellularProbe([{ x: 1, z: 1, step: 1, dbm: -80, hasPrediction: true }], [room, excluded]);
+  assert.equal(probe(1, 1), -80);
+  assert.equal(probe(1, 2.5), null);
+  assert.equal(probe(2.5, 1), undefined);
+  assert.equal(probe(3.5, 1), undefined);
+});
 
 test("the built-in antennas are checked, every project has them, and a wrong catalogue file imports nothing", () => {
   const text = JSON.stringify({ antennas: BUILT_IN_ANTENNA_LIST });
@@ -296,4 +318,31 @@ test("hover reads the displayed receiver square and skips missing or excluded sa
   assert.equal(rsrp(1.751, 2.125), undefined);
   assert.equal(rsrp(1.625, 2.125)?.dbm, -150);
   assert.equal(sinr(1.24, 2.26)?.dbm, 0);
+});
+
+test("a ceiling omni band row gives the ceiling shape (the same numbers as the calibration runner)", () => {
+  const v = ceilingOmniV(60, 9);
+  // zenith 0 (up), 45, 90 (horizon), 100, 120, 150 (the peak), 165, 180 (down)
+  assert.deepEqual([0, 45, 90, 100, 120, 150, 165, 180].map((t) => v[t]), [29, 19, 9, 6.25, 2.25, 0, 0.75, 3]);
+  assert.throws(() => ceilingOmniV(0, 9), /below the horizon/);
+  assert.throws(() => ceilingOmniV(60, 40), /horizon/);
+  const row = { gainDbi: 4, hBeamwidthDeg: 360, vBeamwidthDeg: 65 };
+  assert.equal(parametricPattern(row).v[90], 0); // datasheet shape: strongest at the horizon
+  const shaped = parametricPattern({ ...row, peakBelowHorizonDeg: 60, horizonLossDb: 9, shapeSource: "calibrated" });
+  assert.deepEqual(shaped.v, v);
+  assert.match(shaped.source, /ceiling shape: strongest 60° below the horizon, 9 dB weaker at the horizon \(calibrated\)/);
+  // a panel row ignores it
+  assert.equal(parametricPattern({ gainDbi: 7, hBeamwidthDeg: 65, vBeamwidthDeg: 45, peakBelowHorizonDeg: 60, horizonLossDb: 9 }).v[90], 0);
+});
+
+test("catalogue import keeps a ceiling omni shape and checks it", () => {
+  const entry = (band, type = "omni") => JSON.stringify({ antennas: [{ id: "o1", name: "Omni", type, bands: [{ fromMHz: 3300, toMHz: 3800, gainDbi: 4, vBeamwidthDeg: 65, hBeamwidthDeg: type === "omni" ? 360 : 65, ...band }] }] });
+  const ok = parseCatalogue(entry({ peakBelowHorizonDeg: 60, horizonLossDb: 9, shapeSource: "calibrated" }));
+  assert.deepEqual(ok.errors, []);
+  const imported = ok.antennas.o1.bands[0];
+  assert.equal(imported.peakBelowHorizonDeg, 60);
+  assert.equal(imported.horizonLossDb, 9);
+  assert.equal(patternFor(ok.antennas.o1, 3500).v[150], 0);
+  assert.match(parseCatalogue(entry({ peakBelowHorizonDeg: 60 })).errors.join(" "), /horizonLossDb/);
+  assert.match(parseCatalogue(entry({ peakBelowHorizonDeg: 60, horizonLossDb: 9 }, "panel")).errors.join(" "), /omni/);
 });

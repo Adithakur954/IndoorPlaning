@@ -129,7 +129,6 @@ import {
   DAS_TYPES,
   cableProblem,
   cableRoute,
-  dasPowers,
   newCable,
   newDasPart,
   connectorOf,
@@ -1493,6 +1492,18 @@ export default function PlannerPage() {
     if (kind === "select") return;
     if (CAD_TOOLS.includes(kind)) {
       runCadTool(kind, p);
+      return;
+    }
+    if (kind === "predarea" || kind === "predexclude") {
+      // a prediction region (or exclusion) on this floor, kept in the project
+      const key = kind === "predarea" ? "polygons" : "excludePolygons";
+      const region = { id: uid(), floorId, points: p.points.map((q) => ({ x: q.x, z: q.z })) };
+      mutate((q) => {
+        const area = { scope: "all", floorIds: [], rooms: [], excludeRoomIds: [], polygons: [], excludePolygons: [], ...(q.rf?.predictionArea || {}) };
+        return { ...q, rf: { ...(q.rf || {}), predictionArea: { ...area, [key]: [...area[key], region] } } };
+      });
+      setTool("select");
+      setMessage(kind === "predarea" ? "Prediction region added (applied when results are read)." : "Exclusion added: its cells are left out of the statistics and the map.");
       return;
     }
     if (kind === "rectangle" || kind === "circle" || kind === "polygon") {
@@ -2893,9 +2904,8 @@ Cancel: ${what} of the optimised design instead.`,
   // port power of each antenna at the band chosen in Prediction, and the outputs of each DAS part
   const dasCarrier = workspace === "cellular" ? cellularOf(plan).carriers.find((x) => x.id === cellular.carrierId) : null;
   const antennaPowers = useMemo(() => {
-    if (!dasCarrier || !(plan.cellular?.cables || []).length) return {};
-    return Object.fromEntries(Object.entries(dasPowers(plan, dasCarrier).antennas).map(([id, a]) => [id, a.powerDbm]));
-  }, [plan, dasCarrier]);
+    return Object.fromEntries(Object.entries(cellular.budget?.antennas || {}).map(([id, a]) => [id, a.powerDbm]));
+  }, [cellular.budget]);
   // connectors of each DAS part and antenna on this floor: its input (used or free) and its outputs
   const dasPorts = useMemo(() => {
     const cables = plan.cellular?.cables || [];
@@ -3441,6 +3451,7 @@ Cancel: ${what} of the optimised design instead.`,
                 mutate={mutate}
                 uid={uid}
                 carrier={dasCarrier}
+                budget={cellular.budget}
                 setMessage={setMessage}
                 onOpenFloor={(id, sourceId) => {
                   openFloor(id);

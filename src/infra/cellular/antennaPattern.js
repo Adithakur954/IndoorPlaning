@@ -35,8 +35,40 @@ export function bandProblems(antenna, freqMHz) {
   return [`${antenna.name || antenna.id} has no datasheet values at ${freqMHz} MHz (its bands: ${ranges} MHz)`];
 }
 
-// TR 38.901 element shape from datasheet numbers.
-export function parametricPattern({ gainDbi, hBeamwidthDeg, vBeamwidthDeg, frontToBackDb }) {
+// A ceiling-mounted omni (radome facing down) has its strongest signal below
+// the horizon and is weaker at the horizon; the TR 38.901 shape below puts the
+// peak at the horizon. When a band row gives the two numbers of a ceiling
+// omni (from a measured pattern, the vendor, or a calibration against
+// reference predictions, as its `shapeSource` says), the vertical cut is:
+//   0 dB at `peakBelowHorizonDeg` below the horizon, `horizonLossDb` at the
+//   horizon (quadratic between), rising to CEILING_NADIR_LOSS_DB straight
+//   down and by CEILING_UP_LOSS_DB more towards the ceiling.
+// Zenith angles: 0 up, 90 horizon, 180 down.
+export const CEILING_NADIR_LOSS_DB = 3;
+export const CEILING_UP_LOSS_DB = 20;
+export function ceilingOmniV(peakBelowHorizonDeg, horizonLossDb) {
+  const peak = Number(peakBelowHorizonDeg);
+  const horizon = Number(horizonLossDb);
+  if (!(peak > 0 && peak < 90)) throw new RangeError("the ceiling omni's peak must be 1-89 degrees below the horizon");
+  if (!(horizon >= 0 && horizon <= SIDE_LOBE_DB)) throw new RangeError(`the loss at the horizon must be 0-${SIDE_LOBE_DB} dB`);
+  return Array.from({ length: 181 }, (_, theta) => {
+    const below = theta - 90;
+    const loss =
+      below < 0
+        ? horizon + CEILING_UP_LOSS_DB * (-below / 90)
+        : below <= peak
+          ? horizon * (1 - below / peak) ** 2
+          : CEILING_NADIR_LOSS_DB * ((below - peak) / (90 - peak)) ** 2;
+    return round2(Math.min(SIDE_LOBE_DB, loss));
+  });
+}
+const hasCeilingShape = (row) =>
+  row?.peakBelowHorizonDeg !== undefined && row?.peakBelowHorizonDeg !== null && row?.peakBelowHorizonDeg !== "" &&
+  row?.horizonLossDb !== undefined && row?.horizonLossDb !== null && row?.horizonLossDb !== "";
+
+// TR 38.901 element shape from datasheet numbers (or the ceiling omni shape
+// above when the row gives it).
+export function parametricPattern({ gainDbi, hBeamwidthDeg, vBeamwidthDeg, frontToBackDb, ...row }) {
   const g = Number(gainDbi);
   const hbw = Number(hBeamwidthDeg);
   const vbw = Number(vBeamwidthDeg);
@@ -50,6 +82,16 @@ export function parametricPattern({ gainDbi, hBeamwidthDeg, vBeamwidthDeg, front
     const phi = a > 180 ? a - 360 : a;
     return round2(Math.min(12 * (phi / hbw) ** 2, maxAttDb));
   });
+  if (omni && hasCeilingShape(row)) {
+    const peak = Number(row.peakBelowHorizonDeg), horizon = Number(row.horizonLossDb);
+    return {
+      gainDbi: g,
+      h,
+      v: ceilingOmniV(peak, horizon),
+      maxAttDb,
+      source: `datasheet: ${g} dBi, omni; ceiling shape: strongest ${peak}° below the horizon, ${horizon} dB weaker at the horizon${row.shapeSource ? ` (${row.shapeSource})` : ""}`,
+    };
+  }
   const v = Array.from({ length: 181 }, (_, theta) =>
     round2(Math.min(12 * ((theta - 90) / vbw) ** 2, SIDE_LOBE_DB)),
   );

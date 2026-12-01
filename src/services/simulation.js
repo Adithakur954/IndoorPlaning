@@ -54,9 +54,9 @@ export async function waitForSimulation(
   for (;;) {
     if (signal?.aborted) throw Error("Cancelled");
     const status = await getSimulation(id);
-    onStatus?.(status.status);
+    onStatus?.(status.status, status.progress);
     if (status.status === "done") return status;
-    if (status.status === "failed")
+    if (status.status === "failed" || status.status === "cancelled")
       throw Error(status.error || "Simulation failed");
     await new Promise((resolve) => setTimeout(resolve, intervalMs));
   }
@@ -82,6 +82,8 @@ export function mapToCells(map, rooms, thresholdDbm, skip = []) {
         z,
         step: map.cellSizeM,
         dbm,
+        // no path reached the cell: dbm above is a display floor, not a sample
+        noSignal: value === null,
         snr: Number.isFinite(snr) ? snr : null,
         hasSnrMap: Boolean(map.bestSnrDb),
         thresholdDbm,

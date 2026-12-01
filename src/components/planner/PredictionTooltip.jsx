@@ -1,14 +1,12 @@
 import React, { useEffect, useState } from "react";
-import { cellularCellLookup } from "../../infra/cellular/mapCells.js";
-import { inside } from "../../utils/geometry.js";
+import { cellularProbe } from "../../infra/cellular/mapCells.js";
 
 export default function PredictionTooltip({ svg, cells, areas, metric }) {
   const [hover, setHover] = useState(null);
   useEffect(() => {
     const element = svg.current;
     if (!element) return;
-    const cellAt = cellularCellLookup(cells);
-    const excluded = areas.filter((area) => area.receiverGrid === "excluded");
+    const probe = cellularProbe(cells, areas);
     const hide = () => setHover(null);
     const move = (event) => {
       if (event.buttons || event.ctrlKey || event.pointerType === "touch") {
@@ -18,15 +16,14 @@ export default function PredictionTooltip({ svg, cells, areas, metric }) {
       const matrix = element.getScreenCTM();
       if (!matrix) return;
       const point = new DOMPoint(event.clientX, event.clientY).matrixTransform(matrix.inverse());
-      if (!areas.some((area) => inside(point.x, point.y, area)) ||
-        excluded.some((area) => inside(point.x, point.y, area))) {
+      const value = probe(point.x, point.y);
+      if (value === undefined) {
         hide();
         return;
       }
-      const cell = cellAt(point.x, point.y);
       const bounds = element.parentElement.getBoundingClientRect();
       setHover({
-        cells, metric, value: cell?.dbm ?? null,
+        cells, metric, value,
         x: event.clientX - bounds.left, y: event.clientY - bounds.top,
         right: event.clientX > bounds.left + bounds.width / 2,
         bottom: event.clientY > bounds.top + bounds.height / 2,

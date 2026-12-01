@@ -1,10 +1,8 @@
 import React, { useState } from "react";
-import { dasFloorBoq, dasFloorChanges, dasFloorEngineering, dasFloorPowerComparison, optimizeDasFloor } from "../../infra/cellular/optimizer.js";
-import { dasLayoutAlternatives, parseDasMounts } from "../../infra/cellular/optimizerLayout.js";
+import { parseDasMounts } from "../../infra/cellular/designInput.js";
 import { dasPredictionComparison } from "../../infra/cellular/optimizerComparison.js";
 import { cellularAntennas, cellularCoverageThreshold, cellularOf } from "../../infra/cellular/model.js";
 import { createProject } from "../../services/projects.js";
-import { dasFloorSeed } from "../../infra/cellular/optimizerTopology.js";
 import { dasEngineeringWorkbook } from "../../infra/cellular/optimizerReport.js";
 import { downloadBlob } from "../../utils/sceneExport.js";
 import { dasCatalogue } from "../../infra/cellular/das.js";
@@ -43,11 +41,11 @@ export default function DasOptimizer({ plan, floorId, cellular, setCellular }) {
     preview.carrierId === carrierId && preview.inputs === inputs ? preview.design : null;
   const matched = run?.manual && active?.plan === run.seed;
   const optimizedPlan = matched ? run.proposal : active?.plan;
-  const optimizedBoq = matched ? dasFloorBoq(optimizedPlan, floorId) : active?.optimized.boq;
-  const powerRows = matched && run.proposal !== run.seed
-    ? dasFloorPowerComparison(plan, optimizedPlan, floorId, carrierId) : active?.comparison;
-  const changes = optimizedPlan ? dasFloorChanges(plan, optimizedPlan, floorId) : [];
-  const engineering = optimizedPlan ? dasFloorEngineering(optimizedPlan, floorId, carrierId) : null;
+  const report = matched ? run.report : active;
+  const optimizedBoq = report?.optimized.boq;
+  const powerRows = report?.comparison;
+  const changes = report?.changes ?? [];
+  const engineering = report?.engineering;
   const stats = matched ? dasPredictionComparison(plan, floorId, run.manual.map, run.optimized.map, { metric, threshold }) : null;
   const unit = metric === "sinr" ? "dB" : "dBm";
   const busy = Boolean(comparison.run?.phase || cellular.busy);
@@ -56,10 +54,11 @@ export default function DasOptimizer({ plan, floorId, cellular, setCellular }) {
     ...current, optimizationParts: update(current.optimizationParts || { mode: "catalogue" }),
   }));
 
-  function generate() {
+  async function generate() {
     setError(null);
     setCopy(null);
     comparison.setView(null);
+    setPreview(null);
     try {
       if (Boolean(minimum.trim()) !== Boolean(maximum.trim())) throw Error("Enter both EIRP limits or leave both blank.");
       const target = minimum.trim() ? { min: Number(minimum), max: Number(maximum) } : null;
@@ -71,7 +70,8 @@ export default function DasOptimizer({ plan, floorId, cellular, setCellular }) {
       const sinrCoveragePct = desiredSinrCoverage.trim() ? Number(desiredSinrCoverage) : null;
       const trialBudget = Number(trialLimit);
       if (mounts.length && !(coveragePct > 0 && coveragePct <= 100)) throw Error("Enter a coverage target between 0 and 100%.");
-      if (mounts.length && (!Number.isSafeInteger(trialBudget) || trialBudget < 1)) throw Error("Enter a positive layout trial limit.");
+      if (mounts.length && (!Number.isSafeInteger(trialBudget) || trialBudget < 1 || trialBudget > 512))
+        throw Error("Enter a layout trial limit from 1 to 512.");
       if (sinrCoveragePct !== null && !(sinrCoveragePct > 0 && sinrCoveragePct <= 100))
         throw Error("Enter a SINR coverage target between 0 and 100%.");
       const layout = mounts.length ? {
@@ -80,16 +80,8 @@ export default function DasOptimizer({ plan, floorId, cellular, setCellular }) {
         rsrpThreshold: cellularCoverageThreshold(config.settings, "rsrp"),
         sinrThreshold: cellularCoverageThreshold(config.settings, "sinr"),
       } : null;
-      const seed = freshLayout ? dasFloorSeed(plan, floorId) : plan;
-      const candidates = layout && dasLayoutAlternatives(seed, { ...layout, floorId, carrierId });
-      if (freshLayout && !candidates.length)
-        throw Error("No feasible first branch. Check shaft power, the EIRP range, approved cable connections and passive mounting locations.");
-      const hasFloorAntennas = cellularAntennas(seed, floorId).length > 0;
-      const design = !freshLayout && (hasFloorAntennas || !layout) ? optimizeDasFloor(plan, { floorId, carrierId, target, reuseManualRoutes: reuse }) : {
-        plan: seed, comparison: [], notes: ["Run the comparison to select antennas and build branches from the available feeds."],
-        manual: { lengthM: 0, boq: dasFloorBoq(plan, floorId) }, optimized: { lengthM: 0, boq: dasFloorBoq(seed, floorId) },
-      };
-      setPreview({ stamp: comparison.stamp, floorId, carrierId, inputs, design, layout });
+      const design = await comparison.preview(floorId, { layout, target, freshLayout, reuseManualRoutes: reuse });
+      if (design) setPreview({ stamp: comparison.stamp, floorId, carrierId, inputs, design, layout });
     } catch (err) {
       setPreview(null);
       setError(err.message);
@@ -112,10 +104,10 @@ export default function DasOptimizer({ plan, floorId, cellular, setCellular }) {
     setExporting(true);
     setError(null);
     try {
-      const report = await dasEngineeringWorkbook({
-        manual: plan, optimized: optimizedPlan, floorId, carrierId, search: matched ? run.search : null, layout: preview.layout,
+      const file = await dasEngineeringWorkbook({
+        optimized: optimizedPlan, floorId, carrierId, report, search: matched ? run.search : null, layout: preview.layout,
       });
-      downloadBlob(new Blob([report], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" }),
+      downloadBlob(new Blob([file], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" }),
         `${floor.name.replace(/[^\w.-]+/g, "_")}-DAS-proposal.xlsx`);
     } catch (err) {
       setError(err.message);
@@ -213,7 +205,7 @@ export default function DasOptimizer({ plan, floorId, cellular, setCellular }) {
           </label>
           <label className="field">
             <span>Maximum layout predictions</span>
-            <input type="number" min="1" step="1" value={trialLimit} disabled={busy} onChange={(event) => { setTrialLimit(event.target.value); comparison.setView(null); }} />
+            <input type="number" min="1" max="512" step="1" value={trialLimit} disabled={busy} onChange={(event) => { setTrialLimit(event.target.value); comparison.setView(null); }} />
           </label>
           <label className="check">
             <input type="checkbox" checked={allowMove} disabled={busy} onChange={(event) => { setAllowMove(event.target.checked); comparison.setView(null); }} />
@@ -221,15 +213,18 @@ export default function DasOptimizer({ plan, floorId, cellular, setCellular }) {
           </label>
         </div>
       </details>
-      <button type="button" disabled={!carrierId || busy} onClick={generate}>Generate optimized preview</button>
+      <button type="button" disabled={!carrierId || busy} onClick={generate}>
+        {run?.action === "preview" && run.phase ? run.phase : "Generate optimized preview"}
+      </button>
+      {run?.action === "preview" && run.phase && <button type="button" onClick={comparison.stop}>Stop preview</button>}
+      {run?.action === "preview" && run.error && <p className="error">{run.error}</p>}
       {error && <p className="error">{error}</p>}
       {active && (
         <>
           {active.comparison.length > 0 && <p className="hint">
-            {active.manual.lengthM.toFixed(1)} → {active.optimized.lengthM.toFixed(1)} m of floor cable. {active.routeChanges} route,{" "}
-            {active.cableChanges} cable type, {active.partChanges} hardware and {active.portChanges} port changes.
+            {report.manual.lengthM.toFixed(1)} → {report.optimized.lengthM.toFixed(1)} m of floor cable.
           </p>}
-          {active.notes.map((note) => <p className="hint" key={note}>{note}</p>)}
+          {active.notes?.map((note) => <p className="hint" key={note}>{note}</p>)}
           {powerRows.length > 0 && <details>
             <summary>Antenna powers</summary>
             <table className="mini-table">
@@ -318,7 +313,7 @@ export default function DasOptimizer({ plan, floorId, cellular, setCellular }) {
                   run.search.outcome === "trial-limit" ? "The trial limit was reached before the coverage target was met" :
                     "The tested designs did not reach the coverage target"}. {run.search.trials} layouts predicted.
               </p>}
-              {run.search?.score.rooms.length > 0 && <details>
+              {run.search?.score?.rooms.length > 0 && <details>
                 <summary>Predicted coverage by room</summary>
                 <table className="mini-table">
                   <tbody>{run.search.score.rooms.map((room) =>

@@ -3,7 +3,9 @@
 // model, with one row per datasheet band:
 //   { id, name, vendor?, model?, itemCode?, type: "omni" | "panel" | "other",
 //     maxPowerW?, polarization?, source?,
-//     bands: [{ fromMHz, toMHz, gainDbi, hBeamwidthDeg, vBeamwidthDeg, frontToBackDb? }] }
+//     bands: [{ fromMHz, toMHz, gainDbi, hBeamwidthDeg, vBeamwidthDeg, frontToBackDb?,
+//               peakBelowHorizonDeg?, horizonLossDb?, shapeSource? }] }
+// (the last three: a ceiling omni's vertical shape, see ceilingOmniV)
 // Every number comes from the vendor's datasheet; the file says where (source).
 // Measured patterns (.msi) are attached to an entry afterwards (patternFiles).
 
@@ -31,7 +33,19 @@ export function validateAntenna(raw, index = 0) {
     };
     if (b.frontToBackDb !== undefined && b.frontToBackDb !== null && b.frontToBackDb !== "")
       row.frontToBackDb = num(b.frontToBackDb);
+    // optional ceiling-omni shape (see ceilingOmniV): both numbers or neither
+    const given = (v) => v !== undefined && v !== null && v !== "";
+    if (given(b.peakBelowHorizonDeg) || given(b.horizonLossDb)) {
+      row.peakBelowHorizonDeg = num(b.peakBelowHorizonDeg);
+      row.horizonLossDb = num(b.horizonLossDb);
+      if (b.shapeSource) row.shapeSource = String(b.shapeSource);
+    }
     const bad = (m) => errors.push(`${where}, band ${i + 1}: ${m}`);
+    if ("peakBelowHorizonDeg" in row) {
+      if (type !== "omni") bad("peakBelowHorizonDeg / horizonLossDb are for omni antennas");
+      if (!(row.peakBelowHorizonDeg > 0 && row.peakBelowHorizonDeg < 90)) bad("peakBelowHorizonDeg must be 1 to 89");
+      if (!(row.horizonLossDb >= 0 && row.horizonLossDb <= 30)) bad("horizonLossDb must be 0 to 30");
+    }
     if (!(row.fromMHz > 0 && row.toMHz > row.fromMHz)) bad("fromMHz and toMHz must be a frequency range");
     if (!Number.isFinite(row.gainDbi) || row.gainDbi < -10 || row.gainDbi > 30) bad("gainDbi must be -10 to 30");
     if (!(row.hBeamwidthDeg > 0 && row.hBeamwidthDeg <= 360)) bad("hBeamwidthDeg must be 1 to 360");

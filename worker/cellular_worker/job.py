@@ -17,6 +17,7 @@ class CellularJobError(ValueError):
 
 MAX_ANTENNAS = 2000
 MAX_CELLS_PER_MAP = 1_000_000
+RSRP_COMBINING = ("sector-sum", "strongest-antenna")
 
 
 def _num(raw, name, low, high):
@@ -91,6 +92,9 @@ class CellularJob:
     ue_noise_figure_db: float = 7.0
     ue_antenna_gain_dbi: float = 0.0
     ue_body_loss_db: float = 0.0
+    # what the RSRP map shows: "sector-sum" (all antennas of the best sector
+    # added, a DAS sends one cell) or "strongest-antenna" (best path / server)
+    rsrp_combining: str = "sector-sum"
     floor_ids: list | None = None
     seed: int = 42
     cpu_threads: int | None = None
@@ -166,6 +170,9 @@ class CellularJob:
         if floor_ids is not None and (not isinstance(floor_ids, list) or not all(isinstance(x, str) for x in floor_ids)):
             raise CellularJobError("'floorIds' must be a list of floor ids")
         cpu = raw.get("cpu_threads")
+        combining = s.get("rsrpCombining", "sector-sum")
+        if combining not in RSRP_COMBINING:
+            raise CellularJobError(f"'rsrpCombining' must be one of {', '.join(RSRP_COMBINING)}")
         return cls(
             scene_dir=raw["scene_dir"], output_dir=raw["output_dir"], device=device,
             carrier=carrier, sectors=[{"id": str(x["id"]), "name": str(x.get("name") or x["id"])} for x in sectors],
@@ -178,6 +185,7 @@ class CellularJob:
             ue_noise_figure_db=_num(s, "ueNoiseFigureDb", 0, 20) if "ueNoiseFigureDb" in s else 7.0,
             ue_antenna_gain_dbi=_num(s, "ueAntennaGainDbi", -20, 30) if "ueAntennaGainDbi" in s else 0.0,
             ue_body_loss_db=_num(s, "ueBodyLossDb", 0, 40) if "ueBodyLossDb" in s else 0.0,
+            rsrp_combining=combining,
             floor_ids=floor_ids,
             cpu_threads=int(cpu) if isinstance(cpu, int) and cpu > 0 else None,
         )

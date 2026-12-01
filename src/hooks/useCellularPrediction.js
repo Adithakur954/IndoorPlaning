@@ -7,10 +7,10 @@ import { boundaryAreas } from "../utils/geometry.js";
 import { buildSceneZip } from "../utils/sceneExport.js";
 import { getMap, getSimulation, uploadScene, waitForSimulation } from "../services/simulation.js";
 import { deleteJob } from "../services/maintenance.js";
-import { licensedFeatures, submitCellularPrediction } from "../services/cellular.js";
+import { evaluateDasBudget, licensedFeatures, submitDasDesign } from "../services/cellular.js";
 import { buildingStamp, isMissingResult } from "../utils/savedResults.js";
-import { buildCellularRequest } from "../infra/cellular/request.js";
-import { cellularCoverageThreshold, cellularOf, mapRanges } from "../infra/cellular/model.js";
+import { dasBudgetInput, dasDesignInput } from "../infra/cellular/designInput.js";
+import { cellularCoverageThreshold, cellularOf, mapRanges, predictionProblems } from "../infra/cellular/model.js";
 import { cellStats, cellularCells } from "../infra/cellular/mapCells.js";
 import { useDasComparison } from "./useDasComparison.js";
 
@@ -26,6 +26,7 @@ export function useCellularPrediction({ plan, mutate, showOnMap, floorId }) {
   const [fresh, setFresh] = useState(false);
   const [loaded, setLoaded] = useState({}); // carrierId -> { jobId, result, maps: floorId -> raw map }
   const [note, setNote] = useState(null);
+  const [budgetResult, setBudgetResult] = useState(null);
   const latestPlan = useRef(plan);
   latestPlan.current = plan;
 
@@ -49,14 +50,37 @@ export function useCellularPrediction({ plan, mutate, showOnMap, floorId }) {
   const comparison = useDasComparison(plan, activeId, () => {
     setShow(true);
     showOnMap?.();
-  });
+  }, floorId);
   const comparisonMap = comparison.run?.floorId === floorId ? comparison.run?.[comparison.view] : null;
-  const built = useMemo(() => (activeId ? buildCellularRequest(plan, activeId) : { problems: [] }), [plan, activeId]);
-  const stamp = useMemo(() => cellularStamp(plan, built.request), [plan, built.request]);
+  const problems = useMemo(() => activeId ? predictionProblems(plan, activeId) : [], [plan, activeId]);
+  const request = useMemo(() => activeId && !problems.length ? dasDesignInput(plan, activeId, null) : null,
+    [plan, activeId, problems]);
+  const stamp = useMemo(() => cellularStamp(plan, request), [plan, request]);
   const savedRun = activeId ? saved?.runs?.[activeId] : null;
   const current = activeId && savedRun && loaded[activeId]?.jobId === savedRun.jobId ? loaded[activeId] : null;
   const stale = Boolean(current && savedRun.stamp !== stamp);
   const busy = Boolean(run?.phase);
+  const budgetInput = useMemo(() => {
+    const carrier = cellularOf(plan).carriers.find((item) => item.id === activeId);
+    if (licensed !== true || !plan.sources.some((item) => item.kind === "das")) return null;
+    return JSON.stringify(dasBudgetInput(plan, carrier));
+  }, [plan, activeId, licensed]);
+  const budget = budgetInput && budgetResult?.input === budgetInput ? budgetResult.value : null;
+  const budgetError = budgetInput && budgetResult?.input === budgetInput ? budgetResult.error : null;
+  useEffect(() => {
+    if (!budgetInput) return undefined;
+    const controller = new AbortController();
+    const { signal } = controller;
+    const timer = setTimeout(async () => {
+      try {
+        const value = await evaluateDasBudget(budgetInput, signal);
+        if (!signal.aborted) setBudgetResult({ input: budgetInput, value });
+      } catch (error) {
+        if (!signal.aborted) setBudgetResult({ input: budgetInput, error: error.message });
+      }
+    }, 200);
+    return () => { clearTimeout(timer); controller.abort(); };
+  }, [budgetInput]);
 
   // load a carrier's saved run when it is shown and not loaded yet
   useEffect(() => {
@@ -90,18 +114,18 @@ export function useCellularPrediction({ plan, mutate, showOnMap, floorId }) {
     if (busy || !activeId) return;
     showOnMap?.();
     comparison.setView(null);
-    const { problems, request, notes = [] } = buildCellularRequest(plan, activeId);
-    if (problems.length) {
+    if (!request) {
       setRun({ error: problems.join(" ") });
       return;
     }
+    const notes = [];
     const stampAtStart = cellularStamp(plan, request);
     try {
       setRun({ phase: "Building scene", notes });
       const { blob, warnings } = await buildSceneZip(plan, { sources: "none" });
       setRun({ phase: "Uploading scene", notes, warnings });
       const { sceneId } = await uploadScene(blob);
-      const job = await submitCellularPrediction(sceneId, request, fresh);
+      const job = await submitDasDesign("predict", request, sceneId, fresh);
       const status = await waitForSimulation(job.id, {
         onStatus: (phase) => setRun({ phase: job.cached ? "Loading saved result" : phase, notes, warnings }),
       });
@@ -176,7 +200,9 @@ export function useCellularPrediction({ plan, mutate, showOnMap, floorId }) {
     note,
     busy,
     stale: comparisonMap ? false : stale,
-    problems: built.problems || [],
+    problems,
+    budget,
+    budgetError,
     result: comparisonMap?.result || current?.result || null,
     hasResult: Boolean(comparisonMap || current),
     hasSavedResult: Boolean(current),

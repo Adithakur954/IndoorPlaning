@@ -9,13 +9,9 @@ import { cellularOf } from "../../infra/cellular/model.js";
 import {
   DAS_TYPES,
   DEFAULT_SOURCE_POWER_DBM,
-  cableLengthM,
-  cableLengthEstimated,
   cableRoute3D,
-  cableLossAt,
   connectorOf,
   dasCatalogue,
-  dasPowers,
   outputPorts,
   portsOf,
 } from "../../infra/cellular/das.js";
@@ -34,7 +30,7 @@ export function DasPartInspector({ plan, part, mutate, cellular }) {
   const outputs = c.cables.filter((x) => x.from === part.id);
   const input = c.cables.find((x) => x.to === part.id);
   const name = (id) => plan.sources.find((s) => s.id === id)?.name || "?";
-  const das = carrier ? dasPowers(plan, carrier) : null;
+  const das = cellular?.budget;
   const inDbm = das?.nodeInputDbm[part.id];
   return (
     <div className="inspector-fields">
@@ -155,12 +151,12 @@ export function DasCableInspector({ plan, cable, mutate, cellular, onDelete }) {
       ...p,
       cellular: { ...p.cellular, cables: (p.cellular?.cables || []).map((x) => (x.id === cable.id ? { ...x, ...fields } : x)) },
     }));
-  const lengthM = cableLengthM(plan, cable);
-  const lengthEstimated = cableLengthEstimated(plan, cable);
+  const loss = cellular?.budget?.cables[cable.id];
+  const lengthM = loss?.lengthM;
+  const lengthEstimated = loss?.estimated;
   // what makes the route uncertain: missing floors, invalid levels, a floor change without a riser point
   const routeIssues = cableRoute3D(plan, cable).issues || [];
   const hasSpecifiedLength = Number.isFinite(cable.specifiedLengthM) && cable.specifiedLengthM >= 0;
-  const loss = carrier ? cableLossAt(plan, cable, carrier.freqMHz) : null;
   const ports = from ? outputPorts(plan, from) : [];
   return (
     <div className="inspector-fields">
@@ -229,10 +225,9 @@ export function DasCableInspector({ plan, cable, mutate, cellular, onDelete }) {
 }
 
 // The loss chain of one antenna from its source, for the antenna's panel.
-export function AntennaFeed({ plan, antenna, carrier }) {
+export function AntennaFeed({ plan, antenna, carrier, budget }) {
   if (!carrier) return null;
-  const das = dasPowers(plan, carrier);
-  const fed = das.antennas[antenna.id];
+  const fed = budget?.antennas[antenna.id];
   if (!fed) return null;
   const name = (id) => plan.sources.find((s) => s.id === id)?.name || id;
   const source = plan.sources.find((s) => s.id === fed.sourceId);
@@ -244,7 +239,7 @@ export function AntennaFeed({ plan, antenna, carrier }) {
       </p>
       <ol className="hint">
         <li>
-          {source?.name}: {fmt(fed.powerDbm + fed.pathLossDb)} dBm
+          {source?.name}: {fmt(budget.nodeInputDbm[fed.sourceId])} dBm
         </li>
         {fed.steps.map((s, i) => (
           <li key={i}>

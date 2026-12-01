@@ -161,13 +161,13 @@ def network_index(sources, cables):
     return nodes, child
 
 
-def power_trace(nodes, children, lengths, catalogue, band):
+def power_trace(nodes, children, lengths, catalogue, band, *, trace=True):
     readings, antennas, ratings = {}, {}, {}
     for root in nodes.values():
         if root.get("dasType") != "source":
             continue
         source = source_power(root, band, 43)
-        pending = [(root, source, [])]
+        pending = [(root, source, None)]
         while pending:
             node, power, steps = pending.pop()
             ident = node["id"]
@@ -178,7 +178,11 @@ def power_trace(nodes, children, lengths, catalogue, band):
             if node["kind"] == "cellular":
                 if edges:
                     raise ValueError("Antennas cannot feed another part")
-                antennas[ident] = dict(powerDbm=power, pathLossDb=source-power, sourceId=root["id"], steps=steps)
+                chain = []
+                while steps is not None:
+                    step, steps = steps
+                    chain.append(step)
+                antennas[ident] = dict(powerDbm=power, pathLossDb=source-power, sourceId=root["id"], steps=chain[::-1])
                 continue
             ports = outputs(node, catalogue, len(edges))
             if len(edges) > len(ports):
@@ -190,13 +194,50 @@ def power_trace(nodes, children, lengths, catalogue, band):
                 port = edge.get("port") or ("through" if node.get("dasType") == "coupler" else ports[index])
                 loss = port_loss(node, port, catalogue, band)
                 outgoing = power - loss
-                pieces = [*steps]
-                if loss:
-                    pieces.append(dict(id=ident, port=port, lossDb=loss, powerAfterDbm=outgoing))
                 wire, connector = cable_loss(edge, lengths[edge["id"]], catalogue, band)
-                name = f"{edge['from']}->{edge['to']}"
-                pieces.append(dict(id=name, lossDb=wire, powerAfterDbm=outgoing-wire))
-                if connector:
-                    pieces.append(dict(id=name, lossDb=connector, powerAfterDbm=outgoing-wire-connector))
+                pieces = steps
+                if trace:
+                    if loss:
+                        pieces = dict(kind=node.get("dasType"), id=ident, port=port, lossDb=loss, powerAfterDbm=outgoing), pieces
+                    name = f"{edge['from']}->{edge['to']}"
+                    pieces = dict(kind="cable", id=name, cableId=edge.get("cableId"), lengthM=lengths[edge["id"]],
+                                  lossDb=wire, powerAfterDbm=outgoing-wire), pieces
+                    if connector:
+                        pieces = dict(kind="connectors", id=name, lossDb=connector, powerAfterDbm=outgoing-wire-connector), pieces
                 pending.append((nodes[edge["to"]], outgoing-wire-connector, pieces))
     return dict(antennas=antennas, inputs=readings, ratings=ratings)
+
+
+def live_budget(raw):
+    band, catalogue = raw["carrier"], raw["catalogue"]
+    nodes, children = network_index(raw["network"]["sources"], raw["network"]["cables"])
+    levels = {f["id"]: number(f.get("elevation")) for f in raw["floors"]}
+    lengths, cables, warnings, errors = {}, {}, [], []
+    for edge in raw["network"]["cables"]:
+        ident = edge["id"]
+        length = cable_length(edge, nodes, levels, catalogue)
+        lengths[ident] = length
+        _, estimated = cable_geometry(edge, nodes, levels)
+        part = catalogue["cables"].get(edge.get("cableId"), {})
+        estimated = estimated and edge.get("specifiedLengthM") is None and not part.get("fixedLengthM")
+        entry = dict(lengthM=length, estimated=estimated)
+        cables[ident] = entry
+        if estimated:
+            warnings.append(f"{nodes[edge['to']]['name']}: estimated cable route height")
+        if band:
+            try:
+                wire, connectors = cable_loss(edge, length, catalogue, band)
+                entry.update(cableDb=wire, connectorsDb=connectors, totalDb=wire + connectors)
+            except ValueError as error:
+                entry["error"] = str(error)
+    antennas, inputs = {}, {}
+    if band:
+        try:
+            result = power_trace(nodes, children, lengths, catalogue, band)
+            antennas, inputs = result["antennas"], result["inputs"]
+            for ident, rating in result["ratings"].items():
+                if rating > 0 and inputs[ident] > 30 + 10 * log10(rating):
+                    warnings.append(f"{nodes[ident]['name']}: input power exceeds the catalogue rating")
+        except ValueError as error:
+            errors.append(str(error))
+    return dict(antennas=antennas, nodeInputDbm=inputs, cables=cables, warnings=warnings, errors=errors)

@@ -1,0 +1,110 @@
+import { boundaryAreas, pointsOf } from "../../utils/geometry.js";
+import { floorRoutingInput } from "../core/planGeometry.js";
+import { bandProblems, patternFor } from "./antennaPattern.js";
+import { bandEntry, patternFileFor } from "./antennaPattern.js";
+import { carrierLabel, resourceBlocksFor, rsrpOffsetDb } from "./bands.js";
+import { dasCatalogue } from "./das.js";
+import { cellularOf, defaultAntennaModel } from "./model.js";
+
+export function parseDasMounts(text) {
+  const mounts = new Map();
+  for (const row of text.split(/\r?\n/).map((line) => line.trim()).filter(Boolean)) {
+    const fields = row.split(/[,\s]+/);
+    const [x, z] = fields.map(Number);
+    if (fields.length !== 2 || ![x, z].every(Number.isFinite))
+      throw Error("Use one x, z coordinate pair in metres per line.");
+    mounts.set(`${x},${z}`, { x, z });
+  }
+  return [...mounts.values()];
+}
+
+const pair = ({ x, z }) => [Number(x), Number(z)];
+const obstructed = (room) => room.installationAccess === "forbidden" ||
+  /^(?:lift|elevator)(?:\s+shaft)?(?:\s+\d+)?$|^open\s+to\s+sky$/i.test(String(room.name || "").trim());
+
+// The client serializes the existing plan geometry and catalogue. Route
+// finding, RF budgets, candidate search and coverage scoring run in the worker.
+export function dasDesignInput(plan, carrierId, floorId, options = {}) {
+  const config = cellularOf(plan);
+  const carrier = config.carriers.find((item) => item.id === carrierId);
+  if (!carrier) throw Error("Select a cellular carrier.");
+  const routing = floorId ? floorRoutingInput(plan, floorId, plan.cabling?.pathway) : null;
+  const rooms = plan.rooms.filter((r) => r.floorId === floorId);
+  const outlines = floorId ? boundaryAreas(plan, floorId) : [];
+  const catalogue = dasCatalogue(plan);
+  const bands = config.carriers.map((band) => ({ ...band, freqMHz: Number(band.freqMHz) }));
+  const patterns = {}, gains = {};
+  for (const band of bands) {
+    gains[band.id] = {};
+    for (const [id, model] of Object.entries(catalogue.antennas)) {
+      const gain = patternFileFor(model, band.freqMHz)?.gainDbi ?? bandEntry(model, band.freqMHz)?.gainDbi ?? model.gainDbi;
+      if (Number.isFinite(gain)) gains[band.id][id] = gain;
+      if (band.id === carrierId && !bandProblems(model, band.freqMHz).length)
+        patterns[id] = { ...patternFor(model, band.freqMHz), model: model.name || model.id };
+    }
+  }
+  const s = config.settings;
+  return {
+    ...options, floorId, catalogue, gains, carriers: bands, policy: config.optimizationParts,
+    network: { sources: plan.sources.filter((item) => ["cellular", "das"].includes(item.kind)), cables: config.cables },
+    floors: plan.floors.map(({ id, elevation }) => ({ id, elevation })), sectors: config.sectors,
+    equipmentRooms: plan.infrastructure?.equipmentRooms || [], defaultModel: defaultAntennaModel(plan)?.id,
+    newCellHeightM: Number(plan.rf?.newCellHeightM) || 3, carrierSectors: carrier.sectorIds,
+    receiverRooms: plan.rooms.map((room) => ({
+      id: room.id, name: room.name, floorId: room.floorId, height: room.height,
+      receiverGrid: room.receiverGrid, dasCoveragePct: room.dasCoveragePct, points: pointsOf(room).map(pair),
+    })),
+    receiverBoundaries: outlines.map((outline) => pointsOf(outline).map(pair)),
+    geometry: {
+      areas: (outlines.length ? outlines : rooms).map(pointsOf),
+      walls: routing?.walls || [],
+      pathways: [...(plan.infrastructure?.pathways || []), ...(routing?.trays || [])]
+        .filter((p) => p.floorId === floorId && p.status === "confirmed" && p.points?.length > 1 &&
+          p.points.every((q) => Number.isFinite(q.x) && Number.isFinite(q.z)))
+        .map((p) => p.points.map(pair)),
+      zones: [
+        ...(routing?.noGo || []), ...rooms.filter(obstructed).map(pointsOf),
+        ...(plan.infrastructure?.restrictedAreas || []).filter((area) => area.floorId === floorId).map((area) => area.polygon),
+        ...(routing?.columns || []).map(({ x0, z0, x1, z1 }) =>
+          [{ x: x0, z: z0 }, { x: x1, z: z0 }, { x: x1, z: z1 }, { x: x0, z: z1 }]),
+      ].filter((poly) => poly?.length >= 3),
+      mountZones: rooms.filter((room) => room.receiverGrid === "excluded").map(pointsOf),
+    },
+    profile: {
+      carrier: {
+        id: carrier.id, label: carrierLabel(carrier), technology: carrier.technology,
+        band: carrier.band || null, freqMHz: Number(carrier.freqMHz), bandwidthMHz: Number(carrier.bandwidthMHz),
+        scsKHz: carrier.technology === "LTE" ? 15 : Number(carrier.scsKHz) || 30, resourceBlocks: resourceBlocksFor(carrier),
+        rsrpOffsetDb: Number(rsrpOffsetDb(carrier).toFixed(3)),
+      },
+      patterns,
+      settings: {
+        resolutionM: Number(s.resolutionM), receiverHeightM: Number(s.receiverHeightM), maxDepth: Number(s.maxDepth),
+        samplesPerTx: Number(s.samplesPerTx), diffraction: Boolean(s.diffraction), ueNoiseFigureDb: Number(s.ueNoiseFigureDb),
+        ueAntennaGainDbi: Number(s.ueAntennaGainDbi), ueBodyLossDb: Number(s.ueBodyLossDb),
+        ...(s.rsrpCombining === "strongest-antenna" && { rsrpCombining: "strongest-antenna" }),
+        floorIds: floorId ? [floorId] : null,
+      },
+    },
+  };
+}
+
+export function applyDasDesign(plan, design) {
+  return {
+    ...plan,
+    sources: [...plan.sources.filter((item) => !["cellular", "das"].includes(item.kind)), ...design.sources],
+    cellular: { ...plan.cellular, cables: design.cables },
+  };
+}
+
+export function dasBudgetInput(plan, carrier) {
+  return {
+    carrier: carrier ? { id: carrier.id, freqMHz: Number(carrier.freqMHz) } : null,
+    network: {
+      sources: plan.sources.filter((item) => ["cellular", "das"].includes(item.kind)),
+      cables: cellularOf(plan).cables,
+    },
+    floors: plan.floors.map(({ id, elevation }) => ({ id, elevation })),
+    catalogue: dasCatalogue(plan),
+  };
+}

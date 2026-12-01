@@ -556,6 +556,9 @@ export default function DesignPanel({
                 predictionMetric={predictionMetric}
                 predictionRanges={predictionRanges}
                 weakBelowDbm={weakBelowDbm}
+                mutate={mutate}
+                setTool={setTool}
+                floorId={floorId}
               />
             ) : obj ? (
               <>

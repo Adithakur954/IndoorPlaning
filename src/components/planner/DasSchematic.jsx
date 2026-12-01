@@ -12,14 +12,10 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   DAS_TYPES,
-  cableLengthM,
-  cableLengthEstimated,
-  cableLossAt,
   cablePortLabel,
   cableProblem,
   changeDasType,
   dasCatalogue,
-  dasPowers,
   newCable,
   newDasPart,
   orientCable,
@@ -58,6 +54,8 @@ const IMPORT_TYPES = [
 ];
 
 const fmt = (v) => (Number.isFinite(v) ? `${v.toFixed(1)} dBm` : "");
+const cableMetres = (value) => Number.isFinite(value?.lengthM) ?
+  `${value.estimated ? "≈" : ""}${value.lengthM.toFixed(1)} m` : "—";
 
 // the middle of the floor: its rooms, else its parts, else the origin
 function floorCentre(plan, floorId) {
@@ -222,7 +220,7 @@ function modelName(s, catalogue) {
 // Import: floors on the left (all, or one), the floor's BTS, risers, couplers,
 // splitters, combiners, antennas and cables on the right (all, or one type).
 // The ticked ones go onto the design plan; a cable brings its two ends with it.
-export function ImportDialog({ plan, shown, shownCables, catalogue, startFloorId, onImport, onClose }) {
+export function ImportDialog({ plan, shown, shownCables, catalogue, budget, startFloorId, onImport, onClose }) {
   const floors = useMemo(() => [...plan.floors].sort((a, b) => (+b.elevation || 0) - (+a.elevation || 0)), [plan.floors]);
   const [view, setView] = useState(floors.some((f) => f.id === startFloorId) ? startFloorId : "all");
   const [type, setType] = useState("all");
@@ -339,7 +337,7 @@ export function ImportDialog({ plan, shown, shownCables, catalogue, startFloorId
                           </span>
                           <span className="das-import-type">Cable</span>
                           <span className="das-import-model">{catalogue.cables[c.cableId]?.name || c.cableId}</span>
-                          <span className="das-import-cables">{cableLengthEstimated(plan, c) ? "≈" : ""}{cableLengthM(plan, c).toFixed(1)} m</span>
+                          <span className="das-import-cables">{cableMetres(budget?.cables[c.id])}</span>
                           {r.on && <em>On plan</em>}
                         </label>
                       );
@@ -377,7 +375,7 @@ export function ImportDialog({ plan, shown, shownCables, catalogue, startFloorId
   );
 }
 
-export default function DasSchematic({ plan, mutate, uid, carrier, onOpenFloor, setMessage }) {
+export default function DasSchematic({ plan, mutate, uid, carrier, budget, onOpenFloor, setMessage }) {
   const [addFloorId, setAddFloorId] = useState(plan.selectedFloorId || plan.floors[0]?.id);
   const [options, setOptions] = useState({ splitter: "s2", coupler: "c10", combiner: "cm21" });
   const [connect, setConnect] = useState(false);
@@ -401,7 +399,7 @@ export default function DasSchematic({ plan, mutate, uid, carrier, onOpenFloor, 
     if (parts.length || cables.length) mutate((p) => withDesignPlan(p, { add: [...parts, ...ends], addCables: cables }));
     setImportOpen(false);
   };
-  const powers = useMemo(() => (carrier && (plan.cellular?.cables || []).length ? dasPowers(plan, carrier) : null), [plan, carrier]);
+  const powers = budget;
   const floorName = (id) => plan.floors.find((f) => f.id === id)?.name || "?";
   const addTo = plan.floors.some((f) => f.id === addFloorId) ? addFloorId : plan.floors[0]?.id;
 
@@ -678,7 +676,7 @@ export default function DasSchematic({ plan, mutate, uid, carrier, onOpenFloor, 
                     </text>
                   )}
                   <text x={x1 + 5} y={y1 + 13} className="das-edge-len">
-                    {cableLengthEstimated(plan, c) ? "≈" : ""}{cableLengthM(plan, c).toFixed(1)} m
+                    {cableMetres(budget?.cables[c.id])}
                   </text>
                 </g>
               );
@@ -822,11 +820,11 @@ export default function DasSchematic({ plan, mutate, uid, carrier, onOpenFloor, 
                   Connectors
                   <input type="number" min={0} value={cable.connectors ?? 2} onChange={(e) => updateCable(cable.id, { connectors: Number(e.target.value) || 0 })} />
                 </label>
-                <p className="das-inspector-note">Length {cableLengthEstimated(plan, cable) ? "≈" : ""}{cableLengthM(plan, cable).toFixed(1)} m{cableLengthEstimated(plan, cable) ? " · estimated route height" : ""}</p>
+                <p className="das-inspector-note">Length {cableMetres(budget?.cables[cable.id])}{budget?.cables[cable.id]?.estimated ? " · estimated route height" : ""}</p>
                 {carrier &&
                   (() => {
-                    const l = cableLossAt(plan, cable, carrier.freqMHz);
-                    return l.error ? null : <p className="das-inspector-note">Loss {l.totalDb.toFixed(2)} dB at {carrier.freqMHz} MHz</p>;
+                    const l = budget?.cables[cable.id];
+                    return Number.isFinite(l?.totalDb) ? <p className="das-inspector-note">Loss {l.totalDb.toFixed(2)} dB at {carrier.freqMHz} MHz</p> : null;
                   })()}
                 <div className="das-inspector-actions">
                   <button type="button" onClick={hideSelected} title="Take it off the design plan; it stays on the floor plan">
@@ -843,6 +841,7 @@ export default function DasSchematic({ plan, mutate, uid, carrier, onOpenFloor, 
       </div>
       {importOpen && (
         <ImportDialog
+          budget={budget}
           plan={plan}
           shown={shown}
           shownCables={shownCables}

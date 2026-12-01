@@ -11,6 +11,9 @@
 //                 (APP=http://127.0.0.1:3001 measures the production build)
 //   PROFILE=2d|3d with PERF: CPU profile of the drag / orbit
 //   WIFI=1    ... Wi-Fi cabling drawn in 3D from the design's route3d
+//   PREDICTION=1 ... the prediction workspace: profiles, checks, a REAL
+//                 Quick ray-traced run through the running simulation
+//                 service, statistics and history (needs the service)
 //   SOFTWARE_GL=1 runs WebGL on SwiftShader (CPU) instead of the GPU: for
 //                 functional checks where the GPU process cannot start. Its
 //                 frame rates are not GPU benchmarks. The browser sandbox is
@@ -99,6 +102,13 @@ if (process.env.WIFI) {
     risers: [],
     pathway: { trayHeightsM: { "level-1": 2.9 } },
   };
+}
+if (process.env.PREDICTION) {
+  plan.rooms = [
+    { id: "r1", floorId: "level-1", name: "Office", shape: "rectangle", x: 0, z: 0, width: 12, depth: 8, height: 3, material: "drywall" },
+    { id: "r2", floorId: "level-1", name: "Store", shape: "rectangle", x: 12, z: 0, width: 4, depth: 8, height: 3, material: "concrete" },
+  ];
+  plan.sources = [{ id: "ap1", floorId: "level-1", kind: "wifi", name: "AP-1", x: 4, z: 4, heightM: 2.7, txPowerDbm: 18, antennaGainDbi: 3, freqMHz: 5180, bandwidthMHz: 20, band: "5" }];
 }
 const created = await (
   await fetch(`${API}/projects`, {
@@ -259,6 +269,36 @@ try {
     writeFileSync(join(OUT, name), Buffer.from(r.data, "base64"));
   };
 
+  if (process.env.PREDICTION) {
+    await clickText("Prediction", ".ribbon-tabs button");
+    check("prediction panel opens", await clickText("Prediction", ".ribbon-big"));
+    check("workspace shown", await waitFor(`document.body.innerText.includes("Prediction area") && document.body.innerText.includes("Checks:")`, 15000));
+    // Quick profile through the workspace's select
+    const picked = await evaluate(`(() => { const sel = [...document.querySelectorAll("label.field")].find((l) => l.textContent.startsWith("Profile"))?.querySelector("select");
+      if (!sel) return false; const set = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, "value").set; set.call(sel, "quick"); sel.dispatchEvent(new Event("change", { bubbles: true })); return true; })()`);
+    await sleep(300);
+    const resolution = await evaluate(`[...document.querySelectorAll("label.field")].find((l) => /^Resolution/.test(l.textContent))?.querySelector("input")?.value`);
+    check("Quick profile sets the solver settings", picked && Number(resolution) === 2, `resolution ${resolution}`);
+    const checksText = await evaluate(`document.querySelector(".preflight summary")?.textContent || ""`);
+    check("preflight: no errors for a valid plan", /0 error/.test(checksText), checksText);
+    const runEnabled = await evaluate(`[...document.querySelectorAll("button")].find((b) => b.textContent.trim() === "Run prediction")?.disabled === false`);
+    check("run enabled", runEnabled);
+    await clickText("Run prediction");
+    const t0 = Date.now();
+    const finished = await waitFor(`document.body.innerText.includes("Statistics of this floor")`, 240000);
+    check("a real ray-traced run finishes and gives floor statistics", finished, `${((Date.now() - t0) / 1000).toFixed(1)} s`);
+    await evaluate(`(() => { const d = document.querySelector(".prediction-stats"); if (d) d.open = true; })()`);
+    await sleep(200);
+    const statsText = await evaluate(`document.querySelector(".prediction-stats")?.innerText || ""`);
+    console.log(`STATS ${statsText.split(String.fromCharCode(10)).join(" | ").slice(0, 400)}`);
+    check("statistics report coverage and the policy", /evaluated area/.test(statsText) && /Area-weighted/.test(statsText));
+    check("history entry recorded", await waitFor(`document.body.innerText.includes("Prediction history (1)")`, 5000));
+    await shot("prediction-workspace.png");
+    const known = /synchronously unmount a root while React was already rendering/;
+    const fatal = errors.filter((e) => !known.test(String(e)));
+    check("prediction: no page errors", fatal.length === 0, fatal.map((e) => String(e).slice(0, 200)).join(" || "));
+    throw new Error("done");
+  }
   if (process.env.WIFI) {
     const renderer = async () =>
       evaluate(`(() => { const c = document.querySelector(".plan3d canvas"); const gl = c && (c.getContext("webgl2") || c.getContext("webgl")); const d = gl && gl.getExtension("WEBGL_debug_renderer_info"); return d ? gl.getParameter(d.UNMASKED_RENDERER_WEBGL) : "unknown"; })()`);

@@ -28,6 +28,21 @@ export const submitCellularPrediction = async (sceneId, request, fresh = false) 
     }),
   );
 
+export const submitDasDesign = async (action, design, sceneId, fresh = false) =>
+  json(await fetch("/api/cellular/designs", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ action, design, sceneId, fresh }),
+  }).catch(() => { throw Error(SERVICE_DOWN); }));
+
+export const cancelDasDesign = (id) =>
+  fetch(`/api/jobs/${id}/cancel`, { method: "POST" });
+
+export const evaluateDasBudget = async (body, signal) =>
+  json(await fetch("/api/cellular/budget", {
+    method: "POST", headers: { "content-type": "application/json" }, body, signal,
+  }).catch((error) => { throw signal?.aborted ? error : Error(SERVICE_DOWN); }));
+
 // Whether the license includes a separately sold module (development mode includes all).
 export async function licensedFeatures() {
   try {

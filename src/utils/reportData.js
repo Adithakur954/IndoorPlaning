@@ -2,9 +2,11 @@
 // prediction maps and the plan: no DOM and no drawing, so every number in the
 // report can be tested. Nothing here re-runs ray tracing; it only reads the
 // per-AP signal grids the simulation already produced.
+import { predictionStatistics } from "../infra/prediction/statistics.js";
 import { inside } from "./geometry.js";
 
 export const FLOOR_DBM = -150;
+
 
 // Planning profiles are editable assumptions, not standards.
 export const DEFAULT_PROFILES = [
@@ -198,26 +200,36 @@ export function noiseAssumptions(raw) {
   };
 }
 
+// Report statistics use the prediction statistics module (statistics.js), the
+// same calculation as the panels: cells at or below FLOOR_DBM are "no signal"
+// (evaluated, uncovered, not a sample). The report cells are already limited
+// to the receiver rooms, so each counts in full.
+const asSamples = (cells) =>
+  cells.map((c) => ({ x: c.x, z: c.z, step: c.step || 1, value: c.best > FLOOR_DBM ? c.best : null }));
+const fullWeights = (cells) => cells.map(() => ({ weight: 1, excluded: 0 }));
+
 export function signalStats(values) {
-  const heard = values.filter((v) => v > FLOOR_DBM);
+  const samples = values.map((v, i) => ({ x: i, z: 0, step: 1, value: v > FLOOR_DBM ? v : null }));
+  const s = predictionStatistics(samples, { metric: "rssi", weights: fullWeights(samples) });
   return {
     count: values.length,
-    min: heard.length ? Math.min(...heard) : NaN,
-    median: median(heard),
-    max: heard.length ? Math.max(...heard) : NaN,
+    min: s.percentiles ? s.percentiles.min : NaN,
+    median: s.percentiles ? s.percentiles.p50 : NaN,
+    max: s.percentiles ? s.percentiles.max : NaN,
   };
 }
 
 // Coverage of `cells` (their .best) at each threshold.
 export function coverageAt(cells, thresholds) {
-  const step = cells[0]?.step || 1;
+  const samples = asSamples(cells);
+  const weights = fullWeights(cells);
   return thresholds.map((thresholdDbm) => {
-    const covered = cells.filter((c) => c.best >= thresholdDbm).length;
+    const s = predictionStatistics(samples, { metric: "rssi", threshold: thresholdDbm, better: "higher", weights });
     return {
       thresholdDbm,
-      pct: cells.length ? (100 * covered) / cells.length : NaN,
-      coveredM2: covered * step * step,
-      totalM2: cells.length * step * step,
+      pct: cells.length ? s.coveragePct : NaN,
+      coveredM2: s.areaM2.covered,
+      totalM2: s.areaM2.evaluated,
     };
   });
 }

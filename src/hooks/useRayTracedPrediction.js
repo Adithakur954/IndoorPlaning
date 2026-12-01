@@ -1,6 +1,18 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { boundaryAreas } from "../utils/geometry.js";
 import { buildSceneZip } from "../utils/sceneExport.js";
+import { areaConfig, areaFloorIds, buildAreas } from "../infra/prediction/areas.js";
+import { wifiContractRequest } from "../infra/prediction/adapters.js";
+import {
+  cancelJob,
+  createRunGuard,
+  forgetRunningJob,
+  historyEntry,
+  predictionCacheKey,
+  rememberRunningJob,
+  runningJob,
+  withHistoryEntry,
+} from "../infra/prediction/jobs.js";
 import {
   getMap,
   getSimulation,
@@ -150,12 +162,24 @@ export function useRayTracedPrediction({
     };
   }, [saved?.jobId]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  // only the newest run may apply its result; a cancelled or replaced run is dropped
+  const guard = useRef(createRunGuard());
+  const active = useRef(null); // { jobId, abort }
   const runPrediction = async (options = {}) => {
     const auto = options?.auto === true;
     if (busy) return;
     if (!auto) showOnMap?.();
     setRun({ phase: "Building scene" });
     const stampAtStart = planStamp(plan);
+    const token = guard.current.begin();
+    const abort = new AbortController();
+    active.current = { jobId: null, abort };
+    const runFloors = areaFloorIds(plan, areaConfig(plan), plan.selectedFloorId);
+    const inputKey = predictionCacheKey(
+      wifiContractRequest(plan, { ...rtSettings, receiverGainDbi: Number(plan.rf?.rxGainDbi) || 0 }, { floorIds: runFloors, requestId: "key", areas: buildAreas(plan, areaConfig(plan), runFloors) }),
+      plan,
+      null,
+    );
     try {
       const { blob, warnings } = await buildSceneZip(plan, {});
       setRun({ phase: "Uploading scene", warnings });
@@ -165,17 +189,30 @@ export function useRayTracedPrediction({
         {
           ...rtSettings,
           receiverGainDbi: Number(plan.rf?.rxGainDbi) || 0,
+          // the floors chosen in the prediction area (all floors: not sent, as before)
+          ...(() => {
+            const ids = areaFloorIds(plan, areaConfig(plan), plan.selectedFloorId);
+            return ids ? { floorIds: ids } : {};
+          })(),
         },
         fresh,
       );
+      active.current = { jobId: job.id, abort };
+      rememberRunningJob("wifi", { jobId: job.id, planStamp: stampAtStart, startedAt: new Date().toISOString() });
       const status = await waitForSimulation(job.id, {
-        onStatus: (phase) =>
+        signal: abort.signal,
+        onStatus: (phase, progress) =>
+          guard.current.isCurrent(token) &&
           setRun({
-            phase: job.cached ? "Loading saved result" : phase,
+            phase: job.cached ? "Loading saved result" : progress?.stage ? `${phase}: ${progress.stage}` : phase,
             warnings,
+            jobId: job.id,
           }),
       });
+      forgetRunningJob("wifi");
+      if (!guard.current.isCurrent(token)) return; // a newer run (or a cancel) took over
       const maps = await loadMaps(job.id, status.result, plan);
+      if (!guard.current.isCurrent(token)) return;
       const finishedAt = new Date().toISOString();
       setRt({
         maps,
@@ -196,17 +233,79 @@ export function useRayTracedPrediction({
           planStamp: stampAtStart,
           modelVersion: status.result.model?.modelVersion,
           settings: rtSettings,
+          inputKey,
         },
         latestPlan.current.savedResults?.prediction?.jobId,
+      );
+      // the run in the project's history (summaries; the replaced run's map files are deleted)
+      mutate((p) =>
+        withHistoryEntry(
+          p,
+          historyEntry({ id: job.id, network: "wifi", jobId: job.id, result: status.result, inputKey, finishedAt, settings: rtSettings, warnings }),
+        ),
       );
       setRestoreNote(null);
       setFresh(false);
       if (!auto) setHeatmap(true);
       setRun({ warnings });
     } catch (error) {
+      forgetRunningJob("wifi");
+      if (!guard.current.isCurrent(token)) return;
       setRun({ error: error.message });
+    } finally {
+      if (active.current?.abort === abort) active.current = null;
     }
   };
+
+  // Cancel the running prediction: the service is asked to stop the worker
+  // (it kills the worker process); polling stops and the run's result is dropped.
+  const cancelPrediction = async () => {
+    const current = active.current;
+    if (!current) return;
+    guard.current.invalidate();
+    current.abort.abort();
+    active.current = null;
+    forgetRunningJob("wifi");
+    if (!current.jobId) {
+      setRun({ cancelled: true, error: "Cancelled before the job was submitted." });
+      return;
+    }
+    const r = await cancelJob(current.jobId);
+    setRun({
+      cancelled: true,
+      error: r.confirmed
+        ? "Cancelled: the simulation service stopped the worker."
+        : r.requested
+          ? "Cancel requested: the service stops the worker; its status was not confirmed yet."
+          : "The cancel request did not reach the simulation service; the job may still be running there.",
+    });
+  };
+
+  // after a page refresh: a run that was still going is picked up again
+  useEffect(() => {
+    const pending = runningJob("wifi");
+    if (!pending || busy || rt.jobId === pending.jobId) return;
+    const token = guard.current.begin();
+    const abort = new AbortController();
+    active.current = { jobId: pending.jobId, abort };
+    setRun({ phase: "Reconnecting to the running job", jobId: pending.jobId });
+    waitForSimulation(pending.jobId, { signal: abort.signal, onStatus: (phase) => guard.current.isCurrent(token) && setRun({ phase, jobId: pending.jobId }) })
+      .then(async (status) => {
+        forgetRunningJob("wifi");
+        if (!guard.current.isCurrent(token)) return;
+        const maps = await loadMaps(pending.jobId, status.result, latestPlan.current);
+        if (!guard.current.isCurrent(token)) return;
+        setRt({ maps, active: true, result: status.result, planStamp: pending.planStamp, jobId: pending.jobId, finishedAt: new Date().toISOString() });
+        setRun({ warnings: ["Picked up the run that was going before the page was reloaded (not saved to the project until the next run)."] });
+      })
+      .catch((e) => {
+        forgetRunningJob("wifi");
+        if (guard.current.isCurrent(token)) setRun({ error: e.message });
+      })
+      .finally(() => {
+        if (active.current?.abort === abort) active.current = null;
+      });
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Hides the heatmap so only the building is shown. The run stays loaded and
   // saved: "Show heatmap" brings it back without simulating again.
@@ -259,6 +358,7 @@ export function useRayTracedPrediction({
 
   return {
     rtSettings,
+    cancelPrediction,
     setRtSettings,
     run,
     busy,

@@ -3,6 +3,16 @@ import Field from "../ui/Field.jsx";
 import { timeLabel } from "../../utils/savedResults.js";
 import NoiseSettings from "./NoiseSettings.jsx";
 import { formatArea, useMeasurementUnit } from "../../utils/measurementUnits.jsx";
+import PredictionWorkspace from "./PredictionWorkspace.jsx";
+import { usePredictionPreflight } from "../../hooks/usePredictionPreflight.js";
+import { wifiContractRequest } from "../../infra/prediction/adapters.js";
+import { areaConfig, areaFloorIds, buildAreas } from "../../infra/prediction/areas.js";
+import { samplesFromCells } from "../../infra/prediction/statistics.js";
+import { statisticsAsync } from "../../infra/prediction/statisticsClient.js";
+import { predictionCacheKey, resultStatus } from "../../infra/prediction/jobs.js";
+import { calibrationRequest, logsFromTable, measurementsFromLogs, parseCsv, predictedVsMeasured } from "../../infra/prediction/measurements.js";
+import { throughputAvailability } from "../../infra/prediction/capacityBridge.js";
+import { downloadBlob } from "../../utils/sceneExport.js";
 
 const open = (v) =>
   v === null || v === undefined || !Number.isFinite(Number(v));
@@ -25,6 +35,9 @@ export default function PredictionPanel({
   predictionMetric,
   predictionRanges,
   weakBelowDbm,
+  mutate,
+  setTool,
+  floorId,
 }) {
   const unit = useMeasurementUnit();
   const {
@@ -46,6 +59,68 @@ export default function PredictionPanel({
     removeOptimizedAps,
   } = prediction;
   const optimizedAps = plan.sources.filter((s) => s.origin === "optimized");
+  // the run as a contract request, for the checks before it is submitted
+  const area = areaConfig(plan);
+  const runFloors = areaFloorIds(plan, area, floorId || plan.selectedFloorId);
+  const request = React.useMemo(
+    () =>
+      plan.sources.some((s) => s.kind !== "cellular" && s.kind !== "das")
+        ? wifiContractRequest(plan, { ...rtSettings, receiverGainDbi: Number(plan.rf?.rxGainDbi) || 0 }, {
+            floorIds: runFloors,
+            requestId: "preview",
+            areas: buildAreas(plan, area, runFloors),
+          })
+        : null,
+    [plan, rtSettings], // eslint-disable-line react-hooks/exhaustive-deps
+  );
+  const { caps, report } = usePredictionPreflight(plan, request);
+  const inputKey = React.useMemo(() => (request ? predictionCacheKey(request, plan, null) : null), [request, plan]);
+  const history = (plan.predictionHistory || []).filter((h) => h.network === "wifi");
+  const currentEntry = history.find((h) => h.jobId === rt.jobId) || null;
+  const statusText = { current: "current", stale: "inputs changed since", incompatible: "other model version", none: "" };
+  // measurements: the project's logs; compared with this floor's simulated cells
+  const measureFloor = floorId || plan.selectedFloorId;
+  const [calFraction, setCalFraction] = React.useState(0.5);
+  const [importNote, setImportNote] = React.useState(null);
+  const measurements = React.useMemo(() => measurementsFromLogs(plan, { floorIds: [measureFloor], fraction: calFraction }), [plan, measureFloor, calFraction]);
+  const comparison = React.useMemo(() => {
+    const cells = rt.maps?.[measureFloor];
+    if (!cells?.length || !measurements.some((m) => m.rssiDbm !== null)) return null;
+    const at = (fid, x, z) => {
+      if (fid !== measureFloor) return undefined;
+      const c = cells.find((q) => Math.abs(q.x - x) <= q.step / 2 + 1e-9 && Math.abs(q.z - z) <= q.step / 2 + 1e-9);
+      return c ? (c.noSignal ? null : c.dbm) : undefined;
+    };
+    return predictedVsMeasured(measurements, at, "rssi");
+  }, [rt.maps, measureFloor, measurements]);
+  const importMeasurements = async (file) => {
+    if (!file) return;
+    const table = parseCsv(await file.text());
+    const { logs, errors } = logsFromTable(table, { floorId: measureFloor, floors: plan.floors, idPrefix: `m${Date.now().toString(36)}-` });
+    if (logs.length) mutate((p) => ({ ...p, logs: [...(p.logs || []), ...logs] }));
+    setImportNote(`${logs.length} measurement point(s) added${errors.length ? `; ${errors.length} row(s) skipped (${errors[0].row ? `row ${errors[0].row}: ` : ""}${errors[0].message})` : ""}.`);
+  };
+  const throughput = throughputAvailability(caps, "wifi");
+  // the authoritative statistics of this floor's simulated samples (statistics.js)
+  const statsFloor = floorId || plan.selectedFloorId;
+  // computed in a Web Worker for large floors (statisticsClient.js); the same function as inline
+  const [floorStats, setFloorStats] = React.useState(null);
+  React.useEffect(() => {
+    const cells = rt.maps?.[statsFloor];
+    if (!cells?.length) return setFloorStats(null);
+    let alive = true;
+    const [floorArea] = buildAreas(plan, area, [statsFloor]);
+    const opts = { area: floorArea, bins: [-120, -90, -80, -75, -70, -67, -60, -50, -20] };
+    Promise.all([
+      statisticsAsync(samplesFromCells(cells, "dbm"), { metric: "rssi", threshold: weakBelowDbm, ...opts }),
+      cells.some((c) => Number.isFinite(c.snr)) ? statisticsAsync(samplesFromCells(cells, "snr"), { metric: "snr", threshold: 25, area: floorArea }) : null,
+    ])
+      .then(([rssi, snr]) => alive && setFloorStats({ rssi, snr }))
+      .catch(() => alive && setFloorStats(null));
+    return () => {
+      alive = false;
+    };
+  }, [rt.maps, statsFloor, plan.rooms, plan.boundaries, plan.rf, weakBelowDbm]); // eslint-disable-line react-hooks/exhaustive-deps
   return (
     <>
       <div className="inspector-fields">
@@ -70,14 +145,33 @@ export default function PredictionPanel({
         ))}
       </div>
       <NoiseSettings settings={rtSettings} setSettings={setRtSettings} />
+      {mutate && (
+        <PredictionWorkspace
+          plan={plan}
+          mutate={mutate}
+          technology="wifi"
+          settings={rtSettings}
+          onSettings={(patch) => setRtSettings((s) => ({ ...s, ...patch }))}
+          caps={caps}
+          report={report}
+          floorId={floorId || plan.selectedFloorId}
+          setTool={setTool}
+        />
+      )}
       <button
         className="primary"
         type="button"
         onClick={runPrediction}
-        disabled={busy || !plan.sources.length}
+        disabled={busy || !plan.sources.length || Boolean(report?.blocking)}
+        title={report?.blocking ? "Fix the errors in the checks first" : undefined}
       >
         {busy ? `${run.phase}…` : "Run prediction"}
       </button>
+      {busy && prediction.cancelPrediction && (
+        <button type="button" onClick={prediction.cancelPrediction}>
+          Cancel run
+        </button>
+      )}
       <button
         type="button"
         onClick={heatmapOn ? clearPrediction : showPrediction}
@@ -135,6 +229,101 @@ export default function PredictionPanel({
           ⚠ {w}
         </small>
       ))}
+      {history.length > 0 && (
+        <details className="inspector-section prediction-history">
+          <summary>Prediction history ({history.length})</summary>
+          <ul className="history-list">
+            {history.map((h) => {
+              const st = resultStatus(h, { key: inputKey, modelVersion: rt.result?.model?.modelVersion || null });
+              const base = currentEntry && h !== currentEntry ? currentEntry : null;
+              return (
+                <li key={h.id}>
+                  <strong>{timeLabel ? timeLabel(h.finishedAt) : h.finishedAt}</strong> · {statusText[st]}
+                  {h.jobId === rt.jobId ? " · shown" : ""}
+                  <br />
+                  {h.floors.map((f) => {
+                    const b = base?.floors.find((x) => x.floorId === f.floorId && x.frequencyMHz === f.frequencyMHz);
+                    const cov = f.weakFraction !== undefined ? 100 * (1 - f.weakFraction) : null;
+                    const bcov = b?.weakFraction !== undefined ? 100 * (1 - b.weakFraction) : null;
+                    return (
+                      <small key={`${f.floorId}-${f.frequencyMHz}`} style={{ display: "block" }}>
+                        {plan.floors.find((x) => x.id === f.floorId)?.name || f.floorId} {f.frequencyMHz ? `${f.frequencyMHz} MHz` : ""}:
+                        {cov !== null ? ` ${cov.toFixed(1)} % above the weak threshold` : ""}
+                        {f.median !== null ? ` · median ${f.median.toFixed(1)} dBm` : ""}
+                        {b && bcov !== null && cov !== null ? ` (shown run: ${bcov >= cov ? "+" : ""}${(bcov - cov).toFixed(1)} points)` : ""}
+                      </small>
+                    );
+                  })}
+                </li>
+              );
+            })}
+          </ul>
+          <small className="hint">
+            Kept as summaries: when a run replaces another, the service deletes the older run's map files. Cell-by-cell comparison needs both maps on the same grid.
+          </small>
+        </details>
+      )}
+      {mutate && (
+        <details className="inspector-section prediction-measurements">
+          <summary>Measurements and calibration ({measurements.length} on this floor)</summary>
+          <label className="file-button">
+            Import measurements (CSV: x, z in plan metres, floor, RSSI / RSRP / SINR …)
+            <input type="file" accept=".csv,.txt" onChange={(e) => importMeasurements(e.target.files?.[0])} />
+          </label>
+          {importNote && <small className="hint">{importNote}</small>}
+          <Field label="Share used for calibration (rest validates)" type="number" min={0} value={calFraction}
+            onChange={(v) => setCalFraction(Math.min(1, Math.max(0, Number(v))))} />
+          {comparison?.all ? (
+            <div className="mini-stat">
+              <strong>Predicted − measured RSSI</strong> ({comparison.counts.compared} of {comparison.counts.measurements} points)
+              {[["All", comparison.all], ["Calibration", comparison.calibration], ["Validation", comparison.validation]]
+                .filter(([, v]) => v)
+                .map(([name, v]) => (
+                  <small key={name} style={{ display: "block" }}>
+                    {name}: n {v.n} · mean error {v.meanError.toFixed(1)} dB · MAE {v.mae.toFixed(1)} · RMSE {v.rmse.toFixed(1)} · P90 |error| {v.p90AbsError.toFixed(1)} dB
+                  </small>
+                ))}
+              <small className="hint">
+                {comparison.definition}. Not compared: {comparison.counts.noMeasurement} without RSSI, {comparison.counts.noPrediction} outside the prediction,{" "}
+                {comparison.counts.noSignal} where no signal was predicted.
+              </small>
+            </div>
+          ) : (
+            <small className="hint">Run a prediction and import measurements with RSSI on this floor to compare them.</small>
+          )}
+          <button type="button" disabled={!measurements.length}
+            onClick={() =>
+              downloadBlob(
+                new Blob([JSON.stringify(calibrationRequest(measurements, { file: "project logs" }), null, 2)], { type: "application/json" }),
+                "calibration-request.json",
+              )
+            }>
+            Download calibration request (for the RF worker)
+          </button>
+          <small className="hint">Corrections are fitted by the RF worker from calibration points only; validation points are kept for checking.</small>
+          <small className="hint">
+            Throughput: {throughput.available ? `${throughput.label}. ${throughput.caveats.join(" ")}` : throughput.caveats.join(" ")}
+          </small>
+        </details>
+      )}
+      {floorStats && (
+        <details className="inspector-section prediction-stats">
+          <summary>Statistics of this floor (simulated samples)</summary>
+          {[["RSSI", floorStats.rssi, "dBm"], ["SNR", floorStats.snr, "dB"]].filter(([, s]) => s).map(([name, s, u]) => (
+            <div key={name} className="mini-stat">
+              <strong>{name}</strong>
+              {s.threshold !== null && ` · ${s.coveragePct?.toFixed(1)} % of the evaluated area at ${s.threshold} ${u} or better`}
+              {s.percentiles && ` · P10 ${s.percentiles.p10.toFixed(1)} · median ${s.percentiles.p50.toFixed(1)} · P90 ${s.percentiles.p90.toFixed(1)} ${u}`}
+              <br />
+              <small>
+                Evaluated {formatArea(s.areaM2.evaluated, unit, 1)} · no signal {s.noSignalPct?.toFixed(1)} %
+                {s.areaM2.excluded > 0 ? ` · excluded ${formatArea(s.areaM2.excluded, unit, 1)}` : ""}
+              </small>
+            </div>
+          ))}
+          <small className="hint">{floorStats.rssi.policy}</small>
+        </details>
+      )}
       {rt.result && (
         <>
           {noApsLeft && (
