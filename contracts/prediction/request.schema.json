@@ -1,0 +1,783 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://s-tracer.local/contracts/prediction/1/request.schema.json",
+  "title": "Prediction request",
+  "description": "One prediction run: the building scene, the carriers, the transmitters, where to predict and how. Coordinates are building-global metres (see README: x east, y up, z south in plan; y = floor elevation + height above floor). Contract 1.x. The application converts it to the current worker payloads with the adapters in src/infra/prediction/adapters.js.",
+  "type": "object",
+  "required": [
+    "contractVersion",
+    "requestId",
+    "network",
+    "scene",
+    "carriers",
+    "transmitters",
+    "receivers",
+    "solver",
+    "metrics"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "contractVersion": {
+      "type": "string",
+      "pattern": "^1\\.[0-9]+\\.[0-9]+$"
+    },
+    "requestId": {
+      "type": "string",
+      "minLength": 1
+    },
+    "createdAt": {
+      "type": "string"
+    },
+    "project": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        }
+      }
+    },
+    "network": {
+      "enum": [
+        "wifi",
+        "cellular"
+      ]
+    },
+    "coordinateSystem": {
+      "description": "Fixed for contract 1.x; present so a consumer can assert it.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "frame",
+        "units",
+        "up"
+      ],
+      "properties": {
+        "frame": {
+          "const": "building"
+        },
+        "units": {
+          "const": "m"
+        },
+        "up": {
+          "const": "y"
+        },
+        "planAxes": {
+          "const": "x-east,z-south"
+        },
+        "sceneTransform": {
+          "const": "scene(x,y,z) = (x, -z, y)"
+        }
+      }
+    },
+    "scene": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "format",
+        "floors"
+      ],
+      "properties": {
+        "format": {
+          "const": "sionna-xml-ply"
+        },
+        "sceneId": {
+          "type": "string"
+        },
+        "contentSha256": {
+          "type": "string"
+        },
+        "floors": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "id",
+              "elevationM"
+            ],
+            "properties": {
+              "id": {
+                "type": "string",
+                "minLength": 1
+              },
+              "name": {
+                "type": "string"
+              },
+              "elevationM": {
+                "type": "number"
+              }
+            }
+          }
+        },
+        "floorScope": {
+          "description": "'all': every floor of the building is predicted (the list is informative); 'selected': only the listed floors.",
+          "enum": [
+            "all",
+            "selected"
+          ]
+        }
+      }
+    },
+    "carriers": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "technology",
+          "frequencyMHz",
+          "bandwidthMHz"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "label": {
+            "type": "string"
+          },
+          "technology": {
+            "enum": [
+              "wifi",
+              "lte",
+              "nr"
+            ]
+          },
+          "operator": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "band": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "channel": {
+            "type": [
+              "number",
+              "string",
+              "null"
+            ]
+          },
+          "frequencyMHz": {
+            "type": "number",
+            "exclusiveMinimum": 0
+          },
+          "bandwidthMHz": {
+            "type": "number",
+            "exclusiveMinimum": 0
+          },
+          "scsKHz": {
+            "enum": [
+              15,
+              30,
+              60,
+              120
+            ]
+          },
+          "resourceBlocks": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "referenceSignal": {
+            "description": "How RSRP is derived from total carrier power. 'equalSpread' is the current worker model: RSRP = carrier power - 10*log10(12 * resourceBlocks). Other models are reserved for the RF worker.",
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "model"
+            ],
+            "properties": {
+              "model": {
+                "enum": [
+                  "equalSpread",
+                  "rsEpre",
+                  "ssbEpre"
+                ]
+              },
+              "offsetDb": {
+                "type": "number"
+              },
+              "rsBoostDb": {
+                "type": "number"
+              }
+            }
+          },
+          "loadingFraction": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1
+          },
+          "noiseFloor20MHzDbm": {
+            "type": "number",
+            "minimum": -130,
+            "maximum": -50
+          }
+        }
+      }
+    },
+    "transmitters": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "floorId",
+          "carrierId",
+          "positionM",
+          "power",
+          "antenna"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "equipmentId": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "floorId": {
+            "type": "string"
+          },
+          "carrierId": {
+            "type": "string"
+          },
+          "sectorId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "operator": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "positionM": {
+            "$ref": "#/$defs/point3"
+          },
+          "mountingHeightM": {
+            "type": "number",
+            "minimum": 0
+          },
+          "mountingHeightEstimated": {
+            "type": "boolean"
+          },
+          "power": {
+            "description": "Exactly one reference point. eirp: radiated power including antenna gain (the Wi-Fi worker's isotropic model). antennaPort: power at the antenna input (cellular; the pattern adds gain). The adapter never adds gain twice.",
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "reference",
+              "dBm"
+            ],
+            "properties": {
+              "reference": {
+                "enum": [
+                  "eirp",
+                  "antennaPort",
+                  "conducted"
+                ]
+              },
+              "dBm": {
+                "type": "number",
+                "minimum": -60,
+                "maximum": 80
+              },
+              "conductedDbm": {
+                "type": "number"
+              },
+              "feederLossDb": {
+                "type": "number",
+                "minimum": 0
+              },
+              "source": {
+                "enum": [
+                  "typed",
+                  "das",
+                  "catalogue"
+                ]
+              },
+              "estimated": {
+                "type": "boolean"
+              }
+            }
+          },
+          "antenna": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "gainDbi"
+            ],
+            "properties": {
+              "gainDbi": {
+                "type": "number",
+                "minimum": -20,
+                "maximum": 30
+              },
+              "patternId": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "azimuthDeg": {
+                "type": "number"
+              },
+              "downtiltDeg": {
+                "type": "number"
+              },
+              "mechanicalTiltDeg": {
+                "type": "number"
+              },
+              "electricalTiltDeg": {
+                "type": "number"
+              },
+              "mount": {
+                "enum": [
+                  "wall",
+                  "ceiling",
+                  "pole",
+                  "unknown"
+                ]
+              },
+              "polarization": {
+                "enum": [
+                  "V",
+                  "H",
+                  "X",
+                  "unknown"
+                ]
+              },
+              "gainIncludedInPower": {
+                "type": "boolean"
+              }
+            }
+          },
+          "feed": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "kind": {
+                "enum": [
+                  "direct",
+                  "das"
+                ]
+              },
+              "sourceId": {
+                "type": "string"
+              },
+              "pathLossDb": {
+                "type": "number",
+                "minimum": 0
+              },
+              "estimated": {
+                "type": "boolean"
+              }
+            }
+          },
+          "mimo": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "layers": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 8
+              }
+            }
+          }
+        }
+      }
+    },
+    "antennaPatterns": {
+      "type": "object",
+      "additionalProperties": {
+        "$ref": "#/$defs/pattern"
+      }
+    },
+    "receivers": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "gridSizeM",
+        "heightsM",
+        "areas"
+      ],
+      "properties": {
+        "gridSizeM": {
+          "type": "number",
+          "minimum": 0.1,
+          "maximum": 10
+        },
+        "heightsM": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 20
+          }
+        },
+        "heightsEstimated": {
+          "type": "boolean"
+        },
+        "antennaGainDbi": {
+          "type": "number",
+          "minimum": -20,
+          "maximum": 30
+        },
+        "bodyLossDb": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 40
+        },
+        "noiseFigureDb": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 20
+        },
+        "areas": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "floorId",
+              "include"
+            ],
+            "properties": {
+              "floorId": {
+                "type": "string"
+              },
+              "include": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/$defs/polygon"
+                }
+              },
+              "exclude": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/$defs/polygon"
+                }
+              },
+              "source": {
+                "enum": [
+                  "floor",
+                  "rooms",
+                  "boundary",
+                  "drawn"
+                ]
+              }
+            }
+          }
+        },
+        "verticalSections": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "a",
+              "b",
+              "fromYM",
+              "toYM"
+            ],
+            "properties": {
+              "a": {
+                "$ref": "#/$defs/point2"
+              },
+              "b": {
+                "$ref": "#/$defs/point2"
+              },
+              "fromYM": {
+                "type": "number"
+              },
+              "toYM": {
+                "type": "number"
+              }
+            }
+          }
+        }
+      }
+    },
+    "solver": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "engine",
+        "maxDepth",
+        "samplesPerTx"
+      ],
+      "properties": {
+        "engine": {
+          "const": "sionna-rt"
+        },
+        "profile": {
+          "enum": [
+            "quick",
+            "standard",
+            "detailed",
+            "highPrecision",
+            "custom"
+          ]
+        },
+        "maxDepth": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 20
+        },
+        "samplesPerTx": {
+          "type": "integer",
+          "minimum": 10000,
+          "maximum": 100000000
+        },
+        "reflection": {
+          "type": "boolean"
+        },
+        "refraction": {
+          "type": "boolean"
+        },
+        "diffraction": {
+          "type": "boolean"
+        },
+        "diffuseReflection": {
+          "type": "boolean"
+        },
+        "seed": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "device": {
+          "enum": [
+            "auto",
+            "gpu",
+            "cpu"
+          ]
+        },
+        "cpuThreads": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 256
+        }
+      }
+    },
+    "metrics": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "string",
+        "pattern": "^[a-z][a-zA-Z0-9]*$"
+      }
+    },
+    "thresholds": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "number"
+      }
+    },
+    "materials": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "overrides": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "permittivity": {
+                "type": "number",
+                "minimum": 1
+              },
+              "conductivity": {
+                "type": "number",
+                "minimum": 0
+              },
+              "lossDb": {
+                "type": "number",
+                "minimum": 0
+              },
+              "thicknessM": {
+                "type": "number",
+                "exclusiveMinimum": 0
+              },
+              "referenceThicknessM": {
+                "type": "number",
+                "exclusiveMinimum": 0
+              },
+              "source": {
+                "enum": [
+                  "catalogue",
+                  "measured",
+                  "calibrated",
+                  "typed"
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    "calibrationProfileId": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "warnings": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "sectors": {
+      "description": "Cellular sectors (cells) by id; transmitters reference them by sectorId.",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          }
+        }
+      }
+    }
+  },
+  "$defs": {
+    "point2": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "x",
+        "z"
+      ],
+      "properties": {
+        "x": {
+          "type": "number"
+        },
+        "z": {
+          "type": "number"
+        }
+      }
+    },
+    "point3": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "x",
+        "y",
+        "z"
+      ],
+      "properties": {
+        "x": {
+          "type": "number"
+        },
+        "y": {
+          "type": "number"
+        },
+        "z": {
+          "type": "number"
+        }
+      }
+    },
+    "polygon": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "outer"
+      ],
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "outer": {
+          "type": "array",
+          "minItems": 3,
+          "items": {
+            "$ref": "#/$defs/point2"
+          }
+        },
+        "holes": {
+          "type": "array",
+          "items": {
+            "type": "array",
+            "minItems": 3,
+            "items": {
+              "$ref": "#/$defs/point2"
+            }
+          }
+        }
+      }
+    },
+    "pattern": {
+      "description": "Antenna pattern at the carrier frequency as two attenuation cuts (dB below peak): h[0..359] by azimuth from boresight (counter-clockwise seen from above), v[0..180] by zenith angle (90 = horizon). Gain toward a direction = gainDbi - min(h + v, maxAttDb). This is the existing worker format (antennaPattern.js / patterns.py). 'source' says where the data came from (catalogue parametric model or an imported MSI/Planet file).",
+      "type": "object",
+      "required": [
+        "format",
+        "gainDbi",
+        "h",
+        "v",
+        "maxAttDb"
+      ],
+      "properties": {
+        "format": {
+          "const": "cuts"
+        },
+        "model": {
+          "type": "string"
+        },
+        "source": {
+          "type": "string"
+        },
+        "gainDbi": {
+          "type": "number"
+        },
+        "maxAttDb": {
+          "type": "number",
+          "minimum": 0
+        },
+        "h": {
+          "type": "array",
+          "minItems": 360,
+          "maxItems": 360,
+          "items": {
+            "type": "number"
+          }
+        },
+        "v": {
+          "type": "array",
+          "minItems": 181,
+          "maxItems": 181,
+          "items": {
+            "type": "number"
+          }
+        }
+      }
+    }
+  }
+}

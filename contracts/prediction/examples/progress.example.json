@@ -1,0 +1,12 @@
+{
+  "jobId": "job-lte-example",
+  "phase": "running",
+  "stage": "Ground: ray tracing",
+  "done": 1,
+  "total": 2,
+  "fraction": 0.5,
+  "floorId": "f0",
+  "transmitterIndex": null,
+  "message": null,
+  "updatedAt": "2026-12-01T10:00:00Z"
+}

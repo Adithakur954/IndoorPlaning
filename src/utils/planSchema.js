@@ -7,8 +7,10 @@
 //   `holes`). Their walls stay in `interiorWalls` with their own material,
 //   height and openings; such a room emits no walls of its own. Version-1 data
 //   is valid version-2 data, so migrating only stamps the version and repairs
-//   malformed wall-bound fields. No room, wall, opening, equipment or cable is
-//   changed, re-numbered or removed.
+//   malformed wall-bound fields. Legacy built-in antenna references are also
+//   updated to the equivalent generic profiles.
+
+import { genericAntennaModelId } from "../infra/cellular/builtInAntennas.js";
 
 export const PLAN_SCHEMA_VERSION = 2;
 
@@ -65,9 +67,36 @@ export function migratePlan(input) {
       return fixed;
     });
   }
+  const importedAntennas = plan.cellular?.catalogue?.antennas || {};
+  const renameAntenna = (id) =>
+    Object.hasOwn(importedAntennas, id) ? id : genericAntennaModelId(id);
+  const sources = Array.isArray(plan.sources) ? plan.sources.map((source) => {
+    if (source.kind !== "cellular") return source;
+    const antennaModelId = renameAntenna(source.antennaModelId);
+    return antennaModelId === source.antennaModelId ? source : { ...source, antennaModelId };
+  }) : undefined;
+  const settings = plan.cellular?.settings;
+  const defaultAntennaModelId = renameAntenna(settings?.defaultAntennaModelId);
+  const approval = plan.cellular?.optimizationParts;
+  const approvedAntennas = Array.isArray(approval?.antennas)
+    ? approval.antennas.map(renameAntenna)
+    : undefined;
+  const settingsChanged = settings && defaultAntennaModelId !== settings.defaultAntennaModelId;
+  const approvalChanged = approvedAntennas?.some((id, i) => id !== approval.antennas[i]);
+  const sourcesChanged = sources?.some((source, i) => source !== plan.sources[i]);
+  if (settingsChanged || approvalChanged || sourcesChanged) changes.push("Updated built-in antenna IDs to generic profiles.");
+
   const out = {
     ...plan,
     rooms: rooms ?? plan.rooms,
+    ...(sourcesChanged && { sources }),
+    ...((settingsChanged || approvalChanged) && {
+      cellular: {
+        ...plan.cellular,
+        ...(settingsChanged && { settings: { ...settings, defaultAntennaModelId } }),
+        ...(approvalChanged && { optimizationParts: { ...approval, antennas: approvedAntennas } }),
+      },
+    }),
     schemaVersion: PLAN_SCHEMA_VERSION,
   };
   if (from < 2)

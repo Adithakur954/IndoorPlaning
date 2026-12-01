@@ -1,0 +1,148 @@
+{
+  "contractVersion": "1.0.0",
+  "requestId": "example-wifi",
+  "network": "wifi",
+  "coordinateSystem": {
+    "frame": "building",
+    "units": "m",
+    "up": "y",
+    "planAxes": "x-east,z-south",
+    "sceneTransform": "scene(x,y,z) = (x, -z, y)"
+  },
+  "scene": {
+    "format": "sionna-xml-ply",
+    "floorScope": "selected",
+    "floors": [
+      {
+        "id": "f0",
+        "name": "Ground",
+        "elevationM": 0
+      }
+    ]
+  },
+  "carriers": [
+    {
+      "id": "wifi-5180-40",
+      "technology": "wifi",
+      "frequencyMHz": 5180,
+      "bandwidthMHz": 40,
+      "channel": 36,
+      "noiseFloor20MHzDbm": -88
+    },
+    {
+      "id": "wifi-2437-20",
+      "technology": "wifi",
+      "frequencyMHz": 2437,
+      "bandwidthMHz": 20,
+      "channel": 6,
+      "noiseFloor20MHzDbm": -86
+    }
+  ],
+  "transmitters": [
+    {
+      "id": "ap1",
+      "equipmentId": "ap1",
+      "name": "AP-1",
+      "floorId": "f0",
+      "carrierId": "wifi-5180-40",
+      "positionM": {
+        "x": 5,
+        "y": 2.7,
+        "z": 5
+      },
+      "mountingHeightM": 2.7,
+      "power": {
+        "reference": "conducted",
+        "dBm": 20,
+        "source": "typed"
+      },
+      "antenna": {
+        "gainDbi": 4,
+        "patternId": null,
+        "gainIncludedInPower": false
+      },
+      "feed": {
+        "kind": "direct"
+      }
+    },
+    {
+      "id": "ap2",
+      "equipmentId": "ap2",
+      "name": "AP-2",
+      "floorId": "f0",
+      "carrierId": "wifi-2437-20",
+      "positionM": {
+        "x": 15,
+        "y": 2.7,
+        "z": 5
+      },
+      "mountingHeightM": 2.7,
+      "power": {
+        "reference": "conducted",
+        "dBm": 17,
+        "source": "typed"
+      },
+      "antenna": {
+        "gainDbi": 3,
+        "patternId": null,
+        "gainIncludedInPower": false
+      },
+      "feed": {
+        "kind": "direct"
+      }
+    }
+  ],
+  "receivers": {
+    "gridSizeM": 1,
+    "heightsM": [
+      1.5
+    ],
+    "antennaGainDbi": 0,
+    "areas": [
+      {
+        "floorId": "f0",
+        "include": [
+          {
+            "id": "r0",
+            "outer": [
+              {
+                "x": 0,
+                "z": 0
+              },
+              {
+                "x": 20,
+                "z": 0
+              },
+              {
+                "x": 20,
+                "z": 10
+              },
+              {
+                "x": 0,
+                "z": 10
+              }
+            ]
+          }
+        ],
+        "source": "rooms"
+      }
+    ]
+  },
+  "solver": {
+    "engine": "sionna-rt",
+    "maxDepth": 5,
+    "samplesPerTx": 1000000,
+    "reflection": true,
+    "refraction": true,
+    "diffraction": false,
+    "device": "auto"
+  },
+  "metrics": [
+    "rssi",
+    "snr",
+    "bestAp"
+  ],
+  "thresholds": {
+    "rssi": -67
+  }
+}

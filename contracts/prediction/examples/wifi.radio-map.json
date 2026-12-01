@@ -1,0 +1,117 @@
+{
+  "contractVersion": "1.0.0",
+  "floorId": "f0",
+  "floorName": "Ground",
+  "carrierId": "wifi-5180-40",
+  "technology": "wifi",
+  "frequencyMHz": 5180,
+  "receiverHeightM": 1.5,
+  "grid": {
+    "cellSizeM": 1,
+    "nx": 3,
+    "nz": 2,
+    "xCentersM": [
+      0.5,
+      1.5,
+      2.5
+    ],
+    "zCentersM": [
+      0.5,
+      1.5
+    ],
+    "order": "row-major:z,x"
+  },
+  "metrics": {
+    "rssi": {
+      "unit": "dBm",
+      "kind": "continuous",
+      "values": [
+        -41.2,
+        -48.5,
+        null,
+        -52.3,
+        -60.1,
+        -71.4
+      ]
+    },
+    "snr": {
+      "unit": "dB",
+      "kind": "continuous",
+      "values": [
+        46.8,
+        39.5,
+        null,
+        35.7,
+        27.9,
+        16.6
+      ]
+    },
+    "totalPower": {
+      "unit": "dBm",
+      "kind": "continuous",
+      "values": [
+        -41,
+        -48.1,
+        null,
+        -51.9,
+        -59.2,
+        -70.8
+      ]
+    },
+    "bestAp": {
+      "unit": "index",
+      "kind": "categorical",
+      "labelSet": "accessPoints",
+      "values": [
+        0,
+        0,
+        null,
+        0,
+        1,
+        1
+      ]
+    }
+  },
+  "labels": {
+    "accessPoints": [
+      {
+        "id": "ap1",
+        "name": "AP-1"
+      },
+      {
+        "id": "ap2",
+        "name": "AP-2"
+      }
+    ]
+  },
+  "perTransmitter": {
+    "metric": "rssi",
+    "labelSet": "accessPoints",
+    "values": [
+      [
+        -41.2,
+        -48.5,
+        null,
+        -52.3,
+        -62,
+        -75
+      ],
+      [
+        -55,
+        -58,
+        null,
+        -60,
+        -60.1,
+        -71.4
+      ]
+    ]
+  },
+  "definitions": {
+    "rssi": "Predicted received power at the receiver position (dBm). Physics-based estimate; not a measured Wi-Fi RSSI.",
+    "snr": "Strongest AP's received power minus the noise floor of its band and channel width."
+  },
+  "provenance": {
+    "adaptedFrom": "sionna_worker map v0",
+    "modelVersion": "fixture000000000"
+  }
+}

@@ -1,0 +1,21 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://s-tracer.local/contracts/prediction/1/progress.schema.json",
+  "title": "Job progress",
+  "description": "Status of a running job as polled from the service. The current workers write {done, total, stage} to progress.json and the service reports its phase; the adapter maps both into this form.",
+  "type": "object",
+  "required": ["jobId", "phase"],
+  "additionalProperties": false,
+  "properties": {
+    "jobId": { "type": "string" },
+    "phase": { "enum": ["preparing", "uploading", "queued", "running", "processing", "done", "failed", "cancelled"] },
+    "stage": { "type": ["string", "null"] },
+    "done": { "type": ["integer", "null"], "minimum": 0 },
+    "total": { "type": ["integer", "null"], "minimum": 0 },
+    "fraction": { "type": ["number", "null"], "minimum": 0, "maximum": 1 },
+    "floorId": { "type": ["string", "null"] },
+    "transmitterIndex": { "type": ["integer", "null"] },
+    "message": { "type": ["string", "null"] },
+    "updatedAt": { "type": ["string", "null"] }
+  }
+}

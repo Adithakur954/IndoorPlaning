@@ -216,14 +216,14 @@ import { cellStats, cellularCellLookup, cellularCells } from "../src/infra/cellu
 test("the built-in antennas are checked, every project has them, and a wrong catalogue file imports nothing", () => {
   const text = JSON.stringify({ antennas: BUILT_IN_ANTENNA_LIST });
   assert.deepEqual(Object.keys(antennaModels(initialPlan())).sort(), Object.keys(BUILT_IN_ANTENNAS).sort());
-  assert.equal(BUILT_IN_ANTENNAS["frog-FR-AOF0740-25-NF-1C-IS"].name, "Omni SISO");
+  assert.equal(BUILT_IN_ANTENNAS["builtin-omni-siso"].name, "Omni SISO");
   const { antennas, errors } = parseCatalogue(text);
   assert.deepEqual(errors, []);
-  const omniEntry = antennas["frog-FR-AOF0740-25-NF-1C-IS"];
+  const omniEntry = antennas["builtin-omni-siso"];
   assert.equal(omniEntry.type, "omni");
   assert.equal(patternFor(omniEntry, 2350).gainDbi, 5);
   assert.equal(patternFor(omniEntry, 3500).gainDbi, 4);
-  assert.equal(patternFor(antennas["frog-FR-AP0740-58-NF-1C-IS"], 1800).maxAttDb, 15);
+  assert.equal(patternFor(antennas["builtin-panel-siso"], 1800).maxAttDb, 15);
   const bad = parseCatalogue(JSON.stringify({ antennas: [{ id: "x", name: "X", bands: [{ fromMHz: 900, toMHz: 800, gainDbi: 3, vBeamwidthDeg: 60 }] }] }));
   assert.deepEqual(bad.antennas, {});
   assert.ok(bad.errors.some((e) => /frequency range/.test(e)));

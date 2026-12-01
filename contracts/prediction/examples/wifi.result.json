@@ -1,0 +1,64 @@
+{
+  "contractVersion": "1.0.0",
+  "requestId": "example-wifi",
+  "jobId": "job-wifi-example",
+  "status": "ok",
+  "network": "wifi",
+  "carrier": null,
+  "model": {
+    "modelVersion": "fixture000000000",
+    "worker": "sionna_worker",
+    "engine": {
+      "sionna-rt": "1.x",
+      "mitsuba": "3.x",
+      "drjit": "1.x",
+      "python": "3.13"
+    }
+  },
+  "backend": {
+    "device": "cpu",
+    "variant": "llvm_ad_mono_polarized"
+  },
+  "maps": [
+    {
+      "floorId": "f0",
+      "carrierId": null,
+      "frequencyMHz": 5180,
+      "receiverHeightM": null,
+      "metrics": [
+        "rssi",
+        "snr",
+        "bestAp",
+        "totalPower"
+      ],
+      "file": "maps/f0__5180MHz.json",
+      "cells": 6,
+      "summary": {
+        "weakCells": 0,
+        "weakFraction": 0,
+        "bestDbmMin": -71.4,
+        "bestDbmMedian": -52.3,
+        "bestDbmMax": -41.2
+      },
+      "solveSeconds": 0.5
+    }
+  ],
+  "provenance": {
+    "sceneSha256": "0000000000000000000000000000000000000000000000000000000000000000",
+    "settings": {
+      "resolution_m": 1,
+      "max_depth": 5,
+      "samples_per_tx": 1000000
+    },
+    "assumptions": [
+      "SYNTHETIC FIXTURE: illustrative values, not an RF prediction."
+    ],
+    "warnings": [],
+    "materialOverrides": [],
+    "adaptedFrom": "sionna_worker result v0"
+  },
+  "resources": {
+    "wallSeconds": 1.2,
+    "peakProcessRssMb": 512
+  }
+}
