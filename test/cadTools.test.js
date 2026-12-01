@@ -9,11 +9,14 @@ import {
   arcPoints,
   circleThrough,
   curveWallIds,
+  editArcWall,
   extendWall,
   mirrorWalls,
   offsetWalls,
+  radiusFromSagitta,
   trimWall,
   wallAt,
+  wallChainVertices,
 } from "../src/utils/cadTools.js";
 import { snapPoint, snapSettings, snapTargets } from "../src/utils/cadSnap.js";
 import { areaOf } from "../src/utils/geometry.js";
@@ -179,6 +182,68 @@ test("curved walls: chords within 1 cm of the arc, one curve record, rooms close
   assert.ok(arcWalls.every((w) => w.curve.id === r.curve.id && w.material === "glass"));
   assert.deepEqual(curveWallIds(r.plan, arcWalls[0].id).sort(), arcWalls.map((w) => w.id).sort());
   assert.ok(addArcWall(base, { floorId: "f1" }, { x: 0, z: 0 }, { x: 4, z: 0 }, { x: 2, z: 0 }, makeId).error);
+});
+
+test("curved wall controls edit through-point and radius as one logical wall", () => {
+  const makeId = ids();
+  const initial = addArcWall(
+    emptyPlan(),
+    { floorId: "f1", material: "glass" },
+    { x: 0, z: 0 },
+    { x: 4, z: 0 },
+    { x: 2, z: -2 },
+    makeId,
+  );
+  assert.equal(initial.error, undefined);
+  const selectedId = initial.ids[0];
+  const throughEdit = editArcWall(initial.plan, selectedId, { through: { x: 2, z: -3 } }, makeId);
+  assert.equal(throughEdit.error, undefined);
+  assert.ok(near(throughEdit.curve.radius, 13 / 6));
+  assert.deepEqual(throughEdit.curve.start, { x: 0, z: 0 });
+  assert.deepEqual(throughEdit.curve.end, { x: 4, z: 0 });
+  assert.ok(throughEdit.ids.includes(selectedId), "stable chord id is retained");
+  assert.ok(throughEdit.plan.interiorWalls.filter((w) => w.curve?.id === throughEdit.curve.id).every((w) => w.material === "glass"));
+
+  const radiusEdit = editArcWall(throughEdit.plan, selectedId, { radius: 3 }, makeId);
+  assert.equal(radiusEdit.error, undefined);
+  assert.ok(near(radiusEdit.curve.radius, 3));
+  assert.equal(Math.sign(radiusEdit.curve.through.z), -1, "radius editing preserves the arc side");
+  const handle = { x: 2, z: -1 };
+  assert.ok(near(radiusFromSagitta({ x: 0, z: 0 }, { x: 4, z: 0 }, { x: 2, z: -2 }, handle), 2.5));
+  const invalid = editArcWall(radiusEdit.plan, selectedId, { radius: 1 }, makeId);
+  assert.ok(invalid.error);
+  assert.equal(invalid.plan, radiusEdit.plan, "invalid radius leaves geometry untouched");
+});
+
+test("curved wall endpoint editing moves connected walls and hosted openings atomically", () => {
+  const makeId = ids();
+  const withLine = addWalls(emptyPlan(), [wall("join", 0, 0, 0, 3)], makeId).plan;
+  const arc = addArcWall(withLine, { floorId: "f1" }, { x: 0, z: 0 }, { x: 4, z: 0 }, { x: 2, z: -2 }, makeId);
+  const first = arc.plan.interiorWalls.find((w) => w.id === arc.ids[0]);
+  const withDoor = { ...arc.plan, doors: [{ id: "door", wallId: first.id, offset: 0.1, width: 0.2, height: 2 }] };
+  const edited = editArcWall(withDoor, first.id, { start: { x: 1, z: 0 } }, makeId);
+  assert.equal(edited.error, undefined);
+  const joined = edited.plan.interiorWalls.find((w) => w.id === "join");
+  assert.ok(near(joined.x1, 1) && near(joined.z1, 0), "adjacent wall junction follows the endpoint");
+  assert.equal(edited.plan.doors.length, 1);
+  assert.ok(edited.plan.interiorWalls.some((w) => w.id === edited.plan.doors[0].wallId));
+});
+
+test("wall-chain vertex handles cover the connected chain once and ignore disconnected or curved walls", () => {
+  const plan = emptyPlan({
+    interiorWalls: [
+      wall("a", 0, 0, 1, 0),
+      wall("b", 1.02, 0, 1, 1),
+      wall("c", 1, 1, 2, 1),
+      wall("separate", 8, 8, 9, 8),
+      wall("arc-segment", 2, 1, 3, 1, { curve: { id: "arc", start: { x: 2, z: 1 }, end: { x: 3, z: 1 }, through: { x: 2.5, z: 0.5 } } }),
+    ],
+  });
+  const vertices = wallChainVertices(plan, "a");
+  assert.equal(vertices.length, 4);
+  assert.ok(vertices.every((v) => ["a", "b", "c"].includes(v.wallId)));
+  assert.deepEqual(wallChainVertices(plan, "separate").map((v) => v.wallId), ["separate", "separate"]);
+  assert.deepEqual(wallChainVertices(plan, "arc-segment"), []);
 });
 
 test("each tool is one undo step", () => {

@@ -193,7 +193,7 @@ const mountHeight = (s) => hasMountHeight(s) ? Number(s.heightM) : DEFAULT_ROUTE
 // between parts and antennas. Cable geometry and length use the same 3D route
 // (das.js cableRoute3D / cableLengthM), including endpoint mounting heights
 // and floor elevations. Inferred route heights are shown as dashed estimates.
-function Das3D({ plan, floorId, mode, onSelect, tool, showLabels }) {
+function Das3D({ plan, floorId, mode, onSelect, onPlace, snapAt, tool, showLabels, dasPorts, cablePick, cableStartPort }) {
   const parts = plan.sources.filter((s) => s.floorId === floorId && s.kind === "das");
   const heightOf = mountHeight;
   const offset = (fid) => (fid === floorId ? 0 : mode === "floor" ? null : floorDrawOffset(plan, fid, floorId, mode));
@@ -236,14 +236,34 @@ function Das3D({ plan, floorId, mode, onSelect, tool, showLabels }) {
         <group key={s.id} position={[+s.x, heightOf(s), +s.z]}>
           <mesh
             onPointerDown={(e) => {
-              if (tool !== "select") return;
               e.stopPropagation();
-              onSelect({ type: "source", id: s.id });
+              if (tool === "dascable") onPlace("dascable", { id: s.id });
+              else if (tool !== "select") {
+                if (!["wall", "polygon", "boundary"].includes(tool))
+                  onPlace(tool, snapAt(e.point.x, e.point.z, e, "equipment"));
+              }
+              else onSelect({ type: "source", id: s.id });
             }}
           >
             <boxGeometry args={s.dasType === "riser" ? [0.3, heightOf(s) * 2, 0.3] : [0.35, 0.2, 0.25]} />
             <meshStandardMaterial color={colour[s.dasType] || "#475569"} />
           </mesh>
+          {tool === "dascable" && (dasPorts?.[s.id]?.input || (dasPorts?.[s.id]?.ports || []).length > 0) && (() => {
+            const ports = dasPorts[s.id];
+            const pick = (port, dir, used, x, z) => (
+              <mesh key={port} position={[x, 0, z]} onPointerDown={(e) => {
+                e.stopPropagation();
+                if (!used) onPlace("dasport", { id: s.id, port, dir });
+              }}>
+                <sphereGeometry args={[cablePick === s.id ? 0.11 : 0.075, 12, 8]} />
+                <meshBasicMaterial color={used ? "#9ca3af" : cableStartPort?.id === s.id && cableStartPort?.port === port ? "#16a34a" : "#f97316"} />
+              </mesh>
+            );
+            return <group>
+              {ports.input && pick(ports.input.id, "in", ports.input.used, -0.28, 0)}
+              {(ports.ports || []).map((p, i) => pick(p.id, "out", Boolean(p.cableId), 0.28, (i - ((ports.ports.length - 1) / 2)) * 0.16))}
+            </group>;
+          })()}
           {showLabels && (
             <Html position={[0, 0.35, 0]} center style={{ whiteSpace: "nowrap", fontSize: 10, color: "#183e3a", pointerEvents: "none" }}>
               {s.name}{hasMountHeight(s) ? "" : " · height estimated"}
@@ -372,7 +392,7 @@ function MoveGizmo({ plan, floorId, selected, snapAt, onMove, onDragEnd, isStati
     const f = plan.furniture.find((x) => x.id === selected.id && x.floorId === floorId);
     if (f) centre = { x: +f.x + +f.width / 2, y: 0.05, z: +f.z + +f.depth / 2 };
   } else if (type === "source") {
-    const s = plan.sources.find((x) => x.id === selected.id && x.floorId === floorId && x.kind !== "das");
+    const s = plan.sources.find((x) => x.id === selected.id && x.floorId === floorId);
     if (s) centre = { x: +s.x, y: mountHeight(s), z: +s.z };
   } else if (type === "room") {
     const r = plan.rooms.find((x) => x.id === selected.id && x.floorId === floorId);
@@ -611,6 +631,9 @@ function ShapeRoom({
   onDragEnd,
   tool,
   onPlace,
+  dasPorts = {},
+  cablePick = null,
+  cableStartPort = null,
   snapAt,
   doors,
   windows,
@@ -738,6 +761,9 @@ function Draggable({
   snapAt,
   tool,
   onPlace,
+  dasPorts,
+  cablePick,
+  cableStartPort,
 }) {
   const { raycaster, camera, gl } = useThree(),
     drag = useRef(null);
@@ -746,8 +772,11 @@ function Draggable({
       onPointerDown={(e) => {
         e.stopPropagation();
         if (tool !== "select") {
-          if (!["wall", "polygon", "boundary"].includes(tool))
-            onPlace(tool, { x: e.point.x, z: e.point.z });
+          if (tool === "dascable") onPlace(tool, { id: item.id });
+          else if (!["wall", "polygon", "boundary"].includes(tool)) {
+            const mode = ["wifi", "cellular", "dassource", "splitter", "coupler", "combiner", "riser"].includes(tool) ? "equipment" : "full";
+            onPlace(tool, snapAt(e.point.x, e.point.z, e, mode));
+          }
           return;
         }
         onSelect({ type, id: item.id });
@@ -783,6 +812,16 @@ function Draggable({
       }}
     >
       {children}
+      {tool === "dascable" && item.kind === "cellular" && dasPorts?.[item.id]?.input && (
+        <mesh position={[-0.35, 0, 0]} onPointerDown={(e) => {
+          e.stopPropagation();
+          const p = dasPorts[item.id].input;
+          if (!p.used) onPlace("dasport", { id: item.id, port: p.id, dir: "in" });
+        }}>
+          <sphereGeometry args={[cablePick === item.id ? 0.11 : 0.075, 12, 8]} />
+          <meshBasicMaterial color={dasPorts[item.id].input.used ? "#9ca3af" : cableStartPort?.id === item.id ? "#16a34a" : "#f97316"} />
+        </mesh>
+      )}
     </group>
   );
 }
@@ -849,6 +888,9 @@ function Scene({
   onMove,
   onDragEnd,
   onPlace,
+  dasPorts = {},
+  cablePick = null,
+  cableStartPort = null,
   tool,
   snap,
   snapGrid = 0.5,
@@ -887,10 +929,14 @@ function Scene({
     () => snapTargets(plan, floorId),
     [plan.interiorWalls, plan.rooms, plan.boundaries, floorId], // eslint-disable-line react-hooks/exhaustive-deps
   );
+  const snapTargetsWithEquipment = useMemo(
+    () => snapTargets(plan, floorId, { equipment: true }),
+    [plan.interiorWalls, plan.rooms, plan.boundaries, plan.sources, floorId], // eslint-disable-line react-hooks/exhaustive-deps
+  );
   const snapConfig = useMemo(() => snapSettings({ snapGrid }), [snapGrid]);
   // mode "grid": drags move by the grid only (as in the 2D editor), so the
   // pointer passing other walls never pulls the item sideways
-  const snapAt = (x, z, e, mode = "full") => {
+  const snapAt = (x, z, e, mode = "full", excludeId = null) => {
     if (!snap || e?.altKey) return { x, z };
     if (mode === "grid") {
       const g = snapConfig.grid > 0 ? snapConfig.grid : 0;
@@ -899,7 +945,10 @@ function Scene({
     const d = camera.position.distanceTo(new THREE.Vector3(x, 0, z));
     const fov = ((camera.fov || 45) * Math.PI) / 180;
     const metresPerPixel = (2 * d * Math.tan(fov / 2)) / Math.max(1, size.height);
-    const s = snapPoint({ x, z }, snapTargetsOfFloor, { settings: snapConfig, metresPerPixel });
+    const targets = mode === "equipment"
+      ? { ...snapTargetsWithEquipment, points: snapTargetsWithEquipment.points.filter((p) => p.id !== excludeId) }
+      : snapTargetsOfFloor;
+    const s = snapPoint({ x, z }, targets, { settings: snapConfig, metresPerPixel });
     return { x: s.x, z: s.z };
   };
   const gridAt = (x, z, e) => snapAt(x, z, e, "grid");
@@ -977,7 +1026,7 @@ function Scene({
           e.stopPropagation();
           if (tool === "select") onSelect(null);
           else if (!["wall", "polygon", "boundary"].includes(tool))
-            onPlace(tool, snapAt(e.point.x, e.point.z, e));
+            onPlace(tool, snapAt(e.point.x, e.point.z, e, ["wifi", "cellular", "dassource", "splitter", "coupler", "combiner", "riser"].includes(tool) ? "equipment" : "full"));
         }}
       >
         <planeGeometry args={[1000, 1000]} />
@@ -1036,7 +1085,7 @@ function Scene({
           onDragEnd={onDragEnd}
           tool={tool}
           onPlace={onPlace}
-          snapAt={gridAt}
+          snapAt={selected.type === "source" ? (x, z, e) => snapAt(x, z, e, "equipment", selected.id) : gridAt}
           doors={plan.doors}
           windows={plan.windows}
           wallTypes={plan.wallTypes}
@@ -1085,7 +1134,7 @@ function Scene({
           plan={plan}
           floorId={floorId}
           selected={selected}
-          snapAt={gridAt}
+          snapAt={selected.type === "source" ? (x, z, e) => snapAt(x, z, e, "equipment", selected.id) : gridAt}
           onMove={onMove}
           onDragEnd={onDragEnd}
           isStatic={isStatic}
@@ -1104,7 +1153,7 @@ function Scene({
       )}
       {stackMode !== "floor" && <OtherFloors plan={plan} floorId={floorId} mode={stackMode} />}
       {shown("sources") && (
-        <Das3D plan={plan} floorId={floorId} mode={stackMode} onSelect={onSelect} tool={tool} showLabels={showWifiNames} />
+        <Das3D plan={plan} floorId={floorId} mode={stackMode} onSelect={onSelect} onPlace={onPlace} snapAt={snapAt} tool={tool} showLabels={showWifiNames} dasPorts={dasPorts} cablePick={cablePick} cableStartPort={cableStartPort} />
       )}
       {showMeasurements && (
         <Measurements3D plan={plan} floorId={floorId} rooms={rooms} walls={walls} shown={shown} />
@@ -1220,6 +1269,9 @@ function Scene({
           tool={tool}
           onPlace={onPlace}
           snapAt={gridAt}
+          dasPorts={dasPorts}
+          cablePick={cablePick}
+          cableStartPort={cableStartPort}
         >
           <group position={[s.x, mountHeight(s), s.z]}>
             <mesh>

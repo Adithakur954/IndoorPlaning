@@ -61,6 +61,8 @@ export default function DesignPanel({
   place,
   move,
   moveShapePart,
+  editCurve,
+  addConstraint,
   predictions,
   predictionMetric,
   predictionRanges,
@@ -243,6 +245,7 @@ export default function DesignPanel({
             ) / 100,
           // its own thickness, else what its material / the plan gives it
           thickness: wallThicknessOf(obj, plan),
+          ...(obj.curve ? { radius: Math.round(Number(obj.curve.radius) * 1e4) / 1e4 } : {}),
         }
       : null;
   const roomFieldKeys = obj?.wallBound
@@ -379,6 +382,7 @@ export default function DesignPanel({
                 onPlace: place,
                 onMove: move,
                 onMoveShapePart: moveShapePart,
+                onCurveEdit: editCurve,
                 predictions,
                 cellularMetric: workspace === "cellular" ? cellular.metric : null,
                 overlay,
@@ -427,6 +431,9 @@ export default function DesignPanel({
                 selected,
                 onSelect: setSelected,
                 onPlace: place,
+                dasPorts,
+                cablePick,
+                cableStartPort,
                 onMove: move,
                 predictions,
                 overlay,
@@ -549,6 +556,24 @@ export default function DesignPanel({
               />
             ) : obj ? (
               <>
+                {selected.type === "wall" && obj && !obj.curve && (
+                  <div className="inspector-fields wall-constraint-controls">
+                    <button type="button" onClick={() => addConstraint?.("dimension", obj.id)}>
+                      Fix current length
+                    </button>
+                    {(() => {
+                      const reference = multi.find((item) => item.type === "wall" && item.id !== obj.id);
+                      return <>
+                        <button type="button" disabled={!reference} onClick={() => reference && addConstraint?.("parallel", obj.id, reference.id)}>
+                          Parallel to other selected wall
+                        </button>
+                        <button type="button" disabled={!reference} onClick={() => reference && addConstraint?.("perpendicular", obj.id, reference.id)}>
+                          Perpendicular to other selected wall
+                        </button>
+                      </>;
+                    })()}
+                  </div>
+                )}
                 <div className="inspector-fields">
                   {(selected.type === "room"
                     ? roomFieldKeys
@@ -578,7 +603,7 @@ export default function DesignPanel({
                       : selected.type === "boundary"
                         ? ["name", "height", "material"]
                       : selected.type === "wall"
-                        ? ["name", "x1", "z1", "x2", "z2", "length", "angleDeg", "height", "thickness", "material"]
+                        ? ["name", "x1", "z1", "x2", "z2", "length", "angleDeg", ...(obj.curve ? ["radius"] : []), "height", "thickness", "material"]
                         : selected.type === "furniture"
                           ? ["name", "x", "z", "width", "depth", "height"]
                           : obj.wallId
@@ -689,7 +714,9 @@ export default function DesignPanel({
                                       : null
                         }
                         onChange={(v) =>
-                          patchObj(key, v, hasGrowthDirection ? direction : 1)
+                          key === "radius" && selected.type === "wall" && obj.curve
+                            ? editCurve?.(obj.id, { radius: Number(v) })
+                            : patchObj(key, v, hasGrowthDirection ? direction : 1)
                         }
                       />
                     );

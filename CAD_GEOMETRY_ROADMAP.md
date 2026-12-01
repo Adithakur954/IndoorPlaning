@@ -53,7 +53,8 @@ This is the working plan and status record for the CAD upgrade. Each phase is ma
 ### 2. Drawing, snapping and editing — partial
 
 - **Done:** continuous connected wall drawing (click corner after corner; ends on Esc, right-click, "End walls" or closing the loop); central snapping engine `src/utils/cadSnap.js` (endpoint, midpoint, intersection, nearest-on-wall, perpendicular, 15° angle, grid; priority order; tolerance in screen pixels); Alt = temporary snap off, Shift = straight 0/90°; configurable grid 1 cm – 1 m (Ribbon "Grid", saved in preferences); snap indicators with labels, alignment guide, live length/angle; typed dimensions while drawing (`4.5`, `4.5<30`, `@dx,dz` + Enter, display units honoured); live preview of the rooms the wall would create or split (computed by the real engine, nothing committed); wall length / angle / height fields in Properties; dragging a wall end moves the junction; drag end commits topology in the same undo step (2D and 3D).
-- **Open:** parallel/extension guides; snapping in the 3D view (3D room drag still uses the 0.5 m rounding); snapping for equipment, connectors and cable pathways; trim / extend / offset / mirror / align / group / measure tools; box selection and multi-select; vertex-edit mode for wall chains; curved walls.
+- **Done in the active continuation:** connected wall-chain vertices, persistent parallel/perpendicular/dimensional constraints, curved-wall control editing, and 3D equipment/DAS connector snapping. Copy/paste, grouping, persistent dimensions, angle/area measurements, tray bend-radius controls and riser controls are preserved as completed features.
+- **Still open:** interactive section/clipping tools, professional visualization modes, and performance improvements for snapping, topology processing and large-building rendering.
 
 ### 3. Synchronized architectural geometry — partial
 
@@ -110,7 +111,8 @@ This audit supersedes earlier **Open** labels where the source and tests already
 
 - **Topology and edit history:** implemented in `geometryTopology.js` and `editHistory.js`; current tests cover authoritative wall faces, splitting/merging, openings, stable identities, dirty-region drag frames and atomic undo/redo.
 - **CAD tools:** offset, mirror, trim, extend, align and segmented curved walls are implemented in `cadTools.js` and available through `Ribbon.jsx` / `PlannerPage.jsx`. Parallel and extension snaps, equipment snaps, numeric wall entry, measurement annotations, 3D dragging, Shift-drag multi-selection and floor duplication also exist. The browser E2E attempt is currently blocked before app navigation by Chrome's GPU process failure, so these are source/test verified, not newly browser verified.
-- **Still not verified as complete:** group/ungroup, copy/paste, persistent dimensions editing, full vertex-chain editing, 3D equipment/connector snapping, section/clipping views, direct editable curved-arc controls and constraint editing beyond drawing snaps. These remain work items; do not infer completion from the related wall tools.
+- **Completed features to preserve (per the active continuation):** copy/paste, grouping, persistent dimension editing, angle/area measurements, tray bend-radius controls and riser controls. The active continuation resumes after these features.
+- **Still open:** stairs, lift shafts, service shafts, slab openings, wall penetrations, interactive sections/clipping, professional visualization modes, and performance optimization.
 - **Floors and export geometry:** `buildingCoords.js` provides floor/global coordinate conversion, actual elevations, basement detection and exploded offsets. `Plan3D.jsx` has building/exploded floor display. `sceneExport.js` derives slabs and ceilings from room or building-boundary geometry and carries room holes into those surfaces. Cross-floor cable calculations and riser handling have unit coverage. Stairs, lift shafts, service-shaft authoring, penetrations and section/clipping controls remain incomplete or unverified.
 - **RF/DAS:** `Das3D` is integrated in `Plan3D.jsx`; DAS sources are not rendered a second time by the generic source layer. `cableRoute3D()` is now the shared centre-line for DAS 3D display and cable length. It uses equipment heights, floor elevations, explicit bend heights and vertical endpoint drops. Routes that infer their pathway height render dashed; the schematic/inspector show an approximate length and prediction results warn when loss uses an estimated route height. Equipment without a recorded mount height is labelled as estimated. Wi-Fi route height fallbacks and rack drops still need the same treatment.
 - **Wi-Fi cable display:** design routes carry tray height and pathway status; estimated routes are dashed. `Plan3D.jsx` retains legacy fallback heights for older route results and uses a fixed rack-drop fallback. Reconcile those with authoritative rack/AP mounting data and preserve an explicit estimate state before treating 3D lengths as installed lengths.
@@ -135,4 +137,48 @@ This audit supersedes earlier **Open** labels where the source and tests already
 
 ### Next implementation milestone
 
-Use the Wi-Fi design's AP mount heights, tray heights, rack elevations and rack drops as one 3D cable route, replacing legacy fallback values where authoritative data exists. Mark any remaining inferred heights and lengths as estimates. Verify that schedule and report lengths use that same route representation and are not presented as verified installed lengths without a confirmed route. Add regression tests for horizontal, vertical and multi-floor Wi-Fi routes.
+Historical previous-checkpoint task: unify Wi-Fi 3D route geometry and schedule lengths. The current active continuation follows the ordered milestones recorded below.
+
+## Active CAD continuation record
+
+The active request identifies `53130cc55194c4401b0bc6b3a042341d289ffaaa` as the resume commit, but that object is absent from this checkout. The current HEAD is `0be480f89d3eb9a7fd1733aae890467fe3a811cc`. The requested baseline of 572 JavaScript and 33 browser E2E passes is therefore recorded as user-supplied; after milestone 3 this checkout reports 542 JavaScript tests (541 passed, 0 failed, 1 skipped), and the browser harness cannot connect to Chrome DevTools before navigation.
+
+### Milestone 1 — curved-wall controls: done
+
+- Selected curved walls expose start/end, through-point and radius handles; radius also has a numeric property editor.
+- Editing regenerates the chord chain and metadata in one topology transaction, retains segment ids when possible, remaps hosted openings by their position along the arc, and refuses an edit when no chord can host an opening without loss. Endpoint edits move connected wall junctions.
+- `geometryTopology.js` remains authoritative for faces and rooms. Drag edits use the existing history merge path.
+- Validation: targeted `cadTools`, `geometryTopology` and `cadEditing` suites: 57 passed. Full `npm.cmd test`: 539 total, 538 passed, 0 failed, 1 skipped. `npm.cmd run build`: passed with existing warnings. Browser E2E: blocked before page navigation by Chrome DevTools WebSocket closure.
+
+### Exact next task
+
+Implement parallel, perpendicular and dimensional constraints while preserving existing drawing snaps, the authoritative geometry engine and atomic undo/redo.
+
+### Milestone 2 — connected wall-chain vertex editing: done
+
+- Selecting a loose wall exposes one handle at each unique vertex in its connected wall chain, including branches and near-miss junctions within the topology tolerance. Curved-wall groups continue to use their dedicated controls.
+- Dragging any chain handle delegates to `moveWallEnds`, preserving connected junctions, wall-bound rooms and hosted openings; the existing drag commit/history path keeps the change atomic.
+- Added focused regression coverage for connected chains, tolerance deduplication, disconnected walls and curved-wall exclusion.
+- Validation: targeted CAD/topology/edit-history suites: 58 passed, 0 failed. Full `npm.cmd test`: 540 total, 539 passed, 0 failed, 1 skipped. `npm.cmd run build` passed with existing Vite warnings.
+
+### Milestone 3 — persistent geometric constraints: done
+
+- Added stored parallel, perpendicular and fixed-length constraints for loose walls, with inspector actions and a two-wall selection flow for direction constraints.
+- Constraint projections keep the dependent wall's first endpoint and length, maintain fixed wall lengths during endpoint edits, and follow typed dimension edits. Deleting a constrained wall prunes references.
+- Validation: 60 targeted constraint/CAD/topology/edit-history tests passed. Full `npm.cmd test`: 542 total, 541 passed, 0 failed, 1 skipped. `npm.cmd run build` passed with existing warnings.
+
+### Exact next task
+
+Implement stairs, lift shafts, service shafts, slab openings and wall penetrations as editable architectural geometry that flows through plans, exports and topology.
+
+### Milestone 4 — 3D equipment and DAS connector snapping: done
+
+- Equipment placement and selected equipment moves in 3D use the shared snap engine's equipment targets and exclude the moved item from its own snap candidates. Equipment retains floor-local coordinates and mounting heights.
+- The 3D DAS view now exposes clickable input/output connectors with used/free state. Connector selection reuses the existing `chooseCableEnd` validation and keeps the established port ids and cable network data.
+- Validation: focused snap/DAS/CAD/topology tests: 75 passed. Production build passed with existing Vite warnings. The browser driver was rerun but Chrome again closed its DevTools WebSocket before navigation; no E2E check passed.
+
+- Full `npm.cmd test` on the resumed tree: 542 total, 541 passed, 0 failed, 1 skipped.
+
+### Exact next task
+
+Implement stairs, lift shafts, service shafts, slab openings and wall penetrations as editable architectural geometry with consistent 2D, 3D, export and topology behavior.

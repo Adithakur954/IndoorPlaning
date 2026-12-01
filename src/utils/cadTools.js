@@ -410,10 +410,193 @@ export function addArcWall(plan, template, start, end, through, makeId, options 
     x2: arc.points[i + 1].x,
     z2: arc.points[i + 1].z,
     curve,
+    curveSegmentIndex: i,
   }));
   const result = addWalls(plan, walls, makeId);
   if (!result.added) return fail(plan, result.error);
   return { plan: result.plan, warnings: result.warnings || [], ids: result.wallIds, curve };
+}
+
+/** Radius corresponding to a dragged sagitta handle, or null on the chord. */
+export function radiusFromSagitta(start, end, through, handle) {
+  const dx = end.x - start.x,
+    dz = end.z - start.z,
+    chord = Math.hypot(dx, dz);
+  if (chord < MIN_WALL_LENGTH) return null;
+  const h = ((handle.x - (start.x + end.x) / 2) * -dz + (handle.z - (start.z + end.z) / 2) * dx) / chord;
+  const side = Math.sign((end.x - start.x) * (through.z - start.z) - (end.z - start.z) * (through.x - start.x));
+  if (!side || h * side <= 1e-4) return null;
+  return chord * chord / (8 * Math.abs(h)) + Math.abs(h) / 2;
+}
+
+function throughAtRadius(start, end, through, radius) {
+  const chord = Math.hypot(end.x - start.x, end.z - start.z);
+  const oldArc = arcPoints(start, end, through);
+  if (!oldArc || !Number.isFinite(radius) || radius < chord / 2 + 1e-4 || radius > 1e4) return null;
+  const ux = (end.x - start.x) / chord,
+    uz = (end.z - start.z) / chord,
+    nx = -uz,
+    nz = ux,
+    mid = { x: (start.x + end.x) / 2, z: (start.z + end.z) / 2 },
+    offset = Math.sqrt(Math.max(0, radius * radius - (chord * chord) / 4));
+  const oldStartAngle = Math.atan2(start.z - oldArc.centre.z, start.x - oldArc.centre.x);
+  const oldMid = {
+    x: oldArc.centre.x + oldArc.radius * Math.cos(oldStartAngle + oldArc.sweep / 2),
+    z: oldArc.centre.z + oldArc.radius * Math.sin(oldStartAngle + oldArc.sweep / 2),
+  };
+  const side = Math.sign(ux * (oldMid.z - start.z) - uz * (oldMid.x - start.x));
+  const wasMajor = Math.abs(oldArc.sweep) > Math.PI + 1e-8;
+  const minor = 2 * Math.asin(Math.min(1, chord / (2 * radius)));
+  const sweepSize = wasMajor ? 2 * Math.PI - minor : minor;
+  for (const sign of [-1, 1]) {
+    const centre = { x: mid.x + nx * offset * sign, z: mid.z + nz * offset * sign };
+    const a0 = Math.atan2(start.z - centre.z, start.x - centre.x);
+    const a1 = Math.atan2(end.z - centre.z, end.x - centre.x);
+    const ccw = ((a1 - a0) % (2 * Math.PI) + 2 * Math.PI) % (2 * Math.PI);
+    for (const sweep of [ccw, ccw - 2 * Math.PI]) {
+      if ((Math.abs(sweep) > Math.PI + 1e-8) !== wasMajor || Math.abs(Math.abs(sweep) - sweepSize) > 1e-6) continue;
+      const angle = a0 + sweep / 2;
+      const point = { x: centre.x + radius * Math.cos(angle), z: centre.z + radius * Math.sin(angle) };
+      const bulge = Math.sign(ux * (point.z - start.z) - uz * (point.x - start.x));
+      if (bulge === side) return point;
+    }
+  }
+  return null;
+}
+
+const arcProgress = (p, arc) => {
+  const startAngle = Math.atan2(arc.points[0].z - arc.centre.z, arc.points[0].x - arc.centre.x);
+  const angle = Math.atan2(p.z - arc.centre.z, p.x - arc.centre.x);
+  const sweep = arc.sweep;
+  const delta = sweep >= 0
+    ? ((angle - startAngle) % (2 * Math.PI) + 2 * Math.PI) % (2 * Math.PI)
+    : ((startAngle - angle) % (2 * Math.PI) + 2 * Math.PI) % (2 * Math.PI);
+  return Math.max(0, Math.min(1, delta / Math.abs(sweep)));
+};
+
+/**
+ * Edit one logical curved wall. Segment ids are reused in arc order; openings
+ * are remapped by their position along the arc. The entire replacement is one
+ * topology transaction, so adjacent rooms and undo/redo remain atomic.
+ */
+export function editArcWall(plan, wallId, change, makeId, options = {}) {
+  const selected = (plan.interiorWalls || []).find((w) => w.id === wallId);
+  const curve = selected?.curve;
+  if (!curve?.id) return fail(plan, "Select a curved wall to edit its controls.");
+  const start = change.start || curve.start,
+    end = change.end || curve.end;
+  const through = change.radius != null && change.through == null
+    ? throughAtRadius(start, end, curve.through, Number(change.radius))
+    : change.through || curve.through;
+  if (!through) return fail(plan, "Radius must be larger than half the chord and no greater than 10,000 m.");
+  const arc = arcPoints(start, end, through, options);
+  if (!arc) return fail(plan, "The curved wall controls are invalid or nearly in a straight line.");
+  const ids = curveWallIds(plan, wallId);
+  const oldIdSet = new Set(ids);
+  const rawOld = (plan.interiorWalls || []).filter((w) => ids.includes(w.id));
+  const oldArc = arcPoints(curve.start, curve.end, curve.through, options);
+  const oldWalls = rawOld.sort((a, b) => {
+    if (Number.isFinite(a.curveSegmentIndex) && Number.isFinite(b.curveSegmentIndex))
+      return a.curveSegmentIndex - b.curveSegmentIndex;
+    const middle = (w) => ({ x: (Number(w.x1) + Number(w.x2)) / 2, z: (Number(w.z1) + Number(w.z2)) / 2 });
+    return arcProgress(middle(a), oldArc) - arcProgress(middle(b), oldArc);
+  });
+  if (!oldWalls.length || !oldArc) return fail(plan, "The curved wall segments could not be found.");
+  const nextCurve = {
+    ...curve,
+    cx: arc.centre.x,
+    cz: arc.centre.z,
+    radius: arc.radius,
+    start: { ...start },
+    end: { ...end },
+    through: { ...through },
+    segments: arc.points.length - 1,
+  };
+  const newWalls = arc.points.slice(0, -1).map((p, i) => ({
+    ...properties(oldWalls[i] || oldWalls[0]),
+    id: oldWalls[i]?.id || makeId(),
+    x1: p.x,
+    z1: p.z,
+    x2: arc.points[i + 1].x,
+    z2: arc.points[i + 1].z,
+    curve: nextCurve,
+    curveSegmentIndex: i,
+  }));
+  // Moving a curve endpoint also moves every wall joined at that junction.
+  // Keep this in the same plan replacement and topology transaction.
+  let basePlan = plan;
+  const movedEnds = [];
+  if (change.start) movedEnds.push({
+    ...curve.start,
+    dx: start.x - curve.start.x,
+    dz: start.z - curve.start.z,
+  });
+  if (change.end) movedEnds.push({
+    ...curve.end,
+    dx: end.x - curve.end.x,
+    dz: end.z - curve.end.z,
+  });
+  if (movedEnds.some((p) => Math.abs(p.dx) > 1e-10 || Math.abs(p.dz) > 1e-10))
+    basePlan = moveWallEnds(plan, selected.floorId, movedEnds);
+  const hosted = [
+    ...(plan.doors || []).filter((o) => oldIdSet.has(o.wallId)),
+    ...(plan.windows || []).filter((o) => oldIdSet.has(o.wallId)),
+  ];
+  const longestSegment = Math.max(...newWalls.map(lengthOf));
+  if (hosted.some((o) => num(o.width) > longestSegment + 1e-6))
+    return fail(plan, "This curve has an opening wider than any new chord. Move or remove the opening before changing the curve.");
+  const newIdSet = new Set(newWalls.map((w) => w.id));
+  const mapOpening = (opening) => {
+    if (!oldIdSet.has(opening.wallId)) return opening;
+    const sourceWall = oldWalls.find((w) => w.id === opening.wallId);
+    if (!sourceWall) return opening;
+    const length = lengthOf(sourceWall);
+    const centreAlong = Math.max(0, Math.min(length, num(opening.offset) + num(opening.width) / 2));
+    const centre = {
+      x: num(sourceWall.x1) + ((num(sourceWall.x2) - num(sourceWall.x1)) * centreAlong) / (length || 1),
+      z: num(sourceWall.z1) + ((num(sourceWall.z2) - num(sourceWall.z1)) * centreAlong) / (length || 1),
+    };
+    const progress = arcProgress(centre, oldArc);
+    const targetLength = progress * (arc.radius * Math.abs(arc.sweep));
+    let cursor = 0;
+    const candidates = newWalls.map((w) => {
+      const l = lengthOf(w), from = cursor;
+      cursor += l;
+      return { wall: w, length: l, from, to: cursor, distance: Math.abs((from + cursor) / 2 - targetLength) };
+    }).filter((x) => x.length + 1e-6 >= num(opening.width)).sort((a, b) => a.distance - b.distance);
+    const target = candidates[0];
+    if (!target) return opening;
+    const centreOnSegment = Math.max(num(opening.width) / 2, Math.min(target.length - num(opening.width) / 2, targetLength - target.from));
+    return {
+      ...opening,
+      wallId: target.wall.id,
+      offset: centreOnSegment - num(opening.width) / 2,
+      ...(target.distance > 0.02 ? { needsReview: true, reviewNote: "Opening moved to the nearest segment while its curved wall was edited." } : {}),
+    };
+  };
+  const doors = (plan.doors || []).map(mapOpening);
+  const windows = (plan.windows || []).map(mapOpening);
+  const at = basePlan.interiorWalls.findIndex((w) => oldIdSet.has(w.id));
+  const interiorWalls = [];
+  for (let i = 0; i < basePlan.interiorWalls.length; i++) {
+    const w = basePlan.interiorWalls[i];
+    if (i === at) interiorWalls.push(...newWalls);
+    if (!oldIdSet.has(w.id)) interiorWalls.push(w);
+  }
+  const next = {
+    ...basePlan,
+    interiorWalls,
+    doors,
+    windows,
+  };
+  const result = applyTopology(next, selected.floorId, { makeId, changedIds: [...oldIdSet, ...newIdSet] });
+  const warnings = [...(result.warnings || [])];
+  return {
+    plan: result.plan,
+    warnings,
+    ids: result.plan.interiorWalls.filter((w) => w.curve?.id === curve.id).map((w) => w.id),
+    curve: nextCurve,
+  };
 }
 
 /** Ids of every wall of the curve a wall belongs to (or just the wall). */
@@ -421,4 +604,37 @@ export function curveWallIds(plan, wallId) {
   const w = (plan.interiorWalls || []).find((x) => x.id === wallId);
   if (!w?.curve?.id) return w ? [w.id] : [];
   return plan.interiorWalls.filter((x) => x.curve?.id === w.curve.id).map((x) => x.id);
+}
+
+/** Unique editable vertices in the connected loose-wall chain containing wallId. */
+export function wallChainVertices(plan, wallId, tolerance = TOPOLOGY_TOLERANCE) {
+  const selected = (plan.interiorWalls || []).find((w) => w.id === wallId);
+  if (!selected || selected.curve) return [];
+  const candidates = (plan.interiorWalls || []).filter((w) => w.floorId === selected.floorId && !w.curve);
+  const connected = new Set([wallId]);
+  const endpoints = (w) => [
+    { x: num(w.x1), z: num(w.z1), index: 0 },
+    { x: num(w.x2), z: num(w.z2), index: 1 },
+  ];
+  let grew = true;
+  while (grew) {
+    grew = false;
+    const reached = candidates.filter((w) => connected.has(w.id)).flatMap(endpoints);
+    for (const w of candidates) {
+      if (connected.has(w.id)) continue;
+      if (endpoints(w).some((p) => reached.some((q) => Math.hypot(p.x - q.x, p.z - q.z) <= tolerance))) {
+        connected.add(w.id);
+        grew = true;
+      }
+    }
+  }
+  const vertices = [];
+  for (const w of candidates) {
+    if (!connected.has(w.id)) continue;
+    for (const p of endpoints(w)) {
+      if (!vertices.some((q) => Math.hypot(p.x - q.point.x, p.z - q.point.z) <= tolerance))
+        vertices.push({ point: { x: p.x, z: p.z }, wallId: w.id, index: p.index });
+    }
+  }
+  return vertices;
 }

@@ -1840,6 +1840,9 @@ export function deleteWalls(
     interiorWalls: plan.interiorWalls.filter((w) => !gone.has(w.id)),
     doors: (plan.doors || []).filter((d) => !gone.has(d.wallId)),
     windows: (plan.windows || []).filter((w) => !gone.has(w.wallId)),
+    ...(plan.constraints
+      ? { constraints: plan.constraints.filter((c) => !gone.has(c.wallId) && !gone.has(c.referenceWallId)) }
+      : {}),
   };
   return applyTopology(next, floorId, { makeId, mergeAt, tolerance });
 }
