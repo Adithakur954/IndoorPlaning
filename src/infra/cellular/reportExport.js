@@ -1,9 +1,37 @@
 import JSZip from "jszip";
 import { buildCellularReportData } from "./reportData.js";
+import { createReportSnapshot, isReportSnapshot } from "../export/reportSnapshot.js";
 
 const XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
 const PPTX = "application/vnd.openxmlformats-officedocument.presentationml.presentation";
 const shortName = (value) => String(value).normalize("NFKC").replace(/[^\p{L}\p{N}._-]+/gu, "-").replace(/^[-.]+|[-.]+$/g, "").slice(0, 80) || "project";
+
+export function cellularReportManifest(data, selection, includedFiles, exportedAt = new Date().toISOString()) {
+  const coverageByCarrier = new Map((data.coverage || []).map((item) => [item.carrier.id, item]));
+  const predictions = (selection.carrierIds || []).map((carrierId) => {
+    const coverage = coverageByCarrier.get(carrierId);
+    const run = data.plan.savedResults?.cellular?.runs?.[carrierId];
+    return { carrierId, jobId: coverage?.run.jobId || run?.jobId || null, modelVersion: coverage?.model || run?.modelVersion || null };
+  }).filter((item) => item.jobId);
+  return {
+    projectName: data.name,
+    projectRevision: data.revision || null,
+    snapshotKey: data.snapshotKey || null,
+    snapshotCapturedAt: data.snapshotCapturedAt || null,
+    exportedAt,
+    reports: [...selection.reports],
+    floors: (data.reportFloors || data.floors || []).map(({ id, name }) => ({ id, name })),
+    carriers: [...(selection.carrierIds || [])],
+    metrics: [...new Set((data.coverage || []).map((item) => item.metric || "rsrp"))],
+    predictions,
+    assumptions: (data.coverage || []).flatMap((item) => (item.assumptions || []).map((assumption) => ({ carrierId: item.carrier.id, assumption }))),
+    warnings: [
+      ...(data.budgets || []).flatMap((item) => (item.warnings || []).map((warning) => ({ carrierId: item.carrier.id, warning }))),
+      ...(data.coverage || []).flatMap((item) => (item.warnings || []).map((warning) => ({ carrierId: item.carrier.id, warning }))),
+    ],
+    includedFiles: [...includedFiles, "README.txt", "Report_Manifest.json"],
+  };
+}
 
 async function feasibility(data) {
   const { default: PptxGenJS } = await import("pptxgenjs");
@@ -50,9 +78,19 @@ async function feasibility(data) {
   return pptx.write({ outputType: "arraybuffer" });
 }
 
-export async function exportCellularReports({ project, settings, selection, progress }) {
+export async function exportCellularReports({ project: projectArg, snapshot = null, settings, selection, progress }) {
   if (!selection.reports.length) throw Error("Select at least one report.");
-  const data = await buildCellularReportData({ project, settings, selection, progress });
+  const project = isReportSnapshot(snapshot) ? snapshot.project : projectArg;
+  if (!project?.plan) throw Error("The saved project snapshot is unavailable.");
+  const exportSnapshot = createReportSnapshot({
+    project,
+    wifiRun: snapshot?.predictions?.wifiRun,
+    optimizerRun: snapshot?.predictions?.optimizer,
+    reportConfig: { settings, selection },
+    capturedAt: snapshot?.capturedAt,
+  });
+  const data = await buildCellularReportData({ project: exportSnapshot.project, settings: exportSnapshot.reportConfig.settings,
+    selection: exportSnapshot.reportConfig.selection, progress, snapshotKey: exportSnapshot.snapshotKey, snapshotCapturedAt: exportSnapshot.capturedAt });
   const files = [];
   const selected = selection.reports;
   if (selected.includes("design") || selected.includes("coverage") || selected.includes("comparison")) {
@@ -75,7 +113,16 @@ export async function exportCellularReports({ project, settings, selection, prog
   if (files.length === 1 && !selection.bundle)
     return { blob: new Blob([files[0].bytes], { type: files[0].type }), name: fileName(files[0]) };
   const zip = new JSZip();
+  const includedFiles = files.map(fileName);
   for (const file of files) zip.file(fileName(file), file.bytes);
+  zip.file("README.txt", [
+    `${data.name} cellular engineering export`,
+    `Saved project revision: ${data.revision || "not recorded"}`,
+    `Snapshot key: ${data.snapshotKey || "not recorded"}`,
+    "Open PDF, XLSX and PPTX files with a compatible document viewer.",
+    "Reported predictions are saved results; this export does not rerun RF simulations.",
+  ].join("\n"));
+  zip.file("Report_Manifest.json", JSON.stringify(cellularReportManifest(data, selection, includedFiles), null, 2));
   return { blob: await zip.generateAsync({ type: "blob" }), name: `${name}-cellular-reports.zip` };
 }
 

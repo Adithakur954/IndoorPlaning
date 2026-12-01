@@ -2,6 +2,7 @@
 // floor's rooms. Cells outside every room, and in rooms left out of the
 // receiver grid, are dropped so the statistics describe the building only.
 import { inside } from "../../utils/geometry.js";
+import { predictionStatistics } from "../prediction/statistics.js";
 
 const NO_SIGNAL = { rsrp: -150, sinr: -20 };
 
@@ -55,14 +56,18 @@ export function cellularProbe(cells, areas) {
 }
 
 // Share of the cells at or above the target, and the median value.
-export function cellStats(cells) {
+export function cellStats(cells, metric = "rsrp") {
   if (!cells.length) return null;
-  const values = cells.map((c) => c.dbm).sort((a, b) => a - b);
+  const stats = predictionStatistics(cells.map((cell) => ({ x: cell.x, z: cell.z, step: cell.step,
+    value: cell.hasPrediction ? cell.dbm : null })), { metric,
+    threshold: cells[0].thresholdDbm, weights: cells.map(() => ({ weight: 1, excluded: 0 })) });
   return {
-    cells: cells.length,
-    coveredPct: (100 * cells.filter((c) => c.covered).length) / cells.length,
-    median: values[Math.floor(values.length / 2)],
-    min: values[0],
-    max: values[values.length - 1],
+    cells: stats.cells.total,
+    coveredPct: stats.coveragePct ?? 0,
+    median: stats.percentiles?.p50 ?? null,
+    min: stats.percentiles?.min ?? null,
+    max: stats.percentiles?.max ?? null,
+    percentiles: stats.percentiles,
+    noSignal: stats.cells.noSignal,
   };
 }

@@ -46,6 +46,7 @@ import { num } from "../utils/number.js";
 import DesignPanel from "../components/panels/DesignPanel.jsx";
 import DasSchematic from "../components/planner/DasSchematic.jsx";
 import CellularReports from "../components/planner/CellularReports.jsx";
+import { createReportSnapshot } from "../infra/export/reportSnapshot.js";
 import AddFloorDialog from "../components/planner/AddFloorDialog.jsx";
 import { duplicateFloor } from "../utils/duplicateFloor.js";
 import SettingsPanel from "../components/panels/SettingsPanel.jsx";
@@ -2632,7 +2633,7 @@ export default function PlannerPage() {
         setProject(item);
         setSaveState("Saved");
       }
-      return item;
+      return createReportSnapshot({ project: item });
     } catch (error) {
       if (error.status === 409) loadNewer(project.id);
       else setSaveState("Save failed");
@@ -2689,10 +2690,14 @@ Cancel: ${what} of the optimised design instead.`,
       const rtRun = await predictOnBand(designed, band, "Report");
       const { buildReport } = await import("../utils/reportBuilder.js");
       const { loadReportLogos } = await import("../utils/reportLogos.js");
+      const snapshot = createReportSnapshot({
+        project: { ...project, name: projectName, plan: designed }, wifiRun: rtRun,
+        reportConfig: { type: "wifi-optimized-design", band, thresholdDbm: weakBelowDbm, ranges: weakRanges, designLabel: optimisedLabel(run) },
+      });
       const blob = await buildReport({
+        snapshot,
         logos: await loadReportLogos(),
         snrRanges: getMetricRanges(plan, "snr"),
-        plan: designed,
         projectName,
         rt: rtRun,
         opt: run,
@@ -2755,10 +2760,14 @@ Cancel: ${what} of the optimised design instead.`,
     try {
       const { buildReport } = await import("../utils/reportBuilder.js");
       const { loadReportLogos } = await import("../utils/reportLogos.js");
+      const snapshot = createReportSnapshot({
+        project: { ...project, name: projectName, plan }, wifiRun: rt,
+        reportConfig: { type: "wifi-design", thresholdDbm: weakBelowDbm, ranges: weakRanges, snrRanges: getMetricRanges(plan, "snr") },
+      });
       const blob = await buildReport({
+        snapshot,
         logos: await loadReportLogos(),
         snrRanges: getMetricRanges(plan, "snr"),
-        plan,
         projectName,
         rt,
         opt: optimization.opt,

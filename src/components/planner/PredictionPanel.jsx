@@ -10,7 +10,7 @@ import { areaConfig, areaFloorIds, buildAreas } from "../../infra/prediction/are
 import { samplesFromCells } from "../../infra/prediction/statistics.js";
 import { statisticsAsync } from "../../infra/prediction/statisticsClient.js";
 import { predictionCacheKey, resultStatus } from "../../infra/prediction/jobs.js";
-import { calibrationRequest, logsFromTable, measurementsFromLogs, parseCsv, predictedVsMeasured } from "../../infra/prediction/measurements.js";
+import { calibrationRequest, logsFromTable, measurementsFromLogs, parseMeasurementFile, predictedVsMeasured } from "../../infra/prediction/measurements.js";
 import { throughputAvailability } from "../../infra/prediction/capacityBridge.js";
 import { downloadBlob } from "../../utils/sceneExport.js";
 
@@ -95,10 +95,14 @@ export default function PredictionPanel({
   }, [rt.maps, measureFloor, measurements]);
   const importMeasurements = async (file) => {
     if (!file) return;
-    const table = parseCsv(await file.text());
-    const { logs, errors } = logsFromTable(table, { floorId: measureFloor, floors: plan.floors, idPrefix: `m${Date.now().toString(36)}-` });
-    if (logs.length) mutate((p) => ({ ...p, logs: [...(p.logs || []), ...logs] }));
-    setImportNote(`${logs.length} measurement point(s) added${errors.length ? `; ${errors.length} row(s) skipped (${errors[0].row ? `row ${errors[0].row}: ` : ""}${errors[0].message})` : ""}.`);
+    try {
+      const table = await parseMeasurementFile(file);
+      const { logs, errors } = logsFromTable(table, { floorId: measureFloor, floors: plan.floors, idPrefix: `m${Date.now().toString(36)}-` });
+      if (logs.length) mutate((p) => ({ ...p, logs: [...(p.logs || []), ...logs] }));
+      setImportNote(`${logs.length} measurement point(s) added${errors.length ? `; ${errors.length} row(s) skipped (${errors[0].row ? `row ${errors[0].row}: ` : ""}${errors[0].message})` : ""}.`);
+    } catch (error) {
+      setImportNote(`Could not import ${file.name}: ${error.message}`);
+    }
   };
   const throughput = throughputAvailability(caps, "wifi");
   // the authoritative statistics of this floor's simulated samples (statistics.js)
@@ -267,8 +271,8 @@ export default function PredictionPanel({
         <details className="inspector-section prediction-measurements">
           <summary>Measurements and calibration ({measurements.length} on this floor)</summary>
           <label className="file-button">
-            Import measurements (CSV: x, z in plan metres, floor, RSSI / RSRP / SINR …)
-            <input type="file" accept=".csv,.txt" onChange={(e) => importMeasurements(e.target.files?.[0])} />
+            Import measurements (CSV or Excel: x, z in plan metres, floor, RSSI / RSRP / SINR …)
+            <input type="file" accept=".csv,.txt,.xlsx" onChange={(e) => importMeasurements(e.target.files?.[0])} />
           </label>
           {importNote && <small className="hint">{importNote}</small>}
           <Field label="Share used for calibration (rest validates)" type="number" min={0} value={calFraction}

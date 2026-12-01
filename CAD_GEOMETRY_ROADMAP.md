@@ -182,3 +182,7 @@ Implement stairs, lift shafts, service shafts, slab openings and wall penetratio
 ### Exact next task
 
 Implement stairs, lift shafts, service shafts, slab openings and wall penetrations as editable architectural geometry with consistent 2D, 3D, export and topology behavior.
+
+## Checkout reconciliation — 2026-12-01
+
+The repository now continues at `f12ccbd391c7c416c39af62b42a9dfde8e1f1bf9` (`main`), not the historical resume hashes cited earlier in this roadmap. CAD source was not modified in the prediction continuation. Existing CAD implementations listed in the audit remain present; no new CAD milestone is claimed complete. Latest validation ran the repository JavaScript suite and production build, while the browser runner again failed before navigation because Chrome closed its DevTools WebSocket. The prior topology timings are historical measurements and were not rerun in this continuation.

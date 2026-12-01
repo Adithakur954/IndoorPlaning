@@ -197,6 +197,7 @@ export default function CellularPanel({ plan, mutate, cellular, floorId, selecte
         >
           {cellular.busy ? `${cellular.run.phase}…` : "Run prediction"}
         </button>
+        {cellular.busy && <button type="button" onClick={cellular.cancelPrediction}>Cancel run</button>}
         {cellular.run?.error && <p className="error">{cellular.run.error}</p>}
         {cellular.note && <p className="warn">{cellular.note}</p>}
         {cellular.run?.notes?.map((n) => (
@@ -272,6 +273,24 @@ export default function CellularPanel({ plan, mutate, cellular, floorId, selecte
           </>
         )}
       </section>
+
+        {cellular.history.length > 0 && <details className="inspector-section prediction-history">
+          <summary>Cellular prediction history ({cellular.history.length})</summary>
+          <Field label="Keep snapshots" value={plan.rf?.predictionHistoryLimit ?? 20} options={["5", "10", "20", "50", "100"]}
+            optionLabels={{ 5: "5", 10: "10", 20: "20", 50: "50", 100: "100" }}
+            onChange={(value) => mutate((p) => ({ ...p, rf: { ...(p.rf || {}), predictionHistoryLimit: Number(value) } }))} />
+          <ul className="history-list">
+            {cellular.history.map((entry) => {
+              const item = cellular.carriers.find((candidate) => candidate.id === entry.carrierId);
+              return <li key={entry.id}>
+                <span>{item ? carrierLabel(item) : entry.carrierId} · {timeLabel(entry.finishedAt)}{entry.modelVersion ? ` · model ${entry.modelVersion}` : ""}</span>
+                <button type="button" onClick={() => cellular.loadHistorySnapshot(entry)}>Show</button>
+                <button type="button" onClick={() => cellular.deleteHistorySnapshot(entry)}>Delete</button>
+              </li>;
+            })}
+          </ul>
+          <small className="hint">Snapshots retain the service map while their history entry exists. Deleting a snapshot also removes its saved project reference.</small>
+        </details>}
 
       {/* ---------- antennas ---------- */}
       <section className="inspector-section">

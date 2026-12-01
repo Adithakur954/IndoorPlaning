@@ -142,10 +142,15 @@ export const runningJob = (slot, storage = session()) => read(storage)[slot] || 
 
 // ---- history -----------------------------------------------------------------------------
 export const HISTORY_LIMIT = 20;
+export const historyLimitOf = (plan) => {
+  const raw = Number(plan?.rf?.predictionHistoryLimit ?? HISTORY_LIMIT);
+  return Number.isFinite(raw) ? Math.max(1, Math.min(100, Math.round(raw))) : HISTORY_LIMIT;
+};
 
 /** The project's run history with one more entry (newest first, limited). */
-export function withHistoryEntry(plan, entry) {
-  const list = [entry, ...(plan.predictionHistory || []).filter((e) => e.id !== entry.id)].slice(0, HISTORY_LIMIT);
+export function withHistoryEntry(plan, entry, limit = historyLimitOf(plan)) {
+  if (!entry) return plan;
+  const list = [entry, ...(plan.predictionHistory || []).filter((e) => e.id !== entry.id)].slice(0, limit);
   return { ...plan, predictionHistory: list };
 }
 

@@ -36,6 +36,19 @@ export function reportSettings(raw = {}) {
   };
 }
 
+export function normalizeCellularReportSelection(selection, floors) {
+  const floorIds = [...new Set(selection.floorIds || [])];
+  const knownFloors = new Set(floors.map((floor) => floor.id));
+  const unknownFloors = floorIds.filter((id) => !knownFloors.has(id));
+  if (unknownFloors.length) throw Error(`Selected floor is no longer in this project: ${unknownFloors.join(", ")}.`);
+  const metrics = [...new Set(selection.metrics === undefined ? ["rsrp"] : selection.metrics)];
+  const unsupported = metrics.filter((metric) => !["rsrp", "sinr"].includes(metric));
+  if (unsupported.length) throw Error(`Unsupported cellular report metric: ${unsupported.join(", ")}.`);
+  if (selection.reports.some((key) => ["coverage", "comparison", "compliance"].includes(key)) && !metrics.length)
+    throw Error("Select at least one RF metric for coverage reports.");
+  return { ...selection, floorIds, metrics };
+}
+
 export function keyedReportLines(text, { rates = false } = {}) {
   const entries = new Map();
   for (const line of text.split(/\r?\n/).map((line) => line.trim()).filter(Boolean)) {
@@ -64,10 +77,12 @@ function floorData(plan) {
 
 const endsOf = (nodes, id) => String(id).split("->").map((key) => nodes.get(key)?.name || key).join(" to ");
 
-export async function buildCellularReportData({ project, settings, selection, progress = () => {} }) {
+export async function buildCellularReportData({ project, settings, selection, progress = () => {}, snapshotKey = null, snapshotCapturedAt = null }) {
   const plan = project.plan;
   const config = cellularOf(plan);
   const floors = floorData(plan);
+  selection = normalizeCellularReportSelection(selection, floors);
+  const reportFloors = selection.floorIds.length ? floors.filter((floor) => selection.floorIds.includes(floor.id)) : floors;
   const catalogue = dasCatalogue(plan);
   const nodes = new Map(plan.sources.filter((node) => node.kind === "cellular" || node.kind === "das").map((node) => [node.id, node]));
   const cables = config.cables.map((cable) => ({
@@ -77,7 +92,7 @@ export async function buildCellularReportData({ project, settings, selection, pr
   }));
   const area = floors.reduce((sum, floor) => sum + floor.area, 0);
   const data = {
-    plan, name: project.name, revision: project.updatedAt, settings, floors, area, nodes, cables,
+    plan, name: project.name, revision: project.updatedAt, snapshotKey, snapshotCapturedAt, settings, floors, reportFloors, selection, area, nodes, cables,
     designCarriers: config.carriers, coverage: [], budgets: [],
   };
   if (selection.reports.some((key) => key === "boq" || key === "costing")) {
@@ -132,7 +147,7 @@ export async function buildCellularReportData({ project, settings, selection, pr
     const goal = settings.goalPct === "" ? null : Number(settings.goalPct);
     if (goal !== null && (!Number.isFinite(goal) || goal < 0 || goal > 100)) throw Error("Enter a compliance target from 0 to 100 percent.");
     data.goal = goal;
-    const threshold = cellularCoverageThreshold(config.settings, "rsrp");
+    const thresholdFor = (metric) => cellularCoverageThreshold(config.settings, metric);
     for (const { carrier, run, ready, status } of chosen) {
       if (!ready) throw Error(`${carrierHeading(carrier)}: ${status}.`);
       progress(`Loading ${carrierHeading(carrier)} coverage`);
@@ -140,24 +155,34 @@ export async function buildCellularReportData({ project, settings, selection, pr
       if (job.status !== "done" || !job.result?.floors?.length) throw Error(`The saved result for ${carrierHeading(carrier)} is unavailable.`);
       if (job.result.carrier?.id && job.result.carrier.id !== carrier.id) throw Error("The saved prediction belongs to a different carrier.");
       const maps = new Map(job.result.floors.map((floor) => [floor.floorId, floor.file]));
-      const pages = [];
-      for (const floor of floors.filter((item) => item.areas.length)) {
-        const file = maps.get(floor.id)?.split("/").pop();
-        if (!file && floor.areas.every((area) => area.receiverGrid === "excluded")) continue;
-        if (!file) throw Error(`${carrierHeading(carrier)} has no saved prediction map for ${floor.name}. Run a building prediction again.`);
-        const map = await getMap(run.jobId, file);
-        const cells = cellularCells(map, floor.areas, floor.excluded, { threshold });
-        const stats = cellStats(cells);
-        pages.push({ floor, cells, stats, grid: JSON.stringify([map.cellSizeM, map.xCentersM, map.zCentersM]) });
+      for (const metric of selection.metrics) {
+        const threshold = thresholdFor(metric);
+        const pages = [];
+        for (const floor of reportFloors.filter((item) => item.areas.length)) {
+          const file = maps.get(floor.id)?.split("/").pop();
+          if (!file && floor.areas.every((area) => area.receiverGrid === "excluded")) continue;
+          if (!file) throw Error(`${carrierHeading(carrier)} has no saved prediction map for ${floor.name}. Run a building prediction again.`);
+          const map = await getMap(run.jobId, file);
+          const metricGrid = metric === "sinr" ? map.bestSinrDb : map.bestDbm;
+          if (!metricGrid) throw Error(`${metric.toUpperCase()} is unavailable in the saved result for ${carrierHeading(carrier)} on ${floor.name}.`);
+          const cells = cellularCells(map, floor.areas, floor.excluded, { metric, threshold });
+          const stats = cellStats(cells, metric);
+          pages.push({ floor, cells, stats, grid: JSON.stringify([map.cellSizeM, map.xCentersM, map.zCentersM]) });
+        }
+        if (!pages.some((page) => page.stats)) throw Error(`No receiver samples in ${carrierHeading(carrier)} for ${metric.toUpperCase()}.`);
+        data.coverage.push({ carrier, metric, unit: metric === "sinr" ? "dB" : "dBm", run,
+          model: job.result.model?.modelVersion || run.modelVersion, snapshotKey, pages, threshold,
+          assumptions: job.result.assumptions || [], warnings: job.result.warnings || [],
+          ranges: mapRanges(plan, metric, carrier.id), flat: config.settings.mapStyle === "bands" });
       }
-      if (!pages.some((page) => page.stats)) throw Error(`No receiver samples in ${carrierHeading(carrier)}.`);
-      data.coverage.push({ carrier, run, model: job.result.model?.modelVersion || run.modelVersion,
-        pages, threshold, ranges: mapRanges(plan, "rsrp", carrier.id), flat: config.settings.mapStyle === "bands" });
     }
     if (selection.reports.includes("comparison")) {
-      const grid = (item) => JSON.stringify(item.pages.map(({ floor, grid }) => [floor.id, grid]));
-      if (data.coverage.some((item) => grid(item) !== grid(data.coverage[0])))
-        throw Error("The selected predictions use different floor grids. Rerun the carriers with matching receiver settings.");
+      for (const metric of selection.metrics) {
+        const group = data.coverage.filter((item) => item.metric === metric);
+        const grid = (item) => JSON.stringify(item.pages.map(({ floor, grid }) => [floor.id, grid]));
+        if (group.some((item) => grid(item) !== grid(group[0])))
+          throw Error(`The selected ${metric.toUpperCase()} predictions use different floor grids. Rerun the carriers with matching receiver settings.`);
+      }
     }
   }
   return data;

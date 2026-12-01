@@ -13,7 +13,8 @@ export async function cellularWorkbook(data, kind) {
     return ws;
   }
   sheet("Summary", [["Item", 28], ["Value", 82]], [
-    ["Project", data.name], ["Saved revision", data.revision], ["Company", data.settings.company],
+    ["Project", data.name], ["Saved revision", data.revision], ["Export snapshot", data.snapshotKey || "Not recorded"],
+    ["Snapshot captured", data.snapshotCapturedAt || "Not recorded"], ["Company", data.settings.company],
     ["Designer", data.settings.designer], ["Site", data.settings.address], ["Floors", data.floors.length],
     ["Recorded floor area (m²)", data.area], ["Cable runs", data.cables.length],
     ...(kind === "boq" ? [["Supply buffer (%)", Number(data.settings.bufferPct)]] : []),
@@ -45,10 +46,10 @@ export async function cellularWorkbook(data, kind) {
     ]));
   }
   if (kind === "compliance") {
-    const ws = sheet("Floor coverage", [["Carrier", 39], ["Floor", 18], ["Metric", 14], ["Threshold (dBm)", 18],
+    const ws = sheet("Floor coverage", [["Carrier", 39], ["Floor", 18], ["Metric", 14], ["Threshold", 18],
       ["Coverage", 15], ["Required", 15], ["Status", 18], ["Receiver samples", 18], ["Run ID", 39], ["Run date", 25], ["Model version", 23]],
       data.coverage.flatMap((item) => item.pages.map(({ floor, stats }) => [
-        carrierHeading(item.carrier), floor.name, signalName(item.carrier), item.threshold,
+        carrierHeading(item.carrier), floor.name, item.metric === "sinr" ? "SINR" : signalName(item.carrier), item.threshold,
         stats ? stats.coveredPct / 100 : null, data.goal === null ? null : data.goal / 100,
         !stats ? "No samples" : data.goal === null ? "No target set" : stats.coveredPct >= data.goal ? "Pass" : "Fail",
         stats?.cells, item.run.jobId, item.run.finishedAt, item.model,

@@ -44,6 +44,33 @@ export function parseCsv(text) {
   return { header: (header || []).map((h) => h.trim()), rows: data };
 }
 
+/** Read the first worksheet of an Excel workbook using the CSV table shape. */
+export async function parseMeasurementWorkbook(buffer) {
+  const ExcelJS = (await import("exceljs")).default;
+  const workbook = new ExcelJS.Workbook();
+  await workbook.xlsx.load(buffer);
+  const sheet = workbook.worksheets[0];
+  if (!sheet) throw Error("The workbook has no worksheets.");
+  const headerRow = sheet.getRow(1);
+  const header = [];
+  for (let i = 1; i <= headerRow.cellCount; i++) header.push(String(headerRow.getCell(i).text || "").trim());
+  const rows = [];
+  for (let r = 2; r <= sheet.rowCount; r++) {
+    const row = sheet.getRow(r);
+    rows.push(header.map((_, i) => String(row.getCell(i + 1).text || "").trim()));
+  }
+  return { header, rows };
+}
+
+/** CSV/TXT and .xlsx import entry point for measurement logs. */
+export async function parseMeasurementFile(file) {
+  if (/\.xlsx?$/i.test(file?.name || "")) {
+    if (/\.xls$/i.test(file.name)) throw Error("Legacy .xls files are not supported; save the workbook as .xlsx.");
+    return parseMeasurementWorkbook(await file.arrayBuffer());
+  }
+  return parseCsv(await file.text());
+}
+
 const norm = (s) => String(s).toLowerCase().replace(/[^a-z0-9]/g, "");
 const FIELDS = {
   x: ["x", "xm", "planx", "posx"],
@@ -51,7 +78,8 @@ const FIELDS = {
   floor: ["floor", "floorid", "level", "floorname"],
   height: ["height", "heightm", "receiverheight", "rxheight"],
   technology: ["technology", "tech", "rat", "network"],
-  operator: ["operator", "plmn", "carrier", "mno"],
+  operator: ["operator", "plmn", "mno"],
+  carrierId: ["carrierid", "carrier", "bandid"],
   frequency: ["frequency", "frequencymhz", "freq", "freqmhz", "dlfrequency"],
   cellId: ["pci", "cellid", "cell", "ci", "ecgi", "nci"],
   time: ["time", "timestamp", "datetime", "date"],
@@ -96,7 +124,7 @@ export function logsFromTable({ header, rows }, { floorId, floors = [], idPrefix
     const log = { id: `${idPrefix}${n + 1}`, floorId: fid, x, z, source: "measurement-import" };
     const h = num(index.height);
     if (Number.isFinite(h)) log.heightM = h;
-    for (const f of ["technology", "operator", "cellId", "time", "device"]) if (index[f] !== undefined && r[index[f]]?.trim()) log[f] = r[index[f]].trim();
+    for (const f of ["technology", "operator", "carrierId", "cellId", "time", "device"]) if (index[f] !== undefined && r[index[f]]?.trim()) log[f] = r[index[f]].trim();
     const fr = num(index.frequency);
     if (Number.isFinite(fr)) log.frequencyMHz = fr;
     let any = false;

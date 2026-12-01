@@ -38,6 +38,8 @@ export default function CellularReports({ plan, onClose, captureProject, onSaveS
   const [template, setTemplate] = useState(() => reportSettings(plan.cellularReport));
   const [selected, setSelected] = useState(["design"]);
   const [carrierIds, setCarrierIds] = useState([]);
+  const [floorIds, setFloorIds] = useState([]);
+  const [metrics, setMetrics] = useState(["rsrp"]);
   const [bundle, setBundle] = useState(false);
   const [status, setStatus] = useState("");
   const [error, setError] = useState("");
@@ -58,7 +60,8 @@ export default function CellularReports({ plan, onClose, captureProject, onSaveS
     compliance: "Select carriers with current predictions", feasibility: "Add a site address and observations or photos",
     costing: "Add a currency and rate card",
   };
-  const readyToExport = selected.length > 0 && selected.every((item) => ready[item]);
+  const needsCoverage = selected.some((id) => coverageKeys.has(id));
+  const readyToExport = selected.length > 0 && selected.every((item) => ready[item]) && (!needsCoverage || metrics.length > 0);
   useEffect(() => { dialog.current?.showModal(); }, []);
   const preset = (all) => {
     setError("");
@@ -88,10 +91,10 @@ export default function CellularReports({ plan, onClose, captureProject, onSaveS
     setError("");
     setStatus("Saving the design revision…");
     try {
-      const project = await captureProject();
+      const snapshot = await captureProject();
       const { exportCellularReports } = await import("../../infra/cellular/reportExport.js");
       const { blob, name } = await exportCellularReports({
-        project, settings: template, selection: { reports: selected, carrierIds, bundle }, progress: setStatus,
+        snapshot, settings: template, selection: { reports: selected, carrierIds, floorIds, metrics, bundle }, progress: setStatus,
       });
       downloadBlob(blob, name);
       onClose();
@@ -119,6 +122,24 @@ export default function CellularReports({ plan, onClose, captureProject, onSaveS
             </label>
           ))}
         </div>
+        <section className="report-carriers" aria-label="Report floors">
+          <h3>Floors <small>(none selected means all floors)</small></h3>
+          <button type="button" onClick={() => setFloorIds([])}>All floors</button>
+          <button type="button" onClick={() => setFloorIds(plan.floors.map((floor) => floor.id))}>Select all listed</button>
+          {plan.floors.map((floor) => <label key={floor.id} className="report-choice">
+            <input type="checkbox" checked={floorIds.includes(floor.id)} onChange={() => toggle(setFloorIds, floor.id)} />
+            <span>{floor.name}</span>
+          </label>)}
+        </section>
+        {selected.some((id) => coverageKeys.has(id)) && <section className="report-carriers" aria-label="RF prediction metrics">
+          <h3>Prediction metrics</h3>
+          {[ ["rsrp", "RSRP / SS-RSRP", "dBm"], ["sinr", "SINR", "dB"] ].map(([id, label, unit]) => (
+            <label key={id} className="report-choice">
+              <input type="checkbox" checked={metrics.includes(id)} onChange={() => toggle(setMetrics, id)} />
+              <span>{label} <small>{unit}; export checks that each saved carrier map contains this metric</small></span>
+            </label>
+          ))}
+        </section>}
         {needCarrier && <section className="report-carriers" aria-label="Carriers">
           <h3>Carriers</h3>
           {available.map(({ carrier, status: state }) => (

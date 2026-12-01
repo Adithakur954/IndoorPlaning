@@ -4,7 +4,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import { calibrationRequest, logsFromTable, measurementsFromLogs, parseCsv, predictedVsMeasured, purposeOf } from "../src/infra/prediction/measurements.js";
+import { calibrationRequest, logsFromTable, measurementsFromLogs, parseCsv, parseMeasurementWorkbook, predictedVsMeasured, purposeOf } from "../src/infra/prediction/measurements.js";
 import { capacityInputsFromRadioMap, throughputAvailability } from "../src/infra/prediction/capacityBridge.js";
 import { LEGACY_CAPABILITIES } from "../src/infra/prediction/capabilities.js";
 import { legacyMapToContract } from "../src/infra/prediction/adapters.js";
@@ -28,6 +28,18 @@ test("CSV: quotes, separators, header detection, rows with errors reported", () 
   const bad = logsFromTable(parseCsv("a,b\n1,2\n"), { floorId: "f0", floors });
   assert.equal(bad.logs.length, 0);
   assert.equal(bad.errors.length, 2);
+});
+
+test("Excel measurement import reads the first worksheet as measurement rows", async () => {
+  const ExcelJS = (await import("exceljs")).default;
+  const workbook = new ExcelJS.Workbook();
+  const sheet = workbook.addWorksheet("Walk test");
+  sheet.addRow(["x", "z", "floor", "height", "technology", "RSSI", "SINR"]);
+  sheet.addRow([1.5, 2, "Ground", 1.2, "Wi-Fi", -63, 24]);
+  const table = await parseMeasurementWorkbook(await workbook.xlsx.writeBuffer());
+  const { logs, errors } = logsFromTable(table, { floorId: "f0", floors, idPrefix: "xls" });
+  assert.equal(errors.length, 0);
+  assert.deepEqual(logs[0], { id: "xls1", floorId: "f0", x: 1.5, z: 2, source: "measurement-import", heightM: 1.2, technology: "Wi-Fi", rssi: -63, sinr: 24 });
 });
 
 test("measurements: contract form with a deterministic calibration / validation split", () => {
