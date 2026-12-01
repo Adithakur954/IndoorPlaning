@@ -1,0 +1,41 @@
+// Customer 3D model and the standalone viewer page (priority 4). The GLB and
+// WebGL behaviour are checked in the browser by scripts/e2e-reports.mjs and
+// scripts/e2e-viewer-offline.mjs; this checks the model structure and page.
+import test from "node:test";
+import assert from "node:assert/strict";
+import { buildCustomerModel } from "../src/infra/export/customerModel.js";
+import { base64Of, viewerHtml } from "../src/infra/export/viewerHtml.js";
+import { bundleCustomerViewer } from "../scripts/customer-viewer-plugin.mjs";
+import { dasPlan } from "./fixtures/predictionPlans.js";
+
+test("customer model: floors as groups, layers and metadata on every part, no pricing", () => {
+  const plan = dasPlan();
+  plan.interiorWalls = [{ id: "w", floorId: "f0", x1: 10, z1: 0, x2: 10, z2: 20, height: 3, material: "glass" }];
+  const { group, summary } = buildCustomerModel(plan, { name: "DAS", snapshotKey: "k1" });
+  assert.equal(group.userData.kind, "building");
+  assert.equal(group.userData.snapshotKey, "k1");
+  assert.deepEqual(group.children.map((g) => g.userData.floorId), ["f0", "f1"]);
+  assert.deepEqual(summary, { floors: 2, walls: 5, slabs: 1, equipment: 5, cables: 3, heatmaps: 0 });
+  const parts = [];
+  group.traverse((o) => o !== group && o.userData.kind !== "floor" && parts.push(o));
+  assert.ok(parts.every((o) => ["slabs", "walls", "equipment", "cables", "heatmap"].includes(o.userData.layer)));
+  const antenna = parts.find((o) => o.userData.id === "a1");
+  assert.equal(antenna.userData.type, "Cellular antenna");
+  assert.equal(antenna.position.y, 3, "height above the floor plus the floor elevation");
+  const cable = parts.find((o) => o.userData.kind === "cable");
+  assert.ok(cable.userData.routeLengthM > 0);
+  const text = JSON.stringify(parts.map((o) => o.userData));
+  assert.doesNotMatch(text, /rate|price|cost|licen[cs]e|token/i);
+});
+
+test("viewer page: inline script and model, strict CSP, no external URL", async () => {
+  const script = await bundleCustomerViewer();
+  const html = viewerHtml({ title: "A <b> & C", viewerScript: script + "</script>", glb: new Uint8Array([1, 2, 3]), footer: "Rev A" });
+  assert.match(html, /<title>A &lt;b&gt; &amp; C<\/title>/);
+  assert.match(html, /default-src 'none'/);
+  assert.ok(html.includes(`id="model-data">${base64Of(new Uint8Array([1, 2, 3]))}</script>`));
+  assert.ok(!/<\/script>"?<\/script>/.test(html.split('id="model-data"')[1].slice(10, -30)), "an inner </script> is escaped");
+  assert.doesNotMatch(html, /<(script|link)[^>]+(src|href)=/i, "no external script or stylesheet");
+  assert.match(viewerHtml({ viewerScript: "x", glb: null }), /id="model-data"><\/script>/, "companion-file variant");
+  assert.throws(() => viewerHtml({ viewerScript: "" }), /viewer script is missing/);
+});

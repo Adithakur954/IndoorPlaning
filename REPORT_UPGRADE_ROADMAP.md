@@ -16,12 +16,17 @@
 | # | Milestone | Status |
 |---|---|---|
 | 1 | Audit and immutable project/prediction export snapshot | **done** |
-| 2 | Unified Report Centre configuration, design-plan PDF, frequency-wise prediction reports | **partial** |
-| 3 | Consolidated BOQ, detailed link budget and separate Wi-Fi/DAS cable schedules | **partial** (existing cellular workbook and Wi-Fi cable export) |
+| 1b | Engineering report correctness (area-weighted statistics, NR labels, pinned maps, schema, compatibility, scope, readiness, partial export) | **done** |
+| 2 | Unified Report Centre configuration, design-plan PDF, frequency-wise prediction reports | **partial** (shared metadata/sections/page size in cellular PDFs, workbooks, deck and Wi-Fi DOCX; Wi-Fi exports not yet in the same dialog) |
+| 3 | Consolidated BOQ, detailed link budget and separate Wi-Fi/DAS cable schedules | **partial** (categories, manufacturer/model, spares, floor-wise BOQ, missing-price warnings; Wi-Fi cable schedule still separate) |
 | 4 | Network schematics and customer PowerPoint presentations | **partial** (Wi-Fi cabling PPTX and cellular feasibility PPTX exist) |
-| 5 | Customer architectural GLB and standalone offline interactive viewer | **open** (only solver scene GLB exists) |
-| 6 | Complete ZIP package, manifest, privacy controls and export configuration | **partial** (cellular bundles have README and manifest; no unified privacy controls) |
+| 5 | Customer architectural GLB and standalone offline interactive viewer | **done (minimum features, verified offline)**; clipping, measurement and walkthrough open |
+| 6 | Complete ZIP package, manifest, privacy controls and export configuration | **done for cellular** (folders 01–07, checksums, customer and internal profiles); Wi-Fi files not yet in the package |
 | 7 | Real-project verification, browser testing and performance optimization | **open** |
+
+### Engineering workbook continuation
+
+The detailed horizontal budget, normalized path, antenna schedule, formula-linked BOQ, cable schedule and configurable commercial rules now export from the shared snapshot. Floor plans use equipment pictograms and the schematic shows connected topology. The coverage choices include both individual carriers and a combined frequency-wise PDF. Local project and synthetic browser verification are recorded in `REPORT_IMPLEMENTATION_STATUS.md`. The next engineering milestone is to connect validated bend-radius and installed-route evidence to the schedule, then extend the worker model for independent RF feeds and active equipment.
 
 ## Milestone 2 plan
 
@@ -51,4 +56,4 @@
 
 ## Exact next task
 
-Complete milestone 2 per-room/building carrier statistics and report availability messaging, then wire Wi-Fi and cellular reports to a shared Report Centre selection/configuration model. Do not start the interactive viewer until customer model data, privacy filtering and a verifiable offline build format are defined.
+Bring the Wi-Fi DOCX and cabling exports into the Report Centre dialog and the package, and add Wi-Fi layers to the 3D model. Then start the prediction-integration items (history difference views, Wi-Fi retained snapshots). See `REPORT_IMPLEMENTATION_STATUS.md`.

@@ -1,0 +1,125 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import Excel from "exceljs";
+import { buildCellularReportData, reportSettings } from "../src/infra/cellular/reportData.js";
+import { engineeringPath } from "../src/infra/cellular/reportEngineering.js";
+import { cellularWorkbook } from "../src/infra/cellular/reportWorkbook.js";
+import { dasDesignInput } from "../src/infra/cellular/designInput.js";
+import { cellularStamp, cellularStampMatches } from "../src/utils/savedResults.js";
+import { floorTopology, reportSectorStyles } from "../src/infra/cellular/reportTopology.js";
+import { dasPlan } from "./fixtures/predictionPlans.js";
+
+const near = (a, b) => assert.ok(Math.abs(a - b) < 1e-8, `${a} differs from ${b}`);
+const open = async (data, kind) => {
+  const book = new Excel.Workbook();
+  await book.xlsx.load(Buffer.from(await cellularWorkbook(data, kind)));
+  return book;
+};
+
+test("catalogue display changes leave a saved prediction current and RF changes invalidate it", () => {
+  const plan = dasPlan();
+  const input = dasDesignInput(plan, "b2300", null);
+  const original = cellularStamp(plan, input);
+  const changed = structuredClone(input);
+  changed.catalogue.antennas["builtin-omni-siso"].name = "New display name";
+  changed.catalogue.antennas["builtin-omni-siso"].polarization = "New catalogue text";
+  changed.profile.patterns["builtin-omni-siso"].model = "New display name";
+  assert.ok(cellularStampMatches(original, cellularStamp(plan, changed)));
+  changed.catalogue.antennas["builtin-omni-siso"].bands[0].gainDbi += 1;
+  assert.ok(!cellularStampMatches(original, cellularStamp(plan, changed)));
+  assert.ok(!cellularStampMatches(original, cellularStamp({ ...plan, floors: plan.floors.slice(1) }, input)));
+});
+
+test("horizontal and detailed traces reconcile the reference calculation and a second carrier", async () => {
+  const data = await buildCellularReportData({ project: { name: "Engineering fixture", plan: dasPlan() }, settings: reportSettings(),
+    selection: { reports: ["boq"] } });
+  const node = { id: "fixture-a", name: "Fixture antenna", floorId: "f0", antennaModelId: "test", sectorId: "s1" };
+  const root = { id: "fixture-bts", name: "Fixture BTS", floorId: "f1" };
+  const nodes = new Map([[root.id, root], ["coupler", { id: "coupler", partId: "c", name: "C1", floorId: "f1" }],
+    ["splitter", { id: "splitter", partId: "s", name: "SP1", floorId: "f0" }]]);
+  const cable = { id: "feeder", fromNode: root, toNode: node, cableId: "feeder", connectors: 2, lengthBasis: "Specified length" };
+  const catalogue = { antennas: { test: { name: "Fixture antenna", bands: [{ fromMHz: 2000, toMHz: 4000, gainDbi: 4 }] } },
+    couplers: { c: { name: "Fixture coupler" } }, splitters: { s: { name: "Fixture splitter" } },
+    cables: { feeder: { name: "Fixture feeder" } }, connector: { id: "plugs" } };
+  data.budgets = [2300, 3500].map((freqMHz, i) => {
+    let powerDbm = 43;
+    const carrier = { id: `c${i}`, freqMHz, operator: "Test", technology: "NR" };
+    const step = (kind, id, lossDb, extra) => ({ kind, id, lossDb, powerAfterDbm: powerDbm -= lossDb, ...extra });
+    const steps = [step("coupler", "coupler", 4.2, { port: "through" }), step("splitter", "splitter", 10.5, { port: "out2" }),
+      step("cable", "a->b", i ? 16 : 14.69, { edgeId: "feeder", cableId: "feeder", lengthM: 50 }),
+      step("connectors", "a->b", 6.7, { edgeId: "feeder" })];
+    if (i) steps.push(step("active", "amplifier", -3, {}));
+    const budget = { antennas: { [node.id]: { sourceId: root.id, sourcePort: "out1", sourcePowerDbm: 43,
+      powerDbm, pathLossDb: 43 - powerDbm, steps } } };
+    return { carrier, rows: [engineeringPath({ node, carrier, budget, cablesById: new Map([[cable.id, cable]]),
+      cablesByEndpoints: new Map(), nodes, catalogue, incoming: true, sectors: [{ id: "s1", name: "Sector 1" }] })] };
+  });
+  const expected = data.budgets[0].rows[0];
+  near(expected.passiveLoss, 36.09);
+  near(expected.power, 6.91);
+  near(expected.eirp, 10.91);
+  near(data.budgets[1].rows[0].activeGain, 3);
+  const book = await open(data, "link");
+  const horizontal = book.getWorksheet("Horizontal link budget");
+  const value = (ws, title, row) => ws.getRow(row).getCell(ws.getRow(4).values.indexOf(title)).value;
+  assert.ok(horizontal.model.merges.length >= 7);
+  assert.equal(horizontal.views[0].ySplit, 4);
+  assert.equal(horizontal.pageSetup.printTitlesRow, "1:4");
+  near(value(horizontal, "Antenna EIRP (dBm)", 5), 10.91);
+  near(value(horizontal, "Total DAS Gain/Loss (dB)", 5), -36.09);
+  near(value(horizontal, "Total Passive Gain/Loss (dB)", 5), -32.09);
+  near(value(horizontal, "RF cable attenuation subtotal (dB)", 6), -16);
+  assert.equal(horizontal.getRow(4).values.includes("Path loss (dB)"), false);
+  const detail = book.getWorksheet("Detailed path steps");
+  assert.equal(value(detail, "From floor", 7), "First");
+  assert.equal(value(detail, "Length basis", 7), "Specified length");
+  near(value(detail, "Output (dBm)", 8), 6.91);
+  near(value(detail, "Gain (dB)", 13), 3);
+});
+
+test("BOQ workbook formulas reconcile with a single shared feeder schedule and configurable commercial rules", async () => {
+  const plan = dasPlan();
+  plan.cellular.cables[0].specifiedLengthM = 10.123;
+  const commercial = JSON.stringify({
+    accessories: [{ id: "clips", name: "Cable clips", unit: "nos", basis: "feederMetres", per: 2 }],
+    services: [{ id: "extra-floor", name: "Extra floor survey", unit: "nos", basis: "floors", included: 1 },
+      { id: "testing", name: "Testing", unit: "nos", basis: "antennas", quantity: 1, reason: "One acceptance visit" }],
+  });
+  const data = await buildCellularReportData({ project: { name: "Engineering fixture", plan }, settings: reportSettings({ bufferPct: 10, commercial }),
+    selection: { reports: ["boq"] } });
+  const metres = data.scopeCables.reduce((sum, cable) => sum + cable.length, 0);
+  near(data.boq.find((r) => r.group === "cables").qty, metres);
+  const clips = data.boq.find((r) => r.partId === "clips");
+  near(clips.qty, metres / 2);
+  assert.equal(clips.total, Math.ceil(metres / 2 * 1.1));
+  assert.equal(data.services[0].total, 1);
+  assert.match(data.services[1].basis, /One acceptance visit/);
+  const book = await open(data, "boq");
+  const supply = book.getWorksheet("Detailed supply");
+  const clipsRow = Array.from({ length: data.boq.length }, (_, i) => supply.getRow(5 + i)).find((row) => row.getCell(4).value === "clips");
+  assert.equal(clipsRow.getCell("AB").value.result, clips.total);
+  assert.match(clipsRow.getCell("AB").value.formula, /ROUNDUP/);
+  assert.equal(book.getWorksheet("RF cable schedule").rowCount, data.scopeCables.length + 4);
+  assert.ok(book.getWorksheet("BOQ summary").getColumn(2).values.some((v) => v?.formula?.includes("'Detailed supply'!")));
+  assert.deepEqual(book.getWorksheet("Supply").getRow(1).values.slice(1),
+    ["S. No.", "Item Code", "Item Name", "Unit", "Quantity", "Buffer Quantity", "Total Qty"]);
+});
+
+test("sector colours follow connected antennas through shared and separate feeders", () => {
+  const nodes = new Map([
+    ["bts", { id: "bts", kind: "das" }], ["mid", { id: "mid", kind: "das" }],
+    ["a1", { id: "a1", kind: "cellular", sectorId: "s1" }], ["a2", { id: "a2", kind: "cellular", sectorId: "s2" }],
+    ["unused", { id: "unused", kind: "das" }],
+  ]);
+  const cables = [{ id: "riser", from: "bts", to: "mid" }, { id: "branch-1", from: "mid", to: "a1" },
+    { id: "branch-2", from: "mid", to: "a2" }, { id: "unused", from: "bts", to: "unused" }];
+  const styles = reportSectorStyles(nodes, cables, [{ id: "s1", name: "Sector 1" }, { id: "s2", name: "Sector 2" }]);
+  const assigned = (id) => styles.forCable(id).map((sector) => sector.id);
+  assert.deepEqual(assigned("riser"), ["s1", "s2"]);
+  assert.deepEqual(assigned("branch-1"), ["s1"]);
+  assert.deepEqual(assigned("branch-2"), ["s2"]);
+  assert.equal(styles.forCable("unused")[0], styles.unassigned);
+  assert.notEqual(styles.antenna("a1").color, styles.antenna("a2").color);
+  assert.deepEqual(floorTopology([...nodes.values()], cables).map((col) => col.map((node) => node.id)),
+    [["bts"], ["mid", "unused"], ["a1", "a2"]]);
+});

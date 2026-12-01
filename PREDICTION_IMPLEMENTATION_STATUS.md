@@ -207,3 +207,21 @@ Measurement import, predicted-versus-measured analysis, calibration requests and
 ### Exact next task
 
 Finish the cellular historical-map comparison path (compatible-grid validation, difference heatmaps, per-room/per-floor deltas), then bring Wi-Fi history onto the same retained-snapshot behavior. After that, wire cellular measurement metrics into the UI and validate report parity against actual Wi-Fi/LTE/NR/DAS worker outputs when those workers are available.
+
+## Report-integration continuation — 2026-12-01 (on top of `ca2eeb77`, uncommitted)
+
+- **Unified area-weighted statistics.** The cellular panel now uses `cellularMapStatistics` (`src/infra/cellular/mapStatistics.js`), as the reports do. That is the shared `predictionStatistics` over the project's prediction area (`buildAreas`), so partial cells, holes and exclusions count by their inside share. The panel shows the evaluated area and the policy text. Optimizer scoring (`optimizerSearch.js`, `optimizerComparison.js`) still uses the older centre-inclusion `cellStats`; it is internal ranking, not reported coverage.
+- **NR labelling.** NR maps are labelled "NR RSRP (equal-spread estimate, not SS-RSRP)" in the legend, dialog, reports and manifests until a worker reports `referenceSignal.model = "ssbEpre"`.
+- **Comparison compatibility.**
+  - `compatibleMaps` (contract maps) checks carrier, frequency, metric definition, coordinate system and evaluated mask in addition to floor, height, grid and unit.
+  - `cellularMapsComparable` (saved maps) also checks RSRP combining and reference-signal model, and the prediction-area masks.
+- **Cellular history difference view (Priority 6, partial).**
+  - A history entry of the active carrier has a **Compare** button. The map then shows the saved current run minus that run (dB, diverging colours: worse red, better blue), and the legend says so.
+  - The panel lists the area-weighted improved, degraded, unchanged, gained and lost area (1 dB significance) and the median, P10 and P90 change.
+  - `cellularDifference` refuses incompatible runs, giving the reasons (different heights, carriers, definitions, grids and so on). Nothing is resampled.
+- **Still open:**
+  - Wi-Fi history on retained snapshots (Wi-Fi replaced maps are still deleted).
+  - Cellular measurement comparison and error maps.
+  - Lazy map loading in the prediction hooks.
+  - Browser interaction coverage of the Compare button.
+- **Validation.** `npm test` 653/653. `cellularDifference` has a unit test covering change classes, gained/lost cells and refusals.
