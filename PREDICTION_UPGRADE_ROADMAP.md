@@ -1,5 +1,7 @@
 # Prediction upgrade roadmap
 
+**Current checkout reconciliation:** 2026-12-01, `f12ccbd391c7c416c39af62b42a9dfde8e1f1bf9`. The milestone table is updated to reflect the verified source rather than the earlier progress notes; see the current reconciliation at the end of `PREDICTION_IMPLEMENTATION_STATUS.md`.
+
 This plan covers turning the prediction feature into an engineering workspace for Wi-Fi, LTE, NR, IBS and DAS. It is separate from the CAD documents. Physics changes belong to the RF developer (`PYTHON_PREDICTION_REQUIREMENTS.md`). The application prepares inputs, contracts, configuration, job management, results, visualisation and reports.
 
 Status per milestone: **done**, **in progress** or **open**. Done means implemented and covered by tests.
@@ -34,10 +36,10 @@ Status per milestone: **done**, **in progress** or **open**. Done means implemen
 | 2 | Worker capabilities (service endpoint + application use), metric registry, preflight validation | **done** |
 | 3 | Prediction settings workspace (Basic/Advanced), quality profiles, receiver-grid and area configuration | **done** |
 | 4 | Generic heatmaps, inspection tools, coverage statistics (area-weighted, missing-data aware) | **done** |
-| 5 | Job lifecycle (stages, cancel, retry, refresh recovery), history, cache keys, comparison | **done** |
-| 6 | Measurement import, predicted-vs-measured, calibration requests, capacity interface | open |
-| 7 | Reports, performance, integration tests | open |
-| 8 | Python handover and integration acceptance | open (requirements document started in M1) |
+| 5 | Job lifecycle (stages, cancel, retry, refresh recovery), history, cache keys, comparison | **partial** |
+| 6 | Measurement import, predicted-vs-measured, calibration requests, capacity interface | **partial** |
+| 7 | Reports, performance, integration tests | **partial** |
+| 8 | Python handover and integration acceptance | **partial** |
 
 ## Milestone 2 plan
 

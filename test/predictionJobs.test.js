@@ -122,4 +122,7 @@ test("refresh recovery remembers the running job per tab; history keeps the newe
   const e = plan.predictionHistory[0];
   assert.equal(e.modelVersion, "fixture000000000");
   assert.deepEqual(e.floors[0], { floorId: "f0", frequencyMHz: 5180, cells: 6, weakFraction: 0, median: -52.3 });
+  let limited = { rf: { predictionHistoryLimit: 2 }, predictionHistory: [] };
+  for (let i = 0; i < 4; i++) limited = withHistoryEntry(limited, { id: `c${i}`, network: "cellular", jobId: `c${i}` });
+  assert.deepEqual(limited.predictionHistory.map((item) => item.id), ["c3", "c2"]);
 });

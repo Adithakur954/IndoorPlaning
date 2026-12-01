@@ -13,8 +13,10 @@ const clean = (value) => String(value ?? "").normalize("NFKD").replace(/[\u0300-
   .replace(/[–—−]/g, "-").replace(/≥/g, ">=").replace(/≤/g, "<=")
   .replace(/[^\x20-\x7e\u00a0-\u00ff]/g, " ").replace(/\s+/g, " ").trim();
 const pct = (stats) => stats ? `${stats.coveredPct.toFixed(1)}%` : "No receiver samples";
-const signalThreshold = (item) => `${signalName(item.carrier)} >= ${item.threshold} dBm`;
-const provenance = (item) => `Run ${item.run.jobId || "unknown"} | ${item.run.finishedAt || "Date unavailable"} | Model ${item.model || "not recorded"}`;
+const valueStat = (value, unit) => Number.isFinite(value) ? `${value.toFixed(1)} ${unit}` : `Unavailable ${unit}`;
+const metricName = (item) => item.metric === "sinr" ? "SINR" : signalName(item.carrier);
+const signalThreshold = (item) => `${metricName(item)} >= ${item.threshold} ${item.unit || "dBm"}`;
+const provenance = (item) => `Run ${item.run.jobId || "unknown"} | ${item.run.finishedAt || "Date unavailable"} | Model ${item.model || "not recorded"} | Snapshot ${(item.snapshotKey || "not recorded").slice(0, 16)}`;
 
 function truncate(font, value, size, width) {
   const full = clean(value);
@@ -57,7 +59,7 @@ async function documentFor(data, title) {
     for (const [index, p] of pages.entries()) {
       p.drawLine({ start: { x: PAD, y: 45 }, end: { x: WIDTH - PAD, y: 45 }, thickness: 0.6, color: ACCENT });
       text(p, [data.name, data.settings.company, data.settings.designer].filter(Boolean).join(" | "), PAD, 29, 9, 646, true);
-      text(p, [data.settings.address, `Revision ${data.revision || "unavailable"}`].filter(Boolean).join(" | "), PAD, 16, 8, 646);
+      text(p, [data.settings.address, `Revision ${data.revision || "unavailable"}`, `Snapshot ${(data.snapshotKey || "not recorded").slice(0, 16)}`].filter(Boolean).join(" | "), PAD, 16, 8, 646);
       text(p, `Page ${index + 1} / ${pages.length}`, WIDTH - 105, 23, 9, 70);
     }
     return pdf.save();
@@ -142,11 +144,14 @@ export async function designPdf(data, progress) {
     ...data.designCarriers.map(carrierHeading),
   ];
   summary.slice(0, 23).forEach((line, i) => doc.text(p, line, PAD, 441 - i * 15));
+  const reportFloors = data.reportFloors || data.floors;
+  const reportFloorIds = new Set(reportFloors.map((floor) => floor.id));
   rowsPage(doc, "Floor summary", data.name, [["Floor", 310], ["Elevation (m)", 115], ["Area (m²)", 115], ["Area basis", 235]],
-    data.floors.map((floor) => [floor.name, floor.elevation, floor.area.toFixed(1), floor.areaBasis]));
-  wiringPages(doc, data, data.cables.filter((cable) => cable.fromNode && cable.toNode && cable.fromNode.floorId !== cable.toNode.floorId),
+    reportFloors.map((floor) => [floor.name, floor.elevation, floor.area.toFixed(1), floor.areaBasis]));
+  wiringPages(doc, data, data.cables.filter((cable) => cable.fromNode && cable.toNode && cable.fromNode.floorId !== cable.toNode.floorId &&
+    (reportFloorIds.has(cable.fromNode.floorId) || reportFloorIds.has(cable.toNode.floorId))),
     "Trunking diagram", "Inter-floor feeders and their destination equipment");
-  for (const floor of data.floors) {
+  for (const floor of data.reportFloors || data.floors) {
     progress(`Rendering design for ${floor.name}`);
     const page = doc.page(floor.name, "Antenna, equipment and cable layout");
     await doc.picture(page, await floorPicture(data, floor, null, true), { x: PAD, y: 60, w: WIDTH - PAD * 2, h: 435 });
@@ -179,19 +184,21 @@ export async function coveragePdfs(data, selection, progress) {
       const doc = await documentFor(data, "Cellular coverage");
       for (const { floor, stats } of item.pages) {
         progress(`Rendering ${floor.name} at ${item.carrier.freqMHz} MHz`);
-        const p = doc.page(floor.name, carrierHeading(item.carrier));
-        doc.text(p, `${signalThreshold(item)} | Coverage ${pct(stats)}`, PAD, 489, 12, 710, true);
+        const p = doc.page(floor.name, `${carrierHeading(item.carrier)} | ${metricName(item)}`);
+        doc.text(p, `${signalThreshold(item)} | Coverage ${pct(stats)} | Median ${valueStat(stats.median, item.unit)} | Min ${valueStat(stats.min, item.unit)} / Max ${valueStat(stats.max, item.unit)}`, PAD, 489, 10, 710, true);
         doc.text(p, provenance(item), PAD, 473, 8);
         legend(doc, p, item, 697, 102);
         await doc.picture(p, await picture(item, floor), { x: PAD, y: 60, w: 645, h: 397 });
       }
-      files.push({ suffix: `${carrierHeading(item.carrier)}-${item.carrier.id}-coverage.pdf`, bytes: await doc.save(), type: "application/pdf" });
+      files.push({ suffix: `${carrierHeading(item.carrier)}-${item.carrier.id}-${item.metric}-coverage.pdf`, bytes: await doc.save(), type: "application/pdf" });
     }
   }
   if (selection.includes("comparison")) {
     const doc = await documentFor(data, "Cellular coverage comparison");
-    for (let offset = 0; offset < data.coverage.length; offset += 2) {
-      const pair = data.coverage.slice(offset, offset + 2);
+    const metrics = [...new Set(data.coverage.map((item) => item.metric))];
+    for (const metric of metrics) for (let offset = 0; offset < data.coverage.filter((item) => item.metric === metric).length; offset += 2) {
+      const sameMetric = data.coverage.filter((item) => item.metric === metric);
+      const pair = sameMetric.slice(offset, offset + 2);
       const floorPages = pair[0].pages;
       rowsPage(doc, "Coverage comparison", "Each carrier is evaluated against its displayed threshold on the same receiver grid",
         [["Floor", 218], ...pair.map((item) => [`${item.carrier.freqMHz} MHz ${signalThreshold(item)}`, 250]), ...(pair.length === 2 ? [["Change (pp)", 104]] : [])],
@@ -205,14 +212,15 @@ export async function coveragePdfs(data, selection, progress) {
         for (const [i, item] of pair.entries()) {
           const x = PAD + i * 393;
           doc.text(p, carrierHeading(item.carrier), x, 488, 11, 378, true);
-          doc.text(p, `${signalThreshold(item)} | Coverage ${pct(item.pages.find((row) => row.floor.id === floor.id)?.stats)}`, x, 471, 9, 378);
+          const stats = item.pages.find((row) => row.floor.id === floor.id)?.stats;
+          doc.text(p, `${signalThreshold(item)} | Coverage ${pct(stats)}${stats ? ` | Median ${valueStat(stats.median, item.unit)}` : ""}`, x, 471, 9, 378);
           doc.text(p, provenance(item), x, 456, 7, 378);
           legend(doc, p, item, x + 306, 70);
           await doc.picture(p, await picture(item, floor), { x, y: 59, w: 300, h: 387 });
         }
       }
     }
-    files.push({ suffix: "coverage-comparison.pdf", bytes: await doc.save(), type: "application/pdf" });
+    files.push({ suffix: `coverage-comparison-${metrics.join("-")}.pdf`, bytes: await doc.save(), type: "application/pdf" });
   }
   return files;
 }

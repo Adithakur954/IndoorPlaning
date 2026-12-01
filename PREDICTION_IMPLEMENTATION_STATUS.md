@@ -1,7 +1,9 @@
 # Prediction implementation status
 
 **Updated:** 2026-12-01  
-**Commit:** `78f32ed9` on `main`.
+**Verified checkout:** `f12ccbd391c7c416c39af62b42a9dfde8e1f1bf9` on `main`.
+
+> The older milestone records below describe earlier checkpoints and contain stale checkout hashes and validation totals. The reconciliation at the end of this document supersedes those values.
 
 - The local checkout was fast-forwarded from `d38bebc3` to `origin/main` with `git merge --ff-only`. No reset was used, and the 27 uncommitted files from other in-progress work were untouched and preserved.
 - The newer remote commit changed only files without local edits.
@@ -178,3 +180,30 @@ All open: see `PYTHON_PREDICTION_REQUIREMENTS.md`. The first one needed is the c
 ## Exact next task (milestone 6)
 
 Measurement import, predicted-versus-measured analysis, calibration requests and the capacity interface.
+
+## Current checkout reconciliation — 2026-12-01
+
+**Checkout:** `f12ccbd391c7c416c39af62b42a9dfde8e1f1bf9` (`main`, clean before this continuation). The previous header's `78f32ed9` and the CAD report's `0be480f8` are historical and are not this checkout's baseline.
+
+### Verified implementation at the requested commit
+
+- `measurements.js` already imports CSV, maps project logs into contract calibration/validation rows, computes predicted-minus-measured mean error, MAE, RMSE and error histograms, and exports calibration requests. Existing floorplan rendering displays measurement logs. This continuation added `.xlsx` first-sheet parsing to the existing import path; legacy `.xls` is explicitly rejected. The interface currently compares Wi-Fi RSSI only; multi-metric cellular comparisons and error-map rendering remain open.
+- `capacityBridge.js` already prevents throughput from being derived from RSSI/RSRP alone. It accepts worker throughput capabilities and provides an explicitly caveated Wi-Fi SNR-to-capacity bridge. Cellular throughput remains unavailable. The Rust service exposes a native capacity endpoint; the separate capacity crate test could not fetch one uncached dependency in this environment.
+- `statisticsClient.js` dispatches maps of 50,000+ cells to `statisticsWorker.js`; the worker uses the same authoritative calculation. Result fetching is still eager in both prediction hooks, and cellular map statistics still use `cellularCells`/`cellStats`, not the generic area-weighted statistics registry.
+- Reporting modules exist for PDF, Excel and PowerPoint. Their cellular report data loader builds one shared data object and reuses `cellStats`, but parity with prediction UI provenance, capability warnings, LTE/NR/DAS representative output and report visual verification is not yet demonstrated.
+- Cellular predictions now use the shared cache-key and run-guard helpers, structured worker stage text, cancellation, per-tab running-job recovery, model-version/input provenance, and bounded shared history. Historical cellular jobs are kept as project-referenced snapshots and can be loaded or explicitly deleted. The separate DAS budget endpoint is evaluated as a read-only calculation; `submitDasDesign("predict", ...)` remains the manual prediction path. Automatic optimization continues through its separate optimizer action and never applies its proposal to the project during prediction.
+- This lifecycle work is partial: retry is the user rerunning after an error; cellular historical-map comparison/difference views and configurable retention cleanup across all networks are not complete. The Wi-Fi hook still deletes replaced map jobs and stores summaries only.
+
+### Validation on this checkout
+
+- `npm.cmd test`: **624 tests, 623 passed, 0 failed, 1 skipped** after the measurement workbook and cellular lifecycle changes.
+- `npm.cmd run build`: **passed**. Vite reports existing large-chunk/static-dynamic-import warnings and an `eval` warning in ExcelJS's minified bundle.
+- `cargo test --manifest-path service/Cargo.toml`: **27 passed, 0 failed**.
+- `python -m unittest discover -s tests -v` from `worker/`: **91 discovered; 66 passed, 23 skipped, 2 import errors**. The import errors are `test_floorplan.py` and `test_floorplan_model.py`, both blocked by missing `shapely`. Sionna-dependent tests account for the skipped cases.
+- `cargo test --manifest-path capacity/Cargo.toml`: **blocked** because `itoa 1.0.19` could not be downloaded from crates.io in this network-restricted environment.
+- Targeted browser run (`PREDICTION=1 SOFTWARE_GL=1 node scripts/e2e-cad-browser.mjs`): **blocked before navigation**, Chrome closed its DevTools WebSocket; **0/1 checks**. The harness cleanup ran and removed its temporary project.
+- No actual RF-worker integration result was produced in this run. Synthetic fixtures remain labelled fixtures and are not represented as production predictions.
+
+### Exact next task
+
+Finish the cellular historical-map comparison path (compatible-grid validation, difference heatmaps, per-room/per-floor deltas), then bring Wi-Fi history onto the same retained-snapshot behavior. After that, wire cellular measurement metrics into the UI and validate report parity against actual Wi-Fi/LTE/NR/DAS worker outputs when those workers are available.

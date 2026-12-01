@@ -1,7 +1,7 @@
 # Python prediction requirements (handover to the RF developer)
 
 **Contract:** `contracts/prediction` v1.0.0 (read its README first).  
-**Status:** this is the first version, written in milestone 1 of the prediction upgrade from an audit of `worker/sionna_worker`, `worker/cellular_worker` and `service/`. Each section is refined as its application milestone lands. The application does not change worker physics. Each item below is a request to the RF developer.
+**Status:** reconciled against checkout `f12ccbd391c7c416c39af62b42a9dfde8e1f1bf9` on 2026-12-01. Application-side contract, adapters, capabilities endpoint, metric registry, preflight, measurement schema and capacity bridge exist. Open RF physics requests below remain requests to the Python RF developer; the application does not fit corrections or independently rewrite production propagation physics.
 
 ## How to add a capability without breaking the application
 
@@ -10,10 +10,11 @@
 3. Return new grids in the radio-map shape (row-major z,x; `null` = no signal; `mask` when only areas were simulated) with a `definitions[metric]` text. Never zero-fill a metric that was not computed.
 4. Keep `model.modelVersion` changing with the code (`version.py`), so saved results become outdated, not wrong.
 
-## 1. Capabilities and resources (needed first)
+## 1. Capabilities and resources (application integration complete; worker reporting needs acceptance)
 
-- **Current:** none. `GET /api/model-version` returns only the hash.
-- **Required:** `GET /api/capabilities` returning `capabilities.schema.json`. The fields:
+- **Current application source:** `GET /api/capabilities` is implemented in `service/src/api.rs` and `service/src/maintenance.rs`; it invokes `worker/prediction_capabilities.py`, which describes the existing Wi-Fi and cellular worker code, model versions, compute probe, and limits. The app consumes it through `src/infra/prediction/capabilities.js` and falls back to `LEGACY_CAPABILITIES` when unavailable. The service test suite passes 27 tests; Python capability tests are in `worker/tests/test_prediction_capabilities.py`.
+- **Remaining acceptance:** run the Python module in a provisioned worker environment and validate the live service response against `contracts/prediction/capabilities.schema.json`. The current metadata describes no calibration, multiple heights, volumetric prediction, Wi-Fi interference or throughput. It does not imply these features are implemented.
+- The response fields are:
   - workers, technologies and frequency ranges;
   - propagation switches;
   - metrics with definitions;
@@ -22,8 +23,8 @@
   - cancellation mode and progress granularity;
   - compute (CPU/GPU detected, GPU name);
   - limits (resolution, depth, samples, cells per map, transmitters, receiver height).
-- **Acceptance:** the service response validates against the schema. Metrics not computed are absent.
-- **Backward compatibility:** if the endpoint is absent, the application falls back to the built-in description.
+- **Acceptance:** the live service response validates against the schema. Metrics not computed are absent.
+- **Backward compatibility:** if the endpoint is absent or incompatible, the application falls back to the built-in description.
 
 ## 2. LTE RSRP (reference-signal modelling)
 
@@ -133,3 +134,13 @@ The current limits must hold:
 | Depth | 0–20 |
 
 New capabilities must report their own limits. Memory use per run should be predictable from cells × transmitters, because the application shows that estimate before submitting.
+
+## Application integration status at the 2026-12-01 reconciliation
+
+Implemented in the application/service source: v1 contract and compatibility adapters; capabilities discovery and fallback; metric registry and preflight; prediction-area setup; Wi-Fi statistics and job lifecycle; CSV and `.xlsx` measurement parsing; calibration/validation-purpose assignment and calibration-request export; predicted-versus-measured error summaries; a capacity bridge that refuses RSSI-only throughput; and shared cellular report data/export modules. Cellular job lifecycle/history integration is in progress in the current workspace changes.
+
+Still open in application integration: the cellular hook does not yet use generic area-weighted statistics or support cellular measurement comparison/error maps; Wi-Fi replaced map jobs are still deleted instead of retained as snapshots; full history comparison/difference views and lazy map loading are incomplete; and report parity has not been visually checked with representative real worker results. No live Python RF worker run was available for this reconciliation.
+
+The JavaScript DAS fixture is `test/fixtures/predictionPlans.js` (`dasPlan()`), and the Python fixture is currently an independently declared equivalent in `worker/tests/test_das_backend.py`. There is not yet one shared data file consumed by both test suites, nor a cross-language assertion that both implementations produce the same antenna port power without double-counting. This remains a required integration acceptance test.
+
+Validation on this machine: full JS suite 624 total / 623 pass / 1 skip; Rust service 27 pass; full Python discovery 66 pass / 23 skip / 2 import errors due to missing `shapely`; capacity Cargo tests blocked on unavailable crates.io download (`itoa 1.0.19`); browser driver blocked before navigation because Chrome closed the DevTools WebSocket. See `PREDICTION_IMPLEMENTATION_STATUS.md` for command details and the continuation task.

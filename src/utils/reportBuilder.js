@@ -52,22 +52,31 @@ const mountingLabel = (rec) =>
 const heatCells = (cells, pick = (c) => c.best) =>
   cells.map((c) => ({ x: c.x, z: c.z, step: c.step, dbm: pick(c) }));
 
-export async function buildReport({
-  plan,
-  projectName,
-  rt,
-  opt,
-  ranges,
-  thresholdDbm,
-  getMap,
-  profiles = DEFAULT_PROFILES,
-  detectDbm = DEFAULT_DETECT_DBM,
-  logos = null, // { left: company logo, right: tool icon } as PNG, see reportLogos.js
-  snrRanges = [], // colour bands of the SNR KPI (dB)
-  snrTargetDb = DEFAULT_SNR_TARGET_DB,
-  onProgress = () => {},
-  designLabel = null, // e.g. "Optimised design from the optimiser (not applied to the plan)"
-}) {
+export async function buildReport(options) {
+  const {
+    snapshot = null,
+    plan: planInput,
+    projectName: nameInput,
+    rt: rtInput,
+    opt,
+    ranges,
+    thresholdDbm,
+    getMap,
+    profiles = DEFAULT_PROFILES,
+    detectDbm = DEFAULT_DETECT_DBM,
+    logos = null, // { left: company logo, right: tool icon } as PNG, see reportLogos.js
+    snrRanges = [], // colour bands of the SNR KPI (dB)
+    snrTargetDb = DEFAULT_SNR_TARGET_DB,
+    onProgress = () => {},
+    designLabel = null, // e.g. "Optimised design from the optimiser (not applied to the plan)"
+  } = options;
+  const plan = snapshot?.project?.plan || planInput;
+  const projectName = nameInput || snapshot?.project?.name;
+  const rt = snapshot?.predictions?.wifiRun || rtInput;
+  if (!plan) throw Error("A project snapshot is required to build the report.");
+  const snapshotWifi = snapshot?.predictions?.wifi;
+  if (snapshotWifi?.jobId && snapshotWifi.jobId !== rt?.jobId)
+    throw Error("The Wi-Fi prediction does not match the captured report snapshot. Capture the project and prediction again.");
   if (!rt?.jobId || !rt.result?.floors?.length)
     throw Error("Run a prediction first: the report is built from its result.");
 
@@ -439,6 +448,7 @@ export async function buildReport({
   doc.bullet(
     `Prediction model version ${rt.result.model?.modelVersion || "not reported"} (Wi-Fi worker); compute backend ${rt.result.backend?.device || "not reported"}${rt.result.backend?.fallback_reason ? ` (fallback: ${rt.result.backend.fallback_reason})` : ""}; prediction contract ${CONTRACT_VERSION}.`,
   );
+  if (snapshot?.snapshotKey) doc.bullet(`Project export snapshot: ${snapshot.snapshotKey}; captured ${snapshot.capturedAt}.`);
   doc.bullet(
     "Statistics: area-weighted over the receiver rooms; cells the signal does not reach count as evaluated and uncovered; percentiles use simulated samples only and dB values are not averaged. The same calculation is used on screen and in this report.",
   );

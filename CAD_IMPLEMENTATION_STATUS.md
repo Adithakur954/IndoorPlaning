@@ -97,3 +97,9 @@ Implement stairs, lift shafts, service shafts, slab openings and wall penetratio
 ## Exact next task
 
 Implement stairs, lift shafts, service shafts, slab openings and wall penetrations as editable architectural geometry that flows through plans, exports and topology.
+
+## Checkout reconciliation — 2026-12-01
+
+The active repository is at `f12ccbd391c7c416c39af62b42a9dfde8e1f1bf9` (`main`). The earlier checkout and continuation hashes recorded above are historical; neither identifies the active tree. No CAD source was changed during the prediction continuation. The existing topology, curved-wall controls, connected-vertex editing, persistent geometric constraints, equipment snapping, DAS connector snapping, shared 3D DAS routes, floor elevations, and floor slab/ceiling export remain source-present. Architectural shaft authoring, slab openings, penetrations, section tools, visualization modes, and measured CAD performance improvements remain open as stated above.
+
+Current validation during this continuation: JavaScript 624 total / 623 passed / 1 skipped; production build passed with existing Vite warnings plus an ExcelJS eval warning; service Rust tests 27 passed; browser E2E remained blocked before navigation when Chrome closed its DevTools WebSocket. Python and capacity blockers are recorded in `PREDICTION_IMPLEMENTATION_STATUS.md`; they do not represent CAD regressions. The CAD report's older numerical baselines must not be presented as rerun on this checkout.

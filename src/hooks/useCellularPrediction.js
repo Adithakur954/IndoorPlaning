@@ -13,6 +13,18 @@ import { dasBudgetInput, dasDesignInput } from "../infra/cellular/designInput.js
 import { cellularCoverageThreshold, cellularOf, mapRanges, predictionProblems } from "../infra/cellular/model.js";
 import { cellStats, cellularCells } from "../infra/cellular/mapCells.js";
 import { useDasComparison } from "./useDasComparison.js";
+import {
+  cancelJob,
+  createRunGuard,
+  forgetRunningJob,
+  historyEntry,
+  predictionCacheKey,
+  rememberRunningJob,
+  runningJob,
+  withHistoryEntry,
+} from "../infra/prediction/jobs.js";
+import { cellularContractRequest } from "../infra/prediction/adapters.js";
+import { buildCellularRequest } from "../infra/cellular/request.js";
 
 // What a carrier's result depends on: the building and the cellular job inputs.
 export { cellularStamp } from "../utils/savedResults.js";
@@ -25,9 +37,12 @@ export function useCellularPrediction({ plan, mutate, showOnMap, floorId }) {
   const [run, setRun] = useState(null);
   const [fresh, setFresh] = useState(false);
   const [loaded, setLoaded] = useState({}); // carrierId -> { jobId, result, maps: floorId -> raw map }
+  const [historySnapshot, setHistorySnapshot] = useState(null);
   const [note, setNote] = useState(null);
   const [budgetResult, setBudgetResult] = useState(null);
   const latestPlan = useRef(plan);
+  const guard = useRef(createRunGuard());
+  const active = useRef(null);
   latestPlan.current = plan;
 
   useEffect(() => {
@@ -56,8 +71,14 @@ export function useCellularPrediction({ plan, mutate, showOnMap, floorId }) {
   const request = useMemo(() => activeId && !problems.length ? dasDesignInput(plan, activeId, null) : null,
     [plan, activeId, problems]);
   const stamp = useMemo(() => cellularStamp(plan, request), [plan, request]);
+  const cacheKey = useMemo(() => {
+    if (!activeId || problems.length) return null;
+    const built = buildCellularRequest(plan, activeId);
+    return built.request ? predictionCacheKey(cellularContractRequest(plan, built.request), plan, null) : null;
+  }, [plan, activeId, problems]);
   const savedRun = activeId ? saved?.runs?.[activeId] : null;
   const current = activeId && savedRun && loaded[activeId]?.jobId === savedRun.jobId ? loaded[activeId] : null;
+  const snapshot = historySnapshot?.carrierId === activeId ? historySnapshot : null;
   const stale = Boolean(current && savedRun.stamp !== stamp);
   const busy = Boolean(run?.phase);
   const budgetInput = useMemo(() => {
@@ -110,46 +131,198 @@ export function useCellularPrediction({ plan, mutate, showOnMap, floorId }) {
     };
   }, [savedRun?.jobId, activeId]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  // Reattach to a job that was running when this tab refreshed. Only recover
+  // it into the project if the carrier and engineering inputs still match.
+  useEffect(() => {
+    const pending = runningJob("cellular");
+    if (!pending?.jobId || !pending.carrierId) return undefined;
+    const expected = cellularStamp(plan, dasDesignInput(plan, pending.carrierId, null));
+    if (pending.stamp !== expected) {
+      forgetRunningJob("cellular");
+      return undefined;
+    }
+    const token = guard.current.begin();
+    const controller = new AbortController();
+    let disposed = false;
+    const recoveredRequest = dasDesignInput(plan, pending.carrierId, null);
+    const recoveredBuild = buildCellularRequest(plan, pending.carrierId);
+    const recoveredKey = recoveredBuild.request
+      ? predictionCacheKey(cellularContractRequest(plan, recoveredBuild.request), plan, null)
+      : null;
+    (async () => {
+      try {
+        setRun({ phase: "Reconnecting to prediction", jobId: pending.jobId });
+        const status = await waitForSimulation(pending.jobId, {
+          signal: controller.signal,
+          onStatus: (phase, progress) => !disposed && setRun({ phase: progress?.stage || phase, jobId: pending.jobId }),
+        });
+        if (disposed || !guard.current.isCurrent(token)) return;
+        if (cellularStamp(latestPlan.current, dasDesignInput(latestPlan.current, pending.carrierId, null)) !== pending.stamp) {
+          forgetRunningJob("cellular");
+          return;
+        }
+        const maps = {};
+        for (const floor of status.result.floors) maps[floor.floorId] = await getMap(pending.jobId, floor.file.split("/").pop());
+        if (disposed || !guard.current.isCurrent(token)) return;
+        if (cellularStamp(latestPlan.current, dasDesignInput(latestPlan.current, pending.carrierId, null)) !== pending.stamp) {
+          forgetRunningJob("cellular");
+          return;
+        }
+        const finishedAt = new Date().toISOString();
+        const entry = historyEntry({ id: pending.jobId, network: "cellular", jobId: pending.jobId, carrierId: pending.carrierId,
+          result: status.result, inputKey: recoveredKey, finishedAt, settings: { request: recoveredRequest } });
+        mutate((p) => {
+          const old = p.savedResults?.cellular || {};
+          return { ...withHistoryEntry(p, entry), savedResults: { ...(p.savedResults || {}), cellular: {
+            ...old, carrierId: pending.carrierId, jobId: pending.jobId,
+            runs: { ...(old.runs || {}), [pending.carrierId]: { jobId: pending.jobId, finishedAt, stamp: pending.stamp, inputKey: recoveredKey, modelVersion: status.result.model?.modelVersion } },
+          } } };
+        });
+        setLoaded((value) => ({ ...value, [pending.carrierId]: { jobId: pending.jobId, result: status.result, maps } }));
+        setRun(null);
+        forgetRunningJob("cellular");
+      } catch (error) {
+        if (!disposed) setRun({ error: `Could not recover the cellular prediction: ${error.message}` });
+      }
+    })();
+    return () => { disposed = true; controller.abort(); };
+  }, [activeId]); // eslint-disable-line react-hooks/exhaustive-deps
+
   const runPrediction = async () => {
     if (busy || !activeId) return;
     showOnMap?.();
     comparison.setView(null);
+    setHistorySnapshot(null);
     if (!request) {
       setRun({ error: problems.join(" ") });
       return;
     }
     const notes = [];
     const stampAtStart = cellularStamp(plan, request);
+    const carrierAtStart = activeId;
+    const token = guard.current.begin();
+    const abort = new AbortController();
+    active.current = { jobId: null, abort };
     try {
       setRun({ phase: "Building scene", notes });
       const { blob, warnings } = await buildSceneZip(plan, { sources: "none" });
+      if (!guard.current.isCurrent(token)) return;
       setRun({ phase: "Uploading scene", notes, warnings });
       const { sceneId } = await uploadScene(blob);
+      if (!guard.current.isCurrent(token)) return;
       const job = await submitDasDesign("predict", request, sceneId, fresh);
+      if (!guard.current.isCurrent(token)) {
+        await cancelJob(job.id, { statusUrl: (id) => `/api/simulations/${id}` });
+        return;
+      }
+      active.current = { jobId: job.id, abort };
+      rememberRunningJob("cellular", { jobId: job.id, carrierId: carrierAtStart, stamp: stampAtStart, startedAt: new Date().toISOString() });
       const status = await waitForSimulation(job.id, {
-        onStatus: (phase) => setRun({ phase: job.cached ? "Loading saved result" : phase, notes, warnings }),
+        signal: abort.signal,
+        onStatus: (phase, progress) => guard.current.isCurrent(token) && setRun({
+          phase: job.cached ? "Loading saved result" : progress?.stage ? `${phase}: ${progress.stage}` : phase,
+          progress: progress || null,
+          notes,
+          warnings,
+          jobId: job.id,
+        }),
       });
+      forgetRunningJob("cellular");
+      if (!guard.current.isCurrent(token)) return;
       const maps = {};
       for (const f of status.result.floors) maps[f.floorId] = await getMap(job.id, f.file.split("/").pop());
-      setLoaded((l) => ({ ...l, [activeId]: { jobId: job.id, result: status.result, maps } }));
-      const previous = latestPlan.current.savedResults?.cellular?.runs?.[activeId]?.jobId;
+      if (!guard.current.isCurrent(token)) return;
+      setLoaded((l) => ({ ...l, [carrierAtStart]: { jobId: job.id, result: status.result, maps } }));
       const finishedAt = new Date().toISOString();
+      const modelVersion = status.result.model?.modelVersion;
+      let evicted = [];
       mutate((p) => {
         const old = p.savedResults?.cellular || {};
         const runs = {
           ...(old.runs || {}),
-          [activeId]: { jobId: job.id, finishedAt, stamp: stampAtStart, modelVersion: status.result.model?.modelVersion },
+          [carrierAtStart]: { jobId: job.id, finishedAt, stamp: stampAtStart, modelVersion, inputKey: cacheKey },
         };
-        return { ...p, savedResults: { ...(p.savedResults || {}), cellular: { carrierId: activeId, jobId: job.id, runs } } };
+        const previousRun = old.runs?.[carrierAtStart];
+        const previousEntry = previousRun?.jobId && previousRun.jobId !== job.id ? {
+          id: previousRun.jobId, network: "cellular", jobId: previousRun.jobId, carrierId: carrierAtStart,
+          inputKey: previousRun.inputKey || null, modelVersion: previousRun.modelVersion || null,
+          contractMajor: "1", finishedAt: previousRun.finishedAt || null, floors: [],
+        } : null;
+        const entry = historyEntry({ id: job.id, network: "cellular", jobId: job.id, carrierId: carrierAtStart, result: status.result, inputKey: cacheKey, finishedAt, settings: { request }, warnings });
+        const withPrevious = previousEntry ? withHistoryEntry(p, previousEntry) : p;
+        const next = withHistoryEntry(withPrevious, entry);
+        const before = p.predictionHistory || [];
+        evicted = before.filter((item) => item.network === "cellular" && !next.predictionHistory.some((keep) => keep.id === item.id));
+        return { ...next, savedResults: { ...(p.savedResults || {}), cellular: { carrierId: carrierAtStart, jobId: job.id, runs } } };
       });
-      if (previous && previous !== job.id) deleteJob(previous).catch(() => {});
+      // Historical maps remain available while referenced by predictionHistory.
+      // Remove only entries evicted by the shared bounded history.
+      const keptIds = new Set([
+        ...(latestPlan.current.predictionHistory || []).map((item) => item.jobId),
+        ...Object.values(latestPlan.current.savedResults?.cellular?.runs || {}).map((item) => item.jobId),
+      ]);
+      for (const item of evicted) if (item.jobId && !keptIds.has(item.jobId)) deleteJob(item.jobId).catch(() => {});
       setNote(null);
       setFresh(false);
       setShow(true);
       setRun({ notes, warnings, cached: job.cached });
     } catch (error) {
-      setRun({ error: error.message });
+      forgetRunningJob("cellular");
+      if (guard.current.isCurrent(token)) setRun({ error: error.message });
+    } finally {
+      if (active.current?.abort === abort) active.current = null;
     }
+  };
+
+  const cancelPrediction = async () => {
+    const current = active.current;
+    if (!current) return;
+    guard.current.invalidate();
+    current.abort.abort();
+    active.current = null;
+    forgetRunningJob("cellular");
+    if (!current.jobId) {
+      setRun({ cancelled: true, error: "Cancelled before the job was submitted." });
+      return;
+    }
+    const result = await cancelJob(current.jobId, { statusUrl: (id) => `/api/simulations/${id}` });
+    setRun({ cancelled: true, error: result.confirmed ? "Prediction cancelled." : "Cancellation requested; the service has not confirmed it yet." });
+  };
+
+  const loadHistorySnapshot = async (entry) => {
+    if (!entry?.jobId || !entry.carrierId) return;
+    setNote(null);
+    try {
+      const status = await getSimulation(entry.jobId);
+      if (status.status !== "done") throw Error("This saved prediction is no longer available.");
+      const maps = {};
+      for (const floor of status.result.floors) maps[floor.floorId] = await getMap(entry.jobId, floor.file.split("/").pop());
+      setCarrierId(entry.carrierId);
+      setHistorySnapshot({ carrierId: entry.carrierId, jobId: entry.jobId, result: status.result, maps, entry });
+      setShow(true);
+      showOnMap?.();
+    } catch (error) {
+      setNote(`Could not load this historical prediction: ${error.message}`);
+    }
+  };
+
+  const deleteHistorySnapshot = (entry) => {
+    if (!entry?.jobId) return;
+    mutate((p) => {
+      const predictionHistory = (p.predictionHistory || []).filter((item) => item.id !== entry.id);
+      const old = p.savedResults?.cellular;
+      if (!old) return { ...p, predictionHistory };
+      const runs = Object.fromEntries(Object.entries(old.runs || {}).filter(([, item]) => item.jobId !== entry.jobId));
+      const savedResults = { ...p.savedResults };
+      if (Object.keys(runs).length) {
+        const latest = Object.entries(runs).sort((a, b) => String(b[1].finishedAt || "").localeCompare(String(a[1].finishedAt || "")))[0];
+        savedResults.cellular = { ...old, runs, carrierId: latest[0], jobId: latest[1].jobId };
+      }
+      else delete savedResults.cellular;
+      return { ...p, predictionHistory, savedResults };
+    });
+    if (historySnapshot?.jobId === entry.jobId) setHistorySnapshot(null);
+    deleteJob(entry.jobId).catch(() => {});
   };
 
   // Forget every cellular result of the project (their files are deleted too).
@@ -159,7 +332,10 @@ export function useCellularPrediction({ plan, mutate, showOnMap, floorId }) {
       const { cellular: _gone, ...rest } = p.savedResults || {}; // eslint-disable-line no-unused-vars
       return { ...p, savedResults: rest };
     });
+    const historical = (latestPlan.current.predictionHistory || []).filter((item) => item.network === "cellular");
     for (const r of Object.values(old?.runs || {})) if (r.jobId) deleteJob(r.jobId).catch(() => {});
+    for (const item of historical) if (item.jobId) deleteJob(item.jobId).catch(() => {});
+    mutate((p) => ({ ...p, predictionHistory: (p.predictionHistory || []).filter((item) => item.network !== "cellular") }));
     setLoaded({});
     setRun(null);
   };
@@ -177,7 +353,7 @@ export function useCellularPrediction({ plan, mutate, showOnMap, floorId }) {
   // heatmap cells of one floor for the map (empty when nothing is loaded)
   const cellsFor = (floorId) => {
     const map = comparison.run?.floorId === floorId && comparison.view
-      ? comparison.run[comparison.view].map : current?.maps?.[floorId];
+      ? comparison.run[comparison.view].map : snapshot?.maps?.[floorId] || current?.maps?.[floorId];
     if (!map) return [];
     const areas = [...plan.rooms.filter((r) => r.floorId === floorId), ...boundaryAreas(plan, floorId)];
     const skip = plan.rooms.filter((r) => r.floorId === floorId && r.receiverGrid === "excluded");
@@ -203,12 +379,12 @@ export function useCellularPrediction({ plan, mutate, showOnMap, floorId }) {
     problems,
     budget,
     budgetError,
-    result: comparisonMap?.result || current?.result || null,
-    hasResult: Boolean(comparisonMap || current),
+    result: comparisonMap?.result || snapshot?.result || current?.result || null,
+    hasResult: Boolean(comparisonMap || snapshot || current),
     hasSavedResult: Boolean(current),
     comparison,
     comparisonView: comparisonMap ? comparison.view : null,
-    finishedAt: savedRun?.finishedAt || null,
+    finishedAt: snapshot?.entry?.finishedAt || savedRun?.finishedAt || null,
     ranges,
     threshold,
     mapStyle,
@@ -216,6 +392,11 @@ export function useCellularPrediction({ plan, mutate, showOnMap, floorId }) {
     cellsFor,
     statsFor,
     runPrediction,
+    cancelPrediction,
+    history: (plan.predictionHistory || []).filter((item) => item.network === "cellular"),
+    loadHistorySnapshot,
+    deleteHistorySnapshot,
+    showingHistory: Boolean(snapshot),
     deleteResults,
   };
 }
