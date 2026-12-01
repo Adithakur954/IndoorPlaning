@@ -1085,7 +1085,7 @@ function Scene({
           onDragEnd={onDragEnd}
           tool={tool}
           onPlace={onPlace}
-          snapAt={selected.type === "source" ? (x, z, e) => snapAt(x, z, e, "equipment", selected.id) : gridAt}
+          snapAt={selected?.type === "source" ? (x, z, e) => snapAt(x, z, e, "equipment", selected.id) : gridAt}
           doors={plan.doors}
           windows={plan.windows}
           wallTypes={plan.wallTypes}
@@ -1357,7 +1357,7 @@ function Scene({
 // Renderer names that mean WebGL is running on the CPU (no usable GPU).
 const SOFTWARE_RENDERER = /swiftshader|llvmpipe|softpipe|basic render|software/i;
 
-class WebGLBoundary extends React.Component {
+class Plan3DErrorBoundary extends React.Component {
   state = { failed: false, error: "" };
   static getDerivedStateFromError(error) {
     return { failed: true, error: error?.message || String(error) };
@@ -1368,8 +1368,8 @@ class WebGLBoundary extends React.Component {
   render() {
     return this.state.failed ? (
       <div className="plan3d-fallback">
-        The 3D view could not initialize WebGL. Update the graphics driver or
-        WebView2 runtime, or use the 2D view.
+        The 3D view encountered an error and could not render. Use the 2D view
+        or expand Technical details to inspect the error.
         {this.state.error && (
           <details>
             <summary>Technical details</summary>
@@ -1400,7 +1400,7 @@ export default function Plan3D(props) {
       onKeyDown={onKeyDown}
       aria-label="3D view. Arrow keys pan, Shift+arrows rotate and tilt, + and - zoom, N faces north, F fits the floor."
     >
-      <WebGLBoundary>
+      <Plan3DErrorBoundary>
         <Canvas
           frameloop="demand"
           // one fixed resolution: it never changes while the view moves (no blinking)
@@ -1462,7 +1462,7 @@ export default function Plan3D(props) {
             CPU rendering
           </div>
         )}
-      </WebGLBoundary>
+      </Plan3DErrorBoundary>
     </div>
   );
 }

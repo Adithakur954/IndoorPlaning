@@ -1,50 +1,26 @@
+# JavaScript build and test output
 node_modules/
 dist/
+.vite/
+coverage/
+playwright-report/
+test-results/
+.nyc_output/
+*.tsbuildinfo
+
+# Generated desktop and Rust build output
 build/desktop/
 build/license-generator/
-license-generator/target/
-src-tauri/target/
+**/target/
 src-tauri/gen/
-.env
-.env.license-server
-licensing-private/
-*.license
-data/activation.json*
-data/projects.json
-data/*.sqlite*
-data/sessions/
-tmp-*.js
-*.log
 
-# Ray-tracing worker and service
-worker/.venv/
-worker/.llvm/
-worker/out/
-__pycache__/
-service/target/
-capacity/target/
-data/simulations/
-worker/samples/*/opt-out/
-worker/samples/*/opt-cache/
-worker/samples/*/optimize-job.json
-data/floorplan/
-worker/out/
-worker/samples/floorplan/*.pdf
-
-# Model training (large)
-train/.venv/
-train/raw/
-train/dataset*/
-train/runs/
-train/samples*/
-
-# Trained segmentation model (97 MB): regenerate with train/export_onnx.py
-worker/models/*.onnx
-
-# Secrets and credentials (never commit)
+# Local configuration, credentials, and licensing keys
 .env
 .env.*
 !.env.example
+licensing-private/
+secrets/
+*.license
 *.pem
 *.key
 *.p12
@@ -54,52 +30,79 @@ worker/models/*.onnx
 *.keystore
 id_rsa*
 id_ed25519*
-secrets/
 *.secret
 *.secrets.json
 credentials*.json
 service-account*.json
-licensing-private/
-*.license
 
-# Generated output
+# Local app data and simulation output
+data/
+tmp-*.js
+*.log
+
+# Python environments, caches, and generated model output
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+worker/.llvm/
+worker/out/
+worker/samples/*.zip
+worker/samples/*/opt-out/
+worker/samples/*/opt-cache/
+worker/samples/*/optimize-job.json
+worker/samples/floorplan/output_*/
+worker/samples/floorplan/*.pdf
+worker/models/*.onnx
+train/raw/
+train/runs/
+train/samples*/
+train/dataset*/
+
+# Generated output and local editor settings
 outputs/
 .claude/settings.local.json
 
-# Office lock files and scratch spreadsheets/exports in the repo root
+# Office lock files, spreadsheets, and exported documents
 ~$*
 /*.xlsx
 /*.xls
 /*.csv
-
-# User manual: screenshots and exported Word/PDF copies (generated from
-# docs/CLIENT_USER_MANUAL.md; kept locally, shared outside git)
-docs/manual-images/
-docs/*.docx
-docs/*.pdf
-
-# Generated floor-plan pipeline output (inputs in worker/samples stay tracked)
-worker/samples/floorplan/output_*/
-
-# Client project material (designs, reports, BOQs, drawings, photos): local
-# test cases only, never in git
-/Indpoor_planning_Email_Input/
-ravindar/
-clients/
-*.zip
-*.rar
-*.7z
-*.pdf
 *.xlsx
 *.xlsm
 *.xls
 *.pptx
 *.docx
+*.pdf
+
+# User manuals and client-specific project material
+docs/manual-images/
+/Indpoor_planning_Email_Input/
+ravindar/
+clients/
+OneDrive_*.zip
+/*.zip
+*.zip
+*.rar
+*.7z
 *.ibw
 *.ibw.bak
 *.dwg
 *.dxf
 *.ifc
 *.rvt
-# Local app data and its backups (projects, licenses)
-data/
+
+# Local editor and operating system files
+.DS_Store
+Thumbs.db
+Desktop.ini
+*.swp
+*.swo
+*.tmp
+*.temp
+*.bak
+*.orig
+*.rej
