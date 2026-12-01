@@ -1,4 +1,4 @@
-﻿import { areaOf, boundaryAreas, isNestedIn } from "../../utils/geometry.js";
+import { areaOf, boundaryAreas, isNestedIn } from "../../utils/geometry.js";
 import { cellularStamp } from "../../utils/savedResults.js";
 import { evaluateDasBudget } from "../../services/cellular.js";
 import { getMap, getSimulation } from "../../services/simulation.js";

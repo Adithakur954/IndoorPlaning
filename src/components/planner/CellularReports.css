@@ -1,4 +1,4 @@
-﻿.cellular-reports {
+.cellular-reports {
   width: min(720px, calc(100vw - 32px));
   max-height: calc(100vh - 36px);
   padding: 0;
