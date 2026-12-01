@@ -28,6 +28,14 @@ export function stopChild(processHandle) {
 }
 
 export function simulationEnvironment(env) {
+  const llvm = path.join(env.WORKER_DIR || "worker", ".llvm", "Library", "bin", "LLVM-C.dll");
+  const llvmEnv =
+    process.platform === "win32" && !env.DRJIT_LIBLLVM_PATH && existsSync(llvm)
+      ? { DRJIT_LIBLLVM_PATH: path.resolve(llvm) }
+      : {};
+  if (env.INDOOR_LICENSE_MODE === "development") {
+    return { ...env, ...llvmEnv, INDOOR_LICENSE_MODE: "development" };
+  }
   const keyFile = path.resolve(
     env.LICENSE_PUBLIC_KEY_FILE ||
       env.DESKTOP_LICENSE_PUBLIC_KEY_FILE ||
@@ -39,22 +47,26 @@ export function simulationEnvironment(env) {
   } catch {
     throw new Error(`Cannot read the license public key at ${keyFile}`);
   }
-  const llvm = path.join(env.WORKER_DIR || "worker", ".llvm", "Library", "bin", "LLVM-C.dll");
   return {
     ...env,
     INDOOR_LICENSE_MODE: "required",
     INDOOR_LICENSE_PUBLIC_KEY: publicKey,
     LICENSE_PUBLIC_KEY_FILE: keyFile,
-    ...(process.platform === "win32" && !env.DRJIT_LIBLLVM_PATH && existsSync(llvm)
-      ? { DRJIT_LIBLLVM_PATH: path.resolve(llvm) }
-      : {}),
+    ...llvmEnv,
   };
 }
 
 export function buildSimulationService(env) {
+  const development = env.INDOOR_LICENSE_MODE === "development";
   const build = startChild(
     "cargo",
-    ["build", "--release", "--manifest-path", "service/Cargo.toml", "--message-format=json-render-diagnostics"],
+    [
+      "build",
+      ...(development ? [] : ["--release"]),
+      "--manifest-path",
+      "service/Cargo.toml",
+      "--message-format=json-render-diagnostics",
+    ],
     env,
     ["ignore", "pipe", "inherit"],
   );

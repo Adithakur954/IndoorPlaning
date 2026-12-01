@@ -91,7 +91,7 @@ export default function LicenseBadge() {
     }
   }
 
-  const active = license?.status === "active";
+  const active = ["active", "development"].includes(license?.status);
   const label = !license
     ? "License…"
     : active

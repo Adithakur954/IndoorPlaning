@@ -447,7 +447,9 @@ export default function Plan2D({
     width = spanX + 2 * margin,
     height = spanZ + 2 * margin,
     viewWidth = width / zoom,
-    viewHeight = height / zoom;
+    viewHeight = height / zoom,
+    panLimitX = Math.max(0, (width - viewWidth) / 2),
+    panLimitZ = Math.max(0, (height - viewHeight) / 2);
   // AP markers and their names keep a readable size on screen (at least 14 px dot, 12 px text) on any size of
   // building: a fixed size in metres becomes a speck on a 190 m factory
   const [svgPx, setSvgPx] = useState({ w: 900, h: 600 });
@@ -2247,6 +2249,36 @@ export default function Plan2D({
           </g>
         )}
       </svg>
+      {zoom > 1.01 && (
+        <>
+          <div className="plan-scrollbar plan-scrollbar-x">
+            <input
+              type="range"
+              min={-panLimitX}
+              max={panLimitX}
+              step="any"
+              value={Math.max(-panLimitX, Math.min(panLimitX, pan.x))}
+              aria-label="Scroll plan horizontally"
+              onChange={(event) =>
+                setPan((current) => ({ ...current, x: Number(event.target.value) }))
+              }
+            />
+          </div>
+          <div className="plan-scrollbar plan-scrollbar-y">
+            <input
+              type="range"
+              min={-panLimitZ}
+              max={panLimitZ}
+              step="any"
+              value={Math.max(-panLimitZ, Math.min(panLimitZ, pan.z))}
+              aria-label="Scroll plan vertically"
+              onChange={(event) =>
+                setPan((current) => ({ ...current, z: Number(event.target.value) }))
+              }
+            />
+          </div>
+        </>
+      )}
       {heatmap && cellularMetric && predictions.length > 0 && tool === "select" && !splitTarget && (
         <PredictionTooltip key={floorId} svg={svg} cells={predictions} areas={heatAreas} metric={cellularMetric} />
       )}
