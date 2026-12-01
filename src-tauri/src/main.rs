@@ -224,31 +224,6 @@ fn report_error(message: &str) {
     eprintln!("{message}");
 }
 
-fn configure_webview2() {
-    #[cfg(windows)]
-    if cfg!(debug_assertions) {
-        let mut arguments = std::env::var("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS")
-            .unwrap_or_default();
-        for flag in [
-            "--enable-webgl",
-            "--ignore-gpu-blocklist",
-            "--enable-unsafe-swiftshader",
-        ] {
-            if !arguments.split_whitespace().any(|argument| argument == flag) {
-                if !arguments.is_empty() {
-                    arguments.push(' ');
-                }
-                arguments.push_str(flag);
-            }
-        }
-        // WebView2 reads this when it creates its browser environment. Keep
-        // the graphics overrides scoped to debug builds; packaged builds use
-        // the machine's normal WebView2 graphics settings. SwiftShader is
-        // opted into only for this trusted local development WebView.
-        std::env::set_var("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS", arguments);
-    }
-}
-
 fn main() {
     // Headless launch checks exercise the exact packaged runtimes without a window.
     let smoke = std::env::args().any(|arg| arg == "--smoke-test");
@@ -306,7 +281,6 @@ fn main() {
         }
         return;
     }
-    configure_webview2();
     let mut builder = tauri::Builder::default();
     if !ui_smoke {
         builder = builder.plugin(tauri_plugin_single_instance::init(|app, _, _| {
