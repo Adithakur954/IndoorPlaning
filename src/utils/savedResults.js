@@ -35,6 +35,8 @@ export const buildingStamp = (plan) =>
     plan.materialOverrides,
   ]);
 
+export const cellularStamp = (plan, request) => JSON.stringify([buildingStamp(plan), request || null]);
+
 // What ONE band's optimisation depends on: the building and that band's own APs. Another band's APs do not
 // change it (applying the 2.4 GHz result leaves the 5 GHz result valid), and neither do the APs an Apply of
 // the optimiser added (origin "optimized"): applying a result does not make that result out of date.

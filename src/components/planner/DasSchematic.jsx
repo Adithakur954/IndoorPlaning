@@ -375,7 +375,7 @@ export function ImportDialog({ plan, shown, shownCables, catalogue, budget, star
   );
 }
 
-export default function DasSchematic({ plan, mutate, uid, carrier, budget, onOpenFloor, setMessage }) {
+export default function DasSchematic({ plan, mutate, uid, carrier, budget, onOpenFloor, setMessage, onExportReports }) {
   const [addFloorId, setAddFloorId] = useState(plan.selectedFloorId || plan.floors[0]?.id);
   const [options, setOptions] = useState({ splitter: "s2", coupler: "c10", combiner: "cm21" });
   const [connect, setConnect] = useState(false);
@@ -629,6 +629,7 @@ export default function DasSchematic({ plan, mutate, uid, carrier, budget, onOpe
         <button type="button" onClick={autoArrange} disabled={!hasDragged} title="Put every part back in its floor band (the floor plans are not changed)">
           ▦ Auto arrange
         </button>
+        {onExportReports && <button type="button" onClick={onExportReports}>Export reports</button>}
         <span className="das-schematic-fill" />
         <span className="das-schematic-band">{carrier ? `Power at ${carrier.name || carrier.band || "band"}` : "Choose a band in Prediction to see powers"}</span>
       </div>

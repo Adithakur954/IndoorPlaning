@@ -45,6 +45,7 @@ import {
 import { num } from "../utils/number.js";
 import DesignPanel from "../components/panels/DesignPanel.jsx";
 import DasSchematic from "../components/planner/DasSchematic.jsx";
+import CellularReports from "../components/planner/CellularReports.jsx";
 import AddFloorDialog from "../components/planner/AddFloorDialog.jsx";
 import { duplicateFloor } from "../utils/duplicateFloor.js";
 import SettingsPanel from "../components/panels/SettingsPanel.jsx";
@@ -2620,6 +2621,24 @@ export default function PlannerPage() {
     setMessage("Walls snapped together and merged into one wall.");
   };
   const [imageBusy, setImageBusy] = useState(false);
+  const [cellularReportsOpen, setCellularReportsOpen] = useState(false);
+  const captureReportProject = async () => {
+    clearTimeout(saveTimer.current);
+    const v = ++version.current;
+    setSaveState("Saving…");
+    try {
+      const item = await saveNow(project.id, projectName, planRef.current);
+      if (v === version.current) {
+        setProject(item);
+        setSaveState("Saved");
+      }
+      return item;
+    } catch (error) {
+      if (error.status === 409) loadNewer(project.id);
+      else setSaveState("Save failed");
+      throw error;
+    }
+  };
   const downloadPlot = async () => {
     setImageBusy(true);
     try {
@@ -3377,6 +3396,7 @@ Cancel: ${what} of the optimised design instead.`,
               legendSections={legendSections}
               setLegendSections={setLegendSections}
               onDownloadImage={downloadPlot}
+              onCellularReports={() => setCellularReportsOpen(true)}
               imageBusy={imageBusy}
               onReport={downloadReport}
               reportBusy={reportBusy}
@@ -3453,6 +3473,7 @@ Cancel: ${what} of the optimised design instead.`,
                 carrier={dasCarrier}
                 budget={cellular.budget}
                 setMessage={setMessage}
+                onExportReports={() => setCellularReportsOpen(true)}
                 onOpenFloor={(id, sourceId) => {
                   openFloor(id);
                   if (sourceId) selectEntity({ type: "source", id: sourceId });
@@ -3506,6 +3527,14 @@ Cancel: ${what} of the optimised design instead.`,
       )}
       {addFloorOpen && (
         <AddFloorDialog plan={plan} currentFloorId={floorId} onAdd={createFloor} onClose={() => setAddFloorOpen(false)} />
+      )}
+      {cellularReportsOpen && workspace === "cellular" && (
+        <CellularReports
+          plan={plan}
+          onClose={() => setCellularReportsOpen(false)}
+          captureProject={captureReportProject}
+          onSaveSettings={(settings) => mutate((p) => ({ ...p, cellularReport: settings }))}
+        />
       )}
     </div>
     </MeasurementUnitProvider>

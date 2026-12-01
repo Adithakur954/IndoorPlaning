@@ -1,6 +1,6 @@
 // Browser only: draws one floor as a PNG for the report: rooms, the heatmap,
 // walls, the access points and a legend of the dBm bands.
-import { bbox, boundaryAreas, pointsOf } from "./geometry.js";
+import { bbox, boundaryAreas, inside, pointsOf } from "./geometry.js";
 import { buildWalls } from "./wallGraph.js";
 import { heatmapCanvas } from "./heatmapImage.js";
 import { materialColors, materialLabels } from "../config/materialColors.js";
@@ -24,6 +24,8 @@ export async function renderFloorImage({
   cells = [],
   ranges = [],
   aps = [],
+  routes = [],
+  roomLabels = false,
   title = "",
   flat = false, // draw each cell as a flat square coloured by cell.fill
   legend = null, // [{ color, label }] replaces the dBm legend
@@ -37,6 +39,11 @@ export async function renderFloorImage({
   const points = [
     ...areas.flatMap((a) => pointsOf(a)),
     ...aps.map((a) => ({ x: a.x, z: a.z })),
+    ...routes.flatMap((route) => route.points),
+    ...walls.flatMap((wall) => [wall.a, wall.b]),
+    ...(plan.interiorWalls || []).filter((wall) => wall.floorId === floorId)
+      .flatMap((wall) => [{ x: wall.x1, z: wall.z1 }, { x: wall.x2, z: wall.z2 }])
+      .filter((point) => Number.isFinite(point.x) && Number.isFinite(point.z)),
   ];
   if (!points.length) return null;
   const minX = Math.min(...points.map((p) => p.x)) - MARGIN_M,
@@ -255,12 +262,41 @@ export async function renderFloorImage({
       ctx.fillText(m.label, X(m.x), Z(m.z));
     }
   }
-  // access points
+  for (const route of routes) {
+    if (route.points.length < 2) continue;
+    ctx.beginPath();
+    route.points.forEach((p, i) => i ? ctx.lineTo(X(p.x), Z(p.z)) : ctx.moveTo(X(p.x), Z(p.z)));
+    ctx.strokeStyle = "#6740ae";
+    ctx.lineWidth = 2.8;
+    ctx.setLineDash(route.interfloor ? [7, 4] : []);
+    ctx.stroke();
+  }
+  ctx.setLineDash([]);
+
+  if (roomLabels) {
+    ctx.font = "600 12px sans-serif";
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.lineWidth = 2;
+    for (const room of rooms) {
+      const bounds = bbox(room);
+      const x = (bounds.minX + bounds.maxX) / 2, z = (bounds.minZ + bounds.maxZ) / 2;
+      if (!room.name || !inside(x, z, room) || (bounds.maxX - bounds.minX) * scale < 50) continue;
+      const maxWidth = (bounds.maxX - bounds.minX) * scale - 8;
+      ctx.strokeStyle = "#fff";
+      ctx.fillStyle = "#203e37";
+      ctx.strokeText(room.name, X(x), Z(z), maxWidth);
+      ctx.fillText(room.name, X(x), Z(z), maxWidth);
+    }
+  }
+
+  // Access points and cellular equipment.
   for (const ap of aps) {
     const cx = X(ap.x),
       cy = Z(ap.z);
     ctx.beginPath();
-    ctx.arc(cx, cy, 8, 0, Math.PI * 2);
+    if (ap.kind === "das") ctx.rect(cx - 7, cy - 7, 14, 14);
+    else ctx.arc(cx, cy, 8, 0, Math.PI * 2);
     ctx.fillStyle = ap.color || "#111827";
     ctx.fill();
     ctx.lineWidth = 2.5;
