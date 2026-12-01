@@ -31,10 +31,10 @@ export class Boq {
   }
 
   // Whole units for things bought in whole units; metres stay as measured.
-  toLines() {
+  toLines({ exact = false } = {}) {
     return [...this.lines.values()].map((l) => ({
       ...l,
-      qty: l.unit === "m" ? Math.round(l.qty * 100) / 100 : Math.ceil(l.qty - 1e-9),
+      qty: exact ? l.qty : l.unit === "m" ? Math.round(l.qty * 100) / 100 : Math.ceil(l.qty - 1e-9),
       basis: l.basis.join("; "),
     }));
   }

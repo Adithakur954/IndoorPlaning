@@ -2,6 +2,7 @@
 // Wi-Fi legend so neither changes the other.
 import React, { useState } from "react";
 import { carrierLabel } from "../../infra/cellular/bands.js";
+import { cellularMetricLabel } from "../../infra/cellular/mapStatistics.js";
 
 const label = (band, unit) =>
   !Number.isFinite(band.min)
@@ -74,7 +75,10 @@ export default function CellularLegend({ cellular, floorId }) {
                 {carrierLabel(carrier)}
               </small>
             )}
-            <small className="hint">{cellular.metric === "sinr" ? "SINR" : "RSRP"} (best path) [{unit}]</small>
+            <small className="hint" title={cellularMetricLabel(carrier, cellular.metric, cellular.result).definition}>
+              {cellular.comparingHistory ? `Change of ${cellular.metric === "sinr" ? "SINR" : "RSRP"}: current minus historical run [dB]`
+                : `${cellularMetricLabel(carrier, cellular.metric, cellular.result).long} [${unit}]`}
+            </small>
             {smooth ? (
               <GradientBar ranges={cellular.ranges} share={share} />
             ) : (

@@ -104,8 +104,13 @@ export function inspectSample(map, x, z) {
   };
 }
 
-/** Can two radio maps be compared cell by cell? Returns { compatible, reasons }. */
-export function compatibleMaps(a, b, metricId) {
+/**
+ * Can two radio maps be compared cell by cell? Floor, receiver height, grid
+ * size and alignment, metric presence / unit / definition, coordinate system,
+ * evaluated mask and (unless sameCarrier is false) carrier and frequency.
+ * Returns { compatible, reasons }.
+ */
+export function compatibleMaps(a, b, metricId, { sameCarrier = true } = {}) {
   const reasons = [];
   if (a.floorId !== b.floorId) reasons.push("different floors");
   if (Math.abs(a.receiverHeightM - b.receiverHeightM) > 1e-6) reasons.push("different receiver heights");
@@ -117,6 +122,16 @@ export function compatibleMaps(a, b, metricId) {
   if (!a.metrics?.[metricId] || !b.metrics?.[metricId]) reasons.push(`metric ${metricId} missing in one map`);
   else if (a.metrics[metricId].unit !== b.metrics[metricId].unit) reasons.push("different metric units");
   if (metricById(metricId)?.kind === "categorical") reasons.push("categorical metrics are compared by change, not difference");
+  // same carrier and frequency (history / difference of one network), unless the caller compares carriers on purpose
+  if (sameCarrier) {
+    if ((a.carrierId ?? null) !== (b.carrierId ?? null)) reasons.push("different carriers");
+    if (Number.isFinite(a.frequencyMHz) && Number.isFinite(b.frequencyMHz) && Math.abs(a.frequencyMHz - b.frequencyMHz) > 1e-6) reasons.push("different frequencies");
+  }
+  const defA = a.definitions?.[metricId] ?? null,
+    defB = b.definitions?.[metricId] ?? null;
+  if (defA && defB && defA !== defB) reasons.push("different metric definitions");
+  if (JSON.stringify(a.coordinateSystem ?? null) !== JSON.stringify(b.coordinateSystem ?? null)) reasons.push("different coordinate systems");
+  if (JSON.stringify(a.mask ?? null) !== JSON.stringify(b.mask ?? null)) reasons.push("different evaluated masks");
   return { compatible: reasons.length === 0, reasons };
 }
 

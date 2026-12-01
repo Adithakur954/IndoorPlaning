@@ -1,0 +1,233 @@
+// Standalone customer 3D viewer. Bundled with Three.js into one script and
+// inlined into Interactive_3D_Viewer.html (scripts/customer-viewer-plugin.mjs),
+// so it runs from file:// with no server and no network. The model is the
+// Building_Model.glb written by src/infra/export/customerModel.js, embedded as
+// base64 in the page or opened with the file picker (large models).
+//
+// Model conventions (glTF extras = Object3D.userData):
+//   root  userData.kind "building"; floors are children with kind "floor"
+//   every mesh/line has userData.layer: slabs | walls | equipment | cables | heatmap
+//   heatmaps: userData.heatmapKey, label, legend [{ color, label }]
+//   equipment: userData.kind "equipment" with its metadata fields
+import * as THREE from "three";
+import { OrbitControls } from "three/addons/controls/OrbitControls.js";
+import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
+
+const LAYERS = [
+  ["slabs", "Floor slabs"],
+  ["walls", "Walls"],
+  ["equipment", "Equipment"],
+  ["cables", "Cables"],
+  ["heatmap", "Heatmap"],
+];
+const HIDDEN_KEYS = new Set(["kind", "layer", "heatmapKey", "legend", "floorId"]);
+
+function el(tag, attrs = {}, ...children) {
+  const node = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs)) {
+    if (k === "on") for (const [ev, fn] of Object.entries(v)) node.addEventListener(ev, fn);
+    else if (k === "text") node.textContent = v;
+    else node.setAttribute(k, v);
+  }
+  for (const c of children) if (c) node.append(c);
+  return node;
+}
+
+function decodeBase64(text) {
+  const bin = atob(text.trim());
+  const bytes = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+  return bytes.buffer;
+}
+
+export function startViewer(container = document.getElementById("viewer")) {
+  const status = document.getElementById("status");
+  const say = (text) => status && (status.textContent = text);
+  const renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true });
+  renderer.setPixelRatio(Math.min(2, window.devicePixelRatio || 1));
+  container.append(renderer.domElement);
+  const scene = new THREE.Scene();
+  scene.background = new THREE.Color("#eef3f1");
+  scene.add(new THREE.HemisphereLight("#ffffff", "#7a8a85", 2.2));
+  const sun = new THREE.DirectionalLight("#ffffff", 1.4);
+  sun.position.set(30, 60, 20);
+  scene.add(sun);
+  const camera = new THREE.PerspectiveCamera(50, 1, 0.05, 5000);
+  const controls = new OrbitControls(camera, renderer.domElement);
+  controls.enableDamping = true;
+  const state = { root: null, floors: [], heatmaps: [], floor: "all", exploded: false, gap: 6, layers: new Set(LAYERS.map(([id]) => id)), heatmap: null, selected: null };
+  window.__viewer = { state, scene, camera, controls, renderer, THREE };
+
+  const resize = () => {
+    const w = container.clientWidth || 800,
+      h = container.clientHeight || 600;
+    renderer.setSize(w, h, false);
+    camera.aspect = w / h;
+    camera.updateProjectionMatrix();
+  };
+  window.addEventListener("resize", resize);
+  resize();
+  renderer.setAnimationLoop(() => {
+    controls.update();
+    renderer.render(scene, camera);
+  });
+
+  function apply() {
+    if (!state.root) return;
+    state.floors.forEach((f, i) => {
+      f.object.visible = state.floor === "all" || state.floor === f.id;
+      f.object.position.y = state.exploded && state.floor === "all" ? i * state.gap : 0;
+    });
+    state.root.traverse((o) => {
+      const layer = o.userData?.layer;
+      if (!layer || o.userData.kind === "floor") return;
+      let on = state.layers.has(layer);
+      if (layer === "heatmap") on = on && o.userData.heatmapKey === state.heatmap;
+      o.visible = on;
+    });
+    legend();
+  }
+
+  function fit() {
+    if (!state.root) return;
+    const box = new THREE.Box3();
+    state.root.traverse((o) => {
+      if (o.isMesh && o.visible && o.parent?.visible !== false) box.expandByObject(o);
+    });
+    if (box.isEmpty()) box.setFromObject(state.root);
+    const centre = box.getCenter(new THREE.Vector3());
+    const size = box.getSize(new THREE.Vector3()).length() || 10;
+    controls.target.copy(centre);
+    camera.position.copy(centre).add(new THREE.Vector3(size * 0.55, size * 0.6, size * 0.75));
+    camera.near = size / 500;
+    camera.far = size * 20;
+    camera.updateProjectionMatrix();
+    controls.update();
+  }
+
+  // ---- side panel ----------------------------------------------------------------------------
+  const panel = document.getElementById("panel");
+  const info = el("div", { class: "info", id: "info", text: "Click equipment or a cable for its details." });
+  const legendBox = el("div", { class: "legend", id: "legend" });
+  function legend() {
+    legendBox.replaceChildren();
+    const h = state.heatmaps.find((x) => x.key === state.heatmap);
+    if (!h || !state.layers.has("heatmap")) return;
+    legendBox.append(el("strong", { text: h.label }));
+    for (const item of h.legend || []) legendBox.append(el("div", {}, el("span", { class: "swatch", style: `background:${item.color}` }), el("span", { text: item.label })));
+    if (h.note) legendBox.append(el("small", { text: h.note }));
+  }
+  function select(object) {
+    if (state.selected?.material?.emissive) state.selected.material.emissive.set(state.selected.userData.__emissive || "#000000");
+    state.selected = object;
+    if (!object) {
+      info.textContent = "Click equipment or a cable for its details.";
+      return;
+    }
+    if (object.material?.emissive) {
+      object.userData.__emissive = `#${object.material.emissive.getHexString()}`;
+      object.material.emissive.set("#ff8a00");
+    }
+    const rows = Object.entries(object.userData).filter(([k, v]) => !HIDDEN_KEYS.has(k) && !k.startsWith("__") && v !== null && v !== "" && typeof v !== "object");
+    info.replaceChildren(el("strong", { text: object.userData.name || object.name || "Item" }),
+      el("table", {}, ...rows.map(([k, v]) => el("tr", {}, el("th", { text: k }), el("td", { text: String(v) })))));
+    if (object.userData.antennaPowers?.length) {
+      const power = (value) => Number.isFinite(value) ? `${value.toFixed(2)} dBm` : "Unavailable";
+      info.append(el("table", {}, el("tr", {}, ...["Carrier / sector", "Antenna input", "Peak EIRP"].map((label) => el("th", { text: label }))),
+        ...object.userData.antennaPowers.map((row) => el("tr", {}, ...[[row.carrier, row.sector].filter(Boolean).join(" / "),
+          power(row.portDbm), power(row.eirpDbm)].map((value) => el("td", { text: value }))))));
+    }
+  }
+
+  function buildPanel() {
+    panel.replaceChildren();
+    const floorSel = el("select", { id: "floor", on: { change: (e) => { state.floor = e.target.value; apply(); fit(); } } },
+      el("option", { value: "all", text: "All floors" }), ...state.floors.map((f) => el("option", { value: f.id, text: f.name })));
+    const explode = el("input", { type: "checkbox", id: "exploded", on: { change: (e) => { state.exploded = e.target.checked; apply(); fit(); } } });
+    const heat = el("select", { id: "heatmap", on: { change: (e) => { state.heatmap = e.target.value || null; apply(); } } },
+      el("option", { value: "", text: "No heatmap" }), ...state.heatmaps.map((h) => el("option", { value: h.key, text: h.label })));
+    const layers = LAYERS.map(([id, label]) => el("label", {}, el("input", { type: "checkbox", checked: "", "data-layer": id,
+      on: { change: (e) => { if (e.target.checked) state.layers.add(id); else state.layers.delete(id); apply(); } } }), ` ${label}`));
+    const shot = el("button", { type: "button", id: "screenshot", on: { click: () => {
+      renderer.render(scene, camera);
+      const a = el("a", { href: renderer.domElement.toDataURL("image/png"), download: "Building_Model_view.png" });
+      document.body.append(a);
+      a.click();
+      a.remove();
+    } }, text: "Screenshot (PNG)" });
+    panel.append(
+      el("h2", { text: state.root.userData.name || "Building model" }),
+      el("label", {}, "Floor ", floorSel),
+      el("label", {}, explode, " Exploded floors"),
+      el("fieldset", {}, el("legend", { text: "Layers" }), ...layers),
+      el("label", {}, "Heatmap ", heat),
+      legendBox,
+      el("div", { class: "buttons" }, el("button", { type: "button", id: "fit", on: { click: fit }, text: "Fit view" }), shot),
+      info,
+      el("small", { class: "note", text: state.root.userData.note || "" }),
+    );
+  }
+
+  const ray = new THREE.Raycaster();
+  ray.params.Line = { threshold: 0.15 };
+  let down = null;
+  renderer.domElement.addEventListener("pointerdown", (e) => (down = [e.clientX, e.clientY]));
+  renderer.domElement.addEventListener("pointerup", (e) => {
+    if (!down || Math.hypot(e.clientX - down[0], e.clientY - down[1]) > 4 || !state.root) return;
+    const r = renderer.domElement.getBoundingClientRect();
+    ray.setFromCamera(new THREE.Vector2(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1), camera);
+    const hit = ray.intersectObject(state.root, true).find((h) => {
+      let o = h.object, visible = true;
+      for (let p = o; p; p = p.parent) visible = visible && p.visible;
+      return visible && ["equipment", "cables"].includes(o.userData.layer);
+    });
+    select(hit?.object || null);
+  });
+
+  function load(buffer) {
+    say("Loading model…");
+    new GLTFLoader().parse(buffer, "", (gltf) => {
+      if (state.root) scene.remove(state.root);
+      const root = gltf.scene.children.length === 1 && gltf.scene.children[0].userData.kind === "building" ? gltf.scene.children[0] : gltf.scene;
+      state.root = root;
+      scene.add(gltf.scene);
+      state.floors = [];
+      state.heatmaps = [];
+      root.traverse((o) => {
+        if (o.userData.kind === "floor") state.floors.push({ id: o.userData.floorId, name: o.userData.name || o.name, elevation: o.userData.elevation || 0, object: o });
+        if (o.userData.layer === "heatmap" && !state.heatmaps.some((h) => h.key === o.userData.heatmapKey))
+          state.heatmaps.push({ key: o.userData.heatmapKey, label: o.userData.label, legend: o.userData.legend, note: o.userData.note });
+        if (o.isMesh && o.material && o.userData.layer === "heatmap") {
+          o.material.transparent = true;
+          o.material.depthWrite = false;
+        }
+      });
+      state.floors.sort((a, b) => a.elevation - b.elevation);
+      state.heatmap = state.heatmaps[0]?.key || null;
+      buildPanel();
+      const heat = document.getElementById("heatmap");
+      if (heat && state.heatmap) heat.value = state.heatmap;
+      apply();
+      fit();
+      say("");
+      window.__viewerReady = true;
+    }, (error) => say(`The model could not be read: ${error.message || error}`));
+  }
+
+  const embedded = document.getElementById("model-data");
+  if (embedded && embedded.textContent.trim()) load(decodeBase64(embedded.textContent));
+  else {
+    say("Open Building_Model.glb (from the same export) to view it.");
+    const pick = el("input", { type: "file", accept: ".glb,model/gltf-binary", id: "model-file", on: { change: async (e) => {
+      const file = e.target.files[0];
+      if (file) load(await file.arrayBuffer());
+    } } });
+    panel.append(el("label", {}, "Model file ", pick));
+  }
+  return state;
+}
+
+if (typeof document !== "undefined") {
+  if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", () => startViewer());
+  else startViewer();
+}

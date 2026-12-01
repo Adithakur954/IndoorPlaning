@@ -1,19 +1,25 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
-import { carrierHeading, reportCarrierOptions, reportSettings } from "../../infra/cellular/reportData.js";
+import { carrierHeading, cellularExportReadiness, reportCarrierOptions, reportSettings } from "../../infra/cellular/reportData.js";
 import { downloadBlob } from "../../utils/sceneExport.js";
+import ReportDocumentControl from "./ReportDocumentControl.jsx";
+import { documentMetadata, metadataProblems } from "../../infra/export/reportCentre.js";
 import "./CellularReports.css";
 
 const options = [
   ["design", "Design PDF", "Floor plans, equipment, cabling and trunking"],
+  ["schematic", "DAS schematic PDF", "Connected wiring diagrams and vertical feeders"],
   ["coverage", "Coverage PDFs", "One file per selected carrier"],
+  ["coverageBook", "Frequency-wise prediction PDF", "Selected carriers and metrics in one document"],
   ["comparison", "Coverage comparison PDF", "Side-by-side coverage by floor"],
-  ["boq", "Bill of quantities Excel", "Supply, service and cable schedule"],
-  ["link", "Link budget Excel", "Antenna power, EIRP and loss by path"],
-  ["compliance", "Compliance Excel", "Coverage against the selected targets"],
+  ["boq", "BOQ Excel", "Summary, equipment specifications, supply and services"],
+  ["link", "Link budget Excel", "Horizontal loss breakdown and every path step"],
+  ["cableSchedule", "Cable schedule Excel", "Physical cable routes and losses for selected carriers"],
+  ["compliance", "RF prediction analysis Excel", "Coverage, compliance and distributions"],
   ["feasibility", "Feasibility PowerPoint", "Site details, observations and photos"],
   ["costing", "Costing Excel", "Supply and services priced from the rate card"],
+  ["model3d", "3D model and offline viewer", "Building_Model.glb and Interactive_3D_Viewer.html (works without a server)"],
 ];
-const coverageKeys = new Set(["coverage", "comparison", "compliance"]);
+const coverageKeys = new Set(["coverage", "coverageBook", "comparison", "compliance"]);
 
 function loadPhoto(file) {
   return new Promise((resolve, reject) => {
@@ -41,6 +47,13 @@ export default function CellularReports({ plan, onClose, captureProject, onSaveS
   const [floorIds, setFloorIds] = useState([]);
   const [metrics, setMetrics] = useState(["rsrp"]);
   const [bundle, setBundle] = useState(false);
+  const [allowPartial, setAllowPartial] = useState(false);
+  const [profile, setProfile] = useState("customer");
+  const [engineeringData, setEngineeringData] = useState(false);
+  const [viewerCompanion, setViewerCompanion] = useState(false);
+  const [viewerEngineering, setViewerEngineering] = useState(true);
+  const [metadata, setMetadata] = useState(() => plan.reportCentre?.metadata || {});
+  const metadataOk = metadataProblems(documentMetadata(metadata, template, plan.name)).length === 0;
   const [status, setStatus] = useState("");
   const [error, setError] = useState("");
   const available = useMemo(() => reportCarrierOptions(plan), [plan]);
@@ -49,19 +62,25 @@ export default function CellularReports({ plan, onClose, captureProject, onSaveS
   const hasSurvey = Boolean(template.address.trim() && (template.observations.trim() || template.photos.length));
   const hasRates = Boolean(template.currency.trim() && template.rates.trim());
   const ready = {
-    design: plan.floors.length > 0, boq: plan.floors.length > 0, feasibility: hasSurvey, costing: hasRates,
+    design: plan.floors.length > 0, schematic: plan.floors.length > 0, cableSchedule: plan.floors.length > 0,
+    boq: plan.floors.length > 0, model3d: plan.floors.length > 0, feasibility: hasSurvey, costing: hasRates,
     link: selectedCarriers.length > 0, coverage: readyCarriers.length > 0 && readyCarriers.length === selectedCarriers.length,
+    coverageBook: readyCarriers.length > 0 && readyCarriers.length === selectedCarriers.length,
     comparison: readyCarriers.length > 1 && readyCarriers.length === selectedCarriers.length,
     compliance: readyCarriers.length > 0 && readyCarriers.length === selectedCarriers.length,
   };
   const unavailable = {
-    design: "Add a floor first", boq: "Add a floor first", link: "Select a carrier",
-    coverage: "Select carriers with current predictions", comparison: "Select at least two carriers with current predictions",
+    design: "Add a floor first", schematic: "Add a floor first", cableSchedule: "Add a floor first", boq: "Add a floor first", model3d: "Add a floor first", link: "Select a carrier",
+    coverage: "Select carriers with current predictions", coverageBook: "Select carriers with current predictions", comparison: "Select at least two carriers with current predictions",
     compliance: "Select carriers with current predictions", feasibility: "Add a site address and observations or photos",
     costing: "Add a currency and rate card",
   };
   const needsCoverage = selected.some((id) => coverageKeys.has(id));
-  const readyToExport = selected.length > 0 && selected.every((item) => ready[item]) && (!needsCoverage || metrics.length > 0);
+  // pre-export check of every selected document: ready / partial / missing / stale / unsupported / unavailable
+  const readiness = useMemo(() => cellularExportReadiness(plan, { reports: selected, carrierIds, metrics }, template),
+    [plan, selected, carrierIds, metrics, template]);
+  const fullyReady = selected.length > 0 && selected.every((item) => ready[item]) && (!needsCoverage || metrics.length > 0);
+  const readyToExport = metadataOk && (fullyReady || (allowPartial && readiness.anyAvailable));
   useEffect(() => { dialog.current?.showModal(); }, []);
   const preset = (all) => {
     setError("");
@@ -70,9 +89,9 @@ export default function CellularReports({ plan, onClose, captureProject, onSaveS
     const current = available.filter((item) => item.ready);
     setCarrierIds((current.length ? current : available).map((item) => item.carrier.id));
     setSelected([
-      ...(plan.floors.length ? ["design", "boq"] : []),
+      ...(plan.floors.length ? ["design", "schematic", "boq", "cableSchedule", "model3d"] : []),
       ...(available.length ? ["link"] : []),
-      ...(current.length ? ["coverage", "compliance"] : []),
+      ...(current.length ? ["coverage", "coverageBook", "compliance"] : []),
       ...(current.length > 1 ? ["comparison"] : []),
       ...(hasSurvey ? ["feasibility"] : []),
       ...(hasRates ? ["costing"] : []),
@@ -80,7 +99,7 @@ export default function CellularReports({ plan, onClose, captureProject, onSaveS
   };
   const toggle = (set, id) => set((prev) => prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]);
   const setField = (name, value) => setTemplate((prev) => ({ ...prev, [name]: value }));
-  const needCarrier = selected.some((id) => coverageKeys.has(id) || id === "link");
+  const needCarrier = selected.some((id) => coverageKeys.has(id) || ["link", "cableSchedule", "model3d"].includes(id));
   const field = (name, label, props = {}) => (
     <label>{label}<input {...props} value={template[name]} onChange={(event) => setField(name, event.target.value)} /></label>
   );
@@ -94,7 +113,7 @@ export default function CellularReports({ plan, onClose, captureProject, onSaveS
       const snapshot = await captureProject();
       const { exportCellularReports } = await import("../../infra/cellular/reportExport.js");
       const { blob, name } = await exportCellularReports({
-        snapshot, settings: template, selection: { reports: selected, carrierIds, floorIds, metrics, bundle }, progress: setStatus,
+        snapshot, settings: template, selection: { reports: selected, carrierIds, floorIds, metrics, bundle, allowPartial: !fullyReady && allowPartial, metadata, profile, engineeringData, viewerCompanion, viewerEngineering }, progress: setStatus,
       });
       downloadBlob(blob, name);
       onClose();
@@ -133,7 +152,7 @@ export default function CellularReports({ plan, onClose, captureProject, onSaveS
         </section>
         {selected.some((id) => coverageKeys.has(id)) && <section className="report-carriers" aria-label="RF prediction metrics">
           <h3>Prediction metrics</h3>
-          {[ ["rsrp", "RSRP / SS-RSRP", "dBm"], ["sinr", "SINR", "dB"] ].map(([id, label, unit]) => (
+          {[ ["rsrp", "RSRP (equal-spread estimate; NR is not SS-RSRP)", "dBm"], ["sinr", "SINR", "dB"] ].map(([id, label, unit]) => (
             <label key={id} className="report-choice">
               <input type="checkbox" checked={metrics.includes(id)} onChange={() => toggle(setMetrics, id)} />
               <span>{label} <small>{unit}; export checks that each saved carrier map contains this metric</small></span>
@@ -156,12 +175,23 @@ export default function CellularReports({ plan, onClose, captureProject, onSaveS
             {field("company", "Company")}
             {field("designer", "Designer")}
             {field("address", "Site address")}
+            {field("siteId", "Site ID")}
+            {field("businessPartner", "Business partner")}
+            {field("anchorName", "Anchor name")}
+            {field("buildingType", "Building type")}
+            {field("designType", "Design type (SISO or MIMO)")}
+            {field("architecture", "Network architecture")}
+            {field("compatibility", "Design compatibility")}
+            {field("uncoveredReason", "Reason for uncovered area")}
             {field("bufferPct", "Supply buffer (%)", { type: "number", min: 0, max: 100 })}
+            {field("minEirp", "Minimum report EIRP (dBm)", { type: "number", step: "0.1" })}
+            {field("maxEirp", "Maximum report EIRP (dBm)", { type: "number", step: "0.1" })}
             {field("goalPct", "Required floor coverage (%)", { type: "number", min: 0, max: 100, step: "0.1" })}
             {field("currency", "Rate card currency")}
             {textArea("observations", "Survey observations", { rows: 3 })}
             {textArea("itemCodes", "Item codes (part ID, item code per line)", { rows: 3 })}
             {textArea("rates", "Rates (part or service ID, amount per line)", { rows: 3 })}
+            {textArea("commercial", "Accessory and service rules (JSON)", { rows: 4, placeholder: '{"accessories":[{"id":"clamp","name":"Cable clamp","unit":"nos","basis":"feederMetres","per":2}]}' })}
             <label>Survey photos (up to 8)
               <input type="file" accept="image/jpeg,image/png" multiple onChange={async (event) => {
                 const files = [...event.target.files];
@@ -179,10 +209,42 @@ export default function CellularReports({ plan, onClose, captureProject, onSaveS
                 <button type="button" onClick={() => setField("photos", template.photos.filter((_, i) => index !== i))}>Remove</button>
               </div>
             ))}
-            <button type="button" onClick={() => onSaveSettings(template)}>Save report settings</button>
+            <button type="button" onClick={() => onSaveSettings(template, metadata)}>Save report settings</button>
           </div>
         </details>
+        <ReportDocumentControl value={metadata} onChange={setMetadata} onError={setError} />
         <label className="report-choice"><input type="checkbox" checked={bundle} onChange={(e) => setBundle(e.target.checked)} /> Package in a ZIP</label>
+        <section className="report-carriers" aria-label="Export profile">
+          <h3>Export profile</h3>
+          <label className="report-choice"><input type="radio" name="report-profile" checked={profile === "customer"} onChange={() => setProfile("customer")} />
+            <span>Customer <small>Documents only; pricing only when the costing workbook is selected</small></span></label>
+          <label className="report-choice"><input type="radio" name="report-profile" checked={profile === "internal"} onChange={() => setProfile("internal")} />
+            <span>Internal <small>Adds engineering data with run IDs, model versions, assumptions and warnings</small></span></label>
+          {profile === "customer" && <label className="report-choice"><input type="checkbox" checked={engineeringData} onChange={(e) => setEngineeringData(e.target.checked)} />
+            <span>Include coverage statistics data (JSON / CSV) <small>No run IDs or internal notes</small></span></label>}
+          {selected.includes("model3d") && <label className="report-choice"><input type="checkbox" checked={viewerCompanion} onChange={(e) => setViewerCompanion(e.target.checked)} />
+            <span>Keep the 3D model as a companion file <small>For large models: the viewer opens Building_Model.glb from a file picker</small></span></label>}
+          {selected.includes("model3d") && <label className="report-choice"><input type="checkbox" checked={viewerEngineering} onChange={(e) => setViewerEngineering(e.target.checked)} />
+            <span>Include equipment models and carrier power in the 3D files</span></label>}
+        </section>
+        {selected.length > 0 && <section className="report-readiness" aria-label="Export check">
+          <h3>Export check</h3>
+          <ul>
+            {readiness.items.map((item) => (
+              <li key={item.document} data-status={item.status}>
+                <strong>{item.label}</strong>: {{ ready: "ready", partial: "only some carriers available", missing: "prediction missing",
+                  stale: "prediction out of date", unsupported: "metric not supported", unavailable: "unavailable" }[item.status]}
+                {item.reasons.length > 0 && <small> {item.reasons.join(" ")}</small>}
+              </li>
+            ))}
+          </ul>
+          {!fullyReady && readiness.anyAvailable && (
+            <label className="report-choice">
+              <input type="checkbox" checked={allowPartial} onChange={(e) => setAllowPartial(e.target.checked)} />
+              <span>Export the available documents only <small>Missing, stale or unsupported results are left out and listed in the export.</small></span>
+            </label>
+          )}
+        </section>}
       </fieldset>
       {error && <p className="report-error" role="alert">{error}</p>}
       <footer>
