@@ -96,7 +96,7 @@ export function dasFloorBoq(plan, floorId) {
   const boq = new Boq();
   const items = new Map(plan.sources.map((item) => [item.id, item]));
   for (const item of items.values()) {
-    if (item.floorId !== floorId || !["cellular", "das"].includes(item.kind)) continue;
+    if ((floorId != null && item.floorId !== floorId) || !["cellular", "das"].includes(item.kind)) continue;
     const group = item.kind === "cellular" ? "antennas" : SUPPORTED_PART[item.dasType] ??
       { combiner: "inline", riser: "risers", source: "sources" }[item.dasType];
     if (!group) continue;
@@ -113,7 +113,7 @@ export function dasFloorBoq(plan, floorId) {
   for (const cable of cellularOf(plan).cables) {
     const from = items.get(cable.from);
     const to = items.get(cable.to);
-    if (!from || to?.floorId !== floorId) continue;
+    if (!from || !to || (floorId != null && to.floorId !== floorId)) continue;
     const part = catalogue.cables[cable.cableId];
     const length = cableLengthM(plan, cable);
     const basis = `${from.name} → ${to.name} (${length.toFixed(2)} m)`;

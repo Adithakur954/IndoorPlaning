@@ -209,6 +209,7 @@ export default function Ribbon(props) {
     legendSections,
     setLegendSections,
     onDownloadImage,
+    onCellularReports,
     imageBusy,
     onReport,
     reportBusy,
@@ -470,6 +471,11 @@ export default function Ribbon(props) {
               <Group label="Picture">
                 <Big icon="image" label={imageBusy ? "Saving…" : "Plan image"} disabled={imageBusy} title="Download the plot as it looks now (PNG)" onClick={onDownloadImage} />
               </Group>
+              {cellular && (
+                <Group label="Reports">
+                  <Big icon="report" label="Export reports" onClick={onCellularReports} />
+                </Group>
+              )}
               {!cellular && (
                 <Group label="Reports">
                   <Big

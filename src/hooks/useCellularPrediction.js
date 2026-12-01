@@ -8,14 +8,14 @@ import { buildSceneZip } from "../utils/sceneExport.js";
 import { getMap, getSimulation, uploadScene, waitForSimulation } from "../services/simulation.js";
 import { deleteJob } from "../services/maintenance.js";
 import { evaluateDasBudget, licensedFeatures, submitDasDesign } from "../services/cellular.js";
-import { buildingStamp, isMissingResult } from "../utils/savedResults.js";
+import { cellularStamp, isMissingResult } from "../utils/savedResults.js";
 import { dasBudgetInput, dasDesignInput } from "../infra/cellular/designInput.js";
 import { cellularCoverageThreshold, cellularOf, mapRanges, predictionProblems } from "../infra/cellular/model.js";
 import { cellStats, cellularCells } from "../infra/cellular/mapCells.js";
 import { useDasComparison } from "./useDasComparison.js";
 
 // What a carrier's result depends on: the building and the cellular job inputs.
-export const cellularStamp = (plan, request) => JSON.stringify([buildingStamp(plan), request || null]);
+export { cellularStamp } from "../utils/savedResults.js";
 
 export function useCellularPrediction({ plan, mutate, showOnMap, floorId }) {
   const [licensed, setLicensed] = useState(null); // null until known
