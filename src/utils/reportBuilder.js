@@ -2,6 +2,7 @@
 // optimisation runs. Calculations live in reportData.js, drawing in
 // reportImages.js and the file format in docxBuilder.js. Sections the project
 // has no data for are left out and listed under "Not available".
+import { documentControlRows, documentMetadata, metadataProblems, sectionOn } from "../infra/export/reportCentre.js";
 import { CONTRACT_VERSION } from "../infra/prediction/adapters.js";
 import { DocxBuilder } from "./docxBuilder.js";
 import { addAppendices } from "./reportAppendix.js";
@@ -69,6 +70,7 @@ export async function buildReport(options) {
     snrTargetDb = DEFAULT_SNR_TARGET_DB,
     onProgress = () => {},
     designLabel = null, // e.g. "Optimised design from the optimiser (not applied to the plan)"
+    metadata: metadataInput = null, // Report Centre document control (plan.reportCentre.metadata)
   } = options;
   const plan = snapshot?.project?.plan || planInput;
   const projectName = nameInput || snapshot?.project?.name;
@@ -160,9 +162,13 @@ export async function buildReport(options) {
       }));
   const shortName = (n) => String(n ?? "").replace(/^AP-detected-(\d+)$/, "AP$1");
 
+  const meta = documentMetadata(snapshot?.reportConfig?.metadata ?? metadataInput ?? plan.reportCentre?.metadata, {}, name);
+  const metaProblems = metadataProblems(meta);
+  if (metaProblems.length) throw Error(metaProblems.join(" "));
+  doc.pageSize = meta.pageSize;
   doc.setHeaderFooter({
-    header: `${name} · Indoor Wi-Fi Network Planning and Design Report`,
-    footer: "",
+    header: `${name} · Indoor Wi-Fi Network Planning and Design Report${meta.documentRef ? ` · ${meta.documentRef} Rev ${meta.revision}` : ""}`,
+    footer: meta.confidentialityText || "",
     logos,
   });
 
@@ -189,6 +195,14 @@ export async function buildReport(options) {
     ],
     [1.4, 4],
   );
+  const control = documentControlRows(meta, { title: "Indoor Wi-Fi Network Planning and Design Report", snapshotKey: snapshot?.snapshotKey || null })
+    .filter(([label]) => !["Document", "Project"].includes(label));
+  if (control.length && sectionOn(meta, "documentControl")) {
+    doc.paragraph("");
+    doc.paragraph("Document control", { bold: true, size: 13, color: "1F3F3A" });
+    doc.table([["Item", "Value"], ...control], [1.4, 4]);
+    if (meta.revisions.length) doc.table([["Revision", "Date", "By", "Note"], ...meta.revisions.map((r) => [r.revision, r.date, r.by, r.note])], [0.8, 1, 1.2, 2.4]);
+  }
   doc.pageBreak();
   doc.paragraph("Contents", { bold: true, size: 18, color: "1F3F3A" });
   doc.toc();

@@ -3,6 +3,7 @@
 // The data stays in the simulation service's data folder; a new run replaces the
 // reference and the service's files for the old one.
 import { deleteJob } from "../services/maintenance.js";
+import { genericAntennaModelId } from "../infra/cellular/builtInAntennas.js";
 
 // Everything about the plan that changes a Wi-Fi simulation. A saved result
 // whose fingerprint differs from the current plan is out of date. Cellular
@@ -36,6 +37,59 @@ export const buildingStamp = (plan) =>
   ]);
 
 export const cellularStamp = (plan, request) => JSON.stringify([buildingStamp(plan), request || null]);
+
+function comparableCellularInput(input) {
+  const omitCatalogueLabels = ({ name, model, vendor, manufacturer, source, ...fields }) => fields;
+  const antennify = (items, convert = (value) => value) => {
+    const entries = Object.entries(items || {}).map(([id, value]) => [genericAntennaModelId(id), convert(value)]);
+    if (new Set(entries.map(([id]) => id)).size !== entries.length) throw Error("Ambiguous antenna IDs");
+    return Object.fromEntries(entries);
+  };
+  const { antennas, connector, ...groups } = input.catalogue;
+  return {
+    ...input,
+    catalogue: {
+      ...Object.fromEntries(Object.entries(groups).map(([group, parts]) =>
+        [group, Object.fromEntries(Object.entries(parts).map(([id, part]) => [id, omitCatalogueLabels(part)]))])),
+      antennas: antennify(antennas, (part) => {
+        const fields = { ...omitCatalogueLabels(part), id: genericAntennaModelId(part.id) };
+        // The current RT request uses a vertical array for these built-ins;
+        // their catalogue polarization label never reaches the solver.
+        if (part.builtIn && ["builtin-omni-siso", "builtin-panel-siso"].includes(fields.id)) delete fields.polarization;
+        return fields;
+      }),
+      connector: connector && omitCatalogueLabels(connector),
+    },
+    defaultModel: genericAntennaModelId(input.defaultModel),
+    gains: Object.fromEntries(Object.entries(input.gains).map(([carrier, values]) => [carrier, antennify(values)])),
+    network: {
+      ...input.network,
+      sources: input.network.sources.map((node) => Object.hasOwn(node, "antennaModelId")
+        ? { ...node, antennaModelId: genericAntennaModelId(node.antennaModelId) } : node),
+    },
+    policy: Array.isArray(input.policy?.antennas) ? { ...input.policy, antennas: input.policy.antennas.map(genericAntennaModelId) } : input.policy,
+    profile: { ...input.profile, patterns: antennify(input.profile.patterns, ({ model, ...pattern }) => pattern) },
+  };
+}
+
+// A catalogue display rename or the built-in antenna ID migration can leave a
+// saved grid current. Everything else, including numeric RF inputs, stays in
+// the comparison. Unknown stamp formats retain the exact-match policy.
+export function cellularStampMatches(saved, current) {
+  if (!saved || !current) return false;
+  if (saved === current) return true;
+  try {
+    const [savedBuilding, savedInput] = JSON.parse(saved);
+    const [currentBuilding, currentInput] = JSON.parse(current);
+    if (typeof savedBuilding !== "string" || savedBuilding !== currentBuilding) return false;
+    const stable = (input) => JSON.stringify(comparableCellularInput(input), (_key, value) =>
+      value && typeof value === "object" && !Array.isArray(value)
+        ? Object.fromEntries(Object.keys(value).sort().map((key) => [key, value[key]])) : value);
+    return stable(savedInput) === stable(currentInput);
+  } catch {
+    return false;
+  }
+}
 
 // What ONE band's optimisation depends on: the building and that band's own APs. Another band's APs do not
 // change it (applying the 2.4 GHz result leaves the 5 GHz result valid), and neither do the APs an Apply of

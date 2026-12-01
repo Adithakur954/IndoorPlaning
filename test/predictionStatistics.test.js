@@ -176,3 +176,15 @@ test("scanline area weights and mask equal the point-by-point reference", () => 
   const ref = cellWeightsSampled(samples, area, 1);
   ref.forEach((w, i) => assert.equal(mask[i], w.weight ? 1 : w.excluded ? 2 : 0, `cell ${i}`));
 });
+
+test("comparison compatibility also checks carrier, definition, coordinate system and mask", () => {
+  const base = legacyMapToContract(cellularWorkerMap(), { network: "cellular" });
+  const reasons = (b, opts) => compatibleMaps(base, b, "rsrp", opts).reasons.join("; ");
+  assert.equal(reasons(legacyMapToContract(cellularWorkerMap(), { network: "cellular" })), "");
+  assert.match(reasons({ ...base, carrierId: "other" }), /different carriers/);
+  assert.equal(reasons({ ...base, carrierId: "other" }, { sameCarrier: false }), "");
+  assert.match(reasons({ ...base, frequencyMHz: 3500 }), /different frequencies/);
+  assert.match(reasons({ ...base, definitions: { ...base.definitions, rsrp: "RSRP of the strongest single antenna" } }), /definitions/);
+  assert.match(reasons({ ...base, coordinateSystem: { x: "west" } }), /coordinate systems/);
+  assert.match(reasons({ ...base, mask: [1, 1, 0, 1, 1, 1] }), /masks/);
+});
