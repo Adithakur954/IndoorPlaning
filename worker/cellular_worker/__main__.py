@@ -14,6 +14,7 @@ def main(argv=None) -> int:
     parser = argparse.ArgumentParser(prog="cellular_worker")
     parser.add_argument("job", nargs="?")
     parser.add_argument("--model-version", action="store_true")
+    parser.add_argument("--das-budget", action="store_true")
     args = parser.parse_args(argv)
     if args.model_version:
         from .version import model_info
@@ -22,8 +23,18 @@ def main(argv=None) -> int:
         return 0
     out_dir = None
     try:
+        if args.das_budget:
+            from .das_network import live_budget
+
+            print(json.dumps(live_budget(json.load(sys.stdin)), allow_nan=False))
+            return 0
         raw = json.loads(Path(args.job).read_text(encoding="utf-8"))
         out_dir = raw.get("output_dir")
+        if raw.get("mode") == "das_design":
+            from .das_job import _write, run_das
+
+            _write(Path(out_dir) / "result.json", run_das(raw))
+            return 0
         job = CellularJob.from_dict(raw)
         from .predict import run
 

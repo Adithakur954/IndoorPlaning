@@ -1,95 +1,88 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { submitCellularPrediction } from "../services/cellular.js";
+import { cancelDasDesign, submitDasDesign } from "../services/cellular.js";
 import { getMap, uploadScene, waitForSimulation } from "../services/simulation.js";
 import { buildingStamp } from "../utils/savedResults.js";
 import { buildSceneZip } from "../utils/sceneExport.js";
-import { buildCellularRequest } from "../infra/cellular/request.js";
-import { searchDasFloor } from "../infra/cellular/optimizerSearch.js";
-import { cellularAntennas } from "../infra/cellular/model.js";
-
-const noSignal = (map) => ({
-  ...map,
-  bestDbm: map.bestDbm.map((row) => row.map(() => null)),
-  bestSinrDb: map.bestDbm.map((row) => row.map(() => null)),
-  bestApIndex: map.bestDbm.map((row) => row.map(() => -1)),
-});
+import { applyDasDesign, dasDesignInput } from "../infra/cellular/designInput.js";
 
 export const dasComparisonStamp = (plan) => JSON.stringify([
   buildingStamp(plan), plan.sources, plan.furniture, plan.rf?.newCellHeightM,
   plan.cellular, plan.infrastructure, plan.cabling?.pathway,
 ]);
 
-export function useDasComparison(plan, carrierId, onDisplay) {
+export function useDasComparison(plan, carrierId, onDisplay, floorId) {
   const [run, setRun] = useState(null);
   const [view, setView] = useState(null);
   const pending = useRef(null);
   const stamp = useMemo(() => dasComparisonStamp(plan), [plan]);
   const current = run?.stamp === stamp && run.carrierId === carrierId ? run : null;
-  useEffect(() => () => pending.current?.abort(), []);
-  useEffect(() => {
-    pending.current?.abort();
-    setView(null);
-  }, [stamp, carrierId]);
 
-  async function compare(optimized, floorId, layout) {
-    pending.current?.abort();
-    const controller = new AbortController();
-    pending.current = controller;
-    const { signal } = controller;
-    const meta = { stamp, carrierId, floorId, seed: optimized };
-    const showPhase = (phase) => {
-      if (!signal.aborted) setRun({ ...meta, phase });
-    };
+  function cancelPending() {
+    const task = pending.current;
+    pending.current = null;
+    task?.controller.abort();
+    if (task?.jobId) cancelDasDesign(task.jobId).catch(() => {});
+  }
+
+  useEffect(() => () => cancelPending(), [stamp, carrierId, floorId]);
+
+  async function execute(action, floorId, options, seed) {
+    cancelPending();
+    const task = { controller: new AbortController() };
+    pending.current = task;
+    const { signal } = task.controller;
+    const meta = { stamp, carrierId, floorId, seed, action };
+    const phase = (label) => { if (!signal.aborted) setRun({ ...meta, phase: label }); };
     try {
-      const requestFor = (design) => {
-        const { request, problems } = buildCellularRequest(design, carrierId, { floorIds: [floorId] });
-        if (!request) throw Error(problems.join(" "));
-        return request;
-      };
-      const manual = cellularAntennas(plan).length ? requestFor(plan) : null;
-      const proposal = cellularAntennas(optimized).length ? requestFor(optimized) : null;
-      showPhase("Preparing comparison");
-      const { blob } = await buildSceneZip(plan, { sources: "none" });
-      if (signal.aborted) return;
-      const { sceneId } = await uploadScene(blob);
-      const predict = async (label, request) => {
-        if (signal.aborted) throw Error("Cancelled");
-        showPhase(`Running ${label} prediction`);
-        const job = await submitCellularPrediction(sceneId, request);
-        const { result } = await waitForSimulation(job.id, { signal });
-        const floor = result.floors.find((entry) => entry.floorId === floorId);
-        if (!floor) throw Error("The prediction did not return a map for this floor.");
-        const map = await getMap(job.id, floor.file.split("/").pop());
-        return { result, map };
-      };
-      let before = manual ? await predict("manual", manual) : null;
-      let after = JSON.stringify(manual) === JSON.stringify(proposal) ? before :
-        proposal ? await predict("optimized", proposal) : null;
-      let design = optimized;
-      let search;
-      if (layout?.mounts.length) {
-        const { plan: selected, prediction, ...summary } = await searchDasFloor({
-          plan: design, floorId, carrierId, layout, initial: after, signal, trialBudget: layout.trialBudget,
-          predict: (label, proposed) => predict(label, requestFor(proposed)),
-        });
-        after = prediction;
-        design = selected;
-        search = summary;
+      phase(action === "preview" ? "Calculating DAS preview" : "Preparing comparison");
+      let sceneId;
+      if (action === "compare") {
+        const { blob } = await buildSceneZip(plan, { sources: "none" });
+        if (signal.aborted) return null;
+        ({ sceneId } = await uploadScene(blob));
       }
-      if (!after) throw Error("No antenna layout could be predicted. Check the mounting points, feed ports and EIRP limits.");
-      if (!before) before = { ...after, map: noSignal(after.map) };
-      if (signal.aborted) return;
-      setRun({ ...meta, manual: before, optimized: after, proposal: design, search });
+      if (signal.aborted) return null;
+      const design = dasDesignInput(plan, carrierId, floorId, options);
+      const job = await submitDasDesign(action, design, sceneId);
+      if (signal.aborted) {
+        await cancelDasDesign(job.id).catch(() => {});
+        return null;
+      }
+      task.jobId = job.id;
+      const { result } = await waitForSimulation(job.id, {
+        signal, onStatus: (status, progress) =>
+          phase(progress?.phase || (status === "queued" ? "Queued" : "Calculating DAS design")),
+      });
+      if (signal.aborted) return null;
+      const proposal = applyDasDesign(plan, result.design);
+      if (action === "preview") {
+        setRun(null);
+        return { ...result, plan: proposal };
+      }
+      const read = async (reference) => ({ result: reference.result, map: await getMap(job.id, reference.file) });
+      const [manual, optimized] = await Promise.all([read(result.manualPrediction), read(result.optimizedPrediction)]);
+      if (signal.aborted) return null;
+      setRun({ ...meta, manual, optimized, proposal, search: result.search, report: result });
       setView("optimized");
       onDisplay?.();
+      return result;
     } catch (error) {
       if (!signal.aborted) setRun({ ...meta, error: error.message });
+      return null;
+    } finally {
+      if (pending.current === task) pending.current = null;
     }
   }
+
+  const compare = (seed, floorId, layout) => execute("compare", floorId, {
+    seed: { sources: seed.sources.filter((item) => ["cellular", "das"].includes(item.kind)), cables: seed.cellular.cables },
+    layout, target: layout?.target,
+  }, seed);
+  const preview = (floorId, options) => execute("preview", floorId, options, null);
   function stop() {
-    pending.current?.abort();
+    cancelPending();
     setRun(null);
     setView(null);
   }
-  return { run: current, view: current?.[view] ? view : null, setView, compare, stop, stamp };
+  return { run: current, view: current?.[view] ? view : null, setView, compare, preview, stop, stamp };
 }

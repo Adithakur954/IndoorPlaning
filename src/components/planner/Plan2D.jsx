@@ -34,6 +34,9 @@ const AP_FONT = 0.4;
 const ringPath = (pts) => (pts.length ? `M${pts.map((p) => `${p.x},${p.z}`).join("L")}Z` : "");
 export const roomPath = (room) => [pointsOf(room), ...(room.holes || [])].map(ringPath).join("");
 
+// tools drawn corner by corner (rooms, the building outline, prediction regions)
+const POLY_TOOLS = ["polygon", "boundary", "predarea", "predexclude"];
+
 // tools whose clicks are CAD picks (snapped like wall drawing)
 const CAD_PICK_TOOLS = ["arcwall", "trim", "extend", "offset", "mirror", "align", "measure", "measureangle", "measurearea"];
 
@@ -716,7 +719,7 @@ export default function Plan2D({
       setRectDraft((d) => (d ? { ...d, end: p } : d));
       return;
     }
-    if ((tool === "polygon" || tool === "boundary") && poly.length) {
+    if ((POLY_TOOLS.includes(tool)) && poly.length) {
       const p = point(e);
       setPolyCursor((current) =>
         current?.x === p.x && current?.z === p.z ? current : p,
@@ -725,7 +728,7 @@ export default function Plan2D({
     if (!drag.current) {
       svg.current.style.cursor = e.ctrlKey
         ? "grab"
-        : tool === "polygon" || tool === "boundary"
+        : POLY_TOOLS.includes(tool)
           ? "crosshair"
           : "auto";
       return;
@@ -836,7 +839,7 @@ export default function Plan2D({
       return;
     }
     const p = point(e);
-    if (tool === "polygon" || tool === "boundary") {
+    if (POLY_TOOLS.includes(tool)) {
       setPoly([...poly, p]);
       setPolyCursor(p);
       return;
@@ -877,7 +880,9 @@ export default function Plan2D({
       points.length > 2 &&
       Math.hypot(points[0].x - points[points.length - 1].x, points[0].z - points[points.length - 1].z) <= 0.01
     ) points.pop();
-    if (tool === "boundary" && points.length >= 3) {
+    if ((tool === "predarea" || tool === "predexclude") && points.length >= 3) {
+      onPlace(tool, { points });
+    } else if (tool === "boundary" && points.length >= 3) {
       onPlace("boundary", { points });
     } else if (tool === "polygon" && points.length === 2) {
       onPlace("wall", {
@@ -1185,9 +1190,9 @@ export default function Plan2D({
           {poly.length > 0 && (
             <button
               onClick={() => finishPolygon()}
-              disabled={tool === "boundary" ? poly.length < 3 : poly.length < 2}
+              disabled={tool === "boundary" || tool === "predarea" || tool === "predexclude" ? poly.length < 3 : poly.length < 2}
             >
-              Finish {tool === "boundary" ? "boundary" : poly.length === 2 ? "wall" : "room"} ({poly.length})
+              Finish {tool === "boundary" ? "boundary" : tool === "predarea" ? "prediction region" : tool === "predexclude" ? "exclusion" : poly.length === 2 ? "wall" : "room"} ({poly.length})
             </button>
           )}
           {poly.length > 0 && (
@@ -1236,7 +1241,7 @@ export default function Plan2D({
         }}
         onDoubleClick={(e) => {
           if (
-            (tool === "polygon" || tool === "boundary") &&
+            (POLY_TOOLS.includes(tool)) &&
             (e.target === svg.current || e.target.dataset.background)
           ) {
             e.preventDefault();
@@ -1549,6 +1554,15 @@ export default function Plan2D({
             </g>
           );
         })()}
+        {/* prediction regions and exclusions drawn for this floor (Prediction workspace) */}
+        {[...(plan.rf?.predictionArea?.polygons || []).map((p) => [p, false]), ...(plan.rf?.predictionArea?.excludePolygons || []).map((p) => [p, true])]
+          .filter(([p]) => p.floorId === floorId && p.points?.length >= 3)
+          .map(([p, excluded]) => (
+            <polygon key={`pa-${p.id}`} className="prediction-region" pointerEvents="none"
+              points={p.points.map((q) => `${q.x},${q.z}`).join(" ")}
+              fill={excluded ? "rgba(192,57,43,.08)" : "rgba(31,138,76,.06)"} stroke={excluded ? "#c0392b" : "#1f8a4c"}
+              strokeWidth={onScreen(0.03, 1.5)} strokeDasharray={`${6 * mPerPx} ${4 * mPerPx}`} />
+          ))}
         {cadPick?.points?.length > 0 && (
           <g pointerEvents="none" className="cad-pick">
             {cadPick.points.length > 1 && (

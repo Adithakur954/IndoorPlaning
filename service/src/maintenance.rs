@@ -102,6 +102,61 @@ async fn worker_version(
     Ok(version)
 }
 
+/// What the prediction workers can compute (contracts/prediction, capabilities
+/// schema): `python -m prediction_capabilities` run from the worker folder,
+/// cached until a worker file changes. The module is metadata only and lives
+/// outside the worker packages, so it never changes their model versions.
+pub async fn capabilities(state: &Shared) -> Result<serde_json::Value, String> {
+    static CACHE: std::sync::OnceLock<tokio::sync::Mutex<Option<(String, serde_json::Value)>>> =
+        std::sync::OnceLock::new();
+    let cache = CACHE.get_or_init(|| tokio::sync::Mutex::new(None));
+    let worker_dir = &state.cfg.worker_dir;
+    let module = worker_dir.join("prediction_capabilities.py");
+    let stamp = std::fs::metadata(&module)
+        .and_then(|m| m.modified())
+        .ok()
+        .and_then(|t| t.duration_since(SystemTime::UNIX_EPOCH).ok())
+        .map(|d| d.as_millis())
+        .unwrap_or(0);
+    let key = format!(
+        "{}|{stamp}",
+        files_key(worker_dir, &["sionna_worker", "cellular_worker"])
+    );
+    {
+        let cached = cache.lock().await;
+        if let Some((k, v)) = cached.as_ref() {
+            if *k == key {
+                return Ok(v.clone());
+            }
+        }
+    }
+    let mut command = tokio::process::Command::new(&state.cfg.python);
+    #[cfg(windows)]
+    command.creation_flags(0x08000000);
+    let output = command
+        .args(["-m", "prediction_capabilities"])
+        .current_dir(worker_dir)
+        .output()
+        .await
+        .map_err(|e| format!("could not start the worker to read its capabilities: {e}"))?;
+    let text = String::from_utf8_lossy(&output.stdout);
+    let value: serde_json::Value = text
+        .lines()
+        .rev()
+        .find_map(|l| serde_json::from_str(l).ok())
+        .ok_or_else(|| {
+            format!(
+                "the worker did not report its capabilities: {}",
+                String::from_utf8_lossy(&output.stderr)
+            )
+        })?;
+    if !value["contractVersion"].as_str().is_some_and(|v| v.starts_with("1.")) {
+        return Err("the worker reported an unsupported capabilities contract version".into());
+    }
+    *cache.lock().await = Some((key, value.clone()));
+    Ok(value)
+}
+
 /// Job ids that projects still point to (`plan.savedResults.*.jobId`).
 pub fn referenced_job_ids(projects_file: &Path) -> Result<HashSet<String>, String> {
     // Prefer SQLite once migrated. Never fall back to stale JSON on a DB error.

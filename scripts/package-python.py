@@ -22,8 +22,10 @@ version = f"python{sys.version_info.major}{sys.version_info.minor}"
 if version != "python313":
     raise RuntimeError("This Windows packager currently targets CPython 3.13 x64")
 (runtime / f"{version}._pth").write_text(f"{version}.zip\n.\nLib/site-packages\n../../worker\nimport site\n", encoding="utf-8")
-for package in ["floorplan", "sionna_worker"]:
+for package in ["floorplan", "sionna_worker", "cellular_worker"]:
     shutil.copytree(root / "worker" / package, destination / "worker" / package, ignore=ignored, dirs_exist_ok=True)
+# the prediction capabilities description (GET /api/capabilities), outside the worker packages
+shutil.copy2(root / "worker" / "prediction_capabilities.py", destination / "worker" / "prediction_capabilities.py")
 # the AP placement search (Rust, capacity/src/apsearch.rs): build it with
 # `cargo build --release --bin apsearch` in capacity/ before packaging
 apsearch = root / "capacity" / "target" / "release" / "apsearch.exe"

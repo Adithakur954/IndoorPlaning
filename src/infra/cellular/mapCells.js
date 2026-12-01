@@ -43,6 +43,17 @@ export function cellularCellLookup(cells) {
   };
 }
 
+// Undefined means the pointer is outside the receiver area. Null means the
+// area is eligible for a prediction but this map contains no value there.
+export function cellularProbe(cells, areas) {
+  const lookup = cellularCellLookup(cells);
+  const excluded = areas.filter((area) => area.receiverGrid === "excluded");
+  return (x, z) => {
+    if (!areas.some((area) => inside(x, z, area)) || excluded.some((area) => inside(x, z, area))) return undefined;
+    return lookup(x, z)?.dbm ?? null;
+  };
+}
+
 // Share of the cells at or above the target, and the median value.
 export function cellStats(cells) {
   if (!cells.length) return null;

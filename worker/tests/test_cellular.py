@@ -94,6 +94,24 @@ class Maths(unittest.TestCase):
         g = cell_grids(rss, np.array([0, 0]), 1, 10 * math.log10(1200), -200)
         self.assertAlmostEqual(float(g["bestRsrpDbm"][0, 0]), 10 * math.log10(2) - 10 * math.log10(1200), 4)
 
+    def test_strongest_antenna_is_kept_next_to_the_sector_total(self):
+        # 4 mW and 1 mW in one sector: the total is 5 mW, the strongest antenna 4 mW
+        rss = np.array([[[4e-3]], [[1e-3]]])
+        g = cell_grids(rss, np.array([0, 0]), 1, 0.0, -200)
+        self.assertAlmostEqual(float(g["bestRsrpDbm"][0, 0]), 10 * math.log10(5), 4)
+        self.assertAlmostEqual(float(g["strongestAntennaRsrpDbm"][0, 0]), 10 * math.log10(4), 4)
+        adjusted = cell_grids(rss, np.array([0, 0]), 1, 0.0, -200, receiver_adjustment_db=-0.9)
+        self.assertAlmostEqual(float(adjusted["strongestAntennaRsrpDbm"][0, 0]), 10 * math.log10(4) - 0.9, 4)
+
+    def test_rsrp_combining_setting(self):
+        base = job_dict("o", [antenna("a", (4, -4, 2.7))], {"omni": parametric(5, 360, 70)})
+        self.assertEqual(CellularJob.from_dict(base).rsrp_combining, "sector-sum")
+        base["settings"]["rsrpCombining"] = "strongest-antenna"
+        self.assertEqual(CellularJob.from_dict(base).rsrp_combining, "strongest-antenna")
+        base["settings"]["rsrpCombining"] = "average"
+        with self.assertRaisesRegex(CellularJobError, "rsrpCombining"):
+            CellularJob.from_dict(base)
+
     def test_sinr_against_the_other_sector(self):
         # sector 0 gets 4x the power of sector 1, negligible noise: SINR = 6.02 dB
         rss = np.array([[[4e-6]], [[1e-6]]])

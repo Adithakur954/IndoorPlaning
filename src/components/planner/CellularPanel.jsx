@@ -20,7 +20,12 @@ import { bandEntry, bandProblems, patternFileFor } from "../../infra/cellular/an
 import { parseCatalogue, withPatternFile } from "../../infra/cellular/catalogueImport.js";
 import { AntennaFeed } from "./DasInspector.jsx";
 import DasOptimizer from "./DasOptimizer.jsx";
-import { dasParts, dasPowers } from "../../infra/cellular/das.js";
+import PredictionWorkspace from "./PredictionWorkspace.jsx";
+import { usePredictionPreflight } from "../../hooks/usePredictionPreflight.js";
+import { buildCellularRequest } from "../../infra/cellular/request.js";
+import { cellularContractRequest } from "../../infra/prediction/adapters.js";
+import { areaConfig, buildAreas } from "../../infra/prediction/areas.js";
+import { dasParts } from "../../infra/cellular/das.js";
 import {
   antennaModels,
   cellularAntennas,
@@ -85,6 +90,18 @@ export default function CellularPanel({ plan, mutate, cellular, floorId, selecte
   const patchCarrier = (id, patch) =>
     setCellular((cur) => ({ ...cur, carriers: cur.carriers.map((x) => (x.id === id ? { ...x, ...patch } : x)) }));
   const patchSettings = (patch) => setCellular((cur) => ({ ...cur, settings: { ...cur.settings, ...patch } }));
+  // the run as a contract request, for the checks before it is submitted
+  // (the run itself covers every floor; areas apply when results are read)
+  const preview = React.useMemo(() => {
+    if (!carrier || cellular.problems.length) return { request: null, notes: [] };
+    const built = buildCellularRequest(plan, carrier.id);
+    if (!built.request) return { request: null, notes: [] };
+    return {
+      request: cellularContractRequest(plan, built.request, { requestId: "preview", areas: buildAreas(plan, areaConfig(plan), null) }),
+      notes: built.notes || [],
+    };
+  }, [plan, carrier, cellular.problems.length]);
+  const { caps, report } = usePredictionPreflight(plan, preview.request, preview.notes);
   const patchAntenna = (patch) =>
     mutate((p) => ({ ...p, sources: p.sources.map((s) => (s.id === selectedSource.id ? { ...s, ...patch } : s)) }));
 
@@ -117,7 +134,7 @@ export default function CellularPanel({ plan, mutate, cellular, floorId, selecte
   const importCatalogue = async (file) => addCatalogue(await file.text(), file.name);
   const defaultModel = defaultAntennaModel(plan);
   // port powers from the DAS network at the chosen band (antennas without a cable keep their typed power)
-  const dasFeed = carrier && c.cables.length ? dasPowers(plan, carrier) : null;
+  const dasFeed = cellular.budget;
   const addBand = (preset) => {
     const x = { ...newCarrier(), ...presetCarrierFields(preset) };
     setCellular((cur) => ({ ...cur, carriers: [...cur.carriers, x] }));
@@ -175,7 +192,8 @@ export default function CellularPanel({ plan, mutate, cellular, floorId, selecte
           className="primary"
           type="button"
           onClick={cellular.runPrediction}
-          disabled={cellular.busy || !carrier || cellular.problems.length > 0}
+          disabled={cellular.busy || !carrier || cellular.problems.length > 0 || Boolean(report?.blocking)}
+          title={report?.blocking ? "Fix the errors in the checks first" : undefined}
         >
           {cellular.busy ? `${cellular.run.phase}…` : "Run prediction"}
         </button>
@@ -293,6 +311,7 @@ export default function CellularPanel({ plan, mutate, cellular, floorId, selecte
             {e}
           </p>
         ))}
+        {cellular.budgetError && <p className="warn">{cellular.budgetError}</p>}
         {dasFeed?.warnings.map((w) => (
           <p key={w} className="warn">
             {w}
@@ -322,7 +341,7 @@ export default function CellularPanel({ plan, mutate, cellular, floorId, selecte
               onChange={(v) => patchAntenna({ sectorId: v })}
             />
             {dasFeed?.antennas[selected.id] ? (
-              <AntennaFeed plan={plan} antenna={selected} carrier={carrier} />
+              <AntennaFeed plan={plan} antenna={selected} carrier={carrier} budget={dasFeed} />
             ) : (
               <Field
                 label="Power at the antenna port (dBm)"
@@ -750,6 +769,22 @@ export default function CellularPanel({ plan, mutate, cellular, floorId, selecte
         })}
       </section>
 
+      {/* ---------- workspace: quality, areas, receivers, metrics, checks ---------- */}
+      {carrier && (
+        <PredictionWorkspace
+          plan={plan}
+          mutate={mutate}
+          technology={carrier.technology === "LTE" ? "lte" : "nr"}
+          settings={c.settings}
+          onSettings={patchSettings}
+          caps={caps}
+          report={report}
+          floorId={floorId}
+          setTool={setTool}
+          receiverHeightKey="receiverHeightM"
+        />
+      )}
+
       {/* ---------- settings ---------- */}
       <details className="inspector-section">
         <summary>Prediction settings</summary>
@@ -765,6 +800,16 @@ export default function CellularPanel({ plan, mutate, cellular, floorId, selecte
           ].map(([key, label]) => (
             <Field key={key} label={label} type="number" value={c.settings[key]} onChange={(v) => patchSettings({ [key]: Number(v) })} />
           ))}
+          <Field
+            label="RSRP shown"
+            value={c.settings.rsrpCombining || "sector-sum"}
+            options={["sector-sum", "strongest-antenna"]}
+            optionLabels={{
+              "sector-sum": "Sector total (antennas of the cell added)",
+              "strongest-antenna": "Strongest antenna (best path)",
+            }}
+            onChange={(v) => patchSettings({ rsrpCombining: v })}
+          />
           <Field label="Handset antenna gain (dBi)" type="number" value={c.settings.ueAntennaGainDbi}
             onChange={(v) => patchSettings({ ueAntennaGainDbi: Number(v) })} />
           <Field label="Handset body loss (dB)" type="number" min={0} value={c.settings.ueBodyLossDb}

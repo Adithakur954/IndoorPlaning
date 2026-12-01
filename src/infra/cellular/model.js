@@ -30,6 +30,9 @@ export const DEFAULT_SETTINGS = {
   ueNoiseFigureDb: 7, // handset receiver noise figure, for SINR
   ueAntennaGainDbi: 0,
   ueBodyLossDb: 0,
+  // what the RSRP map shows: "sector-sum" (all antennas of the serving cell
+  // added: a DAS sends one cell) or "strongest-antenna" (best path / server)
+  rsrpCombining: "sector-sum",
   defaultAntennaPowerDbm: 15, // power at a new antenna's port until the DAS network sets it
   defaultAntennaModelId: null, // antenna model of a new antenna (null: the built-in omni)
   rsrpTargetDbm: -95,

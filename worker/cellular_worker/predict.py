@@ -41,11 +41,16 @@ def _write_progress(out_dir: Path, done: int, total: int, label: str) -> None:
         pass
 
 
-def run(job: CellularJob) -> dict:
+def run(job: CellularJob, session: dict | None = None) -> dict:
     started = time.time()
     scene_dir, out_dir = Path(job.scene_dir), Path(job.output_dir)
-    config = load_export(scene_dir, require_access_points=False)
-    backend = select_backend(job.device, job.cpu_threads)
+    session = {} if session is None else session
+    key = (str(scene_dir), job.carrier.freq_mhz, job.device, job.cpu_threads)
+    if session.get("key") != key:
+        session.clear()
+        session.update(key=key, config=load_export(scene_dir, require_access_points=False),
+                       backend=select_backend(job.device, job.cpu_threads), patterns={})
+    config, backend = session["config"], session["backend"]
     import drjit as dr
     import mitsuba as mi
     import sionna.rt as rt
@@ -59,12 +64,20 @@ def run(job: CellularJob) -> dict:
     if stray:
         raise CellularJobError(f"Antennas on floors the scene does not have: {', '.join(stray[:5])}")
 
-    scene = rt.load_scene(str(scene_dir / "scene.xml"), merge_shapes=False)
-    scene.frequency = job.carrier.freq_mhz * 1e6
-    material_report = apply_materials(scene, config, job.carrier.freq_mhz)
-    scene.rx_array = rt.PlanarArray(num_rows=1, num_cols=1, pattern="iso", polarization="V")
-
-    names = {key: pattern_mod.register(p) for key, p in job.patterns.items()}
+    if "scene" not in session:
+        scene = rt.load_scene(str(scene_dir / "scene.xml"), merge_shapes=False)
+        scene.frequency = job.carrier.freq_mhz * 1e6
+        report = apply_materials(scene, config, job.carrier.freq_mhz)
+        scene.rx_array = rt.PlanarArray(num_rows=1, num_cols=1, pattern="iso", polarization="V")
+        session.update(scene=scene, material_report=report)
+    scene, material_report = session["scene"], session["material_report"]
+    names = {}
+    for key, pattern in job.patterns.items():
+        cached = session["patterns"].get(key)
+        if cached is None or cached[0] != pattern:
+            cached = (pattern, pattern_mod.register(pattern))
+            session["patterns"][key] = cached
+        names[key] = cached[1]
     groups: dict[str, list[int]] = defaultdict(list)
     for i, a in enumerate(job.antennas):
         groups[a.pattern].append(i)
@@ -115,7 +128,11 @@ def run(job: CellularJob) -> dict:
         dr.sync_thread()
         seconds = time.time() - t0
         g = cell_grids(rss, sector_of, len(job.sectors), job.carrier.rsrp_offset_db, noise_re, rx_adjustment)
-        best = g["bestRsrpDbm"]
+        strongest = job.rsrp_combining == "strongest-antenna"
+        # the map's RSRP: the sector total (default) or the strongest single
+        # antenna; with the latter the serving cell is that antenna's sector
+        best = g["strongestAntennaRsrpDbm"] if strongest else g["bestRsrpDbm"]
+        best_sector = np.asarray(sector_of)[g["bestAntenna"]] if strongest and len(sector_of) else g["bestSector"]
         file_name = f"{floor['id']}__cell_{int(round(job.carrier.freq_mhz))}MHz.json"
         payload = {
             "network": "cellular",
@@ -125,7 +142,9 @@ def run(job: CellularJob) -> dict:
                         "band": job.carrier.band, "frequencyMHz": job.carrier.freq_mhz,
                         "bandwidthMHz": job.carrier.bandwidth_mhz, "resourceBlocks": job.carrier.resource_blocks},
             "frequencyMHz": job.carrier.freq_mhz,
-            "quantity": "RSRP of the best cell (dBm per resource element). Physics-based estimate, not a measurement.",
+            "quantity": ("RSRP of the strongest single antenna" if strongest else "RSRP of the best cell (its antennas added)")
+                        + " (dBm per resource element). Physics-based estimate, not a measurement.",
+            "rsrpCombining": job.rsrp_combining,
             "planeHeightM": float(height),
             "cellSizeM": cell,
             "shape": [int(best.shape[0]), int(best.shape[1])],
@@ -135,7 +154,10 @@ def run(job: CellularJob) -> dict:
             # the same names as a Wi-Fi map so shared map code can read it: the "access points" are the cells
             "accessPoints": [{"id": s["id"], "name": s["name"]} for s in job.sectors],
             "bestDbm": _rounded(best),
-            "bestApIndex": g["bestSector"].tolist(),
+            "bestApIndex": best_sector.tolist(),
+            # both views are kept so a comparison needs no second run
+            "sectorSumRsrpDbm": _rounded(g["bestRsrpDbm"]),
+            "strongestAntennaRsrpDbm": _rounded(g["strongestAntennaRsrpDbm"]),
             "bestSinrDb": _rounded(g["sinrDb"]),
             "perSectorRsrpDbm": [_rounded(x) for x in g["perSectorRsrpDbm"]],
             "antennas": [{"id": a.id, "name": a.name, "sectorId": a.sector_id} for a in job.antennas],
@@ -170,6 +192,7 @@ def run(job: CellularJob) -> dict:
             "netAdjustmentDb": round(rx_adjustment, 3),
             "noiseFigureDb": job.ue_noise_figure_db,
         },
+        "rsrpCombining": job.rsrp_combining,
         "patterns": patterns_used,
         "backend": backend,
         "versions": {"sionna-rt": version("sionna-rt"), "mitsuba": mi.__version__, "drjit": dr.__version__,

@@ -168,7 +168,7 @@ impl From<String> for WorkerEnd {
 /// The Python package that runs a job: cellular jobs have their own worker,
 /// Wi-Fi predictions and optimisations use the Sionna worker.
 pub fn worker_module(job: &serde_json::Value) -> &'static str {
-    if job["mode"] == "cellular" {
+    if matches!(job["mode"].as_str(), Some("cellular" | "das_design")) {
         "cellular_worker"
     } else {
         "sionna_worker"

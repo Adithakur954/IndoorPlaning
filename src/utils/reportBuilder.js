@@ -2,6 +2,7 @@
 // optimisation runs. Calculations live in reportData.js, drawing in
 // reportImages.js and the file format in docxBuilder.js. Sections the project
 // has no data for are left out and listed under "Not available".
+import { CONTRACT_VERSION } from "../infra/prediction/adapters.js";
 import { DocxBuilder } from "./docxBuilder.js";
 import { addAppendices } from "./reportAppendix.js";
 import { renderFloorImage, renderCdfChart } from "./reportImages.js";
@@ -433,6 +434,15 @@ export async function buildReport({
   doc.bullet(`Engine: Sionna RT${rt.result.versions?.["sionna-rt"] ? ` ${rt.result.versions["sionna-rt"]}` : ""}; grid resolution ${f1(resolution)} m; receiver height ${Number.isFinite(st.receiver_height_m) ? `${st.receiver_height_m} m` : "as exported"}; maximum ray depth ${st.max_depth ?? "–"}; ${st.samples_per_tx ?? "–"} samples per AP.`);
   doc.bullet(`Effects modelled: line of sight and specular reflection; refraction ${st.refraction ? "on" : "off"}; diffraction ${st.diffraction ? "on" : "off"}; diffuse reflection ${st.diffuse_reflection ? "on" : "off"}.`);
   for (const a of rt.result.assumptions || []) doc.bullet(a);
+  // provenance: which model produced the figures, on what, and how statistics are counted
+  doc.heading("Result provenance", 3);
+  doc.bullet(
+    `Prediction model version ${rt.result.model?.modelVersion || "not reported"} (Wi-Fi worker); compute backend ${rt.result.backend?.device || "not reported"}${rt.result.backend?.fallback_reason ? ` (fallback: ${rt.result.backend.fallback_reason})` : ""}; prediction contract ${CONTRACT_VERSION}.`,
+  );
+  doc.bullet(
+    "Statistics: area-weighted over the receiver rooms; cells the signal does not reach count as evaluated and uncovered; percentiles use simulated samples only and dB values are not averaged. The same calculation is used on screen and in this report.",
+  );
+  for (const w of rt.result.exportWarnings || []) doc.bullet(`Scene warning: ${w}`);
   if (!plan.doors.length && !plan.windows.length)
     doc.note("No doors or windows are drawn in this project, so walls are modelled as solid.", "missing");
 

@@ -2,6 +2,8 @@
 
 All antennas of one sector send the same cell, so a sector's received power is
 the sum of its antennas' powers (a DAS: one signal through many antennas).
+The strongest single antenna is also returned: the map can show either (the
+job's `rsrpCombining` setting), the sector total being the default.
 RSRP is the power of one reference-signal resource element: the cell's power
 less 10*log10(12 * resource blocks), with the power spread equally over the
 subcarriers. SINR on a resource element: the best cell's RSRP over the other
@@ -44,10 +46,14 @@ def cell_grids(rss_w: np.ndarray, sector_of: np.ndarray, n_sectors: int, rsrp_of
         sinr = 10.0 * np.log10(best_w / (others_w + noise_w))
     reached = best_w > 0
     best_antenna = rss_w.argmax(axis=0) if rss_w.shape[0] else np.zeros(shape, dtype=int)
+    # The strongest single antenna at each point (what a "best server / best
+    # path" map shows), next to the sector total above.
+    strongest_w = (rss_w.max(axis=0) if rss_w.shape[0] else np.zeros(shape)) * re_scale
     return {
         "perSectorRsrpDbm": to_dbm(per_sector_re_w),
         "bestSector": best,
         "bestRsrpDbm": to_dbm(best_w),
+        "strongestAntennaRsrpDbm": to_dbm(strongest_w),
         "sinrDb": np.where(reached, sinr, np.nan),
         "bestAntenna": best_antenna,
     }
