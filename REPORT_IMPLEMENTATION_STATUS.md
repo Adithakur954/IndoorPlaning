@@ -1,7 +1,7 @@
-# Report and export implementation status
+﻿# Report and export implementation status
 
 **Updated:** 2026-12-01  
-**Base checkout:** `f12ccbd391c7c416c39af62b42a9dfde8e1f1bf9` (`main`).  
+**Current implementation:** based on latest committed report work `008f72e9ec049425aaa1325230e502c31a8d5c94`; BOQ simplification is in the working tree.
 **Working tree:** includes uncommitted prediction work from the prior continuation and the report snapshot milestone documented here. Preserve these edits.
 
 ## Audit summary
@@ -16,7 +16,7 @@
 - **Existing formats/dependencies:** ExcelJS workbook writers, `pdf-lib` cellular PDFs, `pptxgenjs` presentations, JSZip bundles, DOCX utilities and GLTFExporter are already installed and used. Current UI flows are separate; there is not yet one Report Centre spanning both Wi-Fi and cellular outputs.
 - **Prediction contract:** `contracts/prediction/` and `adapters.js` define request/result formats; `metrics.js`, `statistics.js` and `visual.js` define available metrics, statistics, legends and map inspection. Existing workers report only Wi-Fi RSSI/SNR and cellular RSRP/SINR plus categorical server/antenna indices. Unsupported metrics must remain unavailable.
 
-## Milestone 1 — unified export snapshot: done
+## Milestone 1 â€” unified export snapshot: done
 
 - Added `src/infra/export/reportSnapshot.js`: deep-clones and freezes the project, captures Wi-Fi and per-carrier prediction references, includes the Wi-Fi result metadata when present, freezes report configuration and computes a stable `snapshotKey` from project contents, selected predictions and configuration. Capture timestamp is recorded separately and does not change content identity.
 - Cellular project capture now wraps the saved project in this snapshot. `exportCellularReports` combines it with report settings/selections into the final immutable export snapshot, builds one report-data object, and passes that object through the PDF/workbook/PowerPoint writers.
@@ -32,12 +32,12 @@
 
 ## Validation
 
-- Targeted report/statistics/scene tests, including `test/cellularReportSnapshot.test.js` — **29 passed**.
-- Production build — **passed**. Existing large-chunk and mixed-import warnings remain; ExcelJS minified bundle reports an `eval` warning.
+- Targeted report/statistics/scene tests, including `test/cellularReportSnapshot.test.js` â€” **29 passed**.
+- Production build â€” **passed**. Existing large-chunk and mixed-import warnings remain; ExcelJS minified bundle reports an `eval` warning.
 - `npm.cmd test`: **631 tests, 630 passed, 0 failed, 1 skipped** after the floor/metric report selection changes.
 - PDF/XLSX/PPTX/ZIP outputs have not yet been visually opened from representative Wi-Fi/LTE/NR/DAS projects in this milestone.
 
-## Milestone 2 progress — partial
+## Milestone 2 progress â€” partial
 
 - Cellular export selection now carries explicit floor IDs and RF metric IDs through the immutable report snapshot. An empty floor selection means all floors, preserving old callers; a missing metric selection defaults to RSRP for compatibility.
 - Carrier/frequency reports remain separate and can produce separate RSRP/SS-RSRP and SINR PDFs. SINR is included only when its saved floor map contains actual SINR samples; missing maps and stale jobs are surfaced as export errors/status text. No other metric is offered as computed.
@@ -47,7 +47,7 @@
 
 Remaining in milestone 2: a cross-network Report Centre, full document metadata/title-block configuration, explicit stale/missing-result preview for every carrier before export, per-room/building statistics and CDF/histograms, richer design-plan sections, and visual inspection of generated PDFs. This partial milestone does not satisfy the complete customer-ready report objective.
 
-## Priority 1 — engineering report correctness: done (2026-12-01, on top of `ca2eeb77`, uncommitted)
+## Priority 1 â€” engineering report correctness: done (2026-12-01, on top of `ca2eeb77`, uncommitted)
 
 - **Area-weighted statistics.** `src/infra/cellular/mapStatistics.js` evaluates saved cellular maps over the project's prediction area (`buildAreas`), so partial boundary cells, room holes, excluded rooms and drawn exclusions count by their inside share. The cellular panel (`useCellularPrediction.statsFor`), coverage PDFs, compliance workbook and manifest all call this one function. Room-centre inclusion (`cellularCells`) is now only used to draw heatmaps.
 - **Per-room, per-floor and building statistics.** These include percentiles (min, P5, P10, P50, P90, P95, max), the linear mW mean for dBm, 5 dB histograms and the CDF. Building figures combine every floor's samples with their own area weights; floor percentiles are not averaged.
@@ -58,7 +58,7 @@ Remaining in milestone 2: a cross-network Report Centre, full document metadata/
   - `cellularMapsComparable` checks floor, receiver height, metric presence, RSRP combining and reference-signal model, coordinate system, grid size and alignment, prediction-area and worker masks, and optionally carrier and frequency.
   - The contract-level `compatibleMaps` adds carrier, frequency, metric definition, coordinate system and mask.
   - The cross-carrier comparison PDF uses these checks.
-- **Floor scope.** Reports state either "Whole building" or "Selected floors: …".
+- **Floor scope.** Reports state either "Whole building" or "Selected floors: â€¦".
   - With selected floors, the BOQ is the sum of `dasFloorBoq` for those floors. A cable is counted on the floor it feeds, so floor BOQs add up to the building BOQ.
   - The cable schedule, services, link-budget antenna rows and the "Supply by floor" sheet follow the same scope.
 - **Pre-export check and partial export.** `cellularExportReadiness` gives each selected document a status: ready, partial, missing, stale, unsupported or unavailable, with reasons. The dialog shows this as "Export check". An explicit option, "Export the available documents only", exports what can be produced and lists the rest in the README and in the manifest's `skipped` field. Without that option, any problem still stops the export.
@@ -83,7 +83,7 @@ Remaining in milestone 2: a cross-network Report Centre, full document metadata/
 - The SSR render of the report dialog succeeded with the "Export check" section.
 - Wi-Fi DOCX output was not regenerated in this milestone. Wi-Fi report statistics already delegate to `predictionStatistics`.
 
-## Priority 2 — Report Centre model and document control: partial
+## Priority 2 â€” Report Centre model and document control: partial
 
 - `src/infra/export/reportCentre.js` defines the shared model for every export:
   - document control metadata: project and document references, customer, site, company, revision with date, note and history, and prepared, checked and approved with dates;
@@ -111,7 +111,7 @@ Remaining in milestone 2: a cross-network Report Centre, full document metadata/
   - True A3 drawing re-layout at higher image resolution.
   - Collision-tested label placement.
 
-## Priority 3 — BOQ and link budget workbooks: partial
+## Priority 3 â€” BOQ and link budget workbooks: partial
 
 - BOQ supply lines now carry the category, manufacturer, model or part number from the project catalogue, design quantity, spare/buffer quantity, total and the quantity basis.
 - The "Supply by floor" sheet and the scoped cable schedule are described under Priority 1. The cable schedule shows its length basis (design or estimated) and a SUM total row.
@@ -126,7 +126,14 @@ Remaining in milestone 2: a cross-network Report Centre, full document metadata/
   - Connector and bend-radius checks.
   - Cross-network shared-equipment de-duplication.
 
-## Priority 4 — customer 3D model and offline viewer: minimum features done
+### BOQ presentation update - implemented (2026-12-01)
+
+- The default cellular BOQ now uses `reportBoq.js` and `reportBoqWorkbook.js`; it preserves authoritative DAS quantities and leaves the engineering workbook available for detailed link and cable reports.
+- Workbook order is BOQ Summary, Building BOQ, one worksheet per actual floor, Shared Infrastructure when applicable, Service BOQ, optional Cost Summary and optional detailed engineering sheets. Floor names are sanitized, unique and limited to Excel's 31-character limit.
+- Floor schedules use the seven procurement columns. The building matrix generates a column for each actual floor and formula-linked totals. Feeder cables stay on their destination floor, headend sources are shared, and whole-item buffers are rounded once at the selected building scope. Rounding differences are disclosed as shared procurement adjustments.
+- Standard mode is the default. Advanced options select detailed mode, floor/building/shared/service sheets, zero-quantity items, full specifications, costing, calculation details, warnings and A4/A3 page size.
+- `test/cellularBoqWorkbook.test.js` generates workbooks and reloads them with ExcelJS. It checks multi-floor reconciliation, shared equipment, destination-floor cable allocation, procurement rounding, valid duplicate floor names, selected floors, detailed/zero-item options, formulas and report-data integration. The targeted BOQ tests passed (5/5), the full suite passed (660 passed, 1 skipped), and the production build passed. This is an ExcelJS parse/reload check; no external desktop spreadsheet visual review was available locally.
+## Priority 4 â€” customer 3D model and offline viewer: minimum features done
 
 - **Model.** `src/infra/export/customerModel.js` builds a separate customer model, not the solver scene.
   - Y-up metres in building coordinates, with one group per floor.
@@ -149,7 +156,7 @@ Remaining in milestone 2: a cross-network Report Centre, full document metadata/
   - Doors and windows, stairs and shafts (Priority 7).
   - A performance check with very large buildings.
 
-## Priority 5 — ZIP package: done for the cellular export
+## Priority 5 â€” ZIP package: done for the cellular export
 
 - **Folders.** Bundles use `01_Design_Plans`, `02_RF_Predictions` (coverage, comparison, compliance), `03_BOQ` (BOQ, costing), `04_Link_Budget`, `05_3D_Model`, `06_Presentation` and `07_Engineering_Data`.
 - **README.** Lists the folders present, the profile, scope, confidentiality, viewer instructions and the items not included.
@@ -163,14 +170,14 @@ Remaining in milestone 2: a cross-network Report Centre, full document metadata/
   - Internal: adds `07_Engineering_Data/Coverage_Statistics.json` and `.csv` with run IDs, model versions, assumptions and warnings.
 - **Not yet done:** Wi-Fi DOCX and Wi-Fi cabling files in the same package.
 
-### Validation (Priorities 2–5)
+### Validation (Priorities 2â€“5)
 
 - `npm test`: **650 tests, 650 passed** (new: `test/reportCentre.test.js` 5, `test/customerModel.test.js` 2, one more in `reportSnr.test.js`).
 - `npm run build`: passed. The viewer is its own lazy chunk.
 - `node scripts/e2e-reports.mjs`: **18/18**.
   - Real LTE and NR saved predictions from the running service, then the full internal-profile pack including the 3D model.
   - Folder layout and checksums are correct.
-  - The A3 run (`PAGE=A3`) produced a 1190.55 × 841.89 pt document control page, which was rendered and inspected.
+  - The A3 run (`PAGE=A3`) produced a 1190.55 Ã— 841.89 pt document control page, which was rendered and inspected.
 - `node scripts/e2e-viewer-offline.mjs`: **14/14**, as listed under Priority 4.
 
 ## Wi-Fi report package: done (Priorities 2, 4 and 5 for Wi-Fi projects)
@@ -190,7 +197,7 @@ Remaining in milestone 2: a cross-network Report Centre, full document metadata/
 - `node scripts/e2e-wifi-package.mjs`: **6/6**.
   - A real Sionna RT Wi-Fi run: 2 floors, 2.4 and 5 GHz, model `79941944b203403d`, GPU, reused from the service cache on reruns.
   - The DOCX, the package and the companion variant were built in headless Chrome.
-  - Checksums match; the DOCX carries document control; the statistics show 171 m² evaluated per floor and band.
+  - Checksums match; the DOCX carries document control; the statistics show 171 mÂ² evaluated per floor and band.
   - The script reads results in 4 MB chunks over DevTools; a single 3 MB transfer had timed out in the first attempt.
 - `EXPECT_EQUIPMENT=3 EXPECT_HEATMAPS=4 node scripts/e2e-viewer-offline.mjs worker/out/wifi-package-e2e`: **14/14** offline.
 - Cellular regression after these changes: `e2e-reports` 18/18, viewer 14/14. Build passed.

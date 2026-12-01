@@ -1,4 +1,4 @@
-import { dasCatalogue } from "./das.js";
+﻿import { dasCatalogue } from "./das.js";
 import { dasFloorBoq } from "./optimizer.js";
 
 export const DEFAULT_CELLULAR_BOQ_OPTIONS = Object.freeze({
@@ -11,7 +11,7 @@ export const DEFAULT_CELLULAR_BOQ_OPTIONS = Object.freeze({
   includeServiceBoq: true,
   includeCostSummary: false,
   includeCalculationDetails: false,
-  includeWarnings: true,
+  includeWarnings: false,
   pageSize: "A4",
 });
 
@@ -51,7 +51,7 @@ export function cellularBoqOptions(raw = {}) {
     includeCalculationDetails: Boolean(
       raw.includeCalculationDetails || mode === "detailed",
     ),
-    includeWarnings: raw.includeWarnings ?? true,
+    includeWarnings: raw.includeWarnings ?? (mode === "detailed"),
     includeShared: raw.includeShared ?? true,
     includeServiceBoq: raw.includeServiceBoq ?? true,
     pageSize: raw.pageSize === "A3" ? "A3" : "A4",

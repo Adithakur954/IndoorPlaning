@@ -1,4 +1,4 @@
-import test from "node:test";
+﻿import test from "node:test";
 import assert from "node:assert/strict";
 import ExcelJS from "exceljs/dist/exceljs.min.js";
 import { initialPlan } from "../src/models/plan.js";
@@ -8,7 +8,7 @@ import { buildCellularBoqModel } from "../src/infra/cellular/reportBoq.js";
 import {
   cellularEngineeringWorkbook,
   uniqueBoqSheetNames,
-} from "../src/infra/cellular/reportEngineeringWorkbook.js";
+} from "../src/infra/cellular/reportBoqWorkbook.js";
 import {
   buildCellularReportData,
   reportSettings,
