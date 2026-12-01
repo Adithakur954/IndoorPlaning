@@ -1358,16 +1358,24 @@ function Scene({
 const SOFTWARE_RENDERER = /swiftshader|llvmpipe|softpipe|basic render|software/i;
 
 class WebGLBoundary extends React.Component {
-  state = { failed: false };
-  static getDerivedStateFromError() {
-    return { failed: true };
+  state = { failed: false, error: "" };
+  static getDerivedStateFromError(error) {
+    return { failed: true, error: error?.message || String(error) };
+  }
+  componentDidCatch(error) {
+    console.error("3D WebGL view failed to initialize", error);
   }
   render() {
     return this.state.failed ? (
       <div className="plan3d-fallback">
-        The 3D view could not start because WebGL is turned off on this device
-        or browser. Use the 2D view, or turn on hardware acceleration in the
-        browser settings.
+        The 3D view could not initialize WebGL. Update the graphics driver or
+        WebView2 runtime, or use the 2D view.
+        {this.state.error && (
+          <details>
+            <summary>Technical details</summary>
+            <code>{this.state.error}</code>
+          </details>
+        )}
       </div>
     ) : (
       this.props.children
@@ -1399,9 +1407,9 @@ export default function Plan3D(props) {
           dpr={quality === "low" ? 1 : Math.min(1.75, Math.max(1, window.devicePixelRatio || 1))}
           camera={{ position: [17, 23, 28], fov: 45, near: 0.1, far: 5000 }}
           gl={{
-            // ask for the discrete GPU; the browser falls back to software
-            // (CPU) WebGL by itself when there is none
-            powerPreference: "high-performance",
+            // Let WebView2 choose an available adapter. Requesting a discrete
+            // GPU can fail on hybrid laptops even when integrated WebGL works.
+            powerPreference: "default",
             antialias: quality !== "low",
             // kept so the plot export can read the canvas
             preserveDrawingBuffer: true,

@@ -1,5 +1,5 @@
 import net from "node:net";
-import { existsSync, mkdtempSync, readFileSync, rmSync, rmdirSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, rmdirSync } from "node:fs";
 import { loadEnvFile } from "node:process";
 import path from "node:path";
 import os from "node:os";
@@ -7,6 +7,11 @@ import { setTimeout as delay } from "node:timers/promises";
 import { buildSimulationService, simulationEnvironment, startChild, stopChild } from "./simulation-process.mjs";
 
 if (existsSync(".env")) loadEnvFile(".env");
+
+// Tauri validates configured resource paths while compiling its dev runner.
+// The packaged payload is created only for release builds, so provide an
+// empty dev-time directory; the live dev window never reads packaged assets.
+mkdirSync(path.join("build", "desktop", "payload"), { recursive: true });
 
 function canListen(port) {
   return new Promise((resolve) => {
@@ -104,7 +109,12 @@ try {
   if (vitePort === apiPort || !(await canListen(vitePort))) {
     throw new Error(`The Vite port ${vitePort} is in use. Close the previous dev session or choose another VITE_PORT for browser development.`);
   }
-  const simEnv = simulationEnvironment(process.env);
+  const simEnv = simulationEnvironment({
+    ...process.env,
+    NODE_ENV: "development",
+    INDOOR_LICENSE_MODE: "development",
+    INDOOR_DEV_LICENSE_BYPASS: "1",
+  });
   const build = buildSimulationService(simEnv);
   children.push(build);
   const executable = await build.executable;

@@ -15,7 +15,9 @@ const getMachineId = () =>
   }));
 const development = () =>
   process.env.INDOOR_LICENSE_MODE === "development" &&
-  Boolean(process.env.NODE_TEST_CONTEXT);
+  (Boolean(process.env.NODE_TEST_CONTEXT) ||
+    (process.env.INDOOR_DEV_LICENSE_BYPASS === "1" &&
+      process.env.NODE_ENV !== "production"));
 function licenseClient() {
   return (client ??= createLicenseClient({
     publicKey: readFileSync(process.env.LICENSE_PUBLIC_KEY_FILE, "utf8"),

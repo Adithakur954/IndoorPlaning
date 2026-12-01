@@ -1,7 +1,8 @@
 import { formatMachineId } from "../utils/licenseDisplay.js";
 import React, { useCallback, useEffect, useRef, useState } from "react";
 
-const allowed = (status) => status?.status === "active";
+const allowed = (status) =>
+  status?.status === "active" || status?.status === "development";
 export default function ActivationGate({ children }) {
   const [license, setLicense] = useState(null);
   const [opened, setOpened] = useState(false);

@@ -1029,6 +1029,82 @@ body.resizing-panel {
   padding: 5px 8px;
   font-size: 11px;
 }
+.plan-scrollbar {
+  position: absolute;
+  z-index: 3;
+  display: grid;
+  place-items: center;
+  border: 1px solid #dce7e2;
+  border-radius: 999px;
+  background: #ffffffdf;
+  box-shadow: 0 1px 5px #173d3718;
+  opacity: 0.78;
+  transition: opacity 0.15s ease;
+}
+.plan-scrollbar:hover,
+.plan-scrollbar:focus-within {
+  opacity: 1;
+}
+.plan-scrollbar-x {
+  right: 18px;
+  bottom: 9px;
+  left: 18px;
+  height: 12px;
+  padding: 0 3px;
+}
+.plan-scrollbar-y {
+  top: 52px;
+  right: 8px;
+  bottom: 24px;
+  width: 12px;
+  padding: 3px 0;
+}
+.plan-scrollbar input {
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  margin: 0;
+  appearance: none;
+  background: transparent;
+  cursor: grab;
+  touch-action: none;
+}
+.plan-scrollbar input::-webkit-slider-runnable-track {
+  height: 3px;
+  border-radius: 999px;
+  background: #b7c9c2;
+}
+.plan-scrollbar input::-webkit-slider-thumb {
+  width: 9px;
+  height: 9px;
+  margin-top: -3px;
+  appearance: none;
+  border: 1px solid #fff;
+  border-radius: 50%;
+  background: #0d7662;
+  box-shadow: 0 0 0 1px #0d7662;
+}
+.plan-scrollbar input::-moz-range-track {
+  height: 3px;
+  border-radius: 999px;
+  background: #b7c9c2;
+}
+.plan-scrollbar input::-moz-range-thumb {
+  width: 8px;
+  height: 8px;
+  border: 1px solid #fff;
+  border-radius: 50%;
+  background: #0d7662;
+  box-shadow: 0 0 0 1px #0d7662;
+}
+.plan-scrollbar-y input {
+  writing-mode: vertical-lr;
+  direction: rtl;
+}
+.plan-scrollbar input:focus-visible {
+  outline: 2px solid #0d7662;
+  outline-offset: 2px;
+}
 .plan2d svg {
   width: 100%;
   flex: 1;
