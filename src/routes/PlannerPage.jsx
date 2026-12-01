@@ -77,10 +77,12 @@ import {
 } from "../utils/geometryTopology.js";
 import { migratePlan } from "../utils/planSchema.js";
 import { parseThickness } from "../utils/wallSolids.js";
+import { applyWallConstraints, createWallConstraint } from "../utils/cadConstraints.js";
 import {
   addArcWall,
   alignWalls,
   curveWallIds,
+  editArcWall,
   extendWall,
   mirrorWalls,
   offsetWalls,
@@ -752,7 +754,16 @@ export default function PlannerPage() {
         move = { ...end, dx: key.startsWith("x") ? d : 0, dz: key.startsWith("z") ? d : 0 };
       }
       if (!move.dx && !move.dz) return;
-      const moved = moveWallEnds(p, w.floorId, [move]);
+      const movedRaw = moveWallEnds(p, w.floorId, [move]);
+      const dimensionUpdated = key === "length"
+        ? {
+            ...movedRaw,
+            constraints: (movedRaw.constraints || []).map((c) =>
+              c.type === "dimension" && c.wallId === w.id ? { ...c, lengthM: v } : c,
+            ),
+          }
+        : movedRaw;
+      const moved = applyWallConstraints(dimensionUpdated, w.id);
       const old = new Map(p.interiorWalls.map((x) => [x.id, x]));
       const result = applyTopology(moved, w.floorId, {
         makeId: uid,
@@ -1703,6 +1714,34 @@ export default function PlannerPage() {
     if (next !== now) mutate(() => next, { merge: true });
     if (notes.length) setMessage(`${notes.join(", ")}.`);
   };
+  const editCurve = (id, change, { dragging = false } = {}) => {
+    const continuing = dragging && Boolean(dragStart.current);
+    if (dragging) noteDragStart();
+    const checked = editArcWall(planRef.current, id, change, uid);
+    if (checked.error) {
+      setMessage(checked.error);
+      return checked;
+    }
+    mutate((p) => {
+      const result = editArcWall(p, id, change, uid);
+      return result.error ? p : result.plan;
+    }, { merge: continuing });
+    return checked;
+  };
+  const addConstraint = (type, wallId, referenceId = null) => {
+    const result = createWallConstraint(planRef.current, type, wallId, referenceId, uid);
+    if (result.error) {
+      setMessage(result.error);
+      return;
+    }
+    const changedIds = [wallId, ...(referenceId ? [referenceId] : [])];
+    const projected = applyTopology(result.plan, planRef.current.interiorWalls.find((w) => w.id === wallId)?.floorId, {
+      makeId: uid,
+      changedIds,
+    });
+    mutate(() => projected.plan);
+    setMessage(`${type === "dimension" ? "Length" : type} constraint added.`);
+  };
   const wallBoundRoom = (p, id) => {
     const room = p.rooms.find((r) => r.id === id);
     return room?.wallBound ? room : null;
@@ -1861,7 +1900,7 @@ export default function PlannerPage() {
         if (mode === "edge") return moveWalls(p, [id], dx, dz);
         // one end: every wall joined there moves with it
         const end = vertexIndex % 2 === 0 ? { x: +w.x1, z: +w.z1 } : { x: +w.x2, z: +w.z2 };
-        return moveWallEnds(p, w.floorId, [{ ...end, dx, dz }]);
+        return applyWallConstraints(moveWallEnds(p, w.floorId, [{ ...end, dx, dz }]), id);
       }
       const bound = type === "room" && wallBoundRoom(p, id);
       if (bound) {
@@ -2899,6 +2938,8 @@ Cancel: ${what} of the optimised design instead.`,
     place,
     move,
     moveShapePart,
+    editCurve,
+    addConstraint,
     predictions,
     predictionMetric,
     predictionRanges,

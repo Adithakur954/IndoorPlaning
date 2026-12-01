@@ -11,6 +11,7 @@ import { buildWalls } from "../../utils/wallGraph.js";
 import { floorWallSegments, wallFootprints } from "../../utils/wallSolids.js";
 import { snapPoint, snapSettings, snapTargets, typedPoint } from "../../utils/cadSnap.js";
 import { addWalls } from "../../utils/geometryTopology.js";
+import { arcPoints, radiusFromSagitta, wallChainVertices } from "../../utils/cadTools.js";
 import { materialColors } from "../../config/materialColors.js";
 import PlanCompass from "./PlanCompass.jsx";
 import PredictionTooltip from "./PredictionTooltip.jsx";
@@ -295,6 +296,7 @@ export default function Plan2D({
   onPlace,
   onMove,
   onMoveShapePart,
+  onCurveEdit,
   predictions,
   cellularMetric,
   overlay,
@@ -658,6 +660,20 @@ export default function Plan2D({
     };
     e.currentTarget.setPointerCapture(e.pointerId);
   };
+  const startCurveDrag = (e, id, control, curve) => {
+    if (tool !== "select" || !onCurveEdit) return;
+    e.stopPropagation();
+    onSelect(entity("wall", id));
+    drag.current = {
+      type: "curve-control",
+      id,
+      control,
+      curve,
+      origin: point(e, false),
+      pointer: { x: e.clientX, y: e.clientY },
+    };
+    e.currentTarget.setPointerCapture(e.pointerId);
+  };
   // the point on the wall being split nearest to the pointer
   const splitPoint = (e) => {
     const p = point(e),
@@ -721,6 +737,15 @@ export default function Plan2D({
       } else onCableBend?.(d.cableId, "move", d.index, at);
       return;
     }
+    if (d.type === "curve-control") {
+      const p = point(e);
+      if (d.control === "radius") {
+        const radius = radiusFromSagitta(d.curve.start, d.curve.end, d.curve.through, p);
+        if (radius != null) onCurveEdit(d.id, { radius }, { dragging: true });
+      } else onCurveEdit(d.id, { [d.control]: p }, { dragging: true });
+      d.moved = true;
+      return;
+    }
     const p = point(e, false),
       rawX = p.x - d.origin.x,
       rawZ = p.z - d.origin.z,
@@ -759,7 +784,7 @@ export default function Plan2D({
   const up = (e) => {
     const ended = drag.current;
     drag.current = null;
-    if (ended?.moved) onDragEnd?.(ended.type === "shape-part" ? ended.partType : ended.type, ended.id);
+    if (ended?.moved) onDragEnd?.(ended.type === "shape-part" ? ended.partType : ended.type === "curve-control" ? "wall" : ended.type, ended.id);
     if (rectDraft) {
       const end = e && e.type !== "pointercancel" ? point(e, rectDraft.box ? false : snap) : rectDraft.end;
       const x = Math.min(rectDraft.start.x, end.x),
@@ -901,7 +926,7 @@ export default function Plan2D({
     ...(shown("rooms") ? rooms : [])
       .filter((r) => r.shape === "polygon" || r.shape === "rectangle" || !r.shape)
       .map((r) => ({ type: "room", id: r.id, points: pointsOf(r), closed: true })),
-    ...(shown("walls") ? walls : []).map((w) => ({
+    ...(shown("walls") ? walls : []).filter((w) => !w.curve).map((w) => ({
       type: "wall",
       id: w.id,
       points: [
@@ -935,6 +960,22 @@ export default function Plan2D({
       </line>
     ));
   const selectedShape = editShapes.find(isSel);
+  const selectedWallVertices = useMemo(
+    () => selectedShape?.type === "wall" ? wallChainVertices(plan, selectedShape.id) : [],
+    [plan.interiorWalls, selectedShape?.id, selectedShape?.type],
+  );
+  const selectedCurveWall = selected?.type === "wall" ? walls.find((w) => w.id === selected.id && w.curve) : null;
+  const selectedCurve = selectedCurveWall?.curve;
+  const selectedCurveArc = selectedCurve
+    ? arcPoints(selectedCurve.start, selectedCurve.end, selectedCurve.through)
+    : null;
+  const curveRadiusHandle = selectedCurveArc
+    ? (() => {
+        const a0 = Math.atan2(selectedCurve.start.z - selectedCurve.cz, selectedCurve.start.x - selectedCurve.cx);
+        const a = a0 + selectedCurveArc.sweep / 2;
+        return { x: selectedCurve.cx + selectedCurve.radius * Math.cos(a), z: selectedCurve.cz + selectedCurve.radius * Math.sin(a) };
+      })()
+    : null;
   // ---- edge lengths ---------------------------------------------------------
   const measureFont = Math.min(0.5, Math.max(0.16, viewWidth * 0.011));
   const measureLabels = !showMeasurements
@@ -1974,7 +2015,7 @@ export default function Plan2D({
             ))}
           </g>
         )}
-        {editable && selectedShape && (
+        {editable && selectedShape && selectedShape.type !== "wall" && (
           <g className="shape-edit-vertices">
             {selectedShape.points.map((v, i) => (
               <circle
@@ -1991,6 +2032,46 @@ export default function Plan2D({
                 <title>{`Drag vertex ${i + 1}`}</title>
               </circle>
             ))}
+          </g>
+        )}
+        {editable && selectedShape?.type === "wall" && (
+          <g className="shape-edit-vertices wall-chain-vertices">
+            {selectedWallVertices.map((v) => (
+              <circle
+                key={`chain-${v.wallId}-${v.index}`}
+                className="polygon-vertex-handle wall-chain-vertex-handle"
+                cx={v.point.x}
+                cy={v.point.z}
+                r={handleR}
+                strokeWidth={handleR * 0.45}
+                onPointerDown={(e) => startPartDrag(e, "wall", v.wallId, v.index, "vertex", v.point)}
+              >
+                <title>Drag connected wall-chain vertex</title>
+              </circle>
+            ))}
+          </g>
+        )}
+        {editable && selectedCurve && selectedCurveArc && curveRadiusHandle && (
+          <g className="curve-edit-controls">
+            <polyline
+              points={[selectedCurve.start, selectedCurve.through, selectedCurve.end].map((p) => `${p.x},${p.z}`).join(" ")}
+              fill="none" stroke="#7c3aed" strokeWidth={onScreen(0.035, 1.5)} strokeDasharray={onScreen(0.12, 4)} pointerEvents="none"
+            />
+            {[["start", selectedCurve.start], ["end", selectedCurve.end]].map(([control, p]) => (
+              <circle key={control} cx={p.x} cy={p.z} r={handleR * 1.18} fill="#fff" stroke="#7c3aed" strokeWidth={handleR * 0.4}
+                onPointerDown={(e) => startCurveDrag(e, selected.id, control, selectedCurve)}>
+                <title>{`Drag curve ${control} point`}</title>
+              </circle>
+            ))}
+            <rect x={selectedCurve.through.x - handleR * 0.72} y={selectedCurve.through.z - handleR * 0.72} width={handleR * 1.44} height={handleR * 1.44}
+              transform={`rotate(45 ${selectedCurve.through.x} ${selectedCurve.through.z})`} fill="#7c3aed" stroke="white" strokeWidth={handleR * 0.25}
+              onPointerDown={(e) => startCurveDrag(e, selected.id, "through", selectedCurve)}>
+              <title>Drag through point to reshape curve</title>
+            </rect>
+            <circle cx={curveRadiusHandle.x} cy={curveRadiusHandle.z} r={handleR * 0.86} fill="#f59e0b" stroke="white" strokeWidth={handleR * 0.28}
+              onPointerDown={(e) => startCurveDrag(e, selected.id, "radius", selectedCurve)}>
+              <title>Drag to change curve radius</title>
+            </circle>
           </g>
         )}
         {poly.length > 0 && (

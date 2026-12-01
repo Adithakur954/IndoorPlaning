@@ -1,8 +1,10 @@
 # CAD implementation status
 
 **Updated:** 2026-11-30  
-**Base commit:** `2a877820c0049cdebc847b2409402ccbf4336c6c`  
-**Working tree:** base was clean; continuation changes are in `scripts/e2e-cad-browser.mjs`, `src/components/planner/Plan3D.jsx`, `src/components/planner/DasInspector.jsx`, `src/components/planner/DasSchematic.jsx`, `src/infra/cellular/das.js`, `test/cellularDas.test.js`, `test/buildingCoords.test.js`, this file and `CAD_GEOMETRY_ROADMAP.md`.
+**Requested continuation commit:** `53130cc55194c4401b0bc6b3a042341d289ffaaa` (not present in this checkout).
+
+**Checkout:** `0be480f89d3eb9a7fd1733aae890467fe3a811cc`; its parent is `2a877820c0049cdebc847b2409402ccbf4336c6c`.
+**Working tree:** continuation includes the DAS route work from the prior checkpoint and the curved-wall control milestone recorded below.
 
 ## Completed milestone: implementation recovery and validation
 
@@ -31,11 +33,48 @@
 - Tauri build: blocked in `prepare-desktop.mjs` because publisher keys are not configured (`DESKTOP_LICENSE_PUBLIC_KEY_FILE` / private licensing keys). No license keys were generated. Desktop smoke could not start because the release executable was not produced (`ENOENT`).
 - Detailed topology benchmark and source/feature reconciliation: see `CAD_GEOMETRY_ROADMAP.md`.
 
+## Continuation from the requested CAD upgrade
+
+### Milestone 1: curved-wall editing — done
+
+- Added editable start, end, through-point and radius handles for selected curved walls, plus a numeric radius field.
+- Curve edits regenerate the chord chain with stable ids where possible, keep hosted openings mapped by arc position, refuse edits that cannot fit an opening on a chord, and update adjoining junctions when an endpoint moves.
+- Curve replacement uses `applyTopology`; pointer drags share the existing drag history so topology and openings undo together. The `geometryTopology.js` engine remains authoritative.
+- Validation for this milestone: 57 targeted JavaScript tests passed; `npm.cmd test` reported 539 tests, 538 passed, 0 failed, 1 skipped; `npm.cmd run build` passed with existing Vite warnings.
+- Browser validation: `node scripts/e2e-cad-browser.mjs` stopped before navigation because Chrome closed the DevTools WebSocket; it did not produce a passing browser E2E count.
+- Baseline discrepancy: the active request cites 572 JavaScript and 33 browser E2E tests. This checkout exposes 539 JavaScript tests and its browser driver currently exposes one aggregate check, so the cited counts could not be reproduced from this checkout.
+
+### Exact next task
+
+Implement parallel, perpendicular and dimensional constraints while preserving existing drawing snaps and keeping authoritative topology and undo/redo intact.
+
+### Milestone 2: connected wall-chain vertex editing — done
+
+- Selecting a loose wall exposes one handle at each unique vertex in its connected wall chain. Dragging a shared vertex uses `moveWallEnds`, preserving adjacent walls, wall-bound rooms and openings; curves retain their dedicated control handles.
+- Targeted CAD/topology/edit-history tests: 58 passed. Full `npm.cmd test`: 540 total, 539 passed, 0 failed, 1 skipped. `npm.cmd run build` passed; existing Vite warnings remain.
+
+### Milestone 3: persistent geometric constraints — done
+
+- Added persistent parallel, perpendicular and fixed-length wall constraints. Inspector controls apply them to the selected wall and, for directional constraints, a second selected wall.
+- Constraint projections run after typed dimension edits and wall endpoint drags. Deleting constrained walls removes relations that reference them.
+- Targeted constraint/CAD/topology/edit-history suites: 60 passed. Full `npm.cmd test`: 542 total, 541 passed, 0 failed, 1 skipped. `npm.cmd run build` passed; existing Vite warnings remain.
+
+### Exact next task
+
+Implement stairs, lift shafts, service shafts, slab openings and wall penetrations as editable architectural geometry that flows through plans, exports and topology.
+
+### Milestone 4: 3D equipment and DAS connector snapping — done
+
+- 3D equipment placement and selected equipment movement now use the shared equipment snap targets while excluding the item being moved. Floor-local coordinates and mounting heights remain attached to each item.
+- The 3D DAS view exposes clickable, used/free input and output connectors that route through the existing cable-end validation, preserving port ids and cable topology.
+- Focused snap/DAS/CAD/topology tests: 75 passed. Full `npm.cmd test`: 542 total, 541 passed, 0 failed, 1 skipped. `npm.cmd run build` passed with existing warnings. Browser E2E remains blocked before navigation by Chrome DevTools WebSocket closure.
+
 ## Partially complete / pending
 
 - The current validated core includes authoritative wall topology, room detection, wall editing, snaps, openings, undo/redo, floor coordinate conversion, slabs/ceilings in export, DAS rendering and 2D cable schedules.
-- Remaining CAD items needing implementation or verification include group/ungroup, copy/paste, editing persistent dimensions, full wall-chain vertex editing, 3D equipment/connector snapping, section/clipping views and direct curved-arc control.
-- Architectural additions needing implementation include stairs, lift/service shafts, penetrations and associated editing controls.
+- Completed and preserved: copy/paste, grouping, persistent dimension editing, angle/area measurements, tray bend-radius controls and riser controls. The continuation also completed curved-wall controls, connected wall-chain vertices, persistent geometric constraints, and 3D equipment/DAS connector snapping.
+- Remaining CAD work: interactive 3D section/clipping tools, professional visualization modes, and performance optimization for snapping, topology processing and large-building rendering.
+- Architectural additions still open: stairs, lift shafts, service shafts, slab openings and wall penetrations with associated editing controls.
 - Wi-Fi 3D cables use route tray heights when available, but legacy fallback heights and rack drops remain. The DAS route length and 3D geometry now share 3D coordinates, but a route is only physically verified when its route heights and bends are recorded.
 - Performance work is still needed for costly large-floor topology commits and snapping; broad render modes and production browser performance measurements remain unverified.
 - Tauri desktop build and smoke validation have not yet run.
@@ -57,4 +96,4 @@
 
 ## Exact next task
 
-Bring Wi-Fi cable rendering and length calculations onto one explicit 3D route using AP mounting heights, tray heights, rack elevations and rack drops. Preserve `estimated` status for routes with inferred elevations, then add horizontal, vertical and multi-floor regression tests and reconcile schedule/report lengths with the route's stated engineering basis.
+Implement stairs, lift shafts, service shafts, slab openings and wall penetrations as editable architectural geometry that flows through plans, exports and topology.
