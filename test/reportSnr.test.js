@@ -153,3 +153,21 @@ test("RSSI maps use the signal-strength bands and SNR maps the SNR bands, never 
   for (const o of rssiMaps) assert.equal(o.ranges, ranges);
   for (const o of snrMaps) assert.equal(o.ranges, snrRanges);
 });
+
+test("document control metadata appears on the cover, in the footer and sets the page size", async () => {
+  const blob = await buildReport({
+    plan: { ...plan, reportCentre: { metadata: { documentRef: "DOC-17", revision: "B", preparedBy: "A. Engineer", checkedBy: "C. Checker", confidentiality: "internal", pageSize: "A3" } } },
+    projectName: "Demo",
+    rt: { jobId: "j5", finishedAt: "2026-11-04T10:00:00Z", result: { floors: [{ floorId: "f", frequencyMHz: 5180, file: "maps/f.json" }] } },
+    opt: null, ranges, snrRanges, thresholdDbm: -67, getMap: async () => rawMap([-88, -85]),
+  });
+  const zip = await JSZip.loadAsync(await blob.arrayBuffer());
+  const xml = await zip.file("word/document.xml").async("string");
+  for (const t of ["Document control", "DOC-17", "C. Checker", "A. Engineer"]) assert.ok(xml.includes(t), `missing: ${t}`);
+  assert.match(xml, /w:pgSz w:w="16838" w:h="23811"/);
+  assert.match(await zip.file("word/footer1.xml").async("string"), /Internal use only/);
+  assert.match(await zip.file("word/header1.xml").async("string"), /DOC-17 Rev B/);
+  await assert.rejects(buildReport({ plan: { ...plan, reportCentre: { metadata: { approvedBy: "X" } } }, projectName: "Demo",
+    rt: { jobId: "j5", result: { floors: [{ floorId: "f", frequencyMHz: 5180, file: "maps/f.json" }] } }, opt: null, ranges, snrRanges, thresholdDbm: -67,
+    getMap: async () => rawMap([-88, -85]) }), /needs a checker/);
+});

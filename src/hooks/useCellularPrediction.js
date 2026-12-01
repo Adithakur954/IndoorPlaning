@@ -8,10 +8,11 @@ import { buildSceneZip } from "../utils/sceneExport.js";
 import { getMap, getSimulation, uploadScene, waitForSimulation } from "../services/simulation.js";
 import { deleteJob } from "../services/maintenance.js";
 import { evaluateDasBudget, licensedFeatures, submitDasDesign } from "../services/cellular.js";
-import { cellularStamp, isMissingResult } from "../utils/savedResults.js";
+import { cellularStamp, cellularStampMatches, isMissingResult } from "../utils/savedResults.js";
 import { dasBudgetInput, dasDesignInput } from "../infra/cellular/designInput.js";
 import { cellularCoverageThreshold, cellularOf, mapRanges, predictionProblems } from "../infra/cellular/model.js";
-import { cellStats, cellularCells } from "../infra/cellular/mapCells.js";
+import { cellularCells } from "../infra/cellular/mapCells.js";
+import { DIFFERENCE_RANGES, cellularDifference, cellularFloorArea, cellularMapStatistics } from "../infra/cellular/mapStatistics.js";
 import { useDasComparison } from "./useDasComparison.js";
 import {
   cancelJob,
@@ -38,6 +39,8 @@ export function useCellularPrediction({ plan, mutate, showOnMap, floorId }) {
   const [fresh, setFresh] = useState(false);
   const [loaded, setLoaded] = useState({}); // carrierId -> { jobId, result, maps: floorId -> raw map }
   const [historySnapshot, setHistorySnapshot] = useState(null);
+  // a historical run compared with the saved current run of the same carrier (difference view)
+  const [historyDiff, setHistoryDiff] = useState(null);
   const [note, setNote] = useState(null);
   const [budgetResult, setBudgetResult] = useState(null);
   const latestPlan = useRef(plan);
@@ -79,7 +82,7 @@ export function useCellularPrediction({ plan, mutate, showOnMap, floorId }) {
   const savedRun = activeId ? saved?.runs?.[activeId] : null;
   const current = activeId && savedRun && loaded[activeId]?.jobId === savedRun.jobId ? loaded[activeId] : null;
   const snapshot = historySnapshot?.carrierId === activeId ? historySnapshot : null;
-  const stale = Boolean(current && savedRun.stamp !== stamp);
+  const stale = Boolean(current && !cellularStampMatches(savedRun.stamp, stamp));
   const busy = Boolean(run?.phase);
   const budgetInput = useMemo(() => {
     const carrier = cellularOf(plan).carriers.find((item) => item.id === activeId);
@@ -306,6 +309,32 @@ export function useCellularPrediction({ plan, mutate, showOnMap, floorId }) {
     }
   };
 
+  const compareHistorySnapshot = async (entry) => {
+    if (!entry?.jobId || !entry.carrierId) return;
+    setNote(null);
+    try {
+      const status = await getSimulation(entry.jobId);
+      if (status.status !== "done") throw Error("This saved prediction is no longer available.");
+      const maps = {};
+      for (const floor of status.result.floors) maps[floor.floorId] = await getMap(entry.jobId, floor.file.split("/").pop());
+      setCarrierId(entry.carrierId);
+      setHistorySnapshot(null);
+      setHistoryDiff({ carrierId: entry.carrierId, jobId: entry.jobId, maps, entry });
+      setShow(true);
+      showOnMap?.();
+    } catch (error) {
+      setNote(`Could not load this historical prediction: ${error.message}`);
+    }
+  };
+  const diff = historyDiff?.carrierId === activeId && current ? historyDiff : null;
+  // newer (saved current) minus older (historical) on one floor; null when not comparing
+  const differenceFor = (floorId) => {
+    if (!diff) return null;
+    const older = diff.maps[floorId], newer = current?.maps?.[floorId];
+    if (!older || !newer) return { compatible: false, reasons: ["this floor is missing in one of the runs"] };
+    return cellularDifference(older, newer, cellularFloorArea(plan, floorId), { metric });
+  };
+
   const deleteHistorySnapshot = (entry) => {
     if (!entry?.jobId) return;
     mutate((p) => {
@@ -350,16 +379,29 @@ export function useCellularPrediction({ plan, mutate, showOnMap, floorId }) {
       return { ...p, cellular: { ...cur, settings: { ...(cur.settings || {}), mapStyle: style } } };
     });
 
+  // the map shown on a floor: a comparison view, a history snapshot or the saved result
+  const mapFor = (floorId) => comparison.run?.floorId === floorId && comparison.view
+    ? comparison.run[comparison.view].map : snapshot?.maps?.[floorId] || current?.maps?.[floorId] || null;
   // heatmap cells of one floor for the map (empty when nothing is loaded)
   const cellsFor = (floorId) => {
-    const map = comparison.run?.floorId === floorId && comparison.view
-      ? comparison.run[comparison.view].map : snapshot?.maps?.[floorId] || current?.maps?.[floorId];
+    const d = differenceFor(floorId);
+    if (d?.compatible) {
+      const base = current.maps[floorId];
+      const areas = [...plan.rooms.filter((r) => r.floorId === floorId), ...boundaryAreas(plan, floorId)];
+      const skip = plan.rooms.filter((r) => r.floorId === floorId && r.receiverGrid === "excluded");
+      return cellularCells({ ...base, bestDbm: d.grid, bestSinrDb: d.grid }, areas, skip, { metric, threshold: 0 }).map((cell) => ({ ...cell, ranges: DIFFERENCE_RANGES }));
+    }
+    const map = mapFor(floorId);
     if (!map) return [];
     const areas = [...plan.rooms.filter((r) => r.floorId === floorId), ...boundaryAreas(plan, floorId)];
     const skip = plan.rooms.filter((r) => r.floorId === floorId && r.receiverGrid === "excluded");
     return cellularCells(map, areas, skip, { metric, threshold }).map((cell) => ({ ...cell, ranges }));
   };
-  const statsFor = (floorId) => cellStats(cellsFor(floorId));
+  // the same area-weighted statistics as the reports (src/infra/cellular/mapStatistics.js)
+  const statsFor = (floorId) => {
+    const map = mapFor(floorId);
+    return map ? cellularMapStatistics(map, cellularFloorArea(plan, floorId), { metric, threshold }) : null;
+  };
 
   return {
     licensed,
@@ -385,7 +427,7 @@ export function useCellularPrediction({ plan, mutate, showOnMap, floorId }) {
     comparison,
     comparisonView: comparisonMap ? comparison.view : null,
     finishedAt: snapshot?.entry?.finishedAt || savedRun?.finishedAt || null,
-    ranges,
+    ranges: diff ? DIFFERENCE_RANGES : ranges,
     threshold,
     mapStyle,
     setMapStyle,
@@ -395,6 +437,10 @@ export function useCellularPrediction({ plan, mutate, showOnMap, floorId }) {
     cancelPrediction,
     history: (plan.predictionHistory || []).filter((item) => item.network === "cellular"),
     loadHistorySnapshot,
+    compareHistorySnapshot,
+    differenceFor,
+    comparingHistory: diff ? diff.entry : null,
+    stopHistoryComparison: () => setHistoryDiff(null),
     deleteHistorySnapshot,
     showingHistory: Boolean(snapshot),
     deleteResults,

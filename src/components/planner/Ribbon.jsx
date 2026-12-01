@@ -212,6 +212,7 @@ export default function Ribbon(props) {
     onCellularReports,
     imageBusy,
     onReport,
+    onReportPackage,
     reportBusy,
     onCompare,
     compareBusy,
@@ -485,6 +486,15 @@ export default function Ribbon(props) {
                     title="Each AP's prediction, the combined prediction, optimised APs and the APs needed for full coverage (.docx)"
                     onClick={onReport}
                   />
+                  {onReportPackage && (
+                    <Big
+                      icon="report"
+                      label={reportBusy ? "Building…" : "Report package"}
+                      disabled={reportBusy}
+                      title="ZIP: the Word report, the 3D model with an offline viewer, coverage statistics and a checksummed manifest"
+                      onClick={onReportPackage}
+                    />
+                  )}
                   <Big
                     icon="compare"
                     label={compareBusy ? "Building…" : "2.4 vs 5 GHz"}

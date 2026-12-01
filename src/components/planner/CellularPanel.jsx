@@ -232,7 +232,7 @@ export default function CellularPanel({ plan, mutate, cellular, floorId, selecte
                 <tbody>
                   <tr>
                     <th>This floor</th>
-                    <td>{stats.cells} cells</td>
+                    <td>{fmt(stats.areaM2.evaluated)} m² evaluated ({stats.cells} cells)</td>
                   </tr>
                   <tr>
                     <th>
@@ -260,6 +260,7 @@ export default function CellularPanel({ plan, mutate, cellular, floorId, selecte
             <details>
               <summary>How it is calculated</summary>
               <ul className="hint">
+                {stats?.policy && <li>{stats.policy}</li>}
                 {(cellular.result?.assumptions || []).map((a) => (
                   <li key={a}>{a}</li>
                 ))}
@@ -285,10 +286,26 @@ export default function CellularPanel({ plan, mutate, cellular, floorId, selecte
               return <li key={entry.id}>
                 <span>{item ? carrierLabel(item) : entry.carrierId} · {timeLabel(entry.finishedAt)}{entry.modelVersion ? ` · model ${entry.modelVersion}` : ""}</span>
                 <button type="button" onClick={() => cellular.loadHistorySnapshot(entry)}>Show</button>
+                {cellular.hasSavedResult && entry.carrierId === cellular.carrierId && entry.jobId !== plan.savedResults?.cellular?.runs?.[entry.carrierId]?.jobId &&
+                  <button type="button" onClick={() => cellular.compareHistorySnapshot(entry)} title="Show the saved current run minus this run on the map">Compare</button>}
                 <button type="button" onClick={() => cellular.deleteHistorySnapshot(entry)}>Delete</button>
               </li>;
             })}
           </ul>
+          {cellular.comparingHistory && (() => {
+            const d = cellular.differenceFor(floorId);
+            return <div className="history-difference" role="status">
+              <strong>Current minus run of {timeLabel(cellular.comparingHistory.finishedAt)} ({cellular.metric === "sinr" ? "SINR" : "RSRP"}, dB)</strong>
+              {d?.compatible ? <table className="mini-table"><tbody>
+                <tr><th>Improved ≥ {d.significantDb} dB</th><td>{fmt(d.areaM2.improved)} m²</td></tr>
+                <tr><th>Degraded ≥ {d.significantDb} dB</th><td>{fmt(d.areaM2.degraded)} m²</td></tr>
+                <tr><th>Unchanged</th><td>{fmt(d.areaM2.unchanged)} m²</td></tr>
+                <tr><th>Gained / lost signal</th><td>{fmt(d.areaM2.gained)} / {fmt(d.areaM2.lost)} m²</td></tr>
+                <tr><th>Median change (P10 / P90)</th><td>{fmt(d.median)} dB ({fmt(d.p10)} / {fmt(d.p90)})</td></tr>
+              </tbody></table> : <p className="hint">These runs cannot be compared cell by cell: {(d?.reasons || ["no data"]).join(", ")}.</p>}
+              <button type="button" onClick={cellular.stopHistoryComparison}>Stop comparing</button>
+            </div>;
+          })()}
           <small className="hint">Snapshots retain the service map while their history entry exists. Deleting a snapshot also removes its saved project reference.</small>
         </details>}
 

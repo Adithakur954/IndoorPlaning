@@ -1,12 +1,61 @@
 import JSZip from "jszip";
-import { buildCellularReportData } from "./reportData.js";
-import { createReportSnapshot, isReportSnapshot } from "../export/reportSnapshot.js";
+import { buildCellularReportData, carrierHeading } from "./reportData.js";
+import { assertReportSnapshot, createReportSnapshot, isReportSnapshot } from "../export/reportSnapshot.js";
+import { sha256Hex } from "../export/checksum.js";
+import { documentControlRows } from "../export/reportCentre.js";
 
 const XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
 const PPTX = "application/vnd.openxmlformats-officedocument.presentationml.presentation";
 const shortName = (value) => String(value).normalize("NFKC").replace(/[^\p{L}\p{N}._-]+/gu, "-").replace(/^[-.]+|[-.]+$/g, "").slice(0, 80) || "project";
 
-export function cellularReportManifest(data, selection, includedFiles, exportedAt = new Date().toISOString()) {
+export const FOLDERS = Object.freeze([
+  { id: "01_Design_Plans", label: "Design drawings and schematics" },
+  { id: "02_RF_Predictions", label: "Coverage reports per carrier and metric, comparison and compliance" },
+  { id: "03_BOQ", label: "Bill of quantities and costing" },
+  { id: "04_Link_Budget", label: "Link budgets, port power and EIRP" },
+  { id: "05_3D_Model", label: "Building_Model.glb and the offline Interactive_3D_Viewer.html" },
+  { id: "06_Presentation", label: "Presentations" },
+  { id: "07_Engineering_Data", label: "Statistics and provenance as data files" },
+]);
+function folderOf(suffix) {
+  if (/design\.pdf$|schematic\.pdf$/i.test(suffix)) return "01_Design_Plans";
+  if (/coverage|comparison|compliance/.test(suffix)) return "02_RF_Predictions";
+  if (/boq|costing/.test(suffix)) return "03_BOQ";
+  if (/link-budget|Cable_Schedule/.test(suffix)) return "04_Link_Budget";
+  if (/\.pptx$/.test(suffix)) return "06_Presentation";
+  return "07_Engineering_Data";
+}
+
+// statistics and provenance as data (no pricing; internal job references only in the internal profile)
+function engineeringDataFiles(data, profile) {
+  const stat = (s) => s && { evaluatedM2: s.areaM2.evaluated, excludedM2: s.areaM2.excluded, coveragePct: s.coveredPct, noSignalPct: s.noSignalPct,
+    percentiles: s.percentiles, linearMeanDbm: s.linearMeanDbm, histogram: s.histogram };
+  const statistics = (data.coverage || []).map((item) => ({
+    carrierId: item.carrier.id, carrier: carrierHeading(item.carrier), metric: item.metric, label: item.label?.long, unit: item.unit, threshold: item.threshold,
+    definition: item.label?.definition, receiverHeightAboveFloorM: item.receiverHeightM,
+    ...(profile === "internal" ? { jobId: item.run.jobId, modelVersion: item.model, assumptions: item.assumptions, warnings: item.warnings } : {}),
+    building: stat(item.building),
+    floors: item.pages.map((p) => ({ floorId: p.floor.id, floor: p.floor.name, ...stat(p.stats),
+      rooms: (p.rooms || []).filter((r) => !r.empty).map((r) => ({ roomId: r.roomId, room: r.name, ...stat(r) })) })),
+  }));
+  const csv = [["carrier", "metric", "floor", "room", "evaluated_m2", "coverage_pct", "p10", "median", "p90", "no_signal_pct"].join(",")];
+  const q = (v) => (v === null || v === undefined ? "" : /[",\n]/.test(String(v)) ? `"${String(v).replace(/"/g, '""')}"` : String(v));
+  for (const item of data.coverage || [])
+    for (const p of item.pages) {
+      const row = (room, s) => csv.push([carrierHeading(item.carrier), item.label?.short || item.metric, p.floor.name, room, s.areaM2.evaluated.toFixed(2), s.coveredPct.toFixed(2),
+        s.percentiles?.p10?.toFixed(2), s.median?.toFixed(2), s.percentiles?.p90?.toFixed(2), (s.noSignalPct ?? 0).toFixed(2)].map(q).join(","));
+      if (p.stats) row("(floor)", p.stats);
+      for (const r of p.rooms || []) if (!r.empty) row(r.name, r);
+    }
+  const enc = (text) => new TextEncoder().encode(text);
+  return [
+    { suffix: "statistics.json", fixedName: "Coverage_Statistics.json", folder: "07_Engineering_Data", type: "application/json",
+      bytes: enc(JSON.stringify({ snapshotKey: data.snapshotKey, scope: data.scope?.label, policy: data.coverage?.[0]?.building?.policy || null, statistics }, null, 2)) },
+    { suffix: "statistics.csv", fixedName: "Coverage_Statistics.csv", folder: "07_Engineering_Data", type: "text/csv", bytes: enc(csv.join("\r\n")) },
+  ];
+}
+
+export function cellularReportManifest(data, selection, includedFiles, exportedAt = new Date().toISOString(), checksums = null) {
   const coverageByCarrier = new Map((data.coverage || []).map((item) => [item.carrier.id, item]));
   const predictions = (selection.carrierIds || []).map((carrierId) => {
     const coverage = coverageByCarrier.get(carrierId);
@@ -16,10 +65,14 @@ export function cellularReportManifest(data, selection, includedFiles, exportedA
   return {
     projectName: data.name,
     projectRevision: data.revision || null,
+    documentRef: data.meta?.documentRef || null,
+    documentRevision: data.meta?.revision || null,
+    pageSize: data.meta?.pageSize || null,
     snapshotKey: data.snapshotKey || null,
     snapshotCapturedAt: data.snapshotCapturedAt || null,
     exportedAt,
     reports: [...selection.reports],
+    scope: data.scope ? { kind: data.scope.kind, label: data.scope.label } : null,
     floors: (data.reportFloors || data.floors || []).map(({ id, name }) => ({ id, name })),
     carriers: [...(selection.carrierIds || [])],
     metrics: [...new Set((data.coverage || []).map((item) => item.metric || "rsrp"))],
@@ -29,7 +82,12 @@ export function cellularReportManifest(data, selection, includedFiles, exportedA
       ...(data.budgets || []).flatMap((item) => (item.warnings || []).map((warning) => ({ carrierId: item.carrier.id, warning }))),
       ...(data.coverage || []).flatMap((item) => (item.warnings || []).map((warning) => ({ carrierId: item.carrier.id, warning }))),
     ],
+    statisticsPolicy: data.coverage?.[0]?.pages?.find((p) => p.stats)?.stats?.policy || null,
+    metricDefinitions: (data.coverage || []).map((item) => ({ carrierId: item.carrier.id, metric: item.metric,
+      label: item.label?.long || item.metric, unit: item.unit, definition: item.label?.definition || null, receiverHeightM: item.receiverHeightM ?? null })),
+    skipped: (data.skipped || []).map(({ document, carrierId = null, metric = null, reason, status }) => ({ document, carrierId, metric, status, reason })),
     includedFiles: [...includedFiles, "README.txt", "Report_Manifest.json"],
+    ...(checksums ? { checksums } : {}),
   };
 }
 
@@ -42,13 +100,19 @@ async function feasibility(data) {
     const page = pptx.addSlide();
     page.background = { color: "F3F8F6" };
     page.addText(title, { x: 0.55, y: 0.4, w: 12.1, h: 0.48, fontSize: 25, bold: true, color: "153E37" });
-    page.addText(`${data.name} | ${data.revision || ""}`, { x: 0.55, y: 7.14, w: 12.1, h: 0.22, fontSize: 9, color: "36504A" });
+    page.addText([data.name, data.meta?.documentRef ? `${data.meta.documentRef} Rev ${data.meta.revision}` : data.revision, data.meta?.confidentialityText].filter(Boolean).join(" | "),
+      { x: 0.55, y: 7.14, w: 12.1, h: 0.22, fontSize: 9, color: "36504A" });
     return page;
   };
   const cover = slide("Site feasibility");
   cover.addText(data.name, { x: 0.55, y: 1.4, w: 12.1, h: 0.75, fontSize: 30, bold: true });
   cover.addText([data.settings.address, data.settings.company, data.settings.designer].filter(Boolean).join("\n"),
     { x: 0.55, y: 2.4, w: 12.1, h: 2, fontSize: 16, valign: "top" });
+  if (data.meta) {
+    const control = slide("Document control");
+    control.addTable(documentControlRows(data.meta, { title: "Site feasibility", snapshotKey: data.snapshotKey, generatedAt: data.snapshotCapturedAt })
+      .map(([label, value]) => [{ text: label, options: { bold: true } }, value]), { x: 0.55, y: 1.1, w: 12.1, colW: [3, 9.1], fontSize: 12, border: { type: "solid", color: "C8D8D2", pt: 0.5 } });
+  }
   const overview = slide("Building and equipment");
   const sources = [...data.nodes.values()].filter((node) => node.dasType === "source");
   overview.addText(`${data.floors.length} floors | ${data.area.toFixed(1)} m² recorded area\n${sources.map((node) =>
@@ -78,10 +142,64 @@ async function feasibility(data) {
   return pptx.write({ outputType: "arraybuffer" });
 }
 
-export async function exportCellularReports({ project: projectArg, snapshot = null, settings, selection, progress }) {
+/** Saved maps of the report as model heatmaps (inside the prediction area only). */
+export async function reportHeatmaps(data) {
+  const { rangesColorFn } = await import("../../utils/heatmapImage.js");
+  const { areaMask } = await import("../prediction/areas.js");
+  const out = [];
+  for (const item of data.coverage || []) {
+    const colorOf = rangesColorFn(item.ranges);
+    const legend = item.ranges.map((r) => ({ color: r.color, label: `${Number.isFinite(r.min) ? r.min : "<"} to ${Number.isFinite(r.max) ? r.max : ""} ${item.unit}`.replace("< to", "below").replace(/to\s+(dBm?|dB)$/, "and above $1") }));
+    for (const page of item.pages) {
+      const { map, floor } = page;
+      const grid = metricGridOf(map, item.metric);
+      if (!grid) continue;
+      out.push({
+        key: `${item.carrier.id}/${item.metric}`,
+        label: `${item.carrier.freqMHz} MHz ${item.carrier.technology || ""} - ${item.label?.short || item.metric}`.replace(/\s+/g, " "),
+        floorId: floor.id, xCentersM: map.xCentersM, zCentersM: map.zCentersM, cellSizeM: map.cellSizeM, values: grid, colorOf, legend,
+        mask: [...areaMask({ nx: map.xCentersM.length, nz: map.zCentersM.length, xCentersM: map.xCentersM, zCentersM: map.zCentersM }, floor.predictionArea)].map((v) => v === 1),
+        jobId: item.run.jobId, modelVersion: item.model,
+        note: `${item.label?.long || item.metric}. Saved prediction (${item.run.jobId}); colours per grid cell, not interpolated.`,
+      });
+    }
+  }
+  return out;
+}
+const metricGridOf = (map, metric) => (metric === "sinr" ? map.bestSinrDb : map.bestDbm) || null;
+
+/** Building_Model.glb and Interactive_3D_Viewer.html (model embedded unless it is large or a companion file is chosen). */
+async function customerModelFiles(data, selection) {
+  const { customerModelGlb } = await import("../export/customerModel.js");
+  const { viewerHtml } = await import("../export/viewerHtml.js");
+  const { default: viewerScript } = await import("virtual:customer-viewer");
+  const antennaPowers = new Map();
+  if (selection.viewerEngineering !== false) {
+    for (const { carrier, rows } of data.budgets) for (const row of rows) {
+      if (!antennaPowers.has(row.node.id)) antennaPowers.set(row.node.id, []);
+      antennaPowers.get(row.node.id).push({
+        carrier: carrierHeading(carrier), sector: row.sector ?? null, portDbm: row.power ?? null, eirpDbm: row.eirp ?? null,
+      });
+    }
+  }
+  const { bytes, summary } = await customerModelGlb(data.plan, { name: data.name, snapshotKey: data.snapshotKey, heatmaps: await reportHeatmaps(data),
+    floorIds: data.scope.floorIds, antennaPowers, engineering: selection.viewerEngineering !== false });
+  const embed = !selection.viewerCompanion && bytes.length <= 30 * 1024 * 1024;
+  data.model3d = { ...summary, glbBytes: bytes.length, embedded: embed,
+    antennaPowerStatus: selection.viewerEngineering === false ? "hidden" : data.viewerBudgetUnavailable ? "partial or unavailable" : antennaPowers.size ? "included" : "no carriers selected" };
+  const footer = [data.name, data.meta?.documentRef && `${data.meta.documentRef} Rev ${data.meta.revision}`, data.meta?.confidentialityText].filter(Boolean).join(" | ");
+  return [
+    { suffix: "Building_Model.glb", fixedName: "Building_Model.glb", bytes, type: "model/gltf-binary", folder: "05_3D_Model" },
+    { suffix: "Interactive_3D_Viewer.html", fixedName: "Interactive_3D_Viewer.html", bytes: new TextEncoder().encode(viewerHtml({ title: `${data.name} - 3D model`, viewerScript, glb: embed ? bytes : null, footer })),
+      type: "text/html", folder: "05_3D_Model" },
+  ];
+}
+
+export async function exportCellularReports({ project: projectArg, snapshot = null, settings, selection, progress, maps = null }) {
   if (!selection.reports.length) throw Error("Select at least one report.");
   const project = isReportSnapshot(snapshot) ? snapshot.project : projectArg;
   if (!project?.plan) throw Error("The saved project snapshot is unavailable.");
+  if (isReportSnapshot(snapshot)) assertReportSnapshot(snapshot);
   const exportSnapshot = createReportSnapshot({
     project,
     wifiRun: snapshot?.predictions?.wifiRun,
@@ -89,40 +207,89 @@ export async function exportCellularReports({ project: projectArg, snapshot = nu
     reportConfig: { settings, selection },
     capturedAt: snapshot?.capturedAt,
   });
+  assertReportSnapshot(exportSnapshot);
   const data = await buildCellularReportData({ project: exportSnapshot.project, settings: exportSnapshot.reportConfig.settings,
-    selection: exportSnapshot.reportConfig.selection, progress, snapshotKey: exportSnapshot.snapshotKey, snapshotCapturedAt: exportSnapshot.capturedAt });
+    selection: exportSnapshot.reportConfig.selection, progress, maps, snapshotKey: exportSnapshot.snapshotKey, snapshotCapturedAt: exportSnapshot.capturedAt });
   const files = [];
   const selected = selection.reports;
-  if (selected.includes("design") || selected.includes("coverage") || selected.includes("comparison")) {
+  const coverageDocs = new Set(["coverage", "coverageBook", "comparison", "compliance"]);
+  // one document at a time; with allowPartial a document that cannot be built is listed, not fatal
+  const attempt = async (document, build) => {
+    if (coverageDocs.has(document) && !data.coverage.length) return;
+    if (data.skipped.some((s) => s.document === document && !s.carrierId && !s.metric)) return;
+    try {
+      files.push(...[].concat(await build()));
+    } catch (problem) {
+      if (!selection.allowPartial) throw problem;
+      data.skipped.push({ document, reason: problem.message, status: "unavailable" });
+    }
+  };
+  if (selected.some((id) => ["design", "schematic", "coverage", "coverageBook", "comparison"].includes(id))) {
     const { designPdf, coveragePdfs } = await import("./reportPdf.js");
     if (selected.includes("design"))
-      files.push({ suffix: "design.pdf", bytes: await designPdf(data, progress), type: "application/pdf" });
-    files.push(...await coveragePdfs(data, selected, progress));
+      await attempt("design", async () => ({ suffix: "design.pdf", bytes: await designPdf(data, progress), type: "application/pdf" }));
+    if (selected.includes("schematic"))
+      await attempt("schematic", async () => ({ suffix: "DAS_Schematic.pdf", bytes: await designPdf(data, progress, { schematicOnly: true }), type: "application/pdf" }));
+    if (selected.includes("coverage")) await attempt("coverage", () => coveragePdfs(data, ["coverage"], progress));
+    if (selected.includes("coverageBook")) await attempt("coverageBook", () => coveragePdfs(data, ["coverageBook"], progress));
+    if (selected.includes("comparison") && data.coverage.filter((c) => !c.notComparable).length > 1)
+      await attempt("comparison", () => coveragePdfs(data, ["comparison"], progress));
   }
-  for (const kind of ["boq", "link", "compliance", "costing"].filter((key) => selected.includes(key))) {
+  for (const kind of ["boq", "link", "compliance", "costing", "cableSchedule"].filter((key) => selected.includes(key))) {
     progress(`Building ${kind === "link" ? "link budget" : kind} workbook`);
     const { cellularWorkbook } = await import("./reportWorkbook.js");
-    files.push({ suffix: `${kind === "link" ? "link-budget" : kind}.xlsx`, bytes: await cellularWorkbook(data, kind), type: XLSX });
+    const name = kind === "link" ? "link-budget" : kind === "cableSchedule" ? "Cable_Schedule" : kind;
+    await attempt(kind, async () => ({ suffix: `${name}.xlsx`, bytes: await cellularWorkbook(data, kind), type: XLSX }));
+  }
+  if (selected.includes("model3d")) {
+    progress("Building the 3D model and the offline viewer");
+    await attempt("model3d", () => customerModelFiles(data, selection));
   }
   if (selected.includes("feasibility")) {
     progress("Building the site feasibility presentation");
-    files.push({ suffix: "feasibility.pptx", bytes: await feasibility(data), type: PPTX });
+    await attempt("feasibility", async () => ({ suffix: "feasibility.pptx", bytes: await feasibility(data), type: PPTX }));
   }
+  if (!files.length) throw Error(`No document could be produced. ${(data.skipped || []).map((s) => s.reason).join(" ")}`.trim());
   const name = shortName(data.name);
-  const fileName = (file) => `${name}-${shortName(file.suffix)}`;
-  if (files.length === 1 && !selection.bundle)
-    return { blob: new Blob([files[0].bytes], { type: files[0].type }), name: fileName(files[0]) };
+  const profile = selection.profile === "internal" ? "internal" : "customer";
+  if (profile === "internal" || selection.engineeringData) files.push(...engineeringDataFiles(data, profile));
+  const baseName = (file) => file.fixedName || `${name}-${shortName(file.suffix)}`;
+  if (files.length === 1 && !selection.bundle && !data.skipped.length)
+    return { blob: new Blob([files[0].bytes], { type: files[0].type }), name: baseName(files[0]) };
+  const fileName = (file) => `${file.folder || folderOf(file.suffix)}/${baseName(file)}`;
   const zip = new JSZip();
   const includedFiles = files.map(fileName);
   for (const file of files) zip.file(fileName(file), file.bytes);
   zip.file("README.txt", [
     `${data.name} cellular engineering export`,
     `Saved project revision: ${data.revision || "not recorded"}`,
+    ...(data.meta?.documentRef ? [`Document: ${data.meta.documentRef} revision ${data.meta.revision}`] : []),
     `Snapshot key: ${data.snapshotKey || "not recorded"}`,
+    `Export profile: ${profile}${profile === "customer" ? " (no pricing unless the costing workbook was selected; no internal engineering data unless chosen)" : " (includes engineering data)"}`,
+    ...(data.meta?.confidentialityText ? [data.meta.confidentialityText] : []),
+    "",
+    "Folders:",
+    ...FOLDERS.filter((f) => includedFiles.some((n) => n.startsWith(`${f.id}/`))).map((f) => `  ${f.id}/  ${f.label}`),
+    "",
     "Open PDF, XLSX and PPTX files with a compatible document viewer.",
+    ...(includedFiles.some((n) => n.endsWith("Interactive_3D_Viewer.html")) ? [
+      "05_3D_Model/Interactive_3D_Viewer.html opens in a desktop browser without a server or internet connection.",
+      data.model3d?.embedded === false ? "The model is not embedded (large model): open Building_Model.glb from the viewer's file picker." : "The model is embedded in the viewer page; Building_Model.glb is the same model for other glTF tools.",
+    ] : []),
+    `Scope: ${data.scope?.label || "Whole building"}`,
     "Reported predictions are saved results; this export does not rerun RF simulations.",
+    "Coverage statistics are area-weighted over the prediction area (partial cells, holes and exclusions count their inside share).",
+    ...(data.skipped.length ? ["", "Not included (export of the available documents only was chosen):",
+      ...data.skipped.map((s) => `- ${s.document}${s.carrierId ? ` / ${s.carrierId}` : ""}${s.metric ? ` / ${s.metric}` : ""}: ${s.reason}`)] : []),
+    "",
+    "Report_Manifest.json lists every file with its SHA-256 checksum.",
   ].join("\n"));
-  zip.file("Report_Manifest.json", JSON.stringify(cellularReportManifest(data, selection, includedFiles), null, 2));
+  const checksums = {};
+  for (const file of files) checksums[fileName(file)] = await sha256Hex(file.bytes);
+  const manifest = cellularReportManifest(data, selection, includedFiles, undefined, checksums);
+  manifest.profile = profile;
+  if (data.model3d) manifest.model3d = data.model3d;
+  zip.file("Report_Manifest.json", JSON.stringify(manifest, null, 2));
   return { blob: await zip.generateAsync({ type: "blob" }), name: `${name}-cellular-reports.zip` };
 }
 

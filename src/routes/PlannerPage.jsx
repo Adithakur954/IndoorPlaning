@@ -2692,7 +2692,7 @@ Cancel: ${what} of the optimised design instead.`,
       const { loadReportLogos } = await import("../utils/reportLogos.js");
       const snapshot = createReportSnapshot({
         project: { ...project, name: projectName, plan: designed }, wifiRun: rtRun,
-        reportConfig: { type: "wifi-optimized-design", band, thresholdDbm: weakBelowDbm, ranges: weakRanges, designLabel: optimisedLabel(run) },
+        reportConfig: { type: "wifi-optimized-design", band, thresholdDbm: weakBelowDbm, ranges: weakRanges, designLabel: optimisedLabel(run), metadata: plan.reportCentre?.metadata || null },
       });
       const blob = await buildReport({
         snapshot,
@@ -2707,7 +2707,7 @@ Cancel: ${what} of the optimised design instead.`,
         onProgress: (text) => setMessage(`Building report of the optimised design: ${text}…`),
         designLabel: optimisedLabel(run),
       });
-      downloadBlob(blob, `${(projectName || "plan").replace(/[^w.-]+/g, "_")}-optimised-${band}GHz-wifi-report.docx`);
+      downloadBlob(blob, `${(projectName || "plan").replace(/[^\w.-]+/g, "_")}-optimised-${band}GHz-wifi-report.docx`);
       setMessage("Report of the optimised design downloaded.");
     } catch (error) {
       setMessage(error.message);
@@ -2741,7 +2741,7 @@ Cancel: ${what} of the optimised design instead.`,
         onProgress: (text) => setMessage(`Building comparison of the optimised designs: ${text}…`),
         designLabel: `Optimised designs from the optimiser run of ${when ? new Date(when).toLocaleString() : "the saved run"} (not applied to the plan)`,
       });
-      downloadBlob(blob, `${(projectName || "plan").replace(/[^w.-]+/g, "_")}-optimised-2.4-vs-5GHz-report.docx`);
+      downloadBlob(blob, `${(projectName || "plan").replace(/[^\w.-]+/g, "_")}-optimised-2.4-vs-5GHz-report.docx`);
       setMessage("Comparison of the optimised designs downloaded.");
     } catch (error) {
       setMessage(error.message);
@@ -2762,7 +2762,7 @@ Cancel: ${what} of the optimised design instead.`,
       const { loadReportLogos } = await import("../utils/reportLogos.js");
       const snapshot = createReportSnapshot({
         project: { ...project, name: projectName, plan }, wifiRun: rt,
-        reportConfig: { type: "wifi-design", thresholdDbm: weakBelowDbm, ranges: weakRanges, snrRanges: getMetricRanges(plan, "snr") },
+        reportConfig: { type: "wifi-design", thresholdDbm: weakBelowDbm, ranges: weakRanges, snrRanges: getMetricRanges(plan, "snr"), metadata: plan.reportCentre?.metadata || null },
       });
       const blob = await buildReport({
         snapshot,
@@ -2781,6 +2781,37 @@ Cancel: ${what} of the optimised design instead.`,
         `${(projectName || "plan").replace(/[^\w.-]+/g, "_")}-wifi-report.docx`,
       );
       setMessage("Report downloaded.");
+    } catch (error) {
+      setMessage(error.message);
+    } finally {
+      setReportBusy(false);
+    }
+  };
+  // The Wi-Fi report package (ZIP): the Word report, the customer 3D model with
+  // the saved RSSI / SNR maps, the offline viewer and statistics, all from one
+  // frozen snapshot (src/infra/export/wifiPackage.js).
+  const downloadReportPackage = async () => {
+    setReportBusy(true);
+    try {
+      if (!rt?.jobId) throw Error("Run a Wi-Fi prediction first: the package is built from its saved result.");
+      const { buildReport } = await import("../utils/reportBuilder.js");
+      const { loadReportLogos } = await import("../utils/reportLogos.js");
+      const { exportWifiPackage } = await import("../infra/export/wifiPackage.js");
+      const snapshot = createReportSnapshot({
+        project: { ...project, name: projectName, plan }, wifiRun: rt,
+        reportConfig: { type: "wifi-package", thresholdDbm: weakBelowDbm, ranges: weakRanges, snrRanges: getMetricRanges(plan, "snr"), metadata: plan.reportCentre?.metadata || null },
+      });
+      const docx = await buildReport({
+        snapshot, logos: await loadReportLogos(), snrRanges: getMetricRanges(plan, "snr"), projectName, rt, opt: optimization.opt,
+        ranges: weakRanges, thresholdDbm: weakBelowDbm, getMap: (jobId, file) => getRtMap(jobId, file),
+        onProgress: (text) => setMessage(`Building report package: ${text}…`),
+      });
+      const { blob, name } = await exportWifiPackage({
+        snapshot, docx, getMap: (jobId, file) => getRtMap(jobId, file), ranges: weakRanges, snrRanges: getMetricRanges(plan, "snr"),
+        thresholdDbm: weakBelowDbm, progress: (text) => setMessage(`Building report package: ${text}…`),
+      });
+      downloadBlob(blob, name);
+      setMessage("Report package downloaded.");
     } catch (error) {
       setMessage(error.message);
     } finally {
@@ -3408,6 +3439,7 @@ Cancel: ${what} of the optimised design instead.`,
               onCellularReports={() => setCellularReportsOpen(true)}
               imageBusy={imageBusy}
               onReport={downloadReport}
+              onReportPackage={downloadReportPackage}
               reportBusy={reportBusy}
               onCompare={downloadComparison}
               compareBusy={compareBusy}
@@ -3542,7 +3574,8 @@ Cancel: ${what} of the optimised design instead.`,
           plan={plan}
           onClose={() => setCellularReportsOpen(false)}
           captureProject={captureReportProject}
-          onSaveSettings={(settings) => mutate((p) => ({ ...p, cellularReport: settings }))}
+          onSaveSettings={(settings, metadata) => mutate((p) => ({ ...p, cellularReport: settings,
+            ...(metadata ? { reportCentre: { ...(p.reportCentre || {}), metadata } } : {}) }))}
         />
       )}
     </div>

@@ -167,9 +167,9 @@ def power_trace(nodes, children, lengths, catalogue, band, *, trace=True):
         if root.get("dasType") != "source":
             continue
         source = source_power(root, band, 43)
-        pending = [(root, source, None)]
+        pending = [(root, source, None, None)]
         while pending:
-            node, power, steps = pending.pop()
+            node, power, steps, source_port = pending.pop()
             ident = node["id"]
             if ident in readings:
                 raise ValueError(f"{node.get('name', ident)} has multiple RF feeds or a loop")
@@ -182,7 +182,9 @@ def power_trace(nodes, children, lengths, catalogue, band, *, trace=True):
                 while steps is not None:
                     step, steps = steps
                     chain.append(step)
-                antennas[ident] = dict(powerDbm=power, pathLossDb=source-power, sourceId=root["id"], steps=chain[::-1])
+                antennas[ident] = dict(powerDbm=power, pathLossDb=source-power, sourceId=root["id"],
+                                       sourcePowerDbm=source, sourcePort=source_port,
+                                       sourcePowerEstimated=source_power(root, band) is None, steps=chain[::-1])
                 continue
             ports = outputs(node, catalogue, len(edges))
             if len(edges) > len(ports):
@@ -197,14 +199,16 @@ def power_trace(nodes, children, lengths, catalogue, band, *, trace=True):
                 wire, connector = cable_loss(edge, lengths[edge["id"]], catalogue, band)
                 pieces = steps
                 if trace:
-                    if loss:
-                        pieces = dict(kind=node.get("dasType"), id=ident, port=port, lossDb=loss, powerAfterDbm=outgoing), pieces
+                    if part:
+                        pieces = dict(kind=node.get("dasType"), id=ident, inputPort="in", port=port, lossDb=loss,
+                                      powerAfterDbm=outgoing), pieces
                     name = f"{edge['from']}->{edge['to']}"
-                    pieces = dict(kind="cable", id=name, cableId=edge.get("cableId"), lengthM=lengths[edge["id"]],
+                    pieces = dict(kind="cable", id=name, edgeId=edge["id"], port=port, cableId=edge.get("cableId"), lengthM=lengths[edge["id"]],
                                   lossDb=wire, powerAfterDbm=outgoing-wire), pieces
                     if connector:
-                        pieces = dict(kind="connectors", id=name, lossDb=connector, powerAfterDbm=outgoing-wire-connector), pieces
-                pending.append((nodes[edge["to"]], outgoing-wire-connector, pieces))
+                        pieces = dict(kind="connectors", id=name, edgeId=edge["id"], lossDb=connector,
+                                      powerAfterDbm=outgoing-wire-connector), pieces
+                pending.append((nodes[edge["to"]], outgoing-wire-connector, pieces, source_port or port))
     return dict(antennas=antennas, inputs=readings, ratings=ratings)
 
 
@@ -230,14 +234,15 @@ def live_budget(raw):
                 entry.update(cableDb=wire, connectorsDb=connectors, totalDb=wire + connectors)
             except ValueError as error:
                 entry["error"] = str(error)
-    antennas, inputs = {}, {}
+    antennas, inputs, ratings = {}, {}, {}
     if band:
         try:
             result = power_trace(nodes, children, lengths, catalogue, band)
             antennas, inputs = result["antennas"], result["inputs"]
-            for ident, rating in result["ratings"].items():
+            ratings = result["ratings"]
+            for ident, rating in ratings.items():
                 if rating > 0 and inputs[ident] > 30 + 10 * log10(rating):
                     warnings.append(f"{nodes[ident]['name']}: input power exceeds the catalogue rating")
         except ValueError as error:
             errors.append(str(error))
-    return dict(antennas=antennas, nodeInputDbm=inputs, cables=cables, warnings=warnings, errors=errors)
+    return dict(antennas=antennas, nodeInputDbm=inputs, ratingsW=ratings, cables=cables, warnings=warnings, errors=errors)

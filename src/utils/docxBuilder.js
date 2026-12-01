@@ -47,6 +47,7 @@ export class DocxBuilder {
     this.media = []; // { name, bytes }
     this.headings = []; // { text, level } for the contents list
     this.header = null; // { header, footer } text, see setHeaderFooter
+    this.pageSize = "A4"; // "A4" or "A3" portrait
   }
 
   // Running header and footer (with page numbers). The first page, the cover,
@@ -274,7 +275,7 @@ export class DocxBuilder {
         .map((x) => (x === "@@TOC@@" ? this.tocXml() : x))
         .join(
         "",
-      )}<w:sectPr>${this.header ? '<w:headerReference w:type="default" r:id="rIdHdr"/><w:footerReference w:type="default" r:id="rIdFtr"/>' : ""}<w:pgSz w:w="11906" w:h="16838"/><w:pgMar w:top="1134" w:right="1440" w:bottom="1134" w:left="1440" w:header="708" w:footer="708" w:gutter="0"/>${this.header ? "<w:titlePg/>" : ""}</w:sectPr></w:body></w:document>`,
+      )}<w:sectPr>${this.header ? '<w:headerReference w:type="default" r:id="rIdHdr"/><w:footerReference w:type="default" r:id="rIdFtr"/>' : ""}${this.pageSize === "A3" ? '<w:pgSz w:w="16838" w:h="23811"/>' : '<w:pgSz w:w="11906" w:h="16838"/>'}<w:pgMar w:top="1134" w:right="1440" w:bottom="1134" w:left="1440" w:header="708" w:footer="708" w:gutter="0"/>${this.header ? "<w:titlePg/>" : ""}</w:sectPr></w:body></w:document>`,
     );
     for (const m of this.media) zip.file(`word/media/${m.name}`, m.bytes);
     return zip.generateAsync({

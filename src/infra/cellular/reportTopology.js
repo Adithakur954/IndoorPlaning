@@ -1,0 +1,83 @@
+const palette = ["#1564AE", "#BC451F", "#007A62", "#8644A4", "#825A00", "#007C8C", "#B32C68", "#4D6526"];
+const unassigned = { name: "No downstream sector", color: "#687780" };
+const extraColor = (i) => {
+  const hue = (i * 137.508 % 360) / 60;
+  const low = 0.19, high = 0.62, mid = low + (high - low) * (1 - Math.abs(hue % 2 - 1));
+  const channels = [[high, mid, low], [mid, high, low], [low, high, mid], [low, mid, high], [mid, low, high], [high, low, mid]][Math.floor(hue)];
+  return `#${channels.map((channel) => Math.round(channel * 255).toString(16).padStart(2, "0")).join("")}`;
+};
+
+export function reportSectorStyles(nodes, cables, sectors) {
+  const legend = sectors.map((sector, i) => ({ ...sector, color: palette[i] || extraColor(i) }));
+  const known = new Set(legend.map(({ id }) => id));
+  const incoming = new Map();
+  for (const cable of cables) {
+    if (!incoming.has(cable.to)) incoming.set(cable.to, []);
+    incoming.get(cable.to).push(cable);
+  }
+  const edgeSectors = new Map();
+  const antennaSectors = new Map();
+  const seeds = new Map();
+  for (const node of nodes.values()) {
+    if (node.kind !== "cellular") continue;
+    const id = known.has(node.sectorId) ? node.sectorId : legend[0]?.id;
+    if (!id) continue;
+    antennaSectors.set(node.id, id);
+    if (!seeds.has(id)) seeds.set(id, []);
+    seeds.get(id).push(node.id);
+  }
+  for (const [sector, queue] of seeds) {
+    const visited = new Set(queue);
+    for (let i = 0; i < queue.length; i++) {
+      for (const edge of incoming.get(queue[i]) || []) {
+        if (!edgeSectors.has(edge.id)) edgeSectors.set(edge.id, new Set());
+        edgeSectors.get(edge.id).add(sector);
+        if (!visited.has(edge.from)) {
+          visited.add(edge.from);
+          queue.push(edge.from);
+        }
+      }
+    }
+  }
+  const styles = new Map(legend.map((entry) => [entry.id, entry]));
+  return {
+    legend,
+    unassigned,
+    antenna: (id) => styles.get(antennaSectors.get(id)),
+    forCable: (id) => {
+      const sectorsOnCable = edgeSectors.get(id);
+      return sectorsOnCable ? legend.filter((sector) => sectorsOnCable.has(sector.id)) : [unassigned];
+    },
+  };
+}
+
+// Keep all equipment on its floor and place successive passive stages in
+// adjacent columns. Invalid cyclic parts still appear in the final column.
+export function floorTopology(nodes, cables) {
+  const incoming = new Map(nodes.map((node) => [node.id, 0]));
+  const children = new Map();
+  for (const { from, to } of cables) {
+    incoming.set(to, incoming.get(to) + 1);
+    if (!children.has(from)) children.set(from, []);
+    children.get(from).push(to);
+  }
+  const rank = new Map();
+  const queue = nodes.filter((node) => !incoming.get(node.id)).map((node) => node.id);
+  for (const id of queue) rank.set(id, 0);
+  for (let i = 0; i < queue.length; i++) {
+    const id = queue[i];
+    for (const to of children.get(id) || []) {
+      rank.set(to, Math.max(rank.get(to) ?? 0, rank.get(id) + 1));
+      incoming.set(to, incoming.get(to) - 1);
+      if (!incoming.get(to)) queue.push(to);
+    }
+  }
+  const columns = [];
+  const cyclic = new Set(nodes.filter(({ id }) => incoming.get(id) > 0).map(({ id }) => id));
+  for (const node of nodes.filter(({ id }) => !cyclic.has(id))) {
+    const x = rank.get(node.id) ?? 0;
+    (columns[x] ??= []).push(node);
+  }
+  if (cyclic.size) columns.push(nodes.filter(({ id }) => cyclic.has(id)));
+  return columns;
+}

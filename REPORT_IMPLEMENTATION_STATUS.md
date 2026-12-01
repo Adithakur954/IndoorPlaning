@@ -47,6 +47,173 @@
 
 Remaining in milestone 2: a cross-network Report Centre, full document metadata/title-block configuration, explicit stale/missing-result preview for every carrier before export, per-room/building statistics and CDF/histograms, richer design-plan sections, and visual inspection of generated PDFs. This partial milestone does not satisfy the complete customer-ready report objective.
 
+## Priority 1 — engineering report correctness: done (2026-12-01, on top of `ca2eeb77`, uncommitted)
+
+- **Area-weighted statistics.** `src/infra/cellular/mapStatistics.js` evaluates saved cellular maps over the project's prediction area (`buildAreas`), so partial boundary cells, room holes, excluded rooms and drawn exclusions count by their inside share. The cellular panel (`useCellularPrediction.statsFor`), coverage PDFs, compliance workbook and manifest all call this one function. Room-centre inclusion (`cellularCells`) is now only used to draw heatmaps.
+- **Per-room, per-floor and building statistics.** These include percentiles (min, P5, P10, P50, P90, P95, max), the linear mW mean for dBm, 5 dB histograms and the CDF. Building figures combine every floor's samples with their own area weights; floor percentiles are not averaged.
+- **NR labelling.** The worker's RSRP is an equal-spread estimate, so NR maps are labelled "NR RSRP (equal-spread estimate, not SS-RSRP)". SS-RSRP appears only if a result states an `ssbEpre` reference-signal model. This applies to the legend, the report dialog, the PDFs, the workbooks and the manifest definitions.
+- **Pinned results and map cache.** `src/infra/export/mapCache.js` fetches each saved job and map once per export and freezes it. All jobs and maps are loaded before any document is written, so a run replaced or deleted mid-export cannot change the output. A deleted map is reported as unavailable, never as an empty result.
+- **Snapshot integrity.** The schema lives in `src/infra/export/reportSnapshotSchema.js`, mirrored in `contracts/report/report-snapshot.schema.json`. `validateReportSnapshot` checks the structure, recomputes the canonical content key and requires the snapshot to be frozen; exports reject invalid or tampered snapshots.
+- **Comparison compatibility.**
+  - `cellularMapsComparable` checks floor, receiver height, metric presence, RSRP combining and reference-signal model, coordinate system, grid size and alignment, prediction-area and worker masks, and optionally carrier and frequency.
+  - The contract-level `compatibleMaps` adds carrier, frequency, metric definition, coordinate system and mask.
+  - The cross-carrier comparison PDF uses these checks.
+- **Floor scope.** Reports state either "Whole building" or "Selected floors: …".
+  - With selected floors, the BOQ is the sum of `dasFloorBoq` for those floors. A cable is counted on the floor it feeds, so floor BOQs add up to the building BOQ.
+  - The cable schedule, services, link-budget antenna rows and the "Supply by floor" sheet follow the same scope.
+- **Pre-export check and partial export.** `cellularExportReadiness` gives each selected document a status: ready, partial, missing, stale, unsupported or unavailable, with reasons. The dialog shows this as "Export check". An explicit option, "Export the available documents only", exports what can be produced and lists the rest in the README and in the manifest's `skipped` field. Without that option, any problem still stops the export.
+- **Manifest.** Adds scope, statistics policy, per-carrier metric definitions with receiver height above floor, skipped items, and SHA-256 checksums of every file (`src/infra/export/checksum.js`).
+- **PDF and workbook layout.**
+  - Coverage PDFs add a room statistics page and a building summary page with an area-weighted histogram and CDF. Definitions and policy text wrap.
+  - The comparison table now fits the page.
+  - Workbooks have autofilters, a cable schedule total formula, floor columns, and "Room coverage" and "Definitions" sheets.
+- **Fixed in passing:** the optimised Wi-Fi DOCX filename sanitiser used `/[^w.-]/` instead of `/[^\w.-]/`.
+
+### Validation (Priority 1)
+
+- `npm test`: **642 tests, 642 passed, 0 failed, 0 skipped** (new: `test/cellularReportStatistics.test.js` 9 tests, one more compatibility test in `predictionStatistics.test.js`).
+- `npm run build`: passed. The existing chunk-size and directive warnings are unchanged.
+- `node scripts/e2e-reports.mjs`: **16/16**.
+  - Real Sionna GPU predictions ran for LTE B40 2350 MHz and NR n78 3500 MHz on a two-floor DAS-fed and directly fed project, about 2 s each, model `667e48ffcc47e059`.
+  - The full pack was then exported in headless Chrome from the app modules.
+  - Manifest checksums match; costing without a rate card is listed as not included; NR is not labelled SS-RSRP.
+  - Compliance building rows equal the area-weighted floor rows.
+  - A selected-floor export contains only that floor's antennas and BOQ.
+  - The outputs are in `worker/out/report-e2e/`; PDF pages were rendered with PyMuPDF and inspected visually.
+- The SSR render of the report dialog succeeded with the "Export check" section.
+- Wi-Fi DOCX output was not regenerated in this milestone. Wi-Fi report statistics already delegate to `predictionStatistics`.
+
+## Priority 2 — Report Centre model and document control: partial
+
+- `src/infra/export/reportCentre.js` defines the shared model for every export:
+  - document control metadata: project and document references, customer, site, company, revision with date, note and history, and prepared, checked and approved with dates;
+  - confidentiality presets or custom text, A4/A3 page size, a PNG/JPEG logo given as a data URL, and section selection;
+  - a document registry covering Wi-Fi DOCX, Wi-Fi cabling XLSX and PPTX, and every cellular output;
+  - `reportCentreSelection`, the cross-network selection with a customer or internal profile.
+- **Storage.** Settings are kept in `plan.reportCentre.metadata`. Empty fields fall back to the legacy `cellularReport` company, designer and address. No branding is built in.
+- **Validation.**
+  - A checked document needs a preparer, and an approved one needs a checker.
+  - Dates must be YYYY-MM-DD.
+  - Custom confidentiality needs its text.
+  - Logo inputs other than PNG/JPEG data URLs are dropped.
+- **Cellular PDFs.**
+  - A document control page with the logo and revision history.
+  - Document reference, revision and confidentiality in every footer; author and keywords in the PDF metadata.
+  - A3 output is the A4 vector layout scaled to A3 landscape.
+  - Sections can be switched off (summary, floor plans, schematics, coverage maps, room statistics, building summary). A document with no sections is refused.
+- **Other cellular outputs.** Workbooks start with a "Document control" sheet; the feasibility deck has a document control slide and a confidentiality footer; the manifest records the document reference, revision and page size.
+- **Wi-Fi DOCX** (both entry points). The cover carries a document control table and revision history; the header carries the document reference and revision; the footer carries the confidentiality text. A3 sets the Word page size. Invalid metadata stops the report.
+- **UI.** The cellular dialog has a "Document control, page size and sections" panel (`ReportDocumentControl.jsx`), saved with the report settings.
+- **Not yet done:**
+  - One dialog that also starts the Wi-Fi DOCX and Wi-Fi cabling exports. Those keep their existing buttons and already read the shared metadata (DOCX).
+  - Wi-Fi cabling XLSX/PPTX metadata.
+  - A frequency-wise Wi-Fi PDF; Wi-Fi coverage stays in the DOCX.
+  - True A3 drawing re-layout at higher image resolution.
+  - Collision-tested label placement.
+
+## Priority 3 — BOQ and link budget workbooks: partial
+
+- BOQ supply lines now carry the category, manufacturer, model or part number from the project catalogue, design quantity, spare/buffer quantity, total and the quantity basis.
+- The "Supply by floor" sheet and the scoped cable schedule are described under Priority 1. The cable schedule shows its length basis (design or estimated) and a SUM total row.
+- **Costing.** Missing rates no longer stop the export.
+  - Unpriced lines are marked "MISSING PRICE", have a blank amount and are left out of the total.
+  - The total row reads "Total of priced items (N without a price)", and a "Price warnings" sheet lists every unpriced ID.
+  - Amounts and totals remain Excel formulas.
+- Link budgets still come from the service DAS budget endpoint. Port power, EIRP and source-to-antenna path steps are listed per carrier and frequency, with rows limited to the report scope; there is no second cable-loss formula.
+- **Not yet done:**
+  - Wi-Fi cable schedules in this workbook (they remain in `infra/wifi/exports.js`).
+  - A route breakdown of the installed length (horizontal, riser, drop, slack).
+  - Connector and bend-radius checks.
+  - Cross-network shared-equipment de-duplication.
+
+## Priority 4 — customer 3D model and offline viewer: minimum features done
+
+- **Model.** `src/infra/export/customerModel.js` builds a separate customer model, not the solver scene.
+  - Y-up metres in building coordinates, with one group per floor.
+  - Room slabs, room and interior walls (glass coloured), Wi-Fi APs, cellular antennas and DAS parts with their metadata, and DAS cable routes from `cableRoute3D` (estimated heights shown grey).
+  - Saved-map heatmaps per carrier and metric, masked to the prediction area, one texture pixel per cell (not interpolated).
+  - Layers and metadata are carried as glTF extras. The test checks that no pricing or licence fields appear.
+- **Viewer.** `src/viewer/customerViewer.js` is bundled with Three.js, OrbitControls and GLTFLoader by esbuild through the Vite plugin `scripts/customer-viewer-plugin.mjs` (`virtual:customer-viewer`, 771 kB, loaded lazily).
+  - `viewerHtml.js` writes one self-contained page with a strict CSP (`default-src 'none'`, inline script only) and the GLB embedded as base64.
+  - Companion-file option: for models over 30 MB, or when chosen, the page opens `Building_Model.glb` from a file picker.
+  - Features: orbit, pan, zoom, fit, floor selection, all-floor and exploded views, five layer switches, carrier/metric heatmap choice with legend, equipment and cable selection with a metadata panel, and PNG screenshots.
+- **Offline verification** (`node scripts/e2e-viewer-offline.mjs`): **14/14**.
+  - Headless Chrome with SwiftShader opened the exported HTML from `file://` with all network blocked: closed proxy for every host including loopback, no DNS, and a probe request confirmed it failed.
+  - The model loaded (2 floors, 6 equipment items, 4 heatmaps); WebGL drew it; the layer, floor, exploded and heatmap controls worked.
+  - A real canvas click on an antenna showed its metadata; the screenshot produced a PNG.
+  - The companion variant loaded through its file picker.
+  - No network request and no page error. Screenshots are in `worker/out/report-e2e/`.
+- **Not yet done:**
+  - Clipping, measurement and walkthrough.
+  - Wi-Fi heatmaps and Wi-Fi cabling routes in the model; only cellular maps are passed today.
+  - Doors and windows, stairs and shafts (Priority 7).
+  - A performance check with very large buildings.
+
+## Priority 5 — ZIP package: done for the cellular export
+
+- **Folders.** Bundles use `01_Design_Plans`, `02_RF_Predictions` (coverage, comparison, compliance), `03_BOQ` (BOQ, costing), `04_Link_Budget`, `05_3D_Model`, `06_Presentation` and `07_Engineering_Data`.
+- **README.** Lists the folders present, the profile, scope, confidentiality, viewer instructions and the items not included.
+- **Report_Manifest.json** records:
+  - revision and document reference, snapshot key, scope, floors, carriers and metrics;
+  - job IDs and model versions;
+  - metric definitions, statistics policy, warnings, assumptions and skipped items;
+  - the profile, a 3D model summary, and the SHA-256 of every file, keyed by path.
+- **Profiles.**
+  - Customer (default): documents only. Pricing appears only when the costing workbook is selected. Coverage statistics JSON/CSV can be added and then carry no run IDs or notes.
+  - Internal: adds `07_Engineering_Data/Coverage_Statistics.json` and `.csv` with run IDs, model versions, assumptions and warnings.
+- **Not yet done:** Wi-Fi DOCX and Wi-Fi cabling files in the same package.
+
+### Validation (Priorities 2–5)
+
+- `npm test`: **650 tests, 650 passed** (new: `test/reportCentre.test.js` 5, `test/customerModel.test.js` 2, one more in `reportSnr.test.js`).
+- `npm run build`: passed. The viewer is its own lazy chunk.
+- `node scripts/e2e-reports.mjs`: **18/18**.
+  - Real LTE and NR saved predictions from the running service, then the full internal-profile pack including the 3D model.
+  - Folder layout and checksums are correct.
+  - The A3 run (`PAGE=A3`) produced a 1190.55 × 841.89 pt document control page, which was rendered and inspected.
+- `node scripts/e2e-viewer-offline.mjs`: **14/14**, as listed under Priority 4.
+
+## Wi-Fi report package: done (Priorities 2, 4 and 5 for Wi-Fi projects)
+
+- **Package contents.** The ribbon has a new **Report package** button for Wi-Fi projects (`src/infra/export/wifiPackage.js`). From one frozen snapshot it builds:
+  - the Word report, with document control;
+  - the customer 3D model, with the saved RSSI and SNR maps per band as heatmaps masked to the prediction area, and the offline viewer;
+  - area-weighted statistics per floor, band and metric, as JSON and CSV;
+  - a README and a manifest with the job ID, model version, frequencies, metrics, 3D summary and SHA-256 checksums;
+  - the same folder layout as the cellular package.
+- **Pinning.** The saved maps are fetched once through the export cache. A missing map stops the package with a clear message.
+- **Not included.** Wi-Fi cabling workbooks and presentations stay in the Cabling panel (stated in the README). `CablingPanel` holds the cabling design they need.
+
+### Validation (Wi-Fi package and history difference)
+
+- `npm test`: **653/653**. New: `test/wifiPackage.test.js` (2 tests: map fetched once, folders, checksums, area-weighted RSSI on a partial-cell room) and a history-difference test.
+- `node scripts/e2e-wifi-package.mjs`: **6/6**.
+  - A real Sionna RT Wi-Fi run: 2 floors, 2.4 and 5 GHz, model `79941944b203403d`, GPU, reused from the service cache on reruns.
+  - The DOCX, the package and the companion variant were built in headless Chrome.
+  - Checksums match; the DOCX carries document control; the statistics show 171 m² evaluated per floor and band.
+  - The script reads results in 4 MB chunks over DevTools; a single 3 MB transfer had timed out in the first attempt.
+- `EXPECT_EQUIPMENT=3 EXPECT_HEATMAPS=4 node scripts/e2e-viewer-offline.mjs worker/out/wifi-package-e2e`: **14/14** offline.
+- Cellular regression after these changes: `e2e-reports` 18/18, viewer 14/14. Build passed.
+
 ## Exact next task
 
-Continue milestone 2 by adding per-room/building frequency statistics and explicit export availability for missing/stale carrier results, then consolidate the existing Wi-Fi and cellular entry points into one Report Centre selection model. Preserve legacy exports while migrating.
+1. Priority 6:
+   - move the Wi-Fi history onto retained snapshots, with the same Compare/difference view as cellular;
+   - cellular measurement comparison and error maps;
+   - lazy map loading;
+   - a browser check of the cellular Compare button.
+2. Priority 3: a Wi-Fi cable schedule in the package (needs the cabling design outside `CablingPanel`), and an installed-length route breakdown.
+3. Priority 7 (CAD: stairs, shafts, openings, section/clipping, view modes) has not been started in this continuation. Its results must feed the customer model in `customerModel.js`.
+
+## Engineering exports against the supplied workbooks
+
+- Reviewed the local three-sheet BOQ (summary, supply and service) and the 189-row, 45-column horizontal link-budget workbook. The horizontal reference separates through and tap losses, splitter stages, feeder length by type, other passive losses and source-to-EIRP totals. The BOQ uses quantity and buffer formulas, with separate site survey, design and installation services. Generated reports use the project snapshot and catalogue. The customer samples are local fixtures.
+- The horizontal workbook now groups losses by actual component model and port, lists BTS output and antenna input separately, and includes a normalized ordered path, antenna schedule, cable loss by carrier, printable power summary and EIRP target checks. The worker supplies the path and selected output. Cables, connector losses and gains each have one accounting contribution.
+- The BOQ adds a formula-linked summary and detailed supply sheet, catalogue provenance, purchase rounding and service basis. Physical feeders are counted once and assigned to their destination floor. Shared commercial accessories appear separately in the floor allocation. Detailed and standalone cable schedules expose centre-line, rise, drops, slack, specified length and estimation basis. Optional costing totals and cost per area use the entered rates.
+- Enter commercial rules in the export dialog under **Report settings, survey and rates**. The optional JSON object accepts `accessories` and `services` arrays. Each rule uses `id`, `name`, `unit` and `basis`. Supported bases are `site`, `floors`, `areaM2`, `feederMetres`, `cableMetres`, `antennas`, `connectors`, `components`, `mountingPoints` and `outdoorPoints`. Optional `cableType` filters cable bases by catalogue ID. Quantity is the applicable measure minus `included`, floored at zero, capped by `cap` when supplied, divided by `per` and multiplied by `factor`. A manual `quantity` requires an override `reason`. Accessory `bufferPct` can override the supply buffer. Use separate rate IDs for each service tier. A missing service array preserves the standard service lines.
+- The design PDF uses connected, paginated topology and distinct equipment symbols. Standalone DAS schematic, cable schedule and combined frequency-wise prediction PDF join the individual coverage and XLSX choices. RSRP and SINR use independent rendered images. The scoped offline HTML/GLB offers an option to include antenna input and peak EIRP by selected carrier.
+- Existing saved predictions affected only by the generic catalogue migration can export again. Connector attenuation, antenna gain and pattern, feed configuration, geometry and propagation settings remain part of the freshness check. The worker currently uses a fixed polarization for these built-in patterns. The catalogue label never reached that solver.
+- Validated the saved local project in the browser with a 36-page design PDF, 254 evaluated antenna/carrier rows across two frequencies and 259 unique physical cables. The 3.5 GHz 1F-A1 row gives 43 dBm source, 36.08768 dB loss, 6.91232 dBm antenna input, 4 dBi gain and 10.91232 dBm peak EIRP. A coverage-only export reopened as a 17-page PDF with nine maps from the actual saved 3.5 GHz run. The 2.35 GHz carrier had no saved prediction.
+- A separate synthetic two-band browser export produced sixteen checksummed deliverables plus the manifest and README. Opened PDF and XLSX outputs, compared embedded RSRP and SINR images, verified the model's GLB header and per-carrier equipment data, and exercised the offline HTML from a network-disabled browser context.
+- Production build passed. The repository test suite passed 654/654 with normal filesystem access. The three existing Python DAS backend checks also passed.
+- Further engineering scope includes bend-radius assessment, independently driven feeds on one antenna, active DAS modelling, and validation of sector and operator allocation where infrastructure is shared. These require supported inputs and backend calculations. Commercial tiers currently use configured quantity rules and rate IDs. A dedicated tier editor remains open.

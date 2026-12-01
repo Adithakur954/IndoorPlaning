@@ -4,6 +4,7 @@ import { bbox, boundaryAreas, inside, pointsOf } from "./geometry.js";
 import { buildWalls } from "./wallGraph.js";
 import { heatmapCanvas } from "./heatmapImage.js";
 import { materialColors, materialLabels } from "../config/materialColors.js";
+import { equipmentSymbol } from "../infra/cellular/equipmentSymbols.js";
 
 const PX_PER_M = 40;
 const MARGIN_M = 1;
@@ -266,10 +267,22 @@ export async function renderFloorImage({
     if (route.points.length < 2) continue;
     ctx.beginPath();
     route.points.forEach((p, i) => i ? ctx.lineTo(X(p.x), Z(p.z)) : ctx.moveTo(X(p.x), Z(p.z)));
-    ctx.strokeStyle = "#6740ae";
+    const colors = route.colors || ["#6740ae"];
     ctx.lineWidth = 2.8;
-    ctx.setLineDash(route.interfloor ? [7, 4] : []);
-    ctx.stroke();
+    if (colors.length === 1) {
+      ctx.strokeStyle = colors[0];
+      ctx.setLineDash(route.interfloor ? [7, 4] : []);
+      ctx.stroke();
+    } else {
+      const mark = 6;
+      colors.forEach((color, index) => {
+        ctx.strokeStyle = color;
+        ctx.setLineDash([mark, (colors.length - 1) * mark]);
+        ctx.lineDashOffset = -index * mark;
+        ctx.stroke();
+      });
+      ctx.lineDashOffset = 0;
+    }
   }
   ctx.setLineDash([]);
 
@@ -294,14 +307,24 @@ export async function renderFloorImage({
   for (const ap of aps) {
     const cx = X(ap.x),
       cy = Z(ap.z);
+    const symbol = ap.kind === "das" || ap.kind === "cellular" ? equipmentSymbol(ap) : null;
     ctx.beginPath();
-    if (ap.kind === "das") ctx.rect(cx - 7, cy - 7, 14, 14);
+    if (symbol && !symbol.round) ctx.rect(cx - 8, cy - 8, 16, 16);
     else ctx.arc(cx, cy, 8, 0, Math.PI * 2);
-    ctx.fillStyle = ap.color || "#111827";
+    ctx.fillStyle = ap.color || symbol?.color || "#111827";
     ctx.fill();
     ctx.lineWidth = 2.5;
     ctx.strokeStyle = "#ffffff";
     ctx.stroke();
+    if (symbol) {
+      ctx.lineWidth = 1.6;
+      ctx.beginPath();
+      for (const [[x, y], ...points] of symbol.strokes) {
+        ctx.moveTo(cx + x * 8, cy + y * 8);
+        for (const [px, py] of points) ctx.lineTo(cx + px * 8, cy + py * 8);
+      }
+      ctx.stroke();
+    }
     ctx.font = "700 12px sans-serif";
     ctx.textAlign = "left";
     ctx.textBaseline = "middle";

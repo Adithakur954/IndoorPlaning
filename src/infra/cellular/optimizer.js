@@ -91,7 +91,7 @@ export function dasFloorEngineering(plan, floorId, carrierId) {
   return { cableRuns, linkBudgets };
 }
 
-export function dasFloorBoq(plan, floorId) {
+export function dasFloorBoq(plan, floorId, options) {
   const catalogue = dasCatalogue(plan);
   const boq = new Boq();
   const items = new Map(plan.sources.map((item) => [item.id, item]));
@@ -124,7 +124,7 @@ export function dasFloorBoq(plan, floorId) {
     if (catalogue.connector && Number.isInteger(connectors) && connectors > 0)
       boq.add({ group: "connectors", partId: catalogue.connector.id, name: catalogue.connector.name, qty: connectors, basis, source: catalogue.connector.source });
   }
-  return boq.toLines();
+  return boq.toLines(options);
 }
 
 // A bounded search around the engineered floor network. Existing feed and shaft
