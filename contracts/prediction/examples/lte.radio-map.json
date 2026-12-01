@@ -1,0 +1,129 @@
+{
+  "contractVersion": "1.0.0",
+  "floorId": "f0",
+  "floorName": "Ground",
+  "carrierId": "c1",
+  "technology": "lte",
+  "frequencyMHz": 2350,
+  "receiverHeightM": 1.5,
+  "grid": {
+    "cellSizeM": 1,
+    "nx": 3,
+    "nz": 2,
+    "xCentersM": [
+      0.5,
+      1.5,
+      2.5
+    ],
+    "zCentersM": [
+      0.5,
+      1.5
+    ],
+    "order": "row-major:z,x"
+  },
+  "metrics": {
+    "rsrp": {
+      "unit": "dBm",
+      "kind": "continuous",
+      "values": [
+        -72.1,
+        -80.4,
+        null,
+        -85.3,
+        -90.2,
+        -101.7
+      ]
+    },
+    "sinr": {
+      "unit": "dB",
+      "kind": "continuous",
+      "values": [
+        18.2,
+        12.5,
+        null,
+        8.1,
+        3.3,
+        -1.2
+      ]
+    },
+    "bestServer": {
+      "unit": "index",
+      "kind": "categorical",
+      "labelSet": "sectors",
+      "values": [
+        1,
+        1,
+        null,
+        1,
+        0,
+        0
+      ]
+    },
+    "bestAntenna": {
+      "unit": "index",
+      "kind": "categorical",
+      "labelSet": "antennas",
+      "values": [
+        0,
+        0,
+        null,
+        0,
+        1,
+        1
+      ]
+    }
+  },
+  "labels": {
+    "sectors": [
+      {
+        "id": "s1",
+        "name": "Sector 1"
+      },
+      {
+        "id": "s2",
+        "name": "Sector 2"
+      }
+    ],
+    "antennas": [
+      {
+        "id": "a1",
+        "name": "GF-A1",
+        "sectorId": "s2"
+      },
+      {
+        "id": "a2",
+        "name": "1F-A1",
+        "sectorId": "s1"
+      }
+    ]
+  },
+  "perTransmitter": {
+    "metric": "rsrp",
+    "labelSet": "sectors",
+    "values": [
+      [
+        -90,
+        -93,
+        null,
+        -95,
+        -90.2,
+        -101.7
+      ],
+      [
+        -72.1,
+        -80.4,
+        null,
+        -85.3,
+        -96,
+        -108
+      ]
+    ]
+  },
+  "definitions": {
+    "rsrp": "RSRP of the best cell (dBm per resource element). Physics-based estimate, not a measurement."
+  },
+  "provenance": {
+    "adaptedFrom": "cellular_worker map v0",
+    "modelVersion": "fixture000000001"
+  }
+}

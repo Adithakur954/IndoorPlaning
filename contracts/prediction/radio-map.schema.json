@@ -1,0 +1,90 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://s-tracer.local/contracts/prediction/1/radio-map.schema.json",
+  "title": "Radio map",
+  "description": "Simulated values on one receiver grid: one floor, one carrier, one receiver height. Values are the solver's samples at cell centres (never interpolated). Arrays are row-major: index = row * nx + col, rows follow grid.zCentersM (increasing z), columns follow grid.xCentersM (increasing x).",
+  "type": "object",
+  "required": ["contractVersion", "floorId", "technology", "frequencyMHz", "receiverHeightM", "grid", "metrics"],
+  "additionalProperties": false,
+  "properties": {
+    "contractVersion": { "type": "string", "pattern": "^1\\.[0-9]+\\.[0-9]+$" },
+    "floorId": { "type": "string" },
+    "floorName": { "type": "string" },
+    "carrierId": { "type": ["string", "null"] },
+    "technology": { "enum": ["wifi", "lte", "nr"] },
+    "frequencyMHz": { "type": "number", "exclusiveMinimum": 0 },
+    "receiverHeightM": {
+      "description": "Receiver plane height above this floor's level (floor-local).",
+      "type": "number"
+    },
+    "receiverPlaneYM": { "description": "The same plane in building coordinates (elevation + height).", "type": "number" },
+    "grid": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["cellSizeM", "nx", "nz", "xCentersM", "zCentersM", "order"],
+      "properties": {
+        "cellSizeM": { "type": "number", "exclusiveMinimum": 0 },
+        "nx": { "type": "integer", "minimum": 1 },
+        "nz": { "type": "integer", "minimum": 1 },
+        "xCentersM": { "type": "array", "items": { "type": "number" } },
+        "zCentersM": { "type": "array", "items": { "type": "number" } },
+        "order": { "const": "row-major:z,x" }
+      }
+    },
+    "mask": {
+      "description": "Per cell: 1 = simulated receiver, 0 = outside every prediction area, 2 = excluded on purpose. Absent: every cell was simulated (legacy worker maps).",
+      "type": "array",
+      "items": { "enum": [0, 1, 2] }
+    },
+    "metrics": {
+      "description": "Keyed by metric id (see the metric registry). null in values = no signal reached the cell (the solver found no path); it is a valid outcome, not missing data.",
+      "type": "object",
+      "minProperties": 1,
+      "additionalProperties": { "$ref": "#/$defs/metricGrid" }
+    },
+    "labels": {
+      "description": "Categorical metrics (bestServer, bestAntenna, bestAp) give indices into these lists.",
+      "type": "object",
+      "additionalProperties": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "required": ["id"],
+          "properties": { "id": { "type": "string" }, "name": { "type": "string" }, "sectorId": { "type": ["string", "null"] } }
+        }
+      }
+    },
+    "perTransmitter": {
+      "description": "Optional per-transmitter (Wi-Fi AP) or per-sector (cellular) grids of one metric, same order as labels[labelSet].",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "metric": { "type": "string" },
+        "labelSet": { "type": "string" },
+        "values": { "type": "array", "items": { "type": "array", "items": { "type": ["number", "null"] } } }
+      }
+    },
+    "definitions": { "type": "object", "additionalProperties": { "type": "string" } },
+    "provenance": {
+      "type": "object",
+      "properties": {
+        "modelVersion": { "type": "string" },
+        "adaptedFrom": { "type": "string" },
+        "jobId": { "type": "string" }
+      }
+    }
+  },
+  "$defs": {
+    "metricGrid": {
+      "type": "object",
+      "required": ["unit", "values"],
+      "additionalProperties": false,
+      "properties": {
+        "unit": { "enum": ["dBm", "dB", "index", "Mbps", "percent", "s", "ratio", "count"] },
+        "kind": { "enum": ["continuous", "categorical"] },
+        "labelSet": { "type": "string" },
+        "values": { "type": "array", "items": { "type": ["number", "null"] } }
+      }
+    }
+  }
+}

@@ -1,0 +1,71 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://s-tracer.local/contracts/prediction/1/result.schema.json",
+  "title": "Prediction result",
+  "description": "Outcome of one prediction run. Radio maps are listed by file (fetched separately, radio-map.schema.json) or carried inline. Every result says which model produced it and what it assumed.",
+  "type": "object",
+  "required": ["contractVersion", "status", "network", "model", "maps", "provenance"],
+  "additionalProperties": false,
+  "properties": {
+    "contractVersion": { "type": "string", "pattern": "^1\\.[0-9]+\\.[0-9]+$" },
+    "requestId": { "type": ["string", "null"] },
+    "jobId": { "type": ["string", "null"] },
+    "status": { "enum": ["ok", "partial", "failed", "cancelled"] },
+    "network": { "enum": ["wifi", "cellular"] },
+    "carrier": {
+      "type": ["object", "null"],
+      "properties": {
+        "id": { "type": "string" },
+        "label": { "type": "string" },
+        "technology": { "enum": ["wifi", "lte", "nr"] },
+        "frequencyMHz": { "type": "number" },
+        "bandwidthMHz": { "type": "number" },
+        "resourceBlocks": { "type": ["integer", "null"] }
+      }
+    },
+    "model": {
+      "type": "object",
+      "required": ["modelVersion"],
+      "properties": {
+        "modelVersion": { "type": "string" },
+        "worker": { "type": "string" },
+        "engine": { "type": "object" }
+      }
+    },
+    "backend": { "type": ["object", "null"] },
+    "maps": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["floorId", "frequencyMHz", "receiverHeightM", "metrics"],
+        "additionalProperties": false,
+        "properties": {
+          "floorId": { "type": "string" },
+          "carrierId": { "type": ["string", "null"] },
+          "frequencyMHz": { "type": "number" },
+          "receiverHeightM": { "type": ["number", "null"] },
+          "metrics": { "type": "array", "items": { "type": "string" } },
+          "file": { "type": "string" },
+          "inline": { "type": "object" },
+          "cells": { "type": "integer", "minimum": 0 },
+          "summary": { "type": "object" },
+          "solveSeconds": { "type": ["number", "null"] }
+        }
+      }
+    },
+    "provenance": {
+      "type": "object",
+      "required": ["assumptions", "warnings"],
+      "properties": {
+        "sceneSha256": { "type": ["string", "null"] },
+        "settings": { "type": "object" },
+        "assumptions": { "type": "array", "items": { "type": "string" } },
+        "warnings": { "type": "array", "items": { "type": "string" } },
+        "materialOverrides": { "type": ["array", "object", "null"] },
+        "adaptedFrom": { "type": "string" }
+      }
+    },
+    "resources": { "type": ["object", "null"] },
+    "error": { "$ref": "error.schema.json" }
+  }
+}

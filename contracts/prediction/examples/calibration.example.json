@@ -1,0 +1,53 @@
+{
+  "contractVersion": "1.0.0",
+  "profileId": null,
+  "source": {
+    "file": "walk-test.csv",
+    "importedAt": "2026-12-01T10:00:00Z"
+  },
+  "measurements": [
+    {
+      "id": "m1",
+      "floorId": "f0",
+      "x": 4.5,
+      "z": 2.5,
+      "receiverHeightM": 1.5,
+      "purpose": "calibration",
+      "technology": "lte",
+      "operator": "Op",
+      "carrierId": "c1",
+      "frequencyMHz": 2350,
+      "cellId": 101,
+      "rsrpDbm": -78.5,
+      "rsrqDb": -10.5,
+      "rssiDbm": null,
+      "sinrDb": 12.1,
+      "snrDb": null,
+      "timestamp": "2026-11-20T09:15:00Z",
+      "device": "Scanner X"
+    },
+    {
+      "id": "m2",
+      "floorId": "f0",
+      "x": 9.5,
+      "z": 7.5,
+      "receiverHeightM": 1.5,
+      "purpose": "validation",
+      "technology": "lte",
+      "operator": "Op",
+      "carrierId": "c1",
+      "frequencyMHz": 2350,
+      "cellId": 101,
+      "rsrpDbm": -91,
+      "rsrqDb": -12,
+      "rssiDbm": null,
+      "sinrDb": 4,
+      "snrDb": null,
+      "timestamp": "2026-11-20T09:16:00Z",
+      "device": "Scanner X"
+    }
+  ],
+  "requestedCorrections": [
+    "materialLoss"
+  ]
+}

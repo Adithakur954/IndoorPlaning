@@ -12,7 +12,7 @@ results are not affected by anything in it.
 | 1 | Wi-Fi and cellular separated (scene export by network, own route, own worker, license gate, Wi-Fi staleness ignores antennas) | done |
 | 2 | Catalogue + carriers + antenna patterns → RSRP / SINR map | done |
 | 3 | Several floors: floor heights and alignment | next |
-| 4 | DAS network editor; link-budget power feeds each antenna | editor + calculated port powers done; datasheet values: Frog splitters / couplers / 1/2" feeder / adaptor / combiners, RFS LCF78-50JA 7/8" riser feeder |
+| 4 | DAS network editor; link-budget power feeds each antenna | editor + calculated port powers done; generic splitter, coupler, feeder, adaptor, and combiner profiles |
 | 5 | BOQ from the network, rule tables, export templates | to do |
 | 6 | Trunking diagram, cellular report | to do |
 | 7 | Sionna SYS (MCS, throughput), several operators | to do |

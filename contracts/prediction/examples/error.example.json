@@ -1,0 +1,10 @@
+{
+  "code": "unsupported-capability",
+  "message": "The connected worker does not compute Wi-Fi SINR.",
+  "field": "metrics",
+  "retryable": false,
+  "details": {
+    "metric": "sinr",
+    "technology": "wifi"
+  }
+}

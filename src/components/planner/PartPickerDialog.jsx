@@ -25,11 +25,12 @@ const fmt = (v, d = 1) => (Number.isFinite(v) ? v.toFixed(d) : "–");
 const manufacturerOf = (part) => {
   if (part.manufacturer) return part.manufacturer;
   const m = /^(.+?) (CELLFLEX )?datasheet/i.exec(part.source || "") || /^([A-Z][\w.-]+) /.exec(part.model || "");
-  if (/^Frog Cellsat/i.test(part.source || "")) return "Frog Cellsat";
+  if (part.source === "Built-in equipment profile") return "Generic";
   return m ? m[1].replace(/ [\w/"]+$/, "") : part.source?.startsWith("illustrative") ? "Generic (illustrative)" : "Built in";
 };
 const bandOf = (part) => {
   if (part.freqMinMHz && part.freqMaxMHz) return `${part.freqMinMHz} – ${part.freqMaxMHz} MHz`;
+  if (part.fromMHz && part.toMHz) return `${part.fromMHz} – ${part.toMHz} MHz`;
   if (part.lossDbPer100m?.length) {
     const f = part.lossDbPer100m.map((x) => x.freqMHz);
     return `${Math.min(...f)} – ${Math.max(...f)} MHz`;

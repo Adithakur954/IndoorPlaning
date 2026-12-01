@@ -39,9 +39,9 @@ function dasPlan() {
     ],
     rooms: [{ id: "r0", floorId: "f0", name: "Hall", shape: "rectangle", x: 0, z: 0, width: 30, depth: 20, height: 3.5, material: "concrete" }],
     sources: [
-      { id: "a1", floorId: "f0", kind: "cellular", name: "A1", x: 15, z: 5, heightM: 3, antennaModelId: "frog-FR-AOF0740-25-NF-1C-IS", sectorId: "sector-1", inputPowerDbm: 15 },
-      { id: "a2", floorId: "f0", kind: "cellular", name: "A2", x: 3, z: 17, heightM: 3, antennaModelId: "frog-FR-AOF0740-25-NF-1C-IS", sectorId: "sector-1", inputPowerDbm: 15 },
-      { id: "a3", floorId: "f0", kind: "cellular", name: "A3", x: 25, z: 15, heightM: 3, antennaModelId: "frog-FR-AOF0740-25-NF-1C-IS", sectorId: "sector-1", inputPowerDbm: 12 },
+      { id: "a1", floorId: "f0", kind: "cellular", name: "A1", x: 15, z: 5, heightM: 3, antennaModelId: "builtin-omni-siso", sectorId: "sector-1", inputPowerDbm: 15 },
+      { id: "a2", floorId: "f0", kind: "cellular", name: "A2", x: 3, z: 17, heightM: 3, antennaModelId: "builtin-omni-siso", sectorId: "sector-1", inputPowerDbm: 15 },
+      { id: "a3", floorId: "f0", kind: "cellular", name: "A3", x: 25, z: 15, heightM: 3, antennaModelId: "builtin-omni-siso", sectorId: "sector-1", inputPowerDbm: 12 },
       { id: "ap", floorId: "f0", kind: "wifi", name: "AP", x: 1, z: 1, heightM: 2.7, txPowerDbm: 20, freqMHz: 2400 },
     ],
     cellular: { carriers: [band2300] },

@@ -1,0 +1,28 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://s-tracer.local/contracts/prediction/1/error.schema.json",
+  "title": "Prediction error",
+  "type": "object",
+  "required": ["code", "message"],
+  "additionalProperties": false,
+  "properties": {
+    "code": {
+      "enum": [
+        "invalid-request",
+        "unsupported-capability",
+        "scene-invalid",
+        "resource-limit",
+        "service-unavailable",
+        "worker-failed",
+        "timeout",
+        "cancelled",
+        "incompatible-contract",
+        "unknown"
+      ]
+    },
+    "message": { "type": "string" },
+    "field": { "type": ["string", "null"] },
+    "retryable": { "type": "boolean" },
+    "details": { "type": ["object", "array", "string", "null"] }
+  }
+}

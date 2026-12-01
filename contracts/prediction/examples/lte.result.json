@@ -1,0 +1,58 @@
+{
+  "contractVersion": "1.0.0",
+  "requestId": "example-lte",
+  "jobId": "job-lte-example",
+  "status": "ok",
+  "network": "cellular",
+  "carrier": {
+    "id": "c1",
+    "label": "Op LTE B40",
+    "technology": "lte",
+    "frequencyMHz": 2350,
+    "bandwidthMHz": 20,
+    "resourceBlocks": 100
+  },
+  "model": {
+    "modelVersion": "fixture000000001",
+    "worker": "cellular_worker",
+    "engine": {
+      "sionna-rt": "1.x"
+    }
+  },
+  "backend": {
+    "device": "cpu"
+  },
+  "maps": [
+    {
+      "floorId": "f0",
+      "carrierId": "c1",
+      "frequencyMHz": 2350,
+      "receiverHeightM": null,
+      "metrics": [
+        "rsrp",
+        "sinr",
+        "bestServer",
+        "bestAntenna"
+      ],
+      "file": "maps/f0__2350MHz.json",
+      "cells": 6,
+      "summary": {
+        "rsrpMinDbm": -101.7,
+        "rsrpMedianDbm": -85.3,
+        "rsrpMaxDbm": -72.1
+      },
+      "solveSeconds": 0.4
+    }
+  ],
+  "provenance": {
+    "sceneSha256": null,
+    "settings": {},
+    "assumptions": [
+      "SYNTHETIC FIXTURE: illustrative values, not an RF prediction."
+    ],
+    "warnings": [],
+    "materialOverrides": [],
+    "adaptedFrom": "cellular_worker result v0"
+  },
+  "resources": null
+}

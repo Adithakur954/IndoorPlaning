@@ -20,7 +20,6 @@ tmp-*.js
 worker/.venv/
 worker/.llvm/
 worker/out/
-worker/samples/*.zip
 __pycache__/
 service/target/
 capacity/target/
@@ -63,9 +62,7 @@ service-account*.json
 licensing-private/
 *.license
 
-# Client files and generated output
-OneDrive_*.zip
-/*.zip
+# Generated output
 outputs/
 .claude/settings.local.json
 
@@ -86,8 +83,23 @@ worker/samples/floorplan/output_*/
 
 # Client project material (designs, reports, BOQs, drawings, photos): local
 # test cases only, never in git
+/Indpoor_planning_Email_Input/
 ravindar/
 clients/
+*.zip
+*.rar
+*.7z
 *.pdf
+*.xlsx
+*.xlsm
+*.xls
+*.pptx
+*.docx
+*.ibw
+*.ibw.bak
+*.dwg
+*.dxf
+*.ifc
+*.rvt
 # Local app data and its backups (projects, licenses)
 data/

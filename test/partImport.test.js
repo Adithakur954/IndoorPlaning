@@ -50,9 +50,9 @@ test("a cable file is recognised by its header and imported as cables", () => {
 
 test("a model already in the catalogue is updated, not added twice", () => {
   const plan = { floors: [], sources: [] };
-  // FR-SP0740-NF-6C-2W is built in (id s2): importing it again keeps id s2
+  // Splitter 2-way is built in (id s2): importing it again keeps id s2
   const once = partsFromRows(
-    parseCsv("type,model,ways,insertion_loss_db\nsplitter,FR-SP0740-NF-6C-2W,2,3.6\nsplitter,new-2w,2,3.5\n"),
+    parseCsv("type,model,ways,insertion_loss_db\nsplitter,Splitter 2-way,2,3.6\nsplitter,new-2w,2,3.5\n"),
     "a.csv",
     dasCatalogue(plan),
   );
@@ -61,10 +61,10 @@ test("a model already in the catalogue is updated, not added twice", () => {
   assert.equal(once.parts.splitters.s2.maxPowerW, 300);
   assert.equal(once.parts.splitters.s2.connectorFamily, "N");
   const plan2 = { ...plan, cellular: addImportedParts({}, once.parts) };
-  assert.equal(Object.values(dasCatalogue(plan2).splitters).filter((p) => p.model === "FR-SP0740-NF-6C-2W").length, 1);
+  assert.equal(Object.values(dasCatalogue(plan2).splitters).filter((p) => p.model === "Splitter 2-way").length, 1);
   // the same file again: nothing new
   const again = partsFromRows(
-    parseCsv("type,model,ways,insertion_loss_db\nsplitter,FR-SP0740-NF-6C-2W,2,3.6\nsplitter,new-2w,2,3.5\n"),
+    parseCsv("type,model,ways,insertion_loss_db\nsplitter,Splitter 2-way,2,3.6\nsplitter,new-2w,2,3.5\n"),
     "a.csv",
     dasCatalogue(plan2),
   );

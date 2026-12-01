@@ -1,0 +1,88 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://s-tracer.local/contracts/prediction/1/capabilities.schema.json",
+  "title": "Worker capabilities",
+  "description": "What a prediction worker can compute. The application enables a metric or option only when it is listed here. A service without a capabilities endpoint is described by the built-in legacy description of the current workers (src/infra/prediction/capabilities.js), marked source = 'legacy-builtin'.",
+  "type": "object",
+  "required": ["contractVersion", "source", "workers", "metrics", "limits"],
+  "additionalProperties": false,
+  "properties": {
+    "contractVersion": { "type": "string", "pattern": "^1\\.[0-9]+\\.[0-9]+$" },
+    "source": { "enum": ["service", "legacy-builtin"] },
+    "service": { "type": "object", "properties": { "version": { "type": "string" } } },
+    "workers": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["name", "network", "technologies"],
+        "additionalProperties": false,
+        "properties": {
+          "name": { "type": "string" },
+          "network": { "enum": ["wifi", "cellular"] },
+          "version": { "type": ["string", "null"] },
+          "modelVersion": { "type": ["string", "null"] },
+          "technologies": { "type": "array", "items": { "enum": ["wifi", "lte", "nr"] } },
+          "frequencyRangesMHz": {
+            "type": "array",
+            "items": { "type": "array", "minItems": 2, "maxItems": 2, "items": { "type": "number" } }
+          },
+          "propagation": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "models": { "type": "array", "items": { "type": "string" } },
+              "reflection": { "type": "boolean" },
+              "refraction": { "type": "boolean" },
+              "diffraction": { "type": "boolean" },
+              "diffuseReflection": { "type": "boolean" }
+            }
+          },
+          "antennaPatternFormats": { "type": "array", "items": { "type": "string" } },
+          "interference": { "type": "boolean" },
+          "calibration": { "type": "boolean" },
+          "multipleReceiverHeights": { "type": "boolean" },
+          "verticalSections": { "type": "boolean" },
+          "volumetric": { "type": "boolean" },
+          "cancellation": { "enum": ["none", "between-jobs", "cooperative", "process-kill"] },
+          "progress": { "enum": ["none", "stage", "floor", "transmitter"] }
+        }
+      }
+    },
+    "metrics": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["id", "technologies", "worker"],
+        "additionalProperties": false,
+        "properties": {
+          "id": { "type": "string" },
+          "technologies": { "type": "array", "items": { "enum": ["wifi", "lte", "nr"] } },
+          "worker": { "type": "string" },
+          "definition": { "type": "string" }
+        }
+      }
+    },
+    "compute": {
+      "type": "object",
+      "properties": {
+        "cpu": { "type": ["boolean", "null"] },
+        "gpu": { "type": ["boolean", "null"] },
+        "gpuName": { "type": ["string", "null"] },
+        "known": { "type": "boolean" }
+      }
+    },
+    "limits": {
+      "type": "object",
+      "required": ["resolutionM", "maxDepth", "samplesPerTx", "maxCellsPerMap"],
+      "properties": {
+        "resolutionM": { "type": "array", "minItems": 2, "maxItems": 2, "items": { "type": "number" } },
+        "maxDepth": { "type": "array", "minItems": 2, "maxItems": 2, "items": { "type": "integer" } },
+        "samplesPerTx": { "type": "array", "minItems": 2, "maxItems": 2, "items": { "type": "integer" } },
+        "maxCellsPerMap": { "type": "integer" },
+        "maxTransmitters": { "type": ["integer", "null"] },
+        "receiverHeightM": { "type": "array", "minItems": 2, "maxItems": 2, "items": { "type": "number" } }
+      }
+    },
+    "notes": { "type": "array", "items": { "type": "string" } }
+  }
+}

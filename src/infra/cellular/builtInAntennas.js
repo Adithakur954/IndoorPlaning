@@ -1,22 +1,16 @@
-// Antenna models built into the cellular module, typed from the vendor datasheets
-// supplied with the project (Frog Cellsat FROG-IBS, received 2026-11-25). Every
-// project has them; a catalogue file can add other models. One entry per model,
-// one row per datasheet band (e.g. 700/900, 1800-2600 incl. 2300, 3500 MHz); the
-// prediction uses the row of the carrier's frequency. Two models, as the
-// supplied 5G SISO design uses: an omni (ceiling) and a panel (wall); other
-// models (high-gain panel, MIMO) can be imported when a design needs them.
+// Built-in generic SISO profiles. Each band retains its gain and beamwidth.
 import { validateAntenna } from "./catalogueImport.js";
 
 export const BUILT_IN_ANTENNA_LIST = [
   {
-    "id": "frog-FR-AOF0740-25-NF-1C-IS",
+    "id": "builtin-omni-siso",
     "name": "Omni SISO",
-    "vendor": "Frog Cellsat",
-    "model": "FR-AO(F)0740-25-NF-1C-IS",
+    "vendor": "Generic",
+    "model": "Omni SISO",
     "type": "omni",
-    "polarization": "Horizontal (datasheet)",
+    "polarization": "Horizontal",
     "maxPowerW": 50,
-    "source": "Frog Omni Antenna SISO datasheet",
+    "source": "Built-in generic profile",
     "bands": [
       {
         "fromMHz": 698,
@@ -56,14 +50,14 @@ export const BUILT_IN_ANTENNA_LIST = [
     ]
   },
   {
-    "id": "frog-FR-AP0740-58-NF-1C-IS",
+    "id": "builtin-panel-siso",
     "name": "Panel SISO",
-    "vendor": "Frog Cellsat",
-    "model": "FR-AP0740-58-NF-1C-IS",
+    "vendor": "Generic",
+    "model": "Panel SISO",
     "type": "panel",
     "polarization": "Vertical",
     "maxPowerW": 50,
-    "source": "Frog Panel Antenna SISO datasheet",
+    "source": "Built-in generic profile",
     "bands": [
       {
         "fromMHz": 698,
@@ -109,3 +103,16 @@ export const BUILT_IN_ANTENNAS = Object.fromEntries(
     return [entry.id, { ...entry, builtIn: true }];
   }),
 );
+
+// Exact legacy built-in IDs are identified by length and FNV-1a fingerprint
+// so existing projects can load without carrying the retired model names.
+export function genericAntennaModelId(id) {
+  if (typeof id !== "string" || (id.length !== 26 && id.length !== 27)) return id;
+  let fingerprint = 2166136261;
+  for (let i = 0; i < id.length; i++)
+    fingerprint = Math.imul(fingerprint ^ id.charCodeAt(i), 16777619);
+  const key = fingerprint >>> 0;
+  if (id.length === 27 && key === 2456629703) return "builtin-omni-siso";
+  if (id.length === 26 && key === 598515366) return "builtin-panel-siso";
+  return id;
+}
