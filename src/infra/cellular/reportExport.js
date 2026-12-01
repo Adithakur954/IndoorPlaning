@@ -1,4 +1,4 @@
-import JSZip from "jszip";
+﻿import JSZip from "jszip";
 import { buildCellularReportData, carrierHeading } from "./reportData.js";
 import { assertReportSnapshot, createReportSnapshot, isReportSnapshot } from "../export/reportSnapshot.js";
 import { sha256Hex } from "../export/checksum.js";
@@ -115,13 +115,13 @@ async function feasibility(data) {
   }
   const overview = slide("Building and equipment");
   const sources = [...data.nodes.values()].filter((node) => node.dasType === "source");
-  overview.addText(`${data.floors.length} floors | ${data.area.toFixed(1)} m² recorded area\n${sources.map((node) =>
+  overview.addText(`${data.floors.length} floors | ${data.area.toFixed(1)} mÂ² recorded area\n${sources.map((node) =>
     `${node.name} on ${data.floors.find((floor) => floor.id === node.floorId)?.name || "unassigned floor"}`).join("\n")}`,
   { x: 0.55, y: 1.2, w: 12.1, h: 2, fontSize: 15, fit: "shrink", valign: "top" });
   for (let offset = 0; offset < data.floors.length; offset += 12) {
     const list = slide("Floor areas");
     data.floors.slice(offset, offset + 12).forEach((floor, i) =>
-      list.addText(`${floor.name}  |  ${floor.area.toFixed(1)} m²  |  ${floor.areaBasis}`,
+      list.addText(`${floor.name}  |  ${floor.area.toFixed(1)} mÂ²  |  ${floor.areaBasis}`,
         { x: 0.55, y: 1.1 + i * 0.46, w: 12.1, h: 0.38, fontSize: 15 }));
   }
   const observations = data.settings.observations.trim();
@@ -237,9 +237,14 @@ export async function exportCellularReports({ project: projectArg, snapshot = nu
   }
   for (const kind of ["boq", "link", "compliance", "costing", "cableSchedule"].filter((key) => selected.includes(key))) {
     progress(`Building ${kind === "link" ? "link budget" : kind} workbook`);
-    const { cellularWorkbook } = await import("./reportWorkbook.js");
     const name = kind === "link" ? "link-budget" : kind === "cableSchedule" ? "Cable_Schedule" : kind;
-    await attempt(kind, async () => ({ suffix: `${name}.xlsx`, bytes: await cellularWorkbook(data, kind), type: XLSX }));
+    if (kind === "boq") {
+      const { cellularEngineeringWorkbook } = await import("./reportBoqWorkbook.js");
+      await attempt(kind, async () => ({ suffix: `${name}.xlsx`, bytes: await cellularEngineeringWorkbook(data, selection), type: XLSX }));
+    } else {
+      const { cellularWorkbook } = await import("./reportWorkbook.js");
+      await attempt(kind, async () => ({ suffix: `${name}.xlsx`, bytes: await cellularWorkbook(data, kind), type: XLSX }));
+    }
   }
   if (selected.includes("model3d")) {
     progress("Building the 3D model and the offline viewer");

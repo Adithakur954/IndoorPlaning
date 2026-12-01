@@ -1,4 +1,4 @@
-# Report and export upgrade roadmap
+﻿# Report and export upgrade roadmap
 
 **Updated:** 2026-12-01  
 **Base checkout:** `f12ccbd391c7c416c39af62b42a9dfde8e1f1bf9` (`main`). See `REPORT_IMPLEMENTATION_STATUS.md` for the source audit and validation details.
@@ -18,16 +18,19 @@
 | 1 | Audit and immutable project/prediction export snapshot | **done** |
 | 1b | Engineering report correctness (area-weighted statistics, NR labels, pinned maps, schema, compatibility, scope, readiness, partial export) | **done** |
 | 2 | Unified Report Centre configuration, design-plan PDF, frequency-wise prediction reports | **partial** (shared metadata/sections/page size in cellular PDFs, workbooks, deck and Wi-Fi DOCX; Wi-Fi exports not yet in the same dialog) |
-| 3 | Consolidated BOQ, detailed link budget and separate Wi-Fi/DAS cable schedules | **partial** (categories, manufacturer/model, spares, floor-wise BOQ, missing-price warnings; Wi-Fi cable schedule still separate) |
+| 3 | Consolidated BOQ, detailed link budget and separate Wi-Fi/DAS cable schedules | **partial** (cellular BOQ simplified and verified; Wi-Fi cable schedule still separate) |
 | 4 | Network schematics and customer PowerPoint presentations | **partial** (Wi-Fi cabling PPTX and cellular feasibility PPTX exist) |
 | 5 | Customer architectural GLB and standalone offline interactive viewer | **done (minimum features, verified offline)**; clipping, measurement and walkthrough open |
-| 6 | Complete ZIP package, manifest, privacy controls and export configuration | **done for cellular** (folders 01–07, checksums, customer and internal profiles); Wi-Fi files not yet in the package |
+| 6 | Complete ZIP package, manifest, privacy controls and export configuration | **done for cellular** (folders 01â€“07, checksums, customer and internal profiles); Wi-Fi files not yet in the package |
 | 7 | Real-project verification, browser testing and performance optimization | **open** |
 
 ### Engineering workbook continuation
 
 The detailed horizontal budget, normalized path, antenna schedule, formula-linked BOQ, cable schedule and configurable commercial rules now export from the shared snapshot. Floor plans use equipment pictograms and the schematic shows connected topology. The coverage choices include both individual carriers and a combined frequency-wise PDF. Local project and synthetic browser verification are recorded in `REPORT_IMPLEMENTATION_STATUS.md`. The next engineering milestone is to connect validated bend-radius and installed-route evidence to the schedule, then extend the worker model for independent RF feeds and active equipment.
 
+### Cellular BOQ update
+
+The cellular BOQ now defaults to a building matrix plus one seven-column sheet per selected floor, with shared infrastructure and service quantities separately identified. Detailed engineering worksheets remain optional. See the BOQ presentation update in `REPORT_IMPLEMENTATION_STATUS.md` for the ExcelJS generation/reload checks.
 ## Milestone 2 plan
 
 1. Define the cross-network `ReportCentreSelection` and report snapshot API; avoid duplicating existing component/report calculations.

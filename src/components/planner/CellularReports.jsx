@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from "react";
+﻿import React, { useEffect, useMemo, useRef, useState } from "react";
 import { carrierHeading, cellularExportReadiness, reportCarrierOptions, reportSettings } from "../../infra/cellular/reportData.js";
 import { downloadBlob } from "../../utils/sceneExport.js";
 import ReportDocumentControl from "./ReportDocumentControl.jsx";
@@ -108,12 +108,12 @@ export default function CellularReports({ plan, onClose, captureProject, onSaveS
   );
   async function download() {
     setError("");
-    setStatus("Saving the design revision…");
+    setStatus("Saving the design revisionâ€¦");
     try {
       const snapshot = await captureProject();
       const { exportCellularReports } = await import("../../infra/cellular/reportExport.js");
       const { blob, name } = await exportCellularReports({
-        snapshot, settings: template, selection: { reports: selected, carrierIds, floorIds, metrics, bundle, allowPartial: !fullyReady && allowPartial, metadata, profile, engineeringData, viewerCompanion, viewerEngineering }, progress: setStatus,
+        snapshot, settings: template, selection: { reports: selected, carrierIds, floorIds, metrics, bundle, allowPartial: !fullyReady && allowPartial, metadata, profile, engineeringData, viewerCompanion, viewerEngineering, boqOptions: template.boqOptions }, progress: setStatus,
       });
       downloadBlob(blob, name);
       onClose();
@@ -126,7 +126,7 @@ export default function CellularReports({ plan, onClose, captureProject, onSaveS
       onCancel={(event) => { event.preventDefault(); if (!status) onClose(); }}>
       <header>
         <h2 id="cellular-report-title">Export cellular reports</h2>
-        <button type="button" disabled={Boolean(status)} onClick={onClose} aria-label="Close export reports">×</button>
+        <button type="button" disabled={Boolean(status)} onClick={onClose} aria-label="Close export reports">Ã—</button>
       </header>
       <fieldset disabled={Boolean(status)}>
         <div className="report-presets">
@@ -173,6 +173,7 @@ export default function CellularReports({ plan, onClose, captureProject, onSaveS
           <summary>Report settings, survey and rates</summary>
           <div className="report-fields">
             {field("company", "Company")}
+            {field("customer", "Customer")}
             {field("designer", "Designer")}
             {field("address", "Site address")}
             {field("siteId", "Site ID")}
@@ -191,7 +192,24 @@ export default function CellularReports({ plan, onClose, captureProject, onSaveS
             {textArea("observations", "Survey observations", { rows: 3 })}
             {textArea("itemCodes", "Item codes (part ID, item code per line)", { rows: 3 })}
             {textArea("rates", "Rates (part or service ID, amount per line)", { rows: 3 })}
-            {textArea("commercial", "Accessory and service rules (JSON)", { rows: 4, placeholder: '{"accessories":[{"id":"clamp","name":"Cable clamp","unit":"nos","basis":"feederMetres","per":2}]}' })}
+            {textArea("commercial", "Accessory and service rules (JSON)", { rows: 4, placeholder: '{"accessories":[{"id":"clamp","name":"Cable clamp","unit":"nos","basis":"feederMetres","per":2}]}' })}            {(selected.includes("boq") || selected.includes("costing")) && <section className="report-boq-options">
+              <h4>BOQ workbook</h4>
+              <label><input type="radio" name="boq-mode" checked={(template.boqOptions?.mode || "standard") === "standard"} onChange={() => setField("boqOptions", { ...template.boqOptions, mode: "standard" })} /> Standard BOQ</label>
+              <label><input type="radio" name="boq-mode" checked={template.boqOptions?.mode === "detailed"} onChange={() => setField("boqOptions", { ...template.boqOptions, mode: "detailed" })} /> Detailed engineering BOQ</label>
+              <details>
+                <summary>Advanced BOQ settings</summary>
+                <label><input type="checkbox" checked={template.boqOptions?.includeBuildingBoq !== false} onChange={(e) => setField("boqOptions", { ...template.boqOptions, includeBuildingBoq: e.target.checked })} /> Consolidated building BOQ</label>
+                <label><input type="checkbox" checked={template.boqOptions?.includeFloorSheets !== false} onChange={(e) => setField("boqOptions", { ...template.boqOptions, includeFloorSheets: e.target.checked })} /> Individual floor sheets</label>
+                <label><input type="checkbox" checked={template.boqOptions?.includeShared !== false} onChange={(e) => setField("boqOptions", { ...template.boqOptions, includeShared: e.target.checked })} /> Shared infrastructure</label>
+                <label><input type="checkbox" checked={template.boqOptions?.includeServiceBoq !== false} onChange={(e) => setField("boqOptions", { ...template.boqOptions, includeServiceBoq: e.target.checked })} /> Service BOQ</label>
+                <label><input type="checkbox" checked={Boolean(template.boqOptions?.includeZeroItems)} onChange={(e) => setField("boqOptions", { ...template.boqOptions, includeZeroItems: e.target.checked })} /> Include zero-quantity catalogue items</label>
+                <label><input type="checkbox" checked={Boolean(template.boqOptions?.includeFullSpecs)} onChange={(e) => setField("boqOptions", { ...template.boqOptions, includeFullSpecs: e.target.checked })} /> Include full technical specifications</label>
+                <label><input type="checkbox" checked={Boolean(template.boqOptions?.includeCostSummary)} onChange={(e) => setField("boqOptions", { ...template.boqOptions, includeCostSummary: e.target.checked })} /> Add cost summary from the rate card</label>
+                <label><input type="checkbox" checked={Boolean(template.boqOptions?.includeCalculationDetails)} onChange={(e) => setField("boqOptions", { ...template.boqOptions, includeCalculationDetails: e.target.checked })} /> Include calculation details</label>
+                <label><input type="checkbox" checked={template.boqOptions?.includeWarnings ?? template.boqOptions?.mode === "detailed"} onChange={(e) => setField("boqOptions", { ...template.boqOptions, includeWarnings: e.target.checked })} /> Include engineering warnings</label>
+                <label>Page size<select value={template.boqOptions?.pageSize || "A4"} onChange={(e) => setField("boqOptions", { ...template.boqOptions, pageSize: e.target.value })}><option>A4</option><option>A3</option></select></label>
+              </details>
+            </section>}
             <label>Survey photos (up to 8)
               <input type="file" accept="image/jpeg,image/png" multiple onChange={async (event) => {
                 const files = [...event.target.files];
