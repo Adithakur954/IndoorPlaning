@@ -69,5 +69,6 @@ export function cellStats(cells, metric = "rsrp") {
     max: stats.percentiles?.max ?? null,
     percentiles: stats.percentiles,
     noSignal: stats.cells.noSignal,
+    evaluatedAreaM2: stats.areaM2.evaluated,
   };
 }
