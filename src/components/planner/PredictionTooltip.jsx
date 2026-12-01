@@ -18,12 +18,15 @@ export default function PredictionTooltip({ svg, cells, areas, metric }) {
       const matrix = element.getScreenCTM();
       if (!matrix) return;
       const point = new DOMPoint(event.clientX, event.clientY).matrixTransform(matrix.inverse());
+      if (!areas.some((area) => inside(point.x, point.y, area)) ||
+        excluded.some((area) => inside(point.x, point.y, area))) {
+        hide();
+        return;
+      }
       const cell = cellAt(point.x, point.y);
-      const valid = cell && areas.some((area) => inside(point.x, point.y, area)) &&
-        !excluded.some((area) => inside(point.x, point.y, area));
       const bounds = element.parentElement.getBoundingClientRect();
       setHover({
-        cells, metric, value: valid ? cell.dbm : null,
+        cells, metric, value: cell?.dbm ?? null,
         x: event.clientX - bounds.left, y: event.clientY - bounds.top,
         right: event.clientX > bounds.left + bounds.width / 2,
         bottom: event.clientY > bounds.top + bounds.height / 2,

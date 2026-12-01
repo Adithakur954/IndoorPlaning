@@ -149,6 +149,7 @@ function upgradeSettings(s) {
 
 export function cellularOf(plan) {
   const c = plan?.cellular || {};
+  const approval = c.optimizationParts;
   return {
     version: 1,
     // imported models: antennas, and DAS parts (splitters, couplers, combiners)
@@ -164,6 +165,11 @@ export function cellularOf(plan) {
     sectors: Array.isArray(c.sectors) && c.sectors.length ? c.sectors : [{ id: "sector-1", name: "Sector 1" }],
     // DAS cables between parts (plan sources of kind "das") and antennas, see das.js
     cables: Array.isArray(c.cables) ? c.cables : [],
+    ...(approval && { optimizationParts: {
+      mode: approval.mode === "approved" ? "approved" : "catalogue",
+      ...Object.fromEntries(["antennas", "splitters", "couplers", "cables"].map((group) =>
+        [group, Array.isArray(approval[group]) ? approval[group].filter((id) => typeof id === "string") : []])),
+    } }),
     settings: upgradeSettings({ ...DEFAULT_SETTINGS, ...(c.settings || {}) }),
     prediction: c.prediction,
   };

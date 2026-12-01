@@ -11,6 +11,7 @@ import { buildRoutingGrid, pathTo, shortestFrom } from "../core/routing.js";
 import { areaOf, inside, pointsOf } from "../../utils/geometry.js";
 import { DEFAULT_WIFI_RULES } from "./catalogue.js";
 import { permanentLinkLengthM } from "./design.js";
+import { DEFAULT_AP_HEIGHT_M } from "./route3d.js";
 
 // Rooms we would not put switches in, and rooms that suit them.
 const UNSUITABLE = /bath|toilet|wc|restroom|shower|kitchen|lift|elevator|stair|garage|parking/i;
@@ -255,7 +256,8 @@ export function suggestRacks({
       const links = floorAps.map((ap) => {
         const route = pathTo(grid, tree, c, ap);
         if (!route) return Infinity;
-        const apDropM = Math.max(0, trayHeightM - (Number(ap.heightM) || 0));
+        // the AP's mounting height, else the same default as the design's route (route3d.js)
+        const apDropM = Math.abs(trayHeightM - (Number.isFinite(Number(ap.heightM)) && ap.heightM !== "" && ap.heightM != null ? Number(ap.heightM) : DEFAULT_AP_HEIGHT_M));
         return permanentLinkLengthM(route.horizontalM, apDropM, rules);
       });
       return { ...c, links };

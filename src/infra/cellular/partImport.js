@@ -1,3 +1,5 @@
+import { dasFrequencyRange } from "./engine/partCompatibility.js";
+
 // Importing DAS equipment from a datasheet table: a CSV file, or an Excel sheet
 // read into rows. There are two table formats:
 //   parts:  splitters, couplers, combiners and risers in one table; the `type`
@@ -218,7 +220,14 @@ export function partsFromRows(rows, sourceName = "imported file", existing = {})
     seen.set(key, line);
     const before = Object.values(existing[group] || {}).find((p) => sameModel(p.model || "", model));
     const id = before?.id || `imp-${type.slice(0, 2)}-${slug(model)}`;
+    // An abbreviated update of an existing model retains documented
+    // compatibility metadata when the import leaves those columns blank.
     const next = { id, ...entry, ...common };
+    for (const key of ["maxPowerW", "freqMinMHz", "freqMaxMHz", "fromMHz", "toMHz", "connector", "connectorFamily"])
+      if (next[key] == null && before?.[key] != null) next[key] = before[key];
+    const [minMHz, maxMHz] = dasFrequencyRange(next);
+    if (Number.isFinite(minMHz) && Number.isFinite(maxMHz) && minMHz >= maxMHz)
+      return bad("freq_min_mhz", "must be below the model's upper frequency limit");
     parts[group][id] = next;
   });
   for (const group of Object.keys(parts))
