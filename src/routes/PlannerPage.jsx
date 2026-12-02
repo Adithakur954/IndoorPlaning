@@ -2945,13 +2945,22 @@ Cancel: ${what} of the optimised design instead.`,
       setCableStartPort(null);
     }
   }, [tool]);
-  // DAS cables with an end on this floor (dashed when the other end is on another floor)
+  // DAS cable sections on this floor (including inter-floor feeds).
   const dasCables = useMemo(() => {
     const sources = new Map(plan.sources.map((source) => [source.id, source]));
+    const floors = new Map(plan.floors.map((floor) => [floor.id, floor]));
     return (plan.cellular?.cables || []).flatMap((c) => {
       const route = cableRoute(plan, c);
       if (route.length < 2 || !route.some((p) => p.floorId === floorId)) return [];
-      const otherFloor = route[0].floorId !== route[route.length - 1].floorId;
+      const floorLinks = new Set();
+      for (let i = 1; i < route.length; i++) {
+        const from = route[i - 1].floorId, to = route[i].floorId;
+        if (from === to || (from !== floorId && to !== floorId)) continue;
+        const outgoing = from === floorId;
+        const other = outgoing ? to : from;
+        const rise = Number(floors.get(to)?.elevation) - Number(floors.get(from)?.elevation);
+        floorLinks.add(`${outgoing ? "To" : "From"} ${floors.get(other)?.name || other}${rise < 0 ? " ↓" : rise > 0 ? " ↑" : ""}`);
+      }
       // the runs of the route on this floor (bends included)
       const runs = [];
       let run = [];
@@ -2965,27 +2974,13 @@ Cancel: ${what} of the optimised design instead.`,
       if (run.length) runs.push(run);
       // a cable that only touches this floor at one end: a short stub toward the shaft
       const drawn = runs.map((r) => (r.length > 1 ? r : [r[0], { x: r[0].x + 1.2, z: r[0].z - 1.2 }]));
-      // Use the longest visible section to leave room for equipment labels at the ends.
-      let longest = -1;
-      let anchor;
-      for (const run of drawn) {
-        for (let i = 1; i < run.length; i++) {
-          const a = run[i - 1];
-          const b = run[i];
-          const span = Math.hypot(b.x - a.x, b.z - a.z);
-          if (span > longest) {
-            longest = span;
-            anchor = { x: (a.x + b.x) / 2, z: (a.z + b.z) / 2 };
-          }
-        }
-      }
       return [{
         id: c.id,
-        otherFloor,
+        otherFloor: floorLinks.size > 0,
+        floorLink: [...floorLinks].join(" / "),
         runs: drawn,
         // ends and bends in order (bend j is route[j + 1]), for reshaping the cable
         route,
-        anchor,
         isTap: c.port === "tap",
         lengthM: cableLengthM(plan, c),
         estimated: cableLengthEstimated(plan, c),
