@@ -1,0 +1,99 @@
+const FEED_COLORS = ["#1d4ed8", "#b45309", "#047857", "#7e22ce", "#be123c", "#0e7490"];
+
+function indexWires(cables, endpoint) {
+  const indexed = new Map();
+  for (const cable of cables) {
+    const id = cable[endpoint];
+    if (!indexed.has(id)) indexed.set(id, []);
+    indexed.get(id).push(cable);
+  }
+  return indexed;
+}
+
+// Use the whole network, so a shaft keeps its feed even if the BTS is hidden.
+export function schematicFeeds(sources, cables) {
+  const sourcesById = new Map(sources.map((source) => [source.id, source]));
+  const outgoing = indexWires(cables, "from");
+  const feeds = sources.filter((source) => source.dasType === "source").map((source, index) => ({
+    id: source.id,
+    name: source.name || "BTS",
+    color: FEED_COLORS[index % FEED_COLORS.length],
+  }));
+  const nodeFeeds = new Map();
+  const cableFeeds = new Map();
+  const add = (index, id, feed) => {
+    if (!index.has(id)) index.set(id, new Set());
+    index.get(id).add(feed);
+  };
+  for (const feed of feeds) {
+    const stack = [feed.id];
+    const visited = new Set();
+    while (stack.length) {
+      const id = stack.pop();
+      if (visited.has(id)) continue;
+      visited.add(id);
+      add(nodeFeeds, id, feed.id);
+      for (const cable of outgoing.get(id) || []) {
+        const target = sourcesById.get(cable.to);
+        if (!target || target.dasType === "source") continue;
+        add(cableFeeds, cable.id, feed.id);
+        stack.push(cable.to);
+      }
+    }
+  }
+  return { feeds, nodeFeeds, cableFeeds };
+}
+
+export function schematicTrace(cables, selected) {
+  const edge = selected.type === "cable" ? cables.find((cable) => cable.id === selected.id) : null;
+  const wireIds = new Set(edge ? [edge.id] : []);
+  const nodeIds = new Set();
+  if (selected.type === "cable" && !edge) return { wireIds, nodeIds };
+  const walk = (start, endpoint, next) => {
+    const indexed = indexWires(cables, endpoint);
+    const visited = new Set();
+    const stack = [start];
+    while (stack.length) {
+      const id = stack.pop();
+      if (visited.has(id)) continue;
+      visited.add(id);
+      nodeIds.add(id);
+      for (const cable of indexed.get(id) || []) {
+        wireIds.add(cable.id);
+        stack.push(cable[next]);
+      }
+    }
+  };
+  walk(edge?.from ?? selected.id, "to", "from");
+  walk(edge?.to ?? selected.id, "from", "to");
+  return { wireIds, nodeIds };
+}
+
+export const SHAFT_LANE_SPACING = 12;
+export const SHAFT_LANE_START = 24;
+
+// Run vertical feeders in distinct slots beside the source column. Their
+// schematic coordinates are independent of the cable path on the floor plan.
+export function schematicWireLanes(cables, positions, items) {
+  const departures = indexWires(cables, "from");
+  const crossByColumn = new Map();
+  const wires = new Map();
+  for (const outputs of departures.values()) {
+    const sorted = [...outputs].sort((a, b) => positions.get(a.to).y - positions.get(b.to).y);
+    sorted.forEach((cable, index) => {
+      const cross = items.get(cable.from).floorId !== items.get(cable.to).floorId;
+      wires.set(cable.id, { cross, outputIndex: index, outputCount: sorted.length });
+      if (!cross) return;
+      const column = positions.get(cable.from).x;
+      if (!crossByColumn.has(column)) crossByColumn.set(column, []);
+      crossByColumn.get(column).push(cable);
+    });
+  }
+  for (const cablesInColumn of crossByColumn.values()) {
+    cablesInColumn.sort((a, b) => positions.get(a.to).y - positions.get(b.to).y);
+    cablesInColumn.forEach((cable, index) => {
+      wires.get(cable.id).lane = SHAFT_LANE_START + index * SHAFT_LANE_SPACING;
+    });
+  }
+  return wires;
+}

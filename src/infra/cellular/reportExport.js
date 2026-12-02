@@ -2,14 +2,14 @@
 import { buildCellularReportData, carrierHeading } from "./reportData.js";
 import { assertReportSnapshot, createReportSnapshot, isReportSnapshot } from "../export/reportSnapshot.js";
 import { sha256Hex } from "../export/checksum.js";
-import { documentControlRows } from "../export/reportCentre.js";
+import { documentControlRows, reportDocumentIds } from "../export/reportCentre.js";
 
 const XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
 const PPTX = "application/vnd.openxmlformats-officedocument.presentationml.presentation";
 const shortName = (value) => String(value).normalize("NFKC").replace(/[^\p{L}\p{N}._-]+/gu, "-").replace(/^[-.]+|[-.]+$/g, "").slice(0, 80) || "project";
 
 export const FOLDERS = Object.freeze([
-  { id: "01_Design_Plans", label: "Design drawings and schematics" },
+  { id: "01_Design_Plans", label: "Design report and floor drawings" },
   { id: "02_RF_Predictions", label: "Coverage reports per carrier and metric, comparison and compliance" },
   { id: "03_BOQ", label: "Bill of quantities and costing" },
   { id: "04_Link_Budget", label: "Link budgets, port power and EIRP" },
@@ -18,7 +18,7 @@ export const FOLDERS = Object.freeze([
   { id: "07_Engineering_Data", label: "Statistics and provenance as data files" },
 ]);
 function folderOf(suffix) {
-  if (/design\.pdf$|schematic\.pdf$/i.test(suffix)) return "01_Design_Plans";
+  if (/design-report\.pdf$/i.test(suffix)) return "01_Design_Plans";
   if (/coverage|comparison|compliance/.test(suffix)) return "02_RF_Predictions";
   if (/boq|costing/.test(suffix)) return "03_BOQ";
   if (/link-budget|Cable_Schedule/.test(suffix)) return "04_Link_Budget";
@@ -196,6 +196,7 @@ async function customerModelFiles(data, selection) {
 }
 
 export async function exportCellularReports({ project: projectArg, snapshot = null, settings, selection, progress, maps = null }) {
+  selection = { ...selection, reports: reportDocumentIds(selection.reports) };
   if (!selection.reports.length) throw Error("Select at least one report.");
   const project = isReportSnapshot(snapshot) ? snapshot.project : projectArg;
   if (!project?.plan) throw Error("The saved project snapshot is unavailable.");
@@ -224,12 +225,10 @@ export async function exportCellularReports({ project: projectArg, snapshot = nu
       data.skipped.push({ document, reason: problem.message, status: "unavailable" });
     }
   };
-  if (selected.some((id) => ["design", "schematic", "coverage", "coverageBook", "comparison"].includes(id))) {
+  if (selected.some((id) => ["design", "coverage", "coverageBook", "comparison"].includes(id))) {
     const { designPdf, coveragePdfs } = await import("./reportPdf.js");
     if (selected.includes("design"))
-      await attempt("design", async () => ({ suffix: "design.pdf", bytes: await designPdf(data, progress), type: "application/pdf" }));
-    if (selected.includes("schematic"))
-      await attempt("schematic", async () => ({ suffix: "DAS_Schematic.pdf", bytes: await designPdf(data, progress, { schematicOnly: true }), type: "application/pdf" }));
+      await attempt("design", async () => ({ suffix: "design-report.pdf", bytes: await designPdf(data, progress), type: "application/pdf" }));
     if (selected.includes("coverage")) await attempt("coverage", () => coveragePdfs(data, ["coverage"], progress));
     if (selected.includes("coverageBook")) await attempt("coverageBook", () => coveragePdfs(data, ["coverageBook"], progress));
     if (selected.includes("comparison") && data.coverage.filter((c) => !c.notComparable).length > 1)

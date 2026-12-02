@@ -51,6 +51,43 @@ export function reportSectorStyles(nodes, cables, sectors) {
   };
 }
 
+// Group floor changes into feeder branches, following intervening same-floor
+// equipment. A second downstream branch gets its own lane on the diagram.
+export function trunkBranches(cables) {
+  const linked = cables.filter(({ fromNode, toNode }) => fromNode && toNode);
+  const incoming = new Map(linked.map((cable) => [cable.to, cable]));
+  const crossing = linked.filter(({ fromNode, toNode }) => fromNode.floorId !== toNode.floorId);
+  const crossingIds = new Set(crossing.map(({ id }) => id));
+  const children = new Map();
+  const roots = [];
+  for (const cable of crossing) {
+    const seen = new Set([cable.id]);
+    let upstream = incoming.get(cable.from);
+    while (upstream && !seen.has(upstream.id) && !crossingIds.has(upstream.id)) {
+      seen.add(upstream.id);
+      upstream = incoming.get(upstream.from);
+    }
+    if (!upstream || seen.has(upstream.id)) {
+      roots.push(cable);
+    } else {
+      if (!children.has(upstream.id)) children.set(upstream.id, []);
+      children.get(upstream.id).push(cable);
+    }
+  }
+  const branches = [];
+  const visited = new Set();
+  for (const first of [...roots, ...crossing]) {
+    if (visited.has(first.id)) continue;
+    const branch = [];
+    for (let cable = first; cable && !visited.has(cable.id); cable = children.get(cable.id)?.[0]) {
+      branch.push(cable);
+      visited.add(cable.id);
+    }
+    branches.push(branch);
+  }
+  return branches;
+}
+
 // Keep all equipment on its floor and place successive passive stages in
 // adjacent columns. Invalid cyclic parts still appear in the final column.
 export function floorTopology(nodes, cables) {

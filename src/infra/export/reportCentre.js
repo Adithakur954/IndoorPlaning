@@ -25,7 +25,7 @@ export const REPORT_SECTIONS = Object.freeze([
   { id: "documentControl", label: "Document control page" },
   { id: "summary", label: "Project summary" },
   { id: "floorPlans", label: "Floor plans and equipment" },
-  { id: "schematics", label: "Trunking and wiring schematics" },
+  { id: "schematics", label: "Trunking diagram" },
   { id: "coverageMaps", label: "Coverage maps per floor" },
   { id: "roomStatistics", label: "Room statistics" },
   { id: "buildingSummary", label: "Building summary, histogram and CDF" },
@@ -37,8 +37,7 @@ export const REPORT_CENTRE_DOCUMENTS = Object.freeze([
   { id: "wifi-report", network: "wifi", label: "Wi-Fi engineering report (DOCX)", format: "docx" },
   { id: "wifi-cabling-workbook", network: "wifi", label: "Wi-Fi cabling workbook", format: "xlsx" },
   { id: "wifi-cabling-presentation", network: "wifi", label: "Wi-Fi cabling presentation", format: "pptx" },
-  { id: "design", network: "cellular", label: "Cellular design PDF", format: "pdf" },
-  { id: "schematic", network: "cellular", label: "DAS schematic PDF", format: "pdf" },
+  { id: "design", network: "cellular", label: "Design Report PDF", format: "pdf" },
   { id: "coverage", network: "cellular", label: "Cellular coverage PDFs (per carrier and metric)", format: "pdf" },
   { id: "coverageBook", network: "cellular", label: "Frequency-wise prediction PDF", format: "pdf" },
   { id: "comparison", network: "cellular", label: "Cellular coverage comparison PDF", format: "pdf" },
@@ -128,9 +127,11 @@ export function documentControlRows(meta, { title = "", snapshotKey = null, gene
  * floors, metrics, document control and packaging. Legacy cellular and Wi-Fi
  * callers pass their own fields; this keeps one shape for the snapshot.
  */
+export const reportDocumentIds = (ids) => [...new Set((ids ?? []).map((id) => id === "schematic" ? "design" : id))];
+
 export function reportCentreSelection(raw = {}, plan = {}) {
   const known = new Set(REPORT_CENTRE_DOCUMENTS.map((d) => d.id));
-  const documents = [...new Set(raw.documents || [])];
+  const documents = reportDocumentIds(raw.documents);
   const unknown = documents.filter((d) => !known.has(d));
   if (unknown.length) throw Error(`Unknown report document: ${unknown.join(", ")}.`);
   const floors = new Set((plan.floors || []).map((f) => f.id));

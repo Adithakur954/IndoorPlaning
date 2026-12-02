@@ -8,7 +8,7 @@ const navy = "FF153E37";
 const floorName = (data, id) => data.floors.find((f) => f.id === id)?.name ?? id;
 const formula = (expression, result) => ({ formula: expression, result });
 
-export function engineeringSheet(book, data, name, groups, rows, { freeze = 2, print = true } = {}) {
+export function engineeringSheet(book, data, name, groups, rows, { freeze = 2, print = true, title = name, note } = {}) {
   const columns = groups.flatMap(([, fields]) => fields);
   if (columns.length > 16384) throw Error(`${name} exceeds Excel's column limit. Export fewer carriers or use the normalized path worksheet.`);
   const ws = book.addWorksheet(name, {
@@ -25,8 +25,9 @@ export function engineeringSheet(book, data, name, groups, rows, { freeze = 2, p
     cell.fill = { type: "pattern", pattern: "solid", fgColor: { argb: fill } };
     cell.alignment = { vertical: "middle", wrapText: true };
   };
-  span(1, 1, columns.length, name, navy, "FFFFFFFF");
-  span(2, 1, columns.length, [data.name, data.meta?.documentRef, data.meta?.revision && `Rev ${data.meta.revision}`, data.scope?.label].filter(Boolean).join(" | "), cyan, navy);
+  span(1, 1, columns.length, title, navy, "FFFFFFFF");
+  span(2, 1, columns.length, [data.name, data.meta?.company || data.settings?.company, data.meta?.documentRef,
+    data.meta?.revision && `Rev ${data.meta.revision}`, data.scope?.label, note].filter(Boolean).join(" | "), cyan, navy);
   ws.getRow(1).height = 27;
   ws.getRow(2).height = 21;
   let first = 1;
@@ -58,8 +59,8 @@ const identityFull = [
 const full = ({ row, carrier }) => [row.pathId, row.node.id, carrier.operator || carrier.name, carrier.technology, carrier.band,
   carrier.bandwidthMHz, row.source, row.sourceId, row.sourcePort];
 const clientPower = [
-  ["Sys Out Pwr (dBm)", 16, num], ["Total DAS Gain/Loss (dB)", 19, num], ["Antenna Gain (dBi)", 16, num],
-  ["Antenna EIRP (dBm)", 17, num], ["Total Passive Gain/Loss (dB)", 21, num],
+  ["Sys Out Pwr (dBm)", 13, num], ["Total DAS Gain/Loss (dB)", 15, num], ["Antenna Gain (dBi)", 12, num],
+  ["Antenna EIRP (dBm)", 13, num], ["Total Passive Gain/Loss (dB)", 16, num],
 ];
 const signedLoss = (loss) => Number.isFinite(loss) ? -loss : undefined;
 const clientPowerValues = ({ row }) => [row.sourcePower, signedLoss(row.loss), row.gain, row.eirp,
@@ -81,8 +82,11 @@ function powerValues({ row }, { min, max } = {}) {
 }
 
 export function linkEngineeringSheets(book, data) {
+  const floorOrder = new Map(data.floors.map((floor, i) => [floor.id, i]));
   const paths = data.budgets.flatMap(({ carrier, rows }) =>
-    rows.map((row) => ({ carrier, row, floor: floorName(data, row.node.floorId) })));
+    [...rows].sort((a, b) => (floorOrder.get(a.node.floorId) ?? Infinity) - (floorOrder.get(b.node.floorId) ?? Infinity)
+      || String(a.node.name).localeCompare(String(b.node.name), undefined, { numeric: true }))
+      .map((row) => ({ carrier, row, floor: floorName(data, row.node.floorId) })));
   const sections = new Map(lossSections.map(([key]) => [key, new Map()]));
   const modelsByPath = paths.map(({ row }) => {
     const models = new Map();
@@ -90,7 +94,7 @@ export function linkEngineeringSheets(book, data) {
       const key = lossSection(step);
       const id = JSON.stringify([key, step.partId || step.model || step.kind]);
       if (!sections.get(key).has(id))
-        sections.get(key).set(id, [step.manufacturer, step.model || step.partId || step.kind, step.partNumber].filter(Boolean).join(" / "));
+        sections.get(key).set(id, step.model || step.partNumber || step.partId || step.kind);
       if (!models.has(id)) models.set(id, []);
       models.get(id).push(step);
     }
@@ -99,24 +103,35 @@ export function linkEngineeringSheets(book, data) {
   const modelValue = (steps, key) => !steps?.length ? undefined
     : key === "cable" ? steps.every((s) => Number.isFinite(s.lengthM)) ? steps.reduce((sum, s) => sum + s.lengthM, 0) : undefined
       : steps.reduce((sum, s) => sum + s.quantity, 0);
-  const clientIdentity = [["Antenna ID", 19], ["Operator", 19], ["System ID", 36], ["Floor", 16]];
-  const clientValues = ({ floor, row, carrier }) => [row.node.name, carrier.operator || carrier.name,
-    [`${carrier.freqMHz} MHz`, carrier.technology, carrier.band, row.sector].filter(Boolean).join(" / "), floor];
-  const subtotal = (title) => [`${title} subtotal (dB)`, 19, num];
-  const groups = [["Antenna and system", clientIdentity], ...lossSections.map(([key, title]) => [title, [
-    ...[...sections.get(key).values()].map((name) => [`${name} / ${key === "cable" ? "Length (m)" : "Qty"}`, 26, key === "cable" ? num : whole]),
+  const clientIdentity = [["Antenna ID", 21], ["Operator", 14], ["System ID", 32]];
+  const clientValues = ({ floor, row, carrier }) => {
+    const name = row.node.name;
+    const level = /^([0-9]+)(?:st|nd|rd|th) Floor$/i.exec(floor)?.[1];
+    const antennaId = /^A\d+$/i.test(name) && floor
+      ? `${level ? `${level}F` : floor === "Ground Floor" ? "GF" : floor === "Basement Floor" ? "BF" : floor}-${name}`
+      : name;
+    const frequency = carrier.freqMHz >= 1000 ? `${carrier.freqMHz / 1000} GHz` : `${carrier.freqMHz} MHz`;
+    return [antennaId, carrier.operator || carrier.name, [frequency, carrier.technology === "NR" ? "5G NR" : carrier.technology, row.sector].filter(Boolean).join(" - ")];
+  };
+  const subtotal = (title) => [`${title} subtotal (dB)`, 15, num];
+  const groupNames = { through: "Coupler - Through", tap: "Coupler - Tap", splitter: "Splitter", cable: "Cable", other: "Other components" };
+  const groups = [["Antenna and system", clientIdentity], ...lossSections.map(([key, title]) => [groupNames[key], [
+    ...[...sections.get(key).values()].map((name) => [`${name}\n${key === "cable" ? "Length (m)" : "Qty"}`, 19, key === "cable" ? num : whole]),
     subtotal(title),
   ]]), ["Summary", clientPower]];
   const ws = engineeringSheet(book, data, "Horizontal link budget", groups, paths.map((p, index) => [
     ...clientValues(p),
     ...lossSections.flatMap(([key]) => [...[...sections.get(key).keys()].map((id) => modelValue(modelsByPath[index].get(id), key)), signedLoss(p.row.totals[key])]),
     ...clientPowerValues(p),
-  ]), { freeze: clientIdentity.length });
+  ]), {
+    freeze: clientIdentity.length,
+    title: "Downlink Link Budget Report",
+    note: data.budgets.some(({ errors, warnings, rows }) => errors?.length || warnings?.length || rows.some((row) => row.warnings?.length))
+      ? "See Budget notes for route estimates and warnings" : undefined,
+  });
   ws.pageSetup.fitToWidth = 0;
-  ws.pageSetup.printTitlesColumn = "A:D";
-  engineeringSheet(book, data, "Printable power summary", [["Antenna and system", clientIdentity],
-    ["Distribution gain/loss (dB)", lossSections.map(([, name]) => subtotal(name))], ["Summary", clientPower]],
-  paths.map((p) => [...clientValues(p), ...lossSections.map(([key]) => signedLoss(p.row.totals[key])), ...clientPowerValues(p)]));
+  ws.pageSetup.printTitlesColumn = "A:C";
+  ws.getRow(4).height = 43;
   const schedule = engineeringSheet(book, data, "Antenna schedule", [["Antenna and carrier", [...identityColumns, ...identityFull]],
     ["Installation", [["Model", 24], ["Type", 14], ["Mount height (m)", 15, num], ["Azimuth (°)", 14, num], ["Tilt (°)", 13, num], ["Mount", 14]]],
     ["Cable and passive losses", [["Cable loss (dB)", 14, num], ["Remaining passive loss (dB)", 17, num]]],
@@ -138,7 +153,8 @@ export function linkEngineeringSheets(book, data) {
       }],
     });
   }
-  engineeringSheet(book, data, "Detailed path steps", [["Antenna and carrier", [...identityColumns, ["Path ID", 28], ["Step", 8, whole]]],
+  schedule.state = "hidden";
+  const detail = engineeringSheet(book, data, "Detailed path steps", [["Antenna and carrier", [...identityColumns, ["Path ID", 28], ["Step", 8, whole]]],
     ["Component", [["Component or cable ID", 25], ["Label", 36], ["Category", 15], ["Catalogue ID", 20], ["Manufacturer", 21], ["Model", 23], ["Part number", 20],
       ["From floor", 16], ["To floor", 16], ["Input port", 14], ["Output / path port", 15], ["Destination port", 15], ["Quantity", 11, whole]]],
     ["RF trace", [["Input (dBm)", 14, num], ["Loss (dB)", 13, num], ["Gain (dB)", 13, num], ["Cable (m)", 13, num],
@@ -147,6 +163,7 @@ export function linkEngineeringSheets(book, data) {
     s.partId, s.manufacturer, s.model, s.partNumber, floorName(data, s.fromFloorId), floorName(data, s.toFloorId), s.inputPort, s.port, s.destinationPort, s.quantity,
     s.inputPower, s.lossDb, s.gainDb, s.lengthM, s.lengthM > 0 && Number.isFinite(s.lossDb) ? s.lossDb * 100 / s.lengthM : undefined,
     s.powerAfterDbm, s.cumulativeLoss, s.lengthBasis])));
+  detail.state = "hidden";
 }
 
 export function cableEngineeringSheets(book, data) {

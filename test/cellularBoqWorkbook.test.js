@@ -204,10 +204,18 @@ test("standard multi-floor workbook opens and reconciles per-floor, shared, cabl
   const building = opened.getWorksheet("Building BOQ");
   const floorSheets = floors.map((floor) => opened.getWorksheet(floor.name));
   const shared = opened.getWorksheet("Shared Infrastructure");
+  assert.equal(building.columnCount, 7);
+  assert.equal(building.getCell("A1").value, "Site Name");
+  assert.equal(building.getCell("A3").value, "Specification for IBS BOQ");
+  assert.deepEqual(building.getRow(4).values.slice(1), [
+    "S. No.", "Item Code", "Item Name", "Unit", "Quantity", "Buffer Quantity", "Total Qty",
+  ]);
+  assert.equal(building.getCell("A5").value, "Antennas");
+  assert.ok(floorSheets.every(Boolean));
   for (const item of boqModel.rows.filter((row) => row.totalDesignQty > 0)) {
     let buildingRow;
     building.eachRow((row) => {
-      if (row.getCell(4).value === item.name) buildingRow = row;
+      if (row.getCell(3).value === item.supplyName) buildingRow = row;
     });
     assert.ok(buildingRow, `missing building row for ${item.name}`);
     const designCol = buildingRow.getCell(building.columnCount - 2);
@@ -228,21 +236,29 @@ test("standard multi-floor workbook opens and reconciles per-floor, shared, cabl
       `${item.name} allocations must reconcile`,
     );
     assert.equal(typeof designCol.value.formula, "string");
+    assert.match(designCol.value.formula, /^ROUND\(/);
     assert.ok(
       Number(buildingRow.getCell(building.columnCount).value.result) >=
         item.totalDesignQty,
     );
   }
   assert.equal(
-    building.views[0].xSplit,
+    building.views[0].ySplit,
     4,
-    "freeze item identification columns on wide matrices",
+    "keep the supply header visible while scrolling",
   );
   assert.equal(building.pageSetup.orientation, "landscape");
   assert.equal(
     opened.getWorksheet("BOQ Summary").getCell(5, 1).value,
     "Customer",
   );
+  const summary = opened.getWorksheet("BOQ Summary");
+  let cableSubtotal;
+  summary.eachRow((row) => {
+    if (row.getCell(1).value === "Total rf feeder cables") cableSubtotal = row.getCell(2).value;
+  });
+  assert.equal(cableSubtotal.result, 37.25);
+  assert.match(cableSubtotal.formula, /^SUM\('Building BOQ'!E\d+:E\d+\)$/);
   assert.equal(
     opened.getWorksheet("Ground Floor").getCell(6, 1).value.text,
     "Back to BOQ Summary",
@@ -300,6 +316,32 @@ test("zero-quantity catalogue mode remains separate from the default standard wo
   });
   assert.ok(expanded.rows.length > standard.rows.length);
   assert.ok(expanded.rows.some((row) => row.totalDesignQty === 0));
+});
+
+test("building supply uses approved descriptions and includes calculated accessories only once", async () => {
+  const plan = multiFloorPlan();
+  plan.sources.push(newDasPart(plan, "riser", "f1", { x: 1, z: 1 }, "shaft"));
+  const settings = reportSettings({
+    itemCodes: "s2,CODE-2W",
+    itemDescriptions: "s2,Approved splitter model, two way",
+    commercial: JSON.stringify({ accessories: [{ id: "clips", name: "Clips", basis: "antennas", factor: 4, unit: "nos", bufferPct: 25 }] }),
+  });
+  const data = await buildCellularReportData({ project: { name: "Supply test", plan }, settings, selection: { reports: ["boq"] } });
+  const model = data.boqModel;
+  assert.ok(!model.rows.some(({ partId }) => partId === "riser"));
+  const splitter = model.rows.find(({ partId }) => partId === "s2");
+  assert.equal(splitter.supplyName, "Approved splitter model, two way");
+  assert.equal(splitter.code, "CODE-2W");
+  const clips = model.rows.find(({ partId }) => partId === "clips");
+  assert.deepEqual([clips.totalDesignQty, clips.bufferQty, clips.finalQty], [8, 2, 10]);
+  const book = new ExcelJS.Workbook();
+  await book.xlsx.load(await cellularEngineeringWorkbook(data));
+  const clipRows = [];
+  book.getWorksheet("Building BOQ").eachRow((row) => {
+    if (row.getCell(3).value === "Clips") clipRows.push(row);
+  });
+  assert.equal(clipRows.length, 1);
+  assert.match(clipRows[0].getCell(6).value.formula, /\*25\/100/);
 });
 
 test("report data attaches the BOQ model to the immutable export path and prices configured services", async () => {

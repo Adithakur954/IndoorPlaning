@@ -4,7 +4,8 @@ import { rangesColorFn } from "../../utils/heatmapImage.js";
 import { carrierHeading, signalName } from "./reportData.js";
 import { PAGE_SIZES, documentControlRows, sectionOn } from "../export/reportCentre.js";
 import { equipmentSymbol, equipmentSymbols } from "./equipmentSymbols.js";
-import { floorTopology, reportSectorStyles } from "./reportTopology.js";
+import { reportSectorStyles, trunkBranches } from "./reportTopology.js";
+import { schematicFeeds } from "./schematicWires.js";
 
 const INK = rgb(0.12, 0.22, 0.24);
 const PALE = rgb(0.92, 0.96, 0.95);
@@ -29,7 +30,7 @@ function truncate(font, value, size, width) {
   return shortened + "...";
 }
 
-async function documentFor(data, title) {
+async function documentFor(data, title, { drawing = false } = {}) {
   const pdf = await PDFDocument.create();
   const meta = data.meta || null;
   pdf.setTitle(`${data.name} - ${title}`);
@@ -42,15 +43,17 @@ async function documentFor(data, title) {
     const face = strong ? bold : font;
     page.drawText(truncate(face, value, size, width), { x, y, size, font: face, color: INK });
   }
-  const overviewPages = new Set();
-  function page(heading, subheading, dimensions) {
-    const [w, h] = dimensions || [WIDTH, HEIGHT];
-    const p = pdf.addPage([w, h]);
-    if (dimensions) overviewPages.add(p);
-    p.drawRectangle({ x: 0, y: h - 85, width: w, height: 85, color: PALE });
-    p.drawRectangle({ x: PAD, y: h - 51, width: 3, height: 30, color: ACCENT });
-    text(p, heading, PAD + 12, h - 43, 21, w - 92, true);
-    if (subheading) text(p, subheading, PAD + 12, h - 71, 11, w - 92);
+  function page(heading, subheading) {
+    const p = pdf.addPage([WIDTH, HEIGHT]);
+    if (drawing) {
+      p.drawLine({ start: { x: PAD, y: HEIGHT - 77 }, end: { x: WIDTH - PAD, y: HEIGHT - 77 }, thickness: 0.6, color: ACCENT });
+    } else {
+      p.drawRectangle({ x: 0, y: HEIGHT - 85, width: WIDTH, height: 85, color: PALE });
+      p.drawRectangle({ x: PAD, y: HEIGHT - 51, width: 3, height: 30, color: ACCENT });
+    }
+    const x = drawing ? PAD : PAD + 12;
+    text(p, heading, x, HEIGHT - 43, 21, WIDTH - x - PAD, true);
+    if (subheading) text(p, subheading, x, HEIGHT - (drawing ? 67 : 71), drawing ? 10 : 11, WIDTH - x - PAD);
     return p;
   }
   async function picture(page, map, box) {
@@ -99,12 +102,7 @@ async function documentFor(data, title) {
     }
     // A3: the A4 layout scaled up (vectors and text stay sharp)
     const size = PAGE_SIZES[meta?.pageSize] || PAGE_SIZES.A4;
-    for (const p of pages) {
-      if (overviewPages.has(p)) {
-        const fit = Math.min(1, 14000 / Math.max(p.getWidth(), p.getHeight()));
-        if (fit < 1) p.scale(fit, fit);
-      } else if (size.id !== "A4") p.scale(size.widthPt / WIDTH, size.heightPt / HEIGHT);
-    }
+    if (size.id !== "A4") for (const p of pages) p.scale(size.widthPt / WIDTH, size.heightPt / HEIGHT);
     return pdf.save();
   }
   // wrapped text; returns the y below the last line
@@ -214,180 +212,147 @@ function sectorLine(page, start, end, styles, thickness = 1.3) {
   });
 }
 
-function wiringPages(doc, data, styles, cables, heading, caption) {
-  const children = new Map(), endpoints = new Set(), fed = new Set();
-  for (const cable of cables) {
-    if (!children.has(cable.from)) children.set(cable.from, []);
-    children.get(cable.from).push(cable);
-    endpoints.add(cable.from);
-    endpoints.add(cable.to);
-    fed.add(cable.to);
-  }
-  const rows = [], visited = new Map();
-  for (const id of [...[...endpoints].filter((key) => !fed.has(key)), ...endpoints]) {
-    if (visited.has(id)) continue;
-    const pending = [{ id, depth: 0 }];
-    while (pending.length) {
-      const row = pending.pop();
-      const index = rows.length;
-      const reference = visited.get(row.id);
-      rows.push({ ...row, reference });
-      if (reference !== undefined) continue;
-      visited.set(row.id, index);
-      for (const cable of [...(children.get(row.id) || [])].reverse())
-        pending.push({ id: cable.to, parent: index, depth: row.depth + 1, cable });
-    }
-  }
-  const legendHeight = sectorLegendHeight(styles, WIDTH);
-  const limit = Math.max(1, Math.min(18, Math.floor((415 - legendHeight) / 22)));
-  const position = (index) => ({ x: PAD + 10 + Math.min(rows[index].depth, 12) * 15, y: 465 - (index % limit) * 22 });
-  for (let offset = 0; offset < Math.max(rows.length, 1); offset += limit) {
-    const p = doc.page(heading, caption);
-    doc.text(p, "NETWORK TOPOLOGY", PAD, 490, 9, 465, true);
-    doc.text(p, `FEEDER / OUTPUT PORT  |  SHEET ${offset / limit + 1} OF ${Math.max(1, Math.ceil(rows.length / limit))}`, 451, 490, 9, 350, true);
-    rows.slice(offset, offset + limit).forEach(({ id, parent, depth, cable, reference }, i) => {
-      const index = offset + i;
-      const { x, y } = position(index);
-      const node = data.nodes.get(id);
-      const lineStyles = cable ? styles.forCable(cable.id) : [];
-      if (parent !== undefined) {
-        const start = position(parent);
-        const sx = x === start.x ? x - 9 : start.x;
-        const sy = parent < offset ? 479 : start.y - 7;
-        sectorLine(p, { x: sx, y: sy }, { x: sx, y }, lineStyles);
-        sectorLine(p, { x: sx, y }, { x: x - 7, y }, lineStyles);
-      }
-      symbolAt(p, equipmentSymbol(node), x, y);
-      const fromEarlier = parent !== undefined && parent < offset ? ` | from #${parent + 1}` : "";
-      const link = reference === undefined ? "" : ` | see #${reference + 1}`;
-      doc.text(p, `#${index + 1}  ${node?.name || id} | ${floorOf(data, node?.floorId)}${fromEarlier}${link}`, x + 10, y - 3, 9, 437 - x, depth === 0);
-      if (cable) {
-        doc.text(p, [cable.port, cable.label, `${cable.length.toFixed(2)} m`, cable.lengthBasis].filter(Boolean).join(" | "), 451, y, 8, 350);
-        doc.text(p, lineStyles.map((sector) => sector.name || sector.id).join(" + "), 451, y - 9, 7, 350);
-      }
-    });
-    if (!rows.length) doc.text(p, "No cable connections on this section.", PAD, 455);
-    sectorLegend(doc, p, styles, 55 + legendHeight);
-  }
-}
-
-function buildingTopologyPage(doc, data, styles, floors) {
-  const floorIds = new Set(floors.map(({ id }) => id));
-  const cables = data.cables.filter(({ fromNode, toNode }) => floorIds.has(fromNode?.floorId) && floorIds.has(toNode?.floorId));
-  const crossing = cables.filter(({ fromNode, toNode }) => fromNode.floorId !== toNode.floorId);
-  const local = cables.filter(({ fromNode, toNode }) => fromNode.floorId === toNode.floorId);
-  // Put riser tracks in plan left-to-right order, while keeping a distinct
-  // track for each actual physical cable between levels.
-  crossing.sort((a, b) => a.fromNode.x - b.fromNode.x || a.toNode.x - b.toNode.x || a.id.localeCompare(b.id));
-  const plotX = 152 + crossing.length * 15;
-  const colW = 125, rowH = 26;
-  const bands = floors.map((floor) => {
-    const nodes = [...data.nodes.values()].filter(({ floorId }) => floorId === floor.id);
-    const columns = floorTopology(nodes, local.filter(({ fromNode }) => fromNode.floorId === floor.id));
-    return { floor, columns, height: Math.max(1, ...columns.map((col) => col.length)) * rowH + 20 };
-  });
-  const w = Math.max(WIDTH, plotX + Math.max(1, ...bands.map(({ columns }) => columns.length)) * colW + PAD);
-  const legendHeight = sectorLegendHeight(styles, w);
-  const h = Math.max(HEIGHT, bands.reduce((sum, band) => sum + band.height, 0) + 218 + legendHeight);
-  const heading = data.scope?.kind === "floors" ? "Selected floors DAS schematic" : "Whole-building DAS schematic";
-  const p = doc.page(heading, "One drawing from highest to lowest level | Sector colours follow the connected antennas", [w, h]);
-  sectorLegend(doc, p, styles, h - 101, w);
-  let top = h - 126 - legendHeight;
-  doc.text(p, "FLOOR / LEVEL", PAD + 3, top + 4, 8, 110, true);
-  if (crossing.length) doc.text(p, "INTER-FLOOR FEEDERS", 145, top + 4, 8, plotX - 145, true);
-  doc.text(p, "FLOOR EQUIPMENT AND ANTENNA BRANCHES", plotX, top + 4, 8, 380, true);
-  const positions = new Map();
-  bands.forEach(({ floor, columns, height }, index) => {
-    const bottom = top - height;
-    if (index % 2 === 0) p.drawRectangle({ x: PAD, y: bottom, width: w - 2 * PAD, height, color: PALE });
-    p.drawLine({ start: { x: PAD, y: top }, end: { x: w - PAD, y: top }, thickness: 0.45, color: ACCENT });
-    doc.text(p, floor.name, PAD + 3, top - 19, 10, 104, true);
-    doc.text(p, Number.isFinite(Number(floor.elevation)) ? `${floor.elevation} m` : "", PAD + 3, top - 32, 8, 100);
-    columns.forEach((col, i) => col.forEach((node, j) =>
-      positions.set(node.id, { x: plotX + i * colW + 8, y: top - 26 - j * rowH })));
-    top = bottom;
-  });
-  const polyline = (points, edge, width) => {
-    const lineStyles = styles.forCable(edge.id);
-    for (let i = 1; i < points.length; i++) sectorLine(p, points[i - 1], points[i], lineStyles, width);
+function designFeedStyles(data) {
+  const { feeds, nodeFeeds, cableFeeds } = schematicFeeds([...data.nodes.values()], data.cables);
+  if (!feeds.length) return reportSectorStyles(data.nodes, data.cables, data.sectors || []);
+  const saved = data.plan.designPlan?.feedColors || {};
+  const legend = feeds.map((feed) => ({
+    ...feed,
+    color: /^#[0-9a-f]{6}$/i.test(saved[feed.id]) ? saved[feed.id] : feed.color,
+  }));
+  const unassigned = { name: "Unfed", color: "#687780" };
+  return {
+    legend, unassigned,
+    antenna: (id) => nodeFeeds.get(id)?.size === 1 ? legend.find((feed) => nodeFeeds.get(id).has(feed.id)) : undefined,
+    forCable(id) {
+      const assigned = legend.filter((feed) => cableFeeds.get(id)?.has(feed.id));
+      return assigned.length ? assigned : [unassigned];
+    },
   };
-  // Riser tracks use numbered endpoints. Horizontal leaders run above the
-  // equipment labels so the same floor's connectors remain distinguishable.
-  const riserTags = new Map();
-  crossing.forEach((edge, i) => {
-    const a = positions.get(edge.from), b = positions.get(edge.to);
-    if (!a || !b) return;
-    const addTag = (id, port) => {
-      if (!riserTags.has(id)) riserTags.set(id, { in: [], out: [] });
-      const tag = riserTags.get(id);
-      const lane = tag.in.length + tag.out.length;
-      tag[port].push(`R${i + 1}`);
-      return 9 + lane % 3 * 2;
-    };
-    const x = 148 + i * 15, ya = a.y + addTag(edge.from, "out"), yb = b.y + addTag(edge.to, "in");
-    polyline([a, { x: a.x, y: ya }, { x, y: ya }, { x, y: yb }, { x: b.x, y: yb }, b], edge, 1.2);
-    doc.text(p, i + 1, x + 2, (ya + yb) / 2, 6, 12, true);
-  });
-  local.forEach((edge, index) => {
-    const a = positions.get(edge.from), b = positions.get(edge.to);
-    if (!a || !b) return;
-    const ax = a.x + 99, bx = b.x - 7;
-    const elbowX = b.x > a.x ? ax + 5 + index % 9 : Math.max(a.x, b.x) + 115;
-    polyline([{ x: ax, y: a.y }, { x: elbowX, y: a.y }, { x: elbowX, y: b.y }, { x: bx, y: b.y }], edge, 1);
-    const arrow = { x: bx, y: b.y }, colors = styles.forCable(edge.id);
-    sectorLine(p, { x: bx - 4, y: b.y + 2 }, arrow, colors);
-    sectorLine(p, { x: bx - 4, y: b.y - 2 }, arrow, colors);
-  });
-  for (const [id, { x, y }] of positions) {
-    const node = data.nodes.get(id), sector = styles.antenna(id);
-    const symbol = equipmentSymbol(node);
-    p.drawRectangle({ x: x - 6, y: y - 7, width: 105, height: 14, color: white, borderColor: PALE, borderWidth: 0.5 });
-    symbolAt(p, sector ? { ...symbol, color: sector.color } : symbol, x, y, 5);
-    doc.text(p, node.name || id, x + 9, y - 2.5, 7.5, 87, node.dasType === "source");
-    const tags = riserTags.get(id);
-    if (tags) doc.text(p, [tags.out.length ? `Out ${tags.out.join(", ")}` : "", tags.in.length ? `In ${tags.in.join(", ")}` : ""].filter(Boolean).join(" | "),
-      x + 9, y + 15, 6, 104);
-  }
-  doc.text(p, "Alternating colours mark shared feeders. R numbers match the output and input of each inter-floor cable.", PAD, 72, 8, w - 2 * PAD);
-  equipmentLegend(doc, p, 58);
 }
 
-export async function designPdf(data, progress, { schematicOnly = false } = {}) {
-  const doc = await documentFor(data, schematicOnly ? "DAS schematic" : "Cellular design");
-  const on = (id) => schematicOnly ? id === "schematics" : sectionOn(data.meta, id);
-  const p = on("summary") ? doc.page("Cellular design", data.name) : null;
-  if (p) doc.text(p, "Project summary", PAD, 468, 16, 760, true);
-  const summary = [
-    `${data.floors.length} floors / ${data.area.toFixed(1)} m² of recorded floor area`,
-    `${[...data.nodes.values()].filter((node) => node.kind === "cellular").length} antennas / ${data.cables.length} cable runs`,
-    `Scope: ${data.scope?.label || "Whole building"}`,
-    `Sources: ${[...data.nodes.values()].filter((node) => node.dasType === "source").map((node) => `${node.name} (${floorOf(data, node.floorId)})`).join(", ") || "None placed"}`,
-    ...data.designCarriers.map(carrierHeading),
-  ];
-  if (p) summary.slice(0, 23).forEach((line, i) => doc.text(p, line, PAD, 441 - i * 15));
-  const reportFloors = data.reportFloors || data.floors;
-  const styles = reportSectorStyles(data.nodes, data.cables, data.sectors || []);
-  const reportFloorIds = new Set(reportFloors.map((floor) => floor.id));
-  if (on("summary")) rowsPage(doc, "Floor summary", data.name, [["Floor", 310], ["Elevation (m)", 115], ["Area (m²)", 115], ["Area basis", 235]],
-    reportFloors.map((floor) => [floor.name, floor.elevation, floor.area.toFixed(1), floor.areaBasis]));
-  if (on("schematics")) {
-    buildingTopologyPage(doc, data, styles, reportFloors);
-    wiringPages(doc, data, styles, data.cables.filter((cable) => cable.fromNode && cable.toNode && cable.fromNode.floorId !== cable.toNode.floorId &&
-      (reportFloorIds.has(cable.fromNode.floorId) || reportFloorIds.has(cable.toNode.floorId))),
-      "Trunking diagram", "Inter-floor feeders and their destination equipment | Alternating colours mark shared feeders");
+const portCaption = (cable) => cable.port?.replace(/^out(\d+)$/, "Out $1").replace(/^\w/, (first) => first.toUpperCase());
+const lengthCaption = (cable) =>
+  Number.isFinite(cable.length) ? `${cable.estimated ? "~" : ""}${cable.length.toFixed(2)} m` : "";
+const shaftCaption = (node) => (node.name || node.id).replace(/^\S+\s+S\d+\s+(?=Shaft)/i, "");
+
+function trunkingPages(doc, data, styles, scope) {
+  const feedTitle = (id) => styles.forCable(id).map((feed) => feed.name || feed.id).join(" + ");
+  const branches = trunkBranches(data.cables)
+    .map(([first, ...next]) => ({
+      first,
+      edges: [first, ...next].filter(({ fromNode, toNode }) => scope.has(fromNode.floorId) || scope.has(toNode.floorId)),
+    }))
+    .filter(({ edges }) => edges.length)
+    .sort((a, b) => feedTitle(a.first.id).localeCompare(feedTitle(b.first.id), undefined, { numeric: true })
+      || String(a.first.port || "").localeCompare(String(b.first.port || ""), undefined, { numeric: true }));
+
+  if (!branches.length) {
+    const page = doc.page("Trunking diagram", data.name);
+    doc.text(page, "No inter-floor cables in this scope.", PAD, 475);
+    return;
   }
-  for (const floor of data.reportFloors || data.floors) {
-    progress(`Rendering design for ${floor.name}`);
-    if (on("floorPlans")) {
-      const page = doc.page(floor.name, "Antenna, equipment and cable layout");
-      const legendHeight = sectorLegendHeight(styles, WIDTH);
-      sectorLegend(doc, page, styles, 64 + legendHeight);
-      const imageBottom = 83 + legendHeight;
-      await doc.picture(page, await floorPicture(data, floor, null, styles), { x: PAD, y: imageBottom, w: WIDTH - PAD * 2, h: 495 - imageBottom });
-      equipmentLegend(doc, page, 58);
+
+  for (let offset = 0; offset < branches.length; offset += 8) {
+    const columns = branches.slice(offset, offset + 8);
+    const endpoints = new Set(columns.flatMap(({ edges }) => edges.flatMap(({ fromNode, toNode }) => [fromNode.floorId, toNode.floorId])));
+    const floors = [...data.floors].filter((floor) => scope.has(floor.id) || endpoints.has(floor.id)).sort((a, b) => b.elevation - a.elevation);
+    const floorIndex = new Map(floors.map((floor, i) => [floor.id, i]));
+    const left = PAD + 102;
+    const colWidth = Math.min(158, (WIDTH - PAD - left) / columns.length);
+
+    for (let firstRow = 0; firstRow < floors.length; firstRow += 12) {
+      const bands = floors.slice(firstRow, firstRow + 12);
+      const lastRow = firstRow + bands.length - 1;
+      const bandHeight = Math.min(47, 395 / bands.length);
+      const centreY = (index) => 457 - (index - firstRow + 0.5) * bandHeight;
+      const subtitle = [
+        data.name,
+        branches.length > 8 ? `Feeders ${offset + 1}?${offset + columns.length}` : "",
+        floors.length > 12 ? `${bands[0].name} to ${bands.at(-1).name}` : "",
+      ].filter(Boolean).join(" | ");
+      const page = doc.page("Trunking diagram", subtitle);
+      doc.text(page, "Floor / elevation", PAD + 5, 480, 9, 99, true);
+      for (const [i, floor] of bands.entries()) {
+        const y = centreY(firstRow + i);
+        if (i % 2 === 0) page.drawRectangle({ x: PAD, y: y - bandHeight / 2, width: WIDTH - 2 * PAD, height: bandHeight, color: PALE });
+        doc.text(page, floor.name, PAD + 5, y + 2, 9, 95, true);
+        if (Number.isFinite(floor.elevation)) doc.text(page, `${floor.elevation} m`, PAD + 5, y - 10, 7.5, 95);
+      }
+      for (const [index, { first, edges }] of columns.entries()) {
+        const x = left + index * colWidth;
+        const lane = x + 9;
+        page.drawLine({ start: { x, y: 457 }, end: { x, y: 457 - bands.length * bandHeight }, color: rgb(0.78, 0.85, 0.83), thickness: 0.45 });
+        const feed = feedTitle(first.id);
+        if (index === 0 || feed !== feedTitle(columns[index - 1].first.id)) {
+          const next = columns.findIndex(({ first }, i) => i > index && feedTitle(first.id) !== feed);
+          const width = (next < 0 ? columns.length - index : next - index) * colWidth;
+          const color = pdfColor(styles.forCable(first.id)[0].color);
+          page.drawLine({ start: { x: x + 3, y: 482 }, end: { x: x + width - 4, y: 482 }, color, thickness: 1.2 });
+          doc.text(page, feed, x + 4, 490, 9, width - 8, true);
+        }
+        doc.text(page, [portCaption(first), shaftCaption(first.toNode)].filter(Boolean).join(" / "), x + 4, 473, 7.5, colWidth - 7);
+        for (const cable of edges) {
+          const from = floorIndex.get(cable.fromNode.floorId), to = floorIndex.get(cable.toNode.floorId);
+          if (from == null || to == null || Math.max(from, to) < firstRow || Math.min(from, to) > lastRow) continue;
+          const down = from < to;
+          const present = (row) => row >= firstRow && row <= lastRow;
+          const bounded = (row, delta) => row < firstRow ? 456
+            : row > lastRow ? 457 - bands.length * bandHeight + 1 : centreY(row) + delta;
+          const start = bounded(from, down ? -8 : 8), end = bounded(to, down ? 8 : -8);
+          const lineStyles = styles.forCable(cable.id);
+          const color = pdfColor(lineStyles[0].color);
+          sectorLine(page, { x: lane, y: start }, { x: lane, y: end }, lineStyles, 1.7);
+          if (present(from)) {
+            page.drawCircle({ x: lane, y: start, size: 2, color });
+            const source = cable.id === first.id ? cable.fromNode.name : [cable.fromNode.name, portCaption(cable)].filter(Boolean).join(" / ");
+            doc.text(page, source, lane + 6, start - 2, 7, colWidth - 17);
+          }
+          if (present(to)) {
+            page.drawCircle({ x: lane, y: end, size: 2, borderColor: color, borderWidth: 1, color: white });
+            doc.text(page, shaftCaption(cable.toNode), lane + 6, end - 2, 7.5, colWidth - 17, true);
+            doc.text(page, lengthCaption(cable), lane + 6, end - (down ? 11 : -9), 7, colWidth - 17);
+          }
+          if (!present(from)) doc.text(page, `From ${floorOf(data, cable.fromNode.floorId)}`, lane + 5, start + (down ? -8 : 5), 6.5, colWidth - 16);
+          if (!present(to)) doc.text(page, `To ${floorOf(data, cable.toNode.floorId)}`, lane + 5, end + (down ? 5 : -8), 6.5, colWidth - 16);
+        }
+      }
+      doc.text(page, "Filled dot: feeder output   |   Open dot: destination   |   ~ estimated cable length", PAD, 55, 8);
     }
-    const cables = data.cables.filter((cable) => cable.toNode?.floorId === floor.id);
-    if (cables.length && on("schematics")) wiringPages(doc, data, styles, cables, `${floor.name} wiring schematic`, "Cable connections and installed or estimated lengths");
+  }
+}
+
+export async function designPdf(data, progress = () => {}) {
+  const doc = await documentFor(data, "Cellular design report", { drawing: true });
+  const on = (id) => sectionOn(data.meta, id);
+  const reportFloors = [...(data.reportFloors || data.floors)].sort((a, b) => b.elevation - a.elevation);
+  const reportFloorIds = new Set(reportFloors.map((floor) => floor.id));
+  const styles = designFeedStyles(data);
+  const sources = [...data.nodes.values()].filter((node) => node.dasType === "source");
+  const antennaCount = (id) => [...data.nodes.values()].filter((node) => node.kind === "cellular" && node.floorId === id).length;
+  if (on("summary")) {
+    rowsPage(doc, "Design summary", data.name, [["Item", 170], ["Design information", 600]], [
+      ["Site", data.meta?.site || data.settings.address || data.name],
+      ["Scope", data.scope?.label || "Whole building"],
+      ["Floors", reportFloors.length],
+      ["Recorded floor area", `${(data.scopeArea ?? data.area).toFixed(1)} m²`],
+      ["Antennas", reportFloors.reduce((sum, floor) => sum + antennaCount(floor.id), 0)],
+      ...sources.map((node) => ["BTS location", `${node.name} - ${floorOf(data, node.floorId)}`]),
+      ...data.designCarriers.map((carrier) => ["Carrier", carrierHeading(carrier)]),
+    ]);
+    rowsPage(doc, "Floor area and equipment", data.name, [["Floor", 222], ["Elevation (m)", 105], ["Area (m²)", 110], ["Antennas", 85], ["Area basis", 245]],
+      reportFloors.map((floor) => [floor.name, floor.elevation, floor.area.toFixed(1), antennaCount(floor.id), floor.areaBasis]));
+  }
+  if (on("schematics")) trunkingPages(doc, data, styles, reportFloorIds);
+  if (on("floorPlans")) for (const floor of reportFloors) {
+    progress(`Rendering design for ${floor.name}`);
+    const hasBts = sources.some((node) => node.floorId === floor.id);
+    const page = doc.page(`${floor.name} - ${hasBts ? "BTS and antenna plan" : "Floor and antenna plan"}`, data.name);
+    const legendHeight = sectorLegendHeight(styles, WIDTH);
+    sectorLegend(doc, page, styles, 64 + legendHeight);
+    const imageBottom = 83 + legendHeight;
+    await doc.picture(page, await floorPicture(data, floor, null, styles), { x: PAD, y: imageBottom, w: WIDTH - PAD * 2, h: 503 - imageBottom });
+    equipmentLegend(doc, page, 58);
   }
   if (!doc.pdf.getPageCount()) throw Error("The design PDF has no selected sections.");
   return doc.save();
