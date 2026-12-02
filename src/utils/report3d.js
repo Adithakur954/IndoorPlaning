@@ -9,6 +9,7 @@ import { buildWalls } from "./wallGraph.js";
 import { floorWallSolids } from "./wallSolids.js";
 import { heatmapCanvas } from "./heatmapImage.js";
 import { materialColors, materialLabels } from "../config/materialColors.js";
+import { cableRoute3D } from "../infra/cellular/das.js";
 
 // legend text of one colour band (the same wording as the 2D report maps)
 const fmt = (v) => (Number.isFinite(v) ? String(Math.round(v)) : "");
@@ -68,7 +69,7 @@ export async function render3dImage(options) {
   }
 }
 
-async function draw3d({ plan, floorId, cells = [], ranges = [], aps = [], title = "", legendTitle = "Signal (dBm):" }) {
+async function draw3d({ plan, floorId, cells = [], ranges = [], aps = [], rfLegend = [], title = "", legendTitle = "Signal (dBm):" }) {
   const rooms = plan.rooms.filter((r) => r.floorId === floorId);
   const areas = [...rooms, ...boundaryAreas(plan, floorId)];
   if (!areas.length) return null;
@@ -152,23 +153,38 @@ async function draw3d({ plan, floorId, cells = [], ranges = [], aps = [], title 
   const apR = Math.max(0.35, span / 140);
   for (const ap of aps) {
     const h = Number(ap.heightM) || 2.5;
-    const dot = new THREE.Mesh(
-      new THREE.SphereGeometry(apR, 24, 16),
-      new THREE.MeshLambertMaterial({ color: ap.color || "#7c3aed", emissive: ap.color || "#7c3aed", emissiveIntensity: 0.35 }),
-    );
+    const geometry = ap.kind === "das" ? (ap.dasType === "source" ? new THREE.BoxGeometry(apR * 3, apR * 2, apR * 2)
+      : ap.dasType === "coupler" ? new THREE.CylinderGeometry(apR * 0.65, apR * 0.65, apR * 1.8, 8)
+        : new THREE.BoxGeometry(apR * 1.8, apR * 0.8, apR * 1.4))
+      : ap.antennaType === "panel" ? new THREE.BoxGeometry(apR * 0.8, apR * 2.6, apR * 0.55) : new THREE.CylinderGeometry(apR * 0.32, apR * 0.32, apR * 1.8, 8);
+    const dot = new THREE.Mesh(geometry, new THREE.MeshLambertMaterial({ color: ap.color || (ap.kind === "das" ? "#ea580c" : "#0891b2"), emissive: ap.color || "#0891b2", emissiveIntensity: 0.2 }));
     dot.position.set(ap.x, h, ap.z);
     scene.add(dot);
-    const stem = new THREE.Mesh(
+    const stem = ap.kind === "das" ? null : new THREE.Mesh(
       new THREE.CylinderGeometry(apR * 0.12, apR * 0.12, h, 8),
       new THREE.MeshBasicMaterial({ color: "#475569" }),
     );
     stem.position.set(ap.x, h / 2, ap.z);
-    scene.add(stem);
+    if (stem) scene.add(stem);
     if (ap.name) {
       const s = label(ap.name, apR * 2.4);
       s.position.set(ap.x, h + apR * 3.2, ap.z);
       scene.add(s);
     }
+  }
+
+  const sources = plan.sources.filter((s) => s.kind === "das" || s.kind === "cellular");
+  const sourceById = new Map(sources.map((s) => [s.id, s]));
+  const rfCables = [];
+  for (const cable of plan.cellular?.cables || []) {
+    const a = sourceById.get(cable.from), b = sourceById.get(cable.to);
+    if (!a || !b || a.floorId !== floorId || b.floorId !== floorId) continue;
+    const route = cableRoute3D(plan, cable);
+    const points = route.points.filter((p) => p.floorId === floorId);
+    if (points.length < 2) continue;
+    const geometry = new THREE.BufferGeometry().setFromPoints(points.map((p) => new THREE.Vector3(p.x, p.y, p.z)));
+    scene.add(new THREE.Line(geometry, new THREE.LineBasicMaterial({ color: route.estimated ? "#94a3b8" : "#0e7490" })));
+    rfCables.push(route.estimated ? "Estimated feeder" : "RF feeder route");
   }
 
   // camera: from the south-east, above, the whole floor in view
@@ -189,7 +205,7 @@ async function draw3d({ plan, floorId, cells = [], ranges = [], aps = [], title 
 
   // the page image: title, the 3D view, the legend
   const legendItems = ranges.length && heat ? ranges.map((r) => ({ color: r.color, label: bandLabel(r) })) : [];
-  const height = TITLE_H + VIEW_H + LEGEND_H;
+  const height = TITLE_H + VIEW_H + LEGEND_H + (rfLegend.length ? 28 + Math.ceil((rfLegend.length + 1) / 5) * 26 : 0);
   const out = document.createElement("canvas");
   out.width = W;
   out.height = height;
@@ -227,6 +243,21 @@ async function draw3d({ plan, floorId, cells = [], ranges = [], aps = [], title 
   ctx.fillText("Walls:", x, y);
   x += ctx.measureText("Walls:").width + 14;
   for (const m of usedMaterials) if (materialLabels[m]) item(materialColors[m], materialLabels[m]);
+  if (rfLegend.length) {
+    x = 14;
+    y += 25;
+    ctx.fillStyle = "#35504a";
+    ctx.fillText("RF feeds:", x, y);
+    x += ctx.measureText("RF feeds:").width + 14;
+    for (const feed of rfLegend) item(feed.color, feed.label);
+  }
+  if (aps.some((ap) => ap.kind === "das" || ap.kind === "cellular")) {
+    x += 20;
+    item("#0891b2", "RF antenna");
+    item("#ea580c", "DAS equipment");
+    if (rfCables.length) item("#0e7490", "RF feeder cable");
+    if (rfCables.some((name) => name.startsWith("Estimated"))) item("#94a3b8", "Estimated route");
+  }
 
   // free the GPU memory of this picture
   scene.traverse((o) => {

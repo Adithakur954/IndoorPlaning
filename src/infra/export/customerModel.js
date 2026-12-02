@@ -9,9 +9,11 @@ import * as THREE from "three";
 import { pointsOf } from "../../utils/geometry.js";
 import { cableLengthM, cableRoute3D, dasCatalogue } from "../cellular/das.js";
 import { floorTrays } from "../core/pathway.js";
+import { schematicFeeds } from "../cellular/schematicWires.js";
 
 const COLORS = { slab: "#d9dfdc", wall: "#b9c4c0", glass: "#9fd3e6", wifi: "#7c3aed", cellular: "#0891b2", das: "#ea580c", cable: "#334155", estimated: "#94a3b8" };
 const WALL_T = 0.12;
+const DEVICE_COLORS = { source: "#a0492d", splitter: "#137363", coupler: "#225192", combiner: "#643b96", riser: "#3c5559", omni: "#263a68", panel: "#1d4ed8" };
 
 const material = (color, extra = {}) => new THREE.MeshStandardMaterial({ color, roughness: 0.85, metalness: 0, ...extra });
 
@@ -89,6 +91,21 @@ function heatmapPlane(heatmap, elevation) {
   return mesh;
 }
 
+function rfGeometry(node, catalogue) {
+  if (node.kind === "cellular") {
+    const model = catalogue.antennas?.[node.antennaModelId];
+    return model?.type === "panel" ? new THREE.BoxGeometry(0.16, 0.46, 0.12) : new THREE.CylinderGeometry(0.06, 0.06, 0.38, 8);
+  }
+  switch (node.dasType) {
+    case "source": return new THREE.BoxGeometry(0.52, 0.5, 0.38);
+    case "splitter": return new THREE.BoxGeometry(0.26, 0.12, 0.26);
+    case "coupler": return new THREE.CylinderGeometry(0.075, 0.075, 0.32, 8);
+    case "combiner": return new THREE.BoxGeometry(0.3, 0.16, 0.2);
+    case "riser": return new THREE.CylinderGeometry(0.065, 0.065, 0.7, 8);
+    default: return new THREE.BoxGeometry(0.22, 0.16, 0.18);
+  }
+}
+
 /**
  * The customer model as a Three.js group. options: { name, snapshotKey,
  * heatmaps: [{ key, label, floorId, xCentersM, zCentersM, cellSizeM, values (rows z),
@@ -112,6 +129,15 @@ export function buildCustomerModel(plan, { name = "Building", snapshotKey = null
     .sort((a, b) => (Number(a.elevation) || 0) - (Number(b.elevation) || 0));
   const included = new Set(floors.map((floor) => floor.id));
   const connected = new Set((plan.cellular?.cables || []).map((cable) => cable.to));
+  const feeds = schematicFeeds((plan.sources || []).filter((node) => node.kind === "das" || node.kind === "cellular"), plan.cellular?.cables || []);
+  const feedPalette = ["#1d4ed8", "#b45309", "#047857", "#7e22ce", "#be123c", "#0e7490"];
+  const connectedEquipment = new Map();
+  for (const cable of plan.cellular?.cables || []) {
+    if (!connectedEquipment.has(cable.from)) connectedEquipment.set(cable.from, []);
+    if (!connectedEquipment.has(cable.to)) connectedEquipment.set(cable.to, []);
+    connectedEquipment.get(cable.from).push(cable.to);
+    connectedEquipment.get(cable.to).push(cable.from);
+  }
   for (const floor of floors) {
     const group = new THREE.Group();
     group.name = floor.name || floor.id;
@@ -142,20 +168,32 @@ export function buildCustomerModel(plan, { name = "Building", snapshotKey = null
     }
     for (const s of (plan.sources || []).filter((x) => x.floorId === floor.id && ["wifi", "cellular", "das"].includes(x.kind))) {
       const h = Number(s.heightM) || (s.kind === "das" ? 1.5 : 2.8);
-      const geometry = s.kind === "das" ? new THREE.BoxGeometry(0.5, 0.3, 0.35) : new THREE.SphereGeometry(0.28, 16, 10);
-      const mesh = new THREE.Mesh(geometry, material(COLORS[s.kind], { emissive: "#000000" }));
+      const antenna = s.kind === "cellular" ? catalogue.antennas?.[s.antennaModelId] : null;
+      const deviceType = s.kind === "cellular" ? (antenna?.type === "panel" ? "panel-antenna" : "antenna") : s.kind === "wifi" ? "active-equipment" : s.dasType || "other-passive";
+      const mesh = new THREE.Mesh(rfGeometry(s, catalogue), material(s.kind === "cellular" ? DEVICE_COLORS[antenna?.type === "panel" ? "panel" : "omni"] : DEVICE_COLORS[s.dasType] || COLORS.das, { emissive: "#000000" }));
       mesh.position.set(Number(s.x), y + h, Number(s.z));
+      if (antenna?.type === "panel") mesh.rotation.y = Number(s.rotation) || 0;
       mesh.name = s.name || s.id;
-      const model = s.kind === "cellular" ? catalogue.antennas?.[s.antennaModelId]?.name || s.antennaModelId : s.model || s.partId || null;
+      const model = antenna?.name || (s.kind === "cellular" ? s.antennaModelId : s.model || s.partId || null);
+      const cataloguePart = s.kind === "cellular" ? antenna : s.dasType === "splitter" ? catalogue.splitters?.[s.partId]
+        : s.dasType === "coupler" ? catalogue.couplers?.[s.partId] : s.dasType === "combiner" ? catalogue.inline?.[s.partId]
+          : s.dasType === "riser" ? catalogue.risers?.[s.partId] : null;
+      const ports = (plan.cellular?.cables || []).filter((c) => c.from === s.id || c.to === s.id).map((c) => `${c.from === s.id ? "OUT" : "IN"} ${c.port || "-"}: ${c.from === s.id ? c.to : c.from}`);
       mesh.userData = {
         layer: "equipment",
+        deviceType,
         kind: "equipment",
         id: s.id,
         name: s.name || s.id,
-        type: s.kind === "das" ? `DAS ${s.dasType || "part"}` : s.kind === "wifi" ? "Wi-Fi access point" : "Cellular antenna",
+        type: s.kind === "das" ? `DAS ${s.dasType || "part"}` : s.kind === "wifi" ? "Wi-Fi access point" : antenna?.name || "Omni antenna",
         floor: floor.name || floor.id,
+        floorId: floor.id,
         heightAboveFloorM: h,
         model: engineering ? model || null : null,
+        manufacturer: engineering ? cataloguePart?.manufacturer || cataloguePart?.vendor || null : null,
+        ports: engineering ? ports.join("; ") : null,
+        connectedEquipment: engineering ? (connectedEquipment.get(s.id) || []).map((id) => plan.sources.find((item) => item.id === id)?.name || id).join(", ") : null,
+        feedColor: feeds.nodeFeeds.get(s.id)?.size === 1 ? feedPalette[feeds.feeds.findIndex((f) => f.id === [...feeds.nodeFeeds.get(s.id)][0]) % feedPalette.length] : null,
         ...(s.kind === "wifi" ? { band: s.band ?? null, channel: s.channel ?? null, txPowerDbm: s.txPowerDbm ?? null } : {}),
         ...(s.kind === "cellular" && engineering ? {
           enteredPortPowerDbm: !connected.has(s.id) && Number.isFinite(s.inputPowerDbm) ? s.inputPowerDbm : null,
@@ -171,7 +209,7 @@ export function buildCustomerModel(plan, { name = "Building", snapshotKey = null
       const mesh = new THREE.Mesh(new THREE.BoxGeometry(rack.widthM || 0.6, height, rack.depthM || 0.6), material(COLORS.das));
       mesh.position.set(rack.x, y + height / 2, rack.z);
       mesh.name = rack.name || rack.id;
-      mesh.userData = { kind: "equipment", layer: "equipment", type: "Equipment rack", name: mesh.name, floor: floor.name || floor.id };
+      mesh.userData = { kind: "equipment", layer: "equipment", deviceType: "other-passive", type: "Equipment rack", name: mesh.name, floor: floor.name || floor.id };
       group.add(mesh);
       summary.equipment++;
     }
@@ -182,7 +220,7 @@ export function buildCustomerModel(plan, { name = "Building", snapshotKey = null
       const geometry = new THREE.BufferGeometry().setFromPoints(tray.points.map((p) => new THREE.Vector3(p.x, y + level, p.z)));
       const line = new THREE.Line(geometry, new THREE.LineBasicMaterial({ color: "#804718" }));
       line.name = tray.name || tray.id;
-      line.userData = { kind: "tray", layer: "cables", type: "Cable tray", floor: floor.name || floor.id, name: line.name,
+      line.userData = { kind: "tray", layer: "cables", deviceType: "cable-tray", type: "Cable tray", floor: floor.name || floor.id, name: line.name,
         heightAboveFloorM: level, heightBasis: Number.isFinite(height) ? "Recorded" : "Estimated" };
       group.add(line);
     }
@@ -200,7 +238,10 @@ export function buildCustomerModel(plan, { name = "Building", snapshotKey = null
     const route = cableRoute3D(plan, cable);
     if (route.points.length < 2) continue;
     const geometry = new THREE.BufferGeometry().setFromPoints(route.points.map((p) => new THREE.Vector3(p.x, p.y, p.z)));
-    const line = new THREE.Line(geometry, new THREE.LineBasicMaterial({ color: route.estimated ? COLORS.estimated : COLORS.cable }));
+    const feedIds = feeds.cableFeeds.get(cable.id) || new Set();
+    const feedIndex = feeds.feeds.findIndex((feed) => feedIds.size === 1 && feed.id === [...feedIds][0]);
+    const isJumper = Boolean(catalogue.cables?.[cable.cableId]?.fixedLengthM);
+    const line = new THREE.Line(geometry, new THREE.LineBasicMaterial({ color: route.estimated ? COLORS.estimated : feedIndex >= 0 ? feedPalette[feedIndex % feedPalette.length] : COLORS.cable }));
     let length = 0;
     for (let i = 1; i < route.points.length; i++) {
       const a = route.points[i - 1],
@@ -210,6 +251,7 @@ export function buildCustomerModel(plan, { name = "Building", snapshotKey = null
     line.name = `${from?.name || cable.from} to ${to?.name || cable.to}`;
     line.userData = {
       layer: "cables",
+      deviceType: isJumper ? "jumper" : from?.floorId !== to?.floorId ? "riser-cable" : "feeder-cable",
       kind: "cable",
       id: cable.id,
       name: line.name,
@@ -217,6 +259,9 @@ export function buildCustomerModel(plan, { name = "Building", snapshotKey = null
       routeLengthM: Math.round(length * 100) / 100,
       ...(engineering ? { linkBudgetLengthM: cableLengthM(plan, cable) } : {}),
       heights: route.estimated ? "estimated" : "as designed",
+      from: from?.name || cable.from,
+      to: to?.name || cable.to,
+      estimated: route.estimated,
     };
     const group = root.children.find((g) => g.userData.floorId === from?.floorId) || root;
     group.add(line);

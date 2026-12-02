@@ -25,6 +25,7 @@ the existing dark-teal/green product palette.
   consistent 7–10 px corner radii. Reserve teal fill for the primary action and
   selected navigation. Use cellular blue only as a workspace accent.
 - Use consistent 1.5–1.8 px outline SVG icons. Do not use emoji as controls.
+- Use the shared `AppIcon` component backed by named `lucide-react` imports for application controls. Keep technical RF equipment marks in the dedicated engineering symbol registry; generic interface icons must not replace them. `ProjectsPage` and `Nav3D` currently use `AppIcon`; migrate remaining editor, report, inspector and dialog controls as they are touched.
 - Icon-only controls need an `aria-label`, a tooltip, and a visible keyboard
   focus ring. Use native buttons and details/summary where possible for
   keyboard interaction.

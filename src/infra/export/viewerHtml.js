@@ -37,6 +37,9 @@ export function viewerHtml({ title = "Building model", viewerScript, glb = null,
   .buttons { display: flex; gap: 6px; margin: 10px 0; }
   .buttons button { flex: 1; }
   .legend div { display: flex; align-items: center; gap: 6px; font-size: 12px; }
+  .rf-legend-item { font-size: 12px; cursor: pointer; }
+  .rf-legend-item input { margin-right: 3px; }
+  .rf-legend-item.is-off { color: #84938e; }
   .swatch { width: 14px; height: 10px; display: inline-block; border: 1px solid #0002; }
   .info table { border-collapse: collapse; font-size: 12px; width: 100%; }
   .info th { text-align: left; color: #50645e; font-weight: 500; padding-right: 6px; vertical-align: top; }

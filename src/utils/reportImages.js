@@ -33,6 +33,7 @@ export async function renderFloorImage({
   legendTitle = "Signal (dBm):",
   marks = [], // [{ x, z, r, color }] circles, e.g. weak zones
   dimensions = false, // draw the overall width and depth and the length of each partition wall
+  scaleBar = false,
 }) {
   const rooms = plan.rooms.filter((r) => r.floorId === floorId);
   const areas = [...rooms, ...boundaryAreas(plan, floorId)];
@@ -303,7 +304,9 @@ export async function renderFloorImage({
     }
   }
 
-  // Access points and cellular equipment.
+  // Equipment markers stay a fixed printed size; their labels use a simple
+  // collision-aware candidate placement and leaders when the default would overlap.
+  const equipmentLabels = [];
   for (const ap of aps) {
     const cx = X(ap.x),
       cy = Z(ap.z);
@@ -325,14 +328,28 @@ export async function renderFloorImage({
       }
       ctx.stroke();
     }
-    ctx.font = "700 12px sans-serif";
-    ctx.textAlign = "left";
-    ctx.textBaseline = "middle";
-    ctx.lineWidth = 3;
-    ctx.strokeStyle = "rgba(255,255,255,0.95)";
-    ctx.strokeText(ap.name, cx + 12, cy);
-    ctx.fillStyle = "#111827";
-    ctx.fillText(ap.name, cx + 12, cy);
+    if (ap.name || ap.id) equipmentLabels.push({ text: ap.name || ap.id, x: cx, y: cy });
+  }
+  const labelBoxes = [];
+  ctx.font = "700 12px sans-serif";
+  for (const item of equipmentLabels) {
+    const w = ctx.measureText(item.text).width, h = 14;
+    const choices = [[12, -h / 2], [12, -h - 3], [12, 3], [-w - 12, -h - 3], [-w - 12, 3], [-w / 2, -h - 12], [-w / 2, 12]];
+    const options = choices.map(([dx, dy]) => {
+      const x = Math.min(width - w - 5, Math.max(5, item.x + dx)), y = Math.min(height - h - 5, Math.max(titleHeight + 5, item.y + dy));
+      const box = { x, y, w, h };
+      const overlaps = labelBoxes.reduce((n, other) => n + (box.x < other.x + other.w + 3 && box.x + box.w + 3 > other.x && box.y < other.y + other.h + 3 && box.y + box.h + 3 > other.y ? 1 : 0), 0);
+      return { box, overlaps, distance: Math.hypot(x - item.x, y - item.y) };
+    }).sort((a, b) => a.overlaps - b.overlaps || a.distance - b.distance);
+    const { box } = options[0];
+    labelBoxes.push(box);
+    const anchorX = item.x < box.x ? box.x : item.x > box.x + box.w ? box.x + box.w : Math.min(box.x + box.w, Math.max(box.x, item.x));
+    const anchorY = Math.min(box.y + box.h, Math.max(box.y, item.y));
+    if (Math.hypot(anchorX - item.x, anchorY - item.y) > 15) {
+      ctx.beginPath(); ctx.moveTo(item.x, item.y); ctx.lineTo(anchorX, anchorY); ctx.strokeStyle = "#465b57"; ctx.lineWidth = 1; ctx.stroke();
+    }
+    ctx.textAlign = "left"; ctx.textBaseline = "top"; ctx.lineWidth = 3; ctx.strokeStyle = "rgba(255,255,255,0.95)";
+    ctx.strokeText(item.text, box.x, box.y); ctx.fillStyle = "#111827"; ctx.fillText(item.text, box.x, box.y);
   }
   // legend
   const legendItems = legend || (ranges.length ? ranges.map((r) => ({ color: r.color, label: bandLabel(r) })) : []);
@@ -377,6 +394,13 @@ export async function renderFloorImage({
       ctx.fillText(materialLabels[m], x + 22, y + 8);
       x += 22 + ctx.measureText(materialLabels[m]).width + 16;
     }
+  }
+  if (scaleBar) {
+    const target = 80 / scale, magnitude = 10 ** Math.floor(Math.log10(target)), normalized = target / magnitude;
+    const metres = magnitude * (normalized < 1.5 ? 1 : normalized < 3.5 ? 2 : normalized < 7.5 ? 5 : 10);
+    const length = metres * scale, x = width - length - 18, y = titleHeight + plotHeight + LEGEND_PX - 17;
+    ctx.strokeStyle = "#1f3f3a"; ctx.lineWidth = 3; ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(x + length, y); ctx.moveTo(x, y - 5); ctx.lineTo(x, y + 5); ctx.moveTo(x + length, y - 5); ctx.lineTo(x + length, y + 5); ctx.stroke();
+    ctx.font = "700 12px sans-serif"; ctx.textAlign = "center"; ctx.textBaseline = "bottom"; ctx.fillStyle = "#1f3f3a"; ctx.fillText(`${metres} m`, x + length / 2, y - 4);
   }
   const blob = await new Promise((resolve, reject) =>
     canvas.toBlob(

@@ -6,6 +6,9 @@ import { PAGE_SIZES, documentControlRows, sectionOn } from "../export/reportCent
 import { equipmentSymbol, equipmentSymbols } from "./equipmentSymbols.js";
 import { reportSectorStyles, trunkBranches } from "./reportTopology.js";
 import { schematicFeeds } from "./schematicWires.js";
+import { sourceNetworkLayouts } from "./reportNetworkLayout.js";
+import { dasCatalogue } from "./das.js";
+import { render3dImage } from "../../utils/report3d.js";
 
 const INK = rgb(0.12, 0.22, 0.24);
 const PALE = rgb(0.92, 0.96, 0.95);
@@ -140,17 +143,22 @@ function designRoutes(data, floorId, styles) {
 
 function floorPicture(data, floor, coverage, styles = null) {
   const design = Boolean(styles);
+  const catalogue = dasCatalogue(data.plan);
   const eligible = (node) => !Array.isArray(coverage?.carrier.sectorIds) ||
     coverage.carrier.sectorIds.includes(node.sectorId || data.plan.cellular?.sectors?.[0]?.id || "sector-1");
   const aps = [...data.nodes.values()].filter((node) => node.floorId === floor.id &&
     (design || (node.kind === "cellular" && eligible(node))))
-    .map((node) => styles?.antenna(node.id) ? { ...node, color: styles.antenna(node.id).color } : node);
+    .map((node) => {
+      const symbolType = node.kind === "cellular" ? (/panel/i.test(catalogue.antennas?.[node.antennaModelId]?.type || "") ? "directionalAntenna" : "antenna")
+        : node.dasType === "splitter" ? `splitter${catalogue.splitters?.[node.partId]?.ways || ""}` : node.dasType;
+      return { ...node, symbolType, ...(styles?.antenna(node.id) ? { color: styles.antenna(node.id).color } : {}) };
+    });
   const row = coverage?.pages.find((item) => item.floor.id === floor.id);
   const color = coverage?.flat ? rangesColorFn(coverage.ranges) : null;
   return renderFloorImage({
     plan: data.plan, floorId: floor.id, aps, routes: design ? designRoutes(data, floor.id, styles) : [],
     cells: color ? row?.cells.map((cell) => ({ ...cell, fill: `rgb(${color(cell.dbm).join(",")})` })) : row?.cells,
-    ranges: coverage?.ranges, flat: coverage?.flat, legend: [], dimensions: false, roomLabels: design,
+    ranges: coverage?.ranges, flat: coverage?.flat, legend: [], dimensions: false, roomLabels: design, scaleBar: design,
   });
 }
 
@@ -184,12 +192,15 @@ function symbolAt(page, symbol, x, y, radius = 7) {
   }
 }
 
-function equipmentLegend(doc, page, y) {
-  Object.values(equipmentSymbols).forEach((symbol, index) => {
-    const x = PAD + 8 + index * 104;
-    symbolAt(page, symbol, x, y, 6);
-    doc.text(page, symbol.label, x + 11, y - 3, 8, 85);
+function equipmentLegend(doc, page, items, catalogue, top) {
+  const symbols = [...new Map(items.map((node) => { const symbol = rfSymbol(node, catalogue); return [symbol.type, symbol]; })).values()];
+  const perRow = Math.max(1, Math.floor((WIDTH - 2 * PAD) / 150));
+  symbols.forEach((symbol, index) => {
+    const x = PAD + 8 + index % perRow * 150, y = top - Math.floor(index / perRow) * 13;
+    symbolAt(page, symbol, x, y, 5);
+    doc.text(page, symbol.label, x + 10, y - 3, 7.5, 136);
   });
+  return Math.max(1, Math.ceil(symbols.length / perRow)) * 13;
 }
 
 const sectorLegendHeight = (styles, width) => Math.ceil((styles.legend.length + 1) / Math.max(1, Math.floor((width - 2 * PAD) / 144))) * 13;
@@ -322,37 +333,195 @@ function trunkingPages(doc, data, styles, scope) {
   }
 }
 
+function rfSymbol(node, catalogue) {
+  if (node.kind === "cellular") return /panel/i.test(catalogue.antennas?.[node.antennaModelId]?.type || "")
+    ? equipmentSymbols.directionalAntenna : equipmentSymbols.antenna;
+  if (node.dasType === "splitter") return equipmentSymbols[`splitter${catalogue.splitters?.[node.partId]?.ways || ""}`] || equipmentSymbols.splitter;
+  return equipmentSymbols[node.dasType] || equipmentSymbols.equipment;
+}
+
+function rfDistributionPages(doc, data, styles) {
+  const nodes = [...data.nodes.values()], graph = sourceNetworkLayouts(nodes, data.cables);
+  const catalogue = dasCatalogue(data.plan), index = [];
+  const sourceLayouts = graph.networks.filter((item) => item.edges.length);
+  const sharedOwners = new Map();
+  const edgeOwners = new Map();
+  const edgeRefs = new Map(data.cables.map((edge, i) => [edge.id, `RF-C${String(i + 1).padStart(3, "0")}`]));
+  if (!sourceLayouts.length) {
+    const page = doc.page("RF distribution | configured sources", data.name);
+    doc.text(page, "No connected BTS-to-end-antenna network is configured in this project scope.", PAD, 450, 11, WIDTH - 2 * PAD, true);
+  }
+  sourceLayouts.forEach((layout, sourceIndex) => layout.columns.forEach((column, rank) => column.forEach((node, row) => {
+    const ref = `RF-S${String(sourceIndex + 1).padStart(2, "0")}-${String(Math.floor(row / 8) + 1).padStart(3, "0")}`;
+    if (!sharedOwners.has(node.id)) sharedOwners.set(node.id, ref);
+  })));
+  sourceLayouts.forEach((layout, sourceIndex) => {
+    const rowBand = new Map(layout.columns.flatMap((column) => column.map((node, row) => [node.id, Math.floor(row / 8)])));
+    for (const edge of layout.edges) if (!edgeOwners.has(edge.id)) {
+      const band = rowBand.get(edge.fromNode.id) || 0;
+      edgeOwners.set(edge.id, { sourceIndex, pageRef: `RF-S${String(sourceIndex + 1).padStart(2, "0")}-${String(band + 1).padStart(3, "0")}` });
+    }
+  });
+  sourceLayouts.forEach((layout, sourceIndex) => {
+    const maxRows = Math.max(1, ...layout.columns.map((column) => column.length));
+    const pageCount = Math.ceil(maxRows / 8);
+    const sourceLabel = (layout.sources || [layout.source]).map((source) => source.name || source.id).join(" + ");
+    for (let band = 0; band < pageCount; band++) {
+      const pageRef = `RF-S${String(sourceIndex + 1).padStart(2, "0")}-${String(band + 1).padStart(3, "0")}`;
+      index.push([pageRef, sourceLabel, `Branch rows ${band * 8 + 1}-${Math.min(maxRows, band * 8 + 8)}`]);
+      const page = doc.page(`RF distribution | ${sourceLabel}`, `${data.name} | ${pageRef} | source to configured endpoints`);
+      const columns = layout.columns.map((column) => column.slice(band * 8, band * 8 + 8));
+      const depth = Math.max(1, columns.length - 1);
+      const xAt = (rank) => PAD + 72 + rank * Math.max(72, (WIDTH - 2 * PAD - 155) / depth);
+      const rowAt = (i, count) => 444 - (i + 0.5) * (Math.min(44, 340 / Math.max(1, count)));
+      const positions = new Map();
+      columns.forEach((column, rank) => column.forEach((node, i) => positions.set(node.id, { x: xAt(rank), y: rowAt(i, column.length), rank, i })));
+      layout.edges.forEach((edge) => {
+        const a = positions.get(edge.from), b = positions.get(edge.to), ref = edgeRefs.get(edge.id), owner = edgeOwners.get(edge.id);
+        if (a && b) {
+          if (owner?.sourceIndex !== sourceIndex) {
+            const midX = (a.x + b.x) / 2;
+            page.drawLine({ start: { x: a.x + 29, y: a.y }, end: { x: midX, y: a.y }, thickness: 0.8, color: ACCENT, dashArray: [3, 2] });
+            page.drawLine({ start: { x: midX, y: a.y }, end: { x: midX, y: b.y }, thickness: 0.8, color: ACCENT, dashArray: [3, 2] });
+            page.drawLine({ start: { x: midX, y: b.y }, end: { x: b.x - 29, y: b.y }, thickness: 0.8, color: ACCENT, dashArray: [3, 2] });
+            doc.text(page, `Shared ${ref} | see ${owner?.pageRef}`, (a.x + b.x) / 2 - 25, (a.y + b.y) / 2 + 4, 7, 95);
+            return;
+          }
+          const midX = (a.x + b.x) / 2;
+          const feedStyles = styles.forCable(edge.id);
+          sectorLine(page, { x: a.x + 29, y: a.y }, { x: midX, y: a.y }, feedStyles, 1.15);
+          sectorLine(page, { x: midX, y: a.y }, { x: midX, y: b.y }, feedStyles, 1.15);
+          sectorLine(page, { x: midX, y: b.y }, { x: b.x - 29, y: b.y }, feedStyles, 1.15);
+          const cableKind = edge.part?.fixedLengthM ? "jumper" : "feeder";
+          const feeds = feedStyles.map((feed) => feed.name || feed.id).join(" + ");
+          const caption = `${edge.id} | ${feeds} | ${edge.label || edge.cableId || cableKind} | ${cableKind} | ${lengthCaption(edge)}${edge.estimated ? " estimated" : ""}`;
+          doc.text(page, caption, midX - 35, (a.y + b.y) / 2 + 4, 7, 95);
+          doc.text(page, edge.outputLabel, a.x + 31, a.y + 3, 7, 42);
+          if (edge.toNode.dasType) doc.text(page, edge.inputLabel, b.x - 71, b.y + 3, 7, 40);
+        } else {
+          const present = a || b;
+          if (!present) return;
+          const outgoing = Boolean(a), stubX = outgoing ? WIDTH - PAD - 10 : PAD + 5;
+          page.drawLine({ start: { x: present.x + (outgoing ? 30 : -30), y: present.y }, end: { x: stubX, y: present.y }, thickness: 0.8, color: ACCENT, dashArray: [3, 2] });
+          const sameSource = owner?.sourceIndex === sourceIndex;
+          doc.text(page, `${ref} ${sameSource ? outgoing ? "Continued" : "From previous" : `Shared | see ${owner?.pageRef}`}`, outgoing ? stubX - 105 : stubX, present.y + 4, 7, 100);
+        }
+      });
+      columns.forEach((column) => column.forEach((node) => {
+        const p = positions.get(node.id), symbol = rfSymbol(node, catalogue), part = node.partId ? catalogue.splitters?.[node.partId] || catalogue.couplers?.[node.partId] || catalogue.inline?.[node.partId] || catalogue.risers?.[node.partId] : null;
+        const sharedRef = sharedOwners.get(node.id);
+        if (sharedRef && sharedRef !== pageRef) {
+          page.drawRectangle({ x: p.x - 29, y: p.y - 15, width: 58, height: 30, color: white, borderColor: ACCENT, borderWidth: 0.8, borderDashArray: [3, 2] });
+          doc.text(page, `Shared | ${node.name || node.id}`, p.x - 27, p.y + 2, 7, 54, true);
+          doc.text(page, `See ${sharedRef}`, p.x - 27, p.y - 8, 7, 54);
+          return;
+        }
+        page.drawRectangle({ x: p.x - 29, y: p.y - 15, width: 58, height: 30, color: white, borderColor: pdfColor(symbol.color), borderWidth: 1.25 });
+        symbolAt(page, symbol, p.x, p.y, 7);
+        doc.text(page, node.name || node.id, p.x - 27, p.y - 24, 7.5, 54, true);
+        const floor = floorOf(data, node.floorId);
+        doc.text(page, `${symbol.label} | ${floor}`, p.x - 31, p.y + 18, 7, 64);
+        if (node.partId || part?.name) doc.text(page, `${node.partId || ""} ${part?.name || ""}`.trim(), p.x - 30, p.y - 32, 7, 62);
+      }));
+      const warnings = [layout.cyclic.length ? `Cycle/ambiguous path: ${layout.cyclic.join(", ")}` : "", layout.multiInput.length ? `Multiple inputs: ${layout.multiInput.join(", ")}` : ""].filter(Boolean);
+      if (warnings.length) doc.text(page, warnings.join(" | "), PAD, 59, 7.3, WIDTH - 2 * PAD);
+      else doc.text(page, "Solid line: configured cable | dashed reference: same cable continues on another sheet | lengths use the project DAS route data", PAD, 59, 7.3, WIDTH - 2 * PAD);
+    }
+  });
+  if (index.length) rowsPage(doc, "RF distribution drawing index", data.name, [["Drawing reference", 180], ["Configured source", 250], ["Contents", 340]], index);
+  const unconnected = nodes.filter((node) => node.kind === "cellular" && !graph.layouts.some((layout) => layout.nodes.some((item) => item.id === node.id)));
+  if (graph.disconnected.length || graph.invalidEdges.length || unconnected.length) {
+    rowsPage(doc, "RF network items requiring review", data.name, [["Item", 190], ["Classification", 180], ["Details", 400]], [
+      ...unconnected.map((node) => [node.name || node.id, "Unfed antenna", floorOf(data, node.floorId)]),
+      ...graph.disconnected.filter((node) => node.kind !== "cellular").map((node) => [node.name || node.id, "Disconnected component", `${node.dasType || node.kind} | ${floorOf(data, node.floorId)}`]),
+      ...graph.invalidEdges.map((edge) => [edge.id, "Unresolved cable endpoint", `${edge.from} -> ${edge.to}`]),
+    ]);
+  }
+}
+
 export async function designPdf(data, progress = () => {}) {
   const doc = await documentFor(data, "Cellular design report", { drawing: true });
   const on = (id) => sectionOn(data.meta, id);
   const reportFloors = [...(data.reportFloors || data.floors)].sort((a, b) => b.elevation - a.elevation);
   const reportFloorIds = new Set(reportFloors.map((floor) => floor.id));
   const styles = designFeedStyles(data);
+  const catalogue = dasCatalogue(data.plan);
   const sources = [...data.nodes.values()].filter((node) => node.dasType === "source");
   const antennaCount = (id) => [...data.nodes.values()].filter((node) => node.kind === "cellular" && node.floorId === id).length;
   if (on("summary")) {
+    const networkLayouts = sourceNetworkLayouts([...data.nodes.values()], data.cables).layouts;
+    const sourceLabels = networkLayouts.map((layout) => layout.source.name || layout.source.id);
+    const allocatedAntennaIds = new Set(networkLayouts.flatMap((layout) => layout.terminals.filter((node) => node.kind === "cellular").map((node) => node.id)));
+    const evaluatedArea = data.coverage[0]?.building?.areaM2?.evaluated;
     rowsPage(doc, "Design summary", data.name, [["Item", 170], ["Design information", 600]], [
       ["Site", data.meta?.site || data.settings.address || data.name],
+      ["Address", data.settings.address],
+      ["Building type", data.settings.buildingType || data.plan.buildingType || data.plan.building?.type],
       ["Scope", data.scope?.label || "Whole building"],
-      ["Floors", reportFloors.length],
-      ["Recorded floor area", `${(data.scopeArea ?? data.area).toFixed(1)} m²`],
-      ["Antennas", reportFloors.reduce((sum, floor) => sum + antennaCount(floor.id), 0)],
+      ["Floors", `${reportFloors.length} (${reportFloors.filter((floor) => /terrace|roof/i.test(floor.name)).map((floor) => floor.name).join(", ") || "no terrace recorded"})`],
+      ["Basement floors", reportFloors.filter((floor) => /basement|cellar/i.test(floor.name)).map((floor) => floor.name).join(", ") || "None recorded"],
+      ["Total building area", `${data.area.toFixed(1)} m² (${reportFloors[0]?.areaBasis || "recorded floor areas"})`],
+      ["Intended design area", `${(data.scopeArea ?? data.area).toFixed(1)} m²`],
+      ["Evaluated prediction area", Number.isFinite(evaluatedArea) ? `${evaluatedArea.toFixed(1)} m² (${carrierHeading(data.coverage[0].carrier)} | ${data.coverage[0].metric.toUpperCase()} saved map)` : "Not available (no saved map loaded)"],
+      ["Antennas", `${reportFloors.reduce((sum, floor) => sum + antennaCount(floor.id), 0)} (${allocatedAntennaIds.size} connected, ${reportFloors.reduce((sum, floor) => sum + antennaCount(floor.id), 0) - allocatedAntennaIds.size} unfed)`],
+      ["RF equipment", [...data.nodes.values()].filter((node) => node.kind === "das").length],
+      ["BTS / RF sources", sourceLabels.join(", ") || "None configured"],
+      ["Shaft locations", [...data.nodes.values()].filter((node) => node.dasType === "riser").map((node) => `${node.name} | ${floorOf(data, node.floorId)}`).join(", ")],
+      ["Sectors", `${data.sectors?.length || 0}`],
+      ["Operators / configured carriers", `${new Set(data.designCarriers.map((carrier) => carrier.operator || carrier.operatorName).filter(Boolean)).size} / ${data.designCarriers.length}`],
+      ["Frequency range", [...new Set(data.designCarriers.map((carrier) => `${carrier.freqMHz} MHz`))].join(", ")],
+      ["Antenna configuration", [...new Set([...data.nodes.values()].filter((node) => node.kind === "cellular").map((node) => catalogue.antennas?.[node.antennaModelId]?.name).filter(Boolean))].join(", ") || "Not recorded"],
       ...sources.map((node) => ["BTS location", `${node.name} - ${floorOf(data, node.floorId)}`]),
       ...data.designCarriers.map((carrier) => ["Carrier", carrierHeading(carrier)]),
+      ["Network architecture", data.settings.architecture || data.plan.cellular?.architecture],
+      ["Designer", data.meta?.preparedBy || data.settings.designer],
+      ["Company", data.meta?.company || data.settings.company],
+      ["Project reference", data.meta?.projectRef],
+      ["Revision", [data.meta?.revision, data.meta?.revisionDate].filter(Boolean).join(" | ")],
     ]);
     rowsPage(doc, "Floor area and equipment", data.name, [["Floor", 222], ["Elevation (m)", 105], ["Area (m²)", 110], ["Antennas", 85], ["Area basis", 245]],
       reportFloors.map((floor) => [floor.name, floor.elevation, floor.area.toFixed(1), antennaCount(floor.id), floor.areaBasis]));
+    const allocation = reportFloors.flatMap((floor) => networkLayouts.map((layout) => {
+      const antennas = layout.terminals.filter((node) => node.kind === "cellular" && node.floorId === floor.id);
+      if (!antennas.length) return null;
+      const crossings = layout.edges.filter((edge) => edge.toNode.floorId === floor.id && edge.fromNode.floorId !== floor.id);
+      return [floor.name, `${floor.elevation} m`, floor.area.toFixed(1), layout.source.name || layout.source.id,
+        crossings.map((edge) => `${edge.id} ${edge.outputLabel || ""}`).join(", ") || "On-floor feed", antennas.length,
+        antennas.map((node) => node.id).join(", "), "0"];
+    }).filter(Boolean));
+    const fedByFloor = new Map(reportFloors.map((floor) => [floor.id, new Set(networkLayouts.flatMap((layout) => layout.terminals.filter((node) => node.kind === "cellular" && node.floorId === floor.id).map((node) => node.id)))]));
+    for (const floor of reportFloors) {
+      const unfed = [...data.nodes.values()].filter((node) => node.kind === "cellular" && node.floorId === floor.id && !fedByFloor.get(floor.id).has(node.id));
+      if (unfed.length) allocation.push([floor.name, `${floor.elevation} m`, floor.area.toFixed(1), "Unfed", "-", unfed.length, unfed.map((node) => node.id).join(", "), unfed.length]);
+    }
+    rowsPage(doc, "Floor-wise sector allocation", "Actual source-to-antenna reachability from the configured RF network", [
+      ["Floor", 105], ["Elevation", 65], ["Area m²", 60], ["Source / sector", 90], ["Feeder branches", 115], ["Antennas", 50], ["Antenna IDs", 205], ["Unfed", 50],
+    ], allocation);
   }
   if (on("schematics")) trunkingPages(doc, data, styles, reportFloorIds);
+  if (on("rfDistribution")) rfDistributionPages(doc, data, styles);
+  if (on("threeDOverview")) for (const floor of reportFloors) {
+    const equipment = [...data.nodes.values()].filter((node) => node.floorId === floor.id && ["cellular", "das"].includes(node.kind)).map((node) => ({
+      ...node, kind: node.kind, antennaType: node.kind === "cellular" ? catalogue.antennas?.[node.antennaModelId]?.type : undefined,
+      heightM: node.heightM || (node.kind === "das" ? 1.5 : 2.8), color: node.kind === "cellular" ? styles.antenna(node.id)?.color : equipmentSymbol(node).color,
+    }));
+    const image = await render3dImage({ plan: data.plan, floorId: floor.id, aps: equipment,
+      rfLegend: [...styles.legend, styles.unassigned].map(({ name, color }) => ({ label: name || "Unassigned feed", color })),
+      title: `${floor.name} | 3D building and RF distribution` });
+    const page = doc.page(`${floor.name} | 3D design overview`, `${data.name} | actual project geometry and configured RF equipment`);
+    if (image) await doc.picture(page, image, { x: PAD, y: 76, w: WIDTH - 2 * PAD, h: 440 });
+    else doc.text(page, "A 3D view could not be rendered because this floor has no usable architectural geometry or the rendering surface is unavailable.", PAD, 450, 10, WIDTH - 2 * PAD);
+  }
   if (on("floorPlans")) for (const floor of reportFloors) {
     progress(`Rendering design for ${floor.name}`);
     const hasBts = sources.some((node) => node.floorId === floor.id);
     const page = doc.page(`${floor.name} - ${hasBts ? "BTS and antenna plan" : "Floor and antenna plan"}`, data.name);
+    const floorEquipment = [...data.nodes.values()].filter((node) => node.floorId === floor.id && ["cellular", "das"].includes(node.kind));
     const legendHeight = sectorLegendHeight(styles, WIDTH);
     sectorLegend(doc, page, styles, 64 + legendHeight);
-    const imageBottom = 83 + legendHeight;
+    const equipmentHeight = equipmentLegend(doc, page, floorEquipment, catalogue, 77 + legendHeight);
+    const imageBottom = 83 + legendHeight + equipmentHeight;
     await doc.picture(page, await floorPicture(data, floor, null, styles), { x: PAD, y: imageBottom, w: WIDTH - PAD * 2, h: 503 - imageBottom });
-    equipmentLegend(doc, page, 58);
   }
   if (!doc.pdf.getPageCount()) throw Error("The design PDF has no selected sections.");
   return doc.save();

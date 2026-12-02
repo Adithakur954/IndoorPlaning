@@ -26,6 +26,8 @@ export const REPORT_SECTIONS = Object.freeze([
   { id: "summary", label: "Project summary" },
   { id: "floorPlans", label: "Floor plans and equipment" },
   { id: "schematics", label: "Trunking diagram" },
+  { id: "rfDistribution", label: "BTS to antenna RF distribution schematic" },
+  { id: "threeDOverview", label: "3D building and RF distribution views" },
   { id: "coverageMaps", label: "Coverage maps per floor" },
   { id: "roomStatistics", label: "Room statistics" },
   { id: "buildingSummary", label: "Building summary, histogram and CDF" },
