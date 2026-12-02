@@ -292,6 +292,9 @@ export default function Plan2D({
   showRoomNames = true,
   showFurnitureNames = true,
   showWifiNames = true,
+  showDasNames = true,
+  showAntennaPortPower = true,
+  showDasCableLengths = false,
   showMeasurements = false,
   cables = null,
   racks = null,
@@ -376,6 +379,7 @@ export default function Plan2D({
     sources = plan.sources.filter((s) => s.floorId === floorId),
     furniture = plan.furniture.filter((f) => f.floorId === floorId);
   const sourceLabels = floorSourceLabels(sources);
+  const cableLabelText = (c) => `${c.isTap ? "tap " : ""}${formatLength(c.lengthM, unit)}`;
   useEffect(() => {
     // a different floor starts framed on its own content
     setPan({ x: 0, z: 0 });
@@ -1079,7 +1083,7 @@ export default function Plan2D({
         y1: +s.z + AP_R,
       };
       obstacles.push({ ...rect, owner: `s:${s.id}` });
-      if (s.kind !== "wifi" || showWifiNames)
+      if (s.kind === "das" ? showDasNames : showWifiNames)
         items.push({
           id: `s:${s.id}`,
           text: sourceLabels.get(s.id),
@@ -1089,8 +1093,22 @@ export default function Plan2D({
           anchor: rect,
         });
     }
+    if (shown("sources") && showDasCableLengths) {
+      for (const cable of dasCables) {
+        if (!cable.anchor || !Number.isFinite(cable.lengthM)) continue;
+        const { x, z: y } = cable.anchor;
+        items.push({
+          id: `c:${cable.id}`,
+          text: cableLabelText(cable),
+          fontSize: apFont * 0.85,
+          priority: 3,
+          preferred: { x, y: y - apFont * 0.7 },
+          anchor: { x0: x, y0: y, x1: x, y1: y },
+        });
+      }
+    }
     return layoutLabels(items, obstacles);
-  }, [furniture, sources, hiddenLayers, showFurnitureNames, showWifiNames, apR, apFont, apStroke]);
+  }, [furniture, sources, hiddenLayers, showFurnitureNames, showWifiNames, showDasNames, showDasCableLengths, dasCables, unit, apR, apFont, apStroke]);
   const ranges = getMetricRanges(plan, metric);
   const color = (value) => getMetricColor(value, ranges);
   const cells = logGrid
@@ -1689,11 +1707,15 @@ export default function Plan2D({
         {shown("sources") &&
           dasCables.map((c) => {
             const on = selected?.type === "dascable" && selected.id === c.id;
+            const lengthSpot = showDasCableLengths && labelSpots[`c:${c.id}`];
+            const tapSpot = c.isTap && c.anchor ? { x: c.anchor.x, y: c.anchor.z } : null;
+            const labelSpot = lengthSpot || tapSpot;
             return (
               <g key={c.id} onPointerDown={(e) => {
                 e.stopPropagation();
                 if (tool === "select") onSelect(entity("dascable", c.id));
               }}>
+                <title>{`${c.fromName} \u2192 ${c.toName}. ${c.otherFloor ? "Full inter-floor run" : "Cable length"}: ${Number.isFinite(c.lengthM) ? `${formatLength(c.lengthM, unit)}${c.estimated ? " (estimated)" : ""}` : "Unavailable"}`}</title>
                 {c.runs.map((run, i) => (
                   <g key={i}>
                     {/* wide invisible line: easy to click */}
@@ -1708,9 +1730,11 @@ export default function Plan2D({
                     />
                   </g>
                 ))}
-                {c.label && (
-                  <text x={c.label.x} y={c.label.z} fontSize={apFont * 0.8} fill="#7c3aed" textAnchor="middle" pointerEvents="none">
-                    {c.label.text}
+                {labelSpot && (
+                  <text x={labelSpot.x} y={labelSpot.y} fontSize={apFont * 0.85} fontWeight={600}
+                    fill={on ? "#9a3412" : "#5b21b6"} textAnchor="middle" dominantBaseline={lengthSpot ? "middle" : undefined}
+                    className="plan-label das-cable-label" pointerEvents="none">
+                    {lengthSpot ? cableLabelText(c) : "tap"}
                   </text>
                 )}
                 {on && tool === "select" && onCableBend && c.route && (
@@ -1784,6 +1808,7 @@ export default function Plan2D({
           // a DAS part being joined opens out into a bar: the input at its left end, the
           // outputs hanging below it (a coupler's through output at the right end)
           const bar = big && s.kind === "das" && ports;
+          const showName = s.kind === "das" ? showDasNames : showWifiNames;
           const outs = bar ? ports.ports || [] : [];
           // a coupler's through output (or a part's only output) at the right end, in line
           // with the input; a splitter's outputs above and below the bar in turn, each
@@ -1828,18 +1853,20 @@ export default function Plan2D({
                   strokeWidth={apStroke * 0.7}
                 />
                 <rect x={bx} y={by} width={barL} height={barH} rx={barH * 0.16} fill="#eef1f0" stroke="#2f3b39" strokeWidth={apStroke} />
-                <text
-                  x={bx + apR * 0.45}
-                  y={+s.z}
-                  fontSize={apFont * 0.95}
-                  fontWeight={700}
-                  fill="#2f3b39"
-                  dominantBaseline="middle"
-                  className="plan-label"
-                  pointerEvents="none"
-                >
-                  {sourceLabels.get(s.id)}
-                </text>
+                {showName && (
+                  <text
+                    x={bx + apR * 0.45}
+                    y={+s.z}
+                    fontSize={apFont * 0.95}
+                    fontWeight={700}
+                    fill="#2f3b39"
+                    dominantBaseline="middle"
+                    className="plan-label"
+                    pointerEvents="none"
+                  >
+                    {sourceLabels.get(s.id)}
+                  </text>
+                )}
                 {below.map((o, i) => (
                   <line key={o.id} x1={sideX(below, i)} x2={sideX(below, i)} y1={by + barH} y2={by + barH + endSize * 0.9} stroke="#2f3b39" strokeWidth={apStroke * 0.8} />
                 ))}
@@ -1855,10 +1882,10 @@ export default function Plan2D({
                 </g>
               </>
             )}
-            {(s.kind !== "wifi" || showWifiNames) && !bar && (
+            {showName && !bar && (
               <text
                 x={labelSpots[`s:${s.id}`]?.x ?? s.x}
-                y={bar ? by - endSize * 1.1 - apFont * 0.7 : labelSpots[`s:${s.id}`]?.y ?? +s.z - apR - apFont * 0.7}
+                y={labelSpots[`s:${s.id}`]?.y ?? +s.z - apR - apFont * 0.7}
                 fontSize={apFont}
                 fontWeight={600}
                 textAnchor="middle"
@@ -1870,7 +1897,7 @@ export default function Plan2D({
                 {sourceLabels.get(s.id)}
               </text>
             )}
-            {s.kind === "cellular" && Number.isFinite(antennaPowers[s.id]) && (
+            {showAntennaPortPower && s.kind === "cellular" && Number.isFinite(antennaPowers[s.id]) && (
               <text
                 x={s.x}
                 y={+s.z + apR + apFont * 0.75}

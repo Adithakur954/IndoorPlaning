@@ -253,12 +253,16 @@ export async function buildCellularReportData({ project, settings, selection, pr
     const rawByFloor = reportFloors.map((floor) => ({ floor, lines: boqLines(plan, floor.id) }));
     const supply = scope.kind === "building" ? boqLines(plan, null) : mergeBoq(rawByFloor.map((f) => f.lines));
     const enrich = (item) => ({ ...buffered(item, item.bufferPct ?? bufferPct, codes), ...supplySpecifications(catalogue, item) });
+    const modelInput = { plan, floors, floorIds: scope.floorIds, bufferPct, options: selection.boqOptions,
+      itemCodes: codes, itemDescriptions: descriptions };
+    const physicalBoq = buildCellularBoqModel(modelInput);
     const commercialLines = commercialReportLines(commercial, { cables: scopeCables, nodes: [...nodes.values()].filter((n) => inScope(n.floorId)),
-      floors: reportFloors, area: scopeArea, supply });
+      floors: reportFloors, area: scopeArea, supply, procurement: physicalBoq.rows });
     data.boqByFloor = rawByFloor.map(({ floor, lines }) => ({ floor, lines: lines.map(enrich) }));
     data.boq = [...supply, ...commercialLines.accessories].map(enrich);
-    data.boqModel = buildCellularBoqModel({ plan, floors, floorIds: scope.floorIds, bufferPct, options: selection.boqOptions,
-      itemCodes: codes, itemDescriptions: descriptions, accessories: commercialLines.accessories });
+    data.boqModel = commercialLines.accessories.length
+      ? buildCellularBoqModel({ ...modelInput, accessories: commercialLines.accessories })
+      : physicalBoq;
     data.services = commercialLines.services.map((row) => ({ ...row, code: codes.get(row.partId) || row.code }));
     if (selection.reports.includes("costing") || selection.boqOptions?.includeCostSummary) {
       try {

@@ -412,13 +412,16 @@ function buildingSheet(
   });
   const rowIndexByKey = new Map();
   const categoryRanges = new Map();
+  const accessories = model.rows.filter((item) => item.category === "Accessories");
+  const allAccessoriesEstimated = accessories.length > 0 && accessories.every((item) => item.estimated);
   let category = null;
   let serial = 0;
   for (const item of model.rows) {
     if (category !== item.category) {
       category = item.category;
       const row = ws.addRow([category]);
-      supplyCaption(ws, `A${row.number}:G${row.number}`, category, true);
+      supplyCaption(ws, `A${row.number}:G${row.number}`,
+        category === "Accessories" && allAccessoriesEstimated ? "Accessories (estimated)" : category, true);
       row.height = 19;
     }
     const row = ws.addRow([
@@ -445,6 +448,9 @@ function buildingSheet(
     row.getCell(5).value = quantityRefs.length && quantityExpression.length < 8000
       ? formulaCell(`=ROUND(${quantityExpression},2)`, item.totalDesignQty)
       : item.totalDesignQty;
+    if (item.group === "accessories" && item.basis.length) {
+      row.getCell(5).note = [item.estimated ? "Estimated from the current BOQ." : "", ...item.basis, item.source].filter(Boolean).join("\n");
+    }
     const decimals = item.unit === "m" ? 2 : 0;
     row.getCell(6).value = item.bufferPct ? formulaCell(
       `=IF(E${r}<=0,0,ROUNDUP(E${r}*${item.bufferPct}/100,${decimals}))`,
