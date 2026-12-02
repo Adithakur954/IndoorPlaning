@@ -17,6 +17,7 @@ const { documentControlRows, documentMetadata, metadataProblems, reportCentreSel
 const { buildCellularReportData } = await import("../src/infra/cellular/reportData.js");
 const { designPdf } = await import("../src/infra/cellular/reportPdf.js");
 const { cellularWorkbook } = await import("../src/infra/cellular/reportWorkbook.js");
+const { exportCellularReports } = await import("../src/infra/cellular/reportExport.js");
 const { dasPlan } = await import("./fixtures/predictionPlans.js");
 
 test("metadata defaults, legacy fallbacks and validation", () => {
@@ -82,6 +83,17 @@ test("cellular design PDF: document control page, sections, A3 and confidentiali
 test("invalid document control stops the cellular export before any document is built", async () => {
   const plan = dasPlan();
   await assert.rejects(buildCellularReportData({ project: { name: "DAS", plan }, settings, selection: { reports: ["design"], metadata: { checkedBy: "C" } } }), /needs a preparer/);
+});
+
+test("legacy schematic selections download the same single design report", async () => {
+  const project = { name: "DAS", plan: dasPlan() };
+  const result = await exportCellularReports({
+    project, settings, selection: { reports: ["design", "schematic"] }, progress: () => {},
+  });
+  assert.equal(result.name, "DAS-design-report.pdf");
+  assert.equal(result.blob.type, "application/pdf");
+  const pdf = await PDFDocument.load(await result.blob.arrayBuffer());
+  assert.equal(pdf.getPageCount(), 4 + project.plan.floors.length);
 });
 
 test("BOQ lines carry category, manufacturer and model; unpriced items are warnings, not silently costed", async () => {

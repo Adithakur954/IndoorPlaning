@@ -15,11 +15,13 @@ export async function cellularWorkbook(data, kind) {
     if (rows.length) ws.autoFilter = { from: { row: 1, column: 1 }, to: { row: 1, column: columns.length } };
     return ws;
   }
+  if (kind === "link") linkEngineeringSheets(book, data);
   if (data.meta) {
     const titles = { boq: "Bill of quantities", link: "Link budget", compliance: "RF prediction analysis", costing: "Costing", cableSchedule: "RF cable schedule" };
-    sheet("Document control", [["Item", 28], ["Value", 90]], documentControlRows(data.meta, { title: titles[kind] || kind, snapshotKey: data.snapshotKey, generatedAt: data.snapshotCapturedAt }));
+    const control = sheet("Document control", [["Item", 28], ["Value", 90]], documentControlRows(data.meta, { title: titles[kind] || kind, snapshotKey: data.snapshotKey, generatedAt: data.snapshotCapturedAt }));
+    if (kind === "link") control.state = "hidden";
   }
-  sheet("Summary", [["Item", 28], ["Value", 82]], [
+  if (kind !== "link") sheet("Summary", [["Item", 28], ["Value", 82]], [
     ["Project", data.name], ["Saved revision", data.revision], ["Export snapshot", data.snapshotKey || "Not recorded"],
     ["Snapshot captured", data.snapshotCapturedAt || "Not recorded"], ["Scope", data.scope?.label || "Whole building"],
     ["Company", data.settings.company],
@@ -55,26 +57,18 @@ export async function cellularWorkbook(data, kind) {
     cableEngineeringSheets(book, data);
   }
   if (kind === "link") {
-    linkEngineeringSheets(book, data);
-    cableEngineeringSheets(book, data);
-    sheet("Antenna power", [["Carrier", 39], ["Floor", 18], ["Antenna", 23], ["Source", 23], ["Sys Out Pwr (dBm)", 18],
-      ["Port power (dBm)", 19], ["Gain (dBi)", 14], ["EIRP (dBm)", 15], ["Power basis", 23]],
-      data.budgets.flatMap(({ carrier, rows }) => rows.map((row) => [carrierHeading(carrier),
-        data.floors.find((f) => f.id === row.node.floorId)?.name, row.node.name, row.source, row.sourcePower, row.power, row.gain, row.eirp,
-        row.source ? "DAS feed" : Number.isFinite(row.power) ? "Entered in plan" : "Unavailable"])));
-    sheet("Path steps", [["Carrier", 39], ["Antenna", 21], ["Step", 10], ["Type", 17], ["Component or cable", 46],
-      ["Port", 14], ["Cable length (m)", 17], ["Loss (dB)", 13], ["Power after (dBm)", 20]],
-      data.budgets.flatMap(({ carrier, rows }) => rows.flatMap((row) => row.steps.map((step, i) => [
-        carrierHeading(carrier), row.node.name, i + 1, step.kind, step.label, step.port, step.lengthM, step.lossDb, step.powerAfterDbm,
-      ]))));
-    sheet("Budget notes", [["Carrier", 39], ["Level", 15], ["Note", 100]], [["All", "Convention", "Loss and gain are positive magnitudes. Antenna input = source output − passive loss + active gain. Peak EIRP = antenna input + peak antenna gain."],
+    const issues = data.budgets.flatMap((item) => [
+      ...(item.errors || []).map((error) => [carrierHeading(item.carrier), "Error", error]),
+      ...[...new Set(item.warnings || [])].map((warning) => [carrierHeading(item.carrier), "Warning", warning]),
+      ...item.rows.flatMap((row) => (row.warnings || []).map((warning) => [carrierHeading(item.carrier), "Antenna", `${row.node.name}: ${warning}`])),
+    ]);
+    const notes = sheet("Budget notes", [["Carrier", 39], ["Level", 15], ["Note", 100]], [["All", "Convention", "Loss and gain are positive magnitudes. Antenna input = source output − passive loss + active gain. Peak EIRP = antenna input + peak antenna gain."],
       ["All", "Client summary", "The horizontal sheet displays losses as negative dB. Total DAS Gain/Loss = antenna input minus system output. Total Passive Gain/Loss follows the supplied workbook heading and equals antenna EIRP minus system output."],
       ["All", "Scope", "The worker evaluates one feed per antenna per selected carrier. Unsupported multiple feeds and loops are reported as errors."],
       ["All", "Blank cells", "A blank value is unavailable, inapplicable or unrecorded. A reported zero is a calculated quantity."],
-      ...data.budgets.flatMap((item) => [
-      ...(item.errors || []).map((error) => [carrierHeading(item.carrier), "Error", error]),
-      ...(item.warnings || []).map((warning) => [carrierHeading(item.carrier), "Warning", warning]),
-    ])]);
+      ...issues,
+    ]);
+    if (!issues.length) notes.state = "hidden";
   }
   if (kind === "cableSchedule") cableEngineeringSheets(book, data);
   if (kind === "compliance") {

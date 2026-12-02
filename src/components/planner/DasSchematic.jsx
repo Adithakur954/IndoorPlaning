@@ -6,7 +6,7 @@
 // Parts can be dragged anywhere on it; those places are the design plan's own
 // (plan.designPlan.pos) and never move anything on the floor plans.
 //
-// plan.designPlan = { ids: [part / antenna ids], cableIds: [cable ids], pos: { id: { x, y } } }
+// The design plan also stores user-selected feed colors by BTS id.
 // The parts and cables themselves are the same ones as on the floor plans.
 
 import React, { useEffect, useMemo, useRef, useState } from "react";
@@ -22,6 +22,13 @@ import {
   withoutLooseCables,
 } from "../../infra/cellular/das.js";
 import { cellularOf } from "../../infra/cellular/model.js";
+import {
+  SHAFT_LANE_SPACING,
+  SHAFT_LANE_START,
+  schematicFeeds,
+  schematicTrace,
+  schematicWireLanes,
+} from "../../infra/cellular/schematicWires.js";
 
 const COL_W = 210;
 const NODE_W = 118;
@@ -30,6 +37,7 @@ const ROW_H = 76;
 const BAND_PAD = 18;
 const LABEL_W = 132;
 const GRID = 4; // a dragged part lands on this grid (px)
+const validFeedColor = (color) => /^#[0-9a-f]{6}$/i.test(color);
 
 const TYPE_COLOR = {
   source: "#c2410c",
@@ -145,6 +153,16 @@ function layout(plan, shown, shownCables) {
   for (const r of roots) visit(r.id, r.kind === "cellular" ? 1 : 0);
   for (const s of items) visit(s.id, 0); // anything left (should not happen: no loops)
 
+  const shaftLanesByDepth = new Map();
+  let columnWidth = COL_W;
+  for (const cable of cables) {
+    if (byId.get(cable.from).floorId === byId.get(cable.to).floorId) continue;
+    const column = depth.get(cable.from);
+    const lanes = (shaftLanesByDepth.get(column) || 0) + 1;
+    shaftLanesByDepth.set(column, lanes);
+    columnWidth = Math.max(columnWidth, NODE_W + SHAFT_LANE_START + lanes * SHAFT_LANE_SPACING + 20);
+  }
+
   // rows per floor: a node sits on the row of its first child on the same floor, else on a new row
   const floors = [...plan.floors].sort((a, b) => (+b.elevation || 0) - (+a.elevation || 0));
   const nextRow = new Map(floors.map((f) => [f.id, 0]));
@@ -179,7 +197,7 @@ function layout(plan, shown, shownCables) {
     const b = bandOf.get(s.floorId);
     if (!b) continue;
     auto.set(s.id, {
-      x: LABEL_W + 24 + (depth.get(s.id) || 0) * COL_W,
+      x: LABEL_W + 24 + (depth.get(s.id) || 0) * columnWidth,
       y: b.y + BAND_PAD + row.get(s.id) * ROW_H + (ROW_H - NODE_H) / 2,
     });
   }
@@ -196,17 +214,19 @@ function layout(plan, shown, shownCables) {
 
 // The route of a cable between two boxes: out of the right side of the first,
 // into the left side of the second (round the back when the second is to the left).
-function edgePath(a, b) {
+function edgePath(a, b, { lane, outputIndex, outputCount }) {
   const x1 = a.x + NODE_W;
-  const y1 = a.y + NODE_H / 2;
+  const y1 = a.y + NODE_H * (outputIndex + 1) / (outputCount + 1);
   const x2 = b.x;
   const y2 = b.y + NODE_H / 2;
-  if (x2 - x1 >= 24) {
-    const mx = Math.max(x1 + 12, x2 - 22);
-    return { d: `M${x1},${y1} H${mx} V${y2} H${x2}`, x1, y1 };
+  if (x2 - x1 >= Math.max(24, (lane ?? 0) + 12)) {
+    const mx = lane == null ? Math.max(x1 + 12, x2 - 22) : x1 + lane;
+    return { d: `M${x1},${y1} H${mx} V${y2} H${x2}`, x1, y1, right: x2 };
   }
   const midY = Math.abs(y2 - y1) > NODE_H + 8 ? (y1 + y2) / 2 : Math.max(y1, y2) + NODE_H;
-  return { d: `M${x1},${y1} H${x1 + 14} V${midY} H${x2 - 14} V${y2} H${x2}`, x1, y1 };
+  const right = x1 + (lane ?? 14);
+  const approach = x2 - 14 - Math.max(0, (lane ?? 0) - SHAFT_LANE_START);
+  return { d: `M${x1},${y1} H${right} V${midY} H${Math.max(0, approach)} V${y2} H${x2}`, x1, y1, right };
 }
 
 // The model of an item, as its datasheet names it
@@ -381,10 +401,12 @@ export default function DasSchematic({ plan, mutate, uid, carrier, budget, onOpe
   const [connect, setConnect] = useState(false);
   const [first, setFirst] = useState(null);
   const [selected, setSelected] = useState(null); // { type: "part" | "cable", id }
+  const [focusedFeedId, setFocusedFeedId] = useState(null);
   const catalogue = useMemo(() => dasCatalogue(plan), [plan]);
   const shown = useMemo(() => designPlanIds(plan), [plan]);
   const shownCables = useMemo(() => designPlanCableIds(plan, shown), [plan, shown]);
   const { items, pos, bands, edges, height } = useMemo(() => layout(plan, shown, shownCables), [plan, shown, shownCables]);
+  const { feeds, nodeFeeds, cableFeeds } = useMemo(() => schematicFeeds(plan.sources, cellularOf(plan).cables), [plan.sources, plan.cellular]);
   const [importOpen, setImportOpen] = useState(false);
   const notShown =
     (plan.sources || []).filter((s) => isDasItem(s) && !shown.has(s.id)).length +
@@ -473,6 +495,7 @@ export default function DasSchematic({ plan, mutate, uid, carrier, budget, onOpe
 
   const clickNode = (id) => {
     if (!connect) {
+      setFocusedFeedId(null);
       setSelected({ type: "part", id });
       return;
     }
@@ -545,14 +568,51 @@ export default function DasSchematic({ plan, mutate, uid, carrier, budget, onOpe
   const partChoices = (dasType) =>
     ({ splitter: catalogue.splitters, coupler: catalogue.couplers, combiner: catalogue.inline, riser: catalogue.risers })[dasType] || null;
 
+  const visibleFeedIds = new Set(items.flatMap((item) => [...(nodeFeeds.get(item.id) || [])]));
+  const savedColors = plan.designPlan?.feedColors || {};
+  const feedChoices = feeds.filter((feed) => visibleFeedIds.has(feed.id)).map((feed) => ({
+    ...feed,
+    label: feed.name.replace(/^BTS\s+(?=Sector\b)/i, ""),
+    color: validFeedColor(savedColors[feed.id]) ? savedColors[feed.id] : feed.color,
+    custom: validFeedColor(savedColors[feed.id]),
+  }));
+  const feedsById = new Map(feedChoices.map((feed) => [feed.id, feed]));
+  const singleFeed = (ids) => ids?.size === 1 ? feedsById.get(ids.values().next().value) : null;
+  const feedName = (ids) => singleFeed(ids)?.label || (ids?.size > 1 ? "Multiple feeds" : "Unfed");
+  const activeFeed = !connect && feedsById.has(focusedFeedId) ? focusedFeedId : null;
+  const trace = !connect && !activeFeed && (part || cable) ? schematicTrace(edges, selected) : null;
+  const focusFeed = (id) => {
+    setSelected(null);
+    setFocusedFeedId(id);
+  };
+  const setFeedColor = (id, color) => mutate((p) => {
+    const designPlan = p.designPlan || {};
+    const feedColors = { ...(designPlan.feedColors || {}) };
+    if (color) feedColors[id] = color;
+    else delete feedColors[id];
+    return { ...p, designPlan: { ...designPlan, feedColors } };
+  });
+
   // the drawing grows with the parts dragged right or down
   let width = LABEL_W + 24 + COL_W + 40;
   let fullHeight = height;
+  const positions = new Map(items.map((item) => [item.id, posOf(item.id)]));
+  const itemsById = new Map(items.map((item) => [item.id, item]));
+  const lanes = schematicWireLanes(edges, positions, itemsById);
+  const drawings = edges.map((c) => {
+    const lane = lanes.get(c.id);
+    const path = edgePath(positions.get(c.from), positions.get(c.to), lane);
+    const fedBy = cableFeeds.get(c.id);
+    const on = selected?.type === "cable" && selected.id === c.id;
+    const emphasized = on || Boolean(activeFeed ? fedBy?.has(activeFeed) : trace?.wireIds.has(c.id));
+    return { c, lane, path, fedBy, on, emphasized };
+  }).sort((a, b) => Number(a.emphasized) - Number(b.emphasized) || Number(a.on) - Number(b.on));
   for (const s of items) {
-    const p = posOf(s.id);
+    const p = positions.get(s.id);
     width = Math.max(width, p.x + NODE_W + 80);
     fullHeight = Math.max(fullHeight, p.y + NODE_H + 40);
   }
+  for (const { path } of drawings) width = Math.max(width, path.right + 26);
   const hasDragged = Object.keys(plan.designPlan?.pos || {}).some((id) => shown.has(id));
 
   return (
@@ -634,11 +694,55 @@ export default function DasSchematic({ plan, mutate, uid, carrier, budget, onOpe
         <span className="das-schematic-band">{carrier ? `Power at ${carrier.name || carrier.band || "band"}` : "Choose a band in Prediction to see powers"}</span>
       </div>
 
+      {(feedChoices.length > 0 || edges.length > 0) && (
+        <div className="das-feed-legend" role="group" aria-label="Feed colors and tracing">
+          {feedChoices.length > 0 && (
+            <button type="button" disabled={connect} aria-pressed={!activeFeed && !trace} onClick={() => focusFeed(null)}>All feeds</button>
+          )}
+          {feedChoices.map((feed) => (
+            <div key={feed.id} className="das-feed-choice" style={{ "--das-feed-color": feed.color }}>
+              <button
+                type="button"
+                disabled={connect}
+                aria-pressed={activeFeed === feed.id}
+                title={`Trace ${feed.name}`}
+                onClick={() => focusFeed(activeFeed === feed.id ? null : feed.id)}
+              >
+                <span aria-hidden="true" className="das-feed-swatch" /> {feed.label}
+              </button>
+              <input
+                type="color"
+                aria-label={`Cable color for ${feed.name}`}
+                title={`Change cable color for ${feed.name}`}
+                value={feed.color}
+                onChange={(event) => setFeedColor(feed.id, event.target.value)}
+              />
+              {feed.custom && (
+                <button
+                  type="button"
+                  className="das-feed-reset"
+                  title={`Reset cable color for ${feed.name}`}
+                  aria-label={`Reset cable color for ${feed.name}`}
+                  onClick={() => setFeedColor(feed.id, null)}
+                >↺</button>
+              )}
+            </div>
+          ))}
+          {edges.length > 0 && (
+            <div className="das-wire-key">
+              <span><i aria-hidden="true" /> Same floor</span>
+              {drawings.some(({ lane }) => lane.cross) && <span><i aria-hidden="true" className="cross-floor" /> Between floors</span>}
+              {drawings.some(({ fedBy }) => !fedBy?.size) && <span><i aria-hidden="true" /> Unfed</span>}
+            </div>
+          )}
+        </div>
+      )}
+
       <div className="das-schematic-body">
         <div
           className="das-schematic-canvas"
           onClick={() => {
-            if (!connect) setSelected(null);
+            if (!connect) focusFeed(null);
           }}
         >
           <svg width={width} height={fullHeight} role="img" aria-label="DAS schematic" className={drag?.moved ? "dragging" : ""}>
@@ -655,36 +759,45 @@ export default function DasSchematic({ plan, mutate, uid, carrier, budget, onOpe
                 <line x1={LABEL_W} x2={LABEL_W} y1={b.y} y2={b.y + b.h} stroke="#e6eeeb" />
               </g>
             ))}
-            {edges.map((c) => {
-              const { d, x1, y1 } = edgePath(posOf(c.from), posOf(c.to));
-              const on = selected?.type === "cable" && selected.id === c.id;
+            {drawings.map(({ c, lane, path: { d, x1, y1 }, fedBy, on, emphasized }) => {
               const label = cablePortLabel(plan, c);
+              const dim = (activeFeed || trace) && !emphasized;
+              const color = singleFeed(fedBy)?.color ?? TYPE_COLOR.cable;
+              const strokeWidth = on ? 4 : emphasized ? 3.2 : lane.cross ? 2.5 : 2;
+              const length = cableMetres(budget?.cables[c.id]);
               return (
                 <g
                   key={c.id}
                   className="das-edge"
+                  opacity={dim ? 0.16 : 1}
                   onClick={(e) => {
                     e.stopPropagation();
+                    setFocusedFeedId(null);
                     setSelected({ type: "cable", id: c.id });
                   }}
                 >
+                  <title>{`${feedName(fedBy)} · ${nameOf(c.from)}${label ? ` (${label})` : ""} → ${nameOf(c.to)} · ${length}`}</title>
                   <path d={d} fill="none" stroke="transparent" strokeWidth={10} />
-                  <path d={d} fill="none" stroke={on ? "#ea580c" : c.cableId === "7/8" ? "#44403c" : "#6b8079"} strokeWidth={on ? 3 : c.cableId === "7/8" ? 2.5 : 1.6} />
-                  {/* the output port above the cable where it leaves, its length below it */}
-                  {label && label !== "Out" && (
+                  <path d={d} fill="none" stroke="#fff" strokeWidth={strokeWidth + 3} pointerEvents="none" />
+                  <path d={d} fill="none" stroke={color} strokeWidth={strokeWidth} strokeDasharray={lane.cross ? "7 4" : undefined} pointerEvents="none" />
+                  {/* Keep labels for single runs and expose crowded outputs on hover or selection. */}
+                  {(lane.outputCount === 1 || on) && label && label !== "Out" && (
                     <text x={x1 + 5} y={y1 - 5} className="das-edge-port">
                       {label}
                     </text>
                   )}
-                  <text x={x1 + 5} y={y1 + 13} className="das-edge-len">
-                    {cableMetres(budget?.cables[c.id])}
-                  </text>
+                  {(lane.outputCount === 1 || on) && (
+                    <text x={x1 + 5} y={y1 + 13} className="das-edge-len">{length}</text>
+                  )}
                 </g>
               );
             })}
             {items.map((s) => {
-              const p = posOf(s.id);
+              const p = positions.get(s.id);
               const color = TYPE_COLOR[itemType(s)] || "#57534e";
+              const fedBy = nodeFeeds.get(s.id);
+              const feed = singleFeed(fedBy);
+              const dim = activeFeed ? !fedBy?.has(activeFeed) : trace && !trace.nodeIds.has(s.id);
               const sub = s.kind === "cellular" ? "Antenna" : partChoices(s.dasType)?.[s.partId]?.name || DAS_TYPES[s.dasType]?.label;
               const on = (selected?.type === "part" && selected.id === s.id) || first === s.id;
               const pw = powerAt(s);
@@ -693,6 +806,7 @@ export default function DasSchematic({ plan, mutate, uid, carrier, budget, onOpe
                   key={s.id}
                   className={`das-node ${drag?.id === s.id && drag.moved ? "is-dragging" : ""}`}
                   transform={`translate(${p.x},${p.y})`}
+                  opacity={dim ? 0.4 : 1}
                   onPointerDown={(e) => startDrag(e, s.id)}
                   onClick={(e) => {
                     e.stopPropagation();
@@ -704,7 +818,11 @@ export default function DasSchematic({ plan, mutate, uid, carrier, budget, onOpe
                   }}
                   onDoubleClick={() => onOpenFloor?.(s.floorId, s.id)}
                 >
-                  <rect width={NODE_W} height={NODE_H} rx={7} fill="#fff" stroke={on ? "#ea580c" : color} strokeWidth={on ? 2.5 : 1.4} />
+                  <title>{s.dasType === "source" ? s.name : `${s.name} · ${feedName(fedBy)}`}</title>
+                  {s.dasType === "riser" && feed && (
+                    <text x={0} y={-5} className="das-shaft-feed" fill={feed.color}>{feed.label}</text>
+                  )}
+                  <rect className="das-node-box" width={NODE_W} height={NODE_H} rx={7} fill="#fff" stroke={on ? "#ea580c" : color} strokeWidth={on ? 2.5 : 1.4} />
                   <rect width={6} height={NODE_H} rx={3} fill={color} />
                   <text x={14} y={18} className="das-node-name">
                     {s.name}
@@ -803,6 +921,7 @@ export default function DasSchematic({ plan, mutate, uid, carrier, budget, onOpe
                 <p className="das-inspector-note">
                   {nameOf(cable.from)} {cablePortLabel(plan, cable) && `(${cablePortLabel(plan, cable)})`} → {nameOf(cable.to)}
                 </p>
+                <p className="das-inspector-note">Feed · {feedName(cableFeeds.get(cable.id))}</p>
                 <label>
                   Cable
                   <select value={cable.cableId} onChange={(e) => updateCable(cable.id, { cableId: e.target.value })}>

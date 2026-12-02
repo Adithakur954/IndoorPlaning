@@ -5,7 +5,7 @@ import { boqCategoryName, cellularBoqOptions } from "./reportBoq.js";
 const excelString = (value) => String(value ?? "");
 const number = (value) => (Number.isFinite(Number(value)) ? Number(value) : 0);
 const excelQuote = (name) => `'${String(name).replace(/'/g, "''")}'`;
-const formulaCell = (formula, result) => ({ formula, result });
+const formulaCell = (formula, result) => ({ formula: formula.replace(/^=/, ""), result });
 
 export function uniqueBoqSheetNames(
   floors,
@@ -139,6 +139,20 @@ const tableColumns = [
   ["Total Qty", 14],
 ];
 const costNumberFormat = "#,##0.00;[Red]-#,##0.00;–";
+const supplyFill = { type: "pattern", pattern: "solid", fgColor: { argb: "FFA0CF6A" } };
+const supplyBorder = Object.fromEntries(["top", "bottom", "left", "right"]
+  .map((side) => [side, { style: "thin", color: { argb: "FF46553B" } }]));
+
+function supplyCaption(ws, range, text, label = false) {
+  const [from, to] = range.split(":");
+  if (from !== to) ws.mergeCells(range);
+  const cell = ws.getCell(from);
+  cell.value = text;
+  cell.alignment = { horizontal: "center", vertical: "middle", wrapText: true };
+  cell.font = { bold: true, color: { argb: "FF202A17" } };
+  cell.border = supplyBorder;
+  if (label) cell.fill = supplyFill;
+}
 
 function floorSheet(ws, { floor, model, data, options, projectName, company }) {
   setupSheet(ws, {
@@ -346,7 +360,7 @@ function sharedSheet(ws, model, data, options, projectName) {
         item.name,
         item.unit,
         item.roundingAdjustment,
-        model.bufferPct,
+        item.bufferPct,
         item.finalQty,
         "Building-level rounding",
       ];
@@ -367,123 +381,93 @@ function buildingSheet(
   options,
   projectName,
 ) {
-  const floorStart = 6,
-    sharedCol = floorStart + model.selectedFloors.length;
-  const totalCol = sharedCol + 1,
-    bufferCol = totalCol + 1,
-    finalCol = bufferCol + 1;
-  const columns = [
-    ["Category", 24],
-    ["S. No.", 9],
-    ["Item Code", 18],
-    ["Item Name", 44],
-    ["Unit", 10],
-    ...model.selectedFloors.map((floor) => [floor.name, 14]),
-    [options.includeShared ? "Shared Infrastructure" : "Shared (excluded)", 18],
-    ["Total Design Qty", 16],
-    ["Buffer Qty", 14],
-    ["Final Total Qty", 16],
-  ];
-  ws.columns = columns.map(([header, width]) => ({ header, width }));
+  const widths = [9, 29, 69, 9, 14, 16, 13];
+  ws.columns = tableColumns.map(([, width], i) => ({ width: widths[i] ?? width }));
   setupSheet(ws, {
-    frozenRows: 5,
-    frozenColumns: 4,
+    frozenRows: 4,
     pageSize: options.pageSize,
-    repeatRows: "1:5",
-    repeatColumns: "A:E",
+    repeatRows: "1:4",
   });
-  const title =
-    model.selectedFloors.length < model.floors.length
-      ? "Selected Floors BOQ"
-      : options.includeShared
-        ? "Building BOQ"
-        : "Floor Allocations BOQ";
-  titleBlock(ws, title, projectName, [
-    data.settings.company,
-    `${model.selectedFloors.length} of ${model.floors.length} floors in scope`,
-    `Revision ${data.settings.documentRevision || data.revision || "Not recorded"}`,
-  ]);
-  ws.mergeCells(3, 1, 3, finalCol);
-  ws.getCell(3, 1).value = model.wholeBuilding
-    ? "Complete design quantities by floor plus common infrastructure."
-    : model.selectedFloors.length < model.floors.length
-      ? "Partial scope: selected floors only. This is not a whole-building BOQ."
-      : "Floor allocation quantities only; shared infrastructure is excluded by export setting.";
-  ws.getCell(3, 1).font = {
-    italic: true,
-    color: { argb: model.wholeBuilding ? "FF36504A" : "FF9C5700" },
-  };
-  ws.mergeCells(4, 1, 4, finalCol);
-  ws.getCell(4, 1).value = options.includeShared
-    ? "Discrete procurement buffer is rounded at building level. Floor sheets show allocated quantities; shared adjustment is shown separately."
-    : "Shared infrastructure is excluded by export setting; totals are partial.";
-  ws.getCell(4, 1).alignment = { wrapText: true };
-  ws.getRow(4).height = 28;
-  const header = ws.getRow(5);
-  header.values = columns.map(([name]) => name);
-  styleHeader(header);
+  const site = data.settings.siteName || data.meta?.site || projectName;
+  supplyCaption(ws, "A1:C1", "Site Name", true);
+  supplyCaption(ws, "D1:G1", model.wholeBuilding ? site : `${site} - ${model.scopeLabel}`);
+  supplyCaption(ws, "A2:C2", "Recorded Floor Area (m²)", true);
+  supplyCaption(ws, "D2:E2", model.selectedFloors.reduce((sum, floor) => sum + number(floor.area), 0));
+  ws.getCell("D2").numFmt = "#,##0.00";
+  supplyCaption(ws, "F2:F2", "Type of Design", true);
+  supplyCaption(ws, "G2:G2", data.settings.designType || "Cellular / DAS");
+  supplyCaption(ws, "A3:C3", "Specification for IBS BOQ", true);
+  supplyCaption(ws, "D3:E3", data.settings.supplyFrequencyRange || frequencyList(data));
+  supplyCaption(ws, "F3:F3", "Design Compatibility", true);
+  supplyCaption(ws, "G3:G3", data.settings.compatibility || "Not recorded");
+  for (const i of [1, 2, 3]) ws.getRow(i).height = 27;
+  const header = ws.getRow(4);
+  header.values = tableColumns.map(([name]) => name);
+  header.height = 23;
+  header.eachCell((cell) => {
+    cell.fill = supplyFill;
+    cell.font = { bold: true };
+    cell.alignment = { horizontal: "center", vertical: "middle", wrapText: true };
+    cell.border = supplyBorder;
+  });
   const rowIndexByKey = new Map();
+  const categoryRanges = new Map();
+  let category = null;
   let serial = 0;
   for (const item of model.rows) {
+    if (category !== item.category) {
+      category = item.category;
+      const row = ws.addRow([category]);
+      supplyCaption(ws, `A${row.number}:G${row.number}`, category, true);
+      row.height = 19;
+    }
     const row = ws.addRow([
-      item.category,
       ++serial,
       item.code,
-      item.name,
-      item.unit,
+      item.supplyName,
+      item.unit === "nos" ? "EA" : item.unit,
     ]);
     const r = row.number;
-    for (let i = 0; i < model.selectedFloors.length; i++) {
-      const floor = model.selectedFloors[i];
-      const cellCol = floorStart + i;
-      const floorRow = floorSheets.get(floor.id)?.rowIndexByKey.get(item.key);
-      const amount = item.allocations.get(floor.id) || 0;
-      row.getCell(cellCol).value = floorRow
-        ? formulaCell(
-            `=${excelQuote(floorSheets.get(floor.id).ws.name)}!E${floorRow}`,
-            amount,
-          )
-        : 0;
+    // Keep worksheet links for the tabs included in the export. Read any
+    // allocations without a worksheet directly from the same BOQ model.
+    const quantityRefs = [];
+    let unlinkedQty = 0;
+    for (const [floorId, qty] of item.allocations) {
+      const floorSheet = floorSheets.get(floorId);
+      const floorRow = floorSheet?.rowIndexByKey.get(item.key);
+      if (floorRow) quantityRefs.push(`${excelQuote(floorSheet.ws.name)}!E${floorRow}`);
+      else unlinkedQty += qty;
     }
-    row.getCell(sharedCol).value = shared?.rowIndexByKey.has(item.key)
-      ? formulaCell(
-          `=${excelQuote(shared.ws.name)}!E${shared.rowIndexByKey.get(item.key)}`,
-          item.sharedQty,
-        )
-      : 0;
-    const designAmount = item.totalDesignQty;
-    const firstQuantityCol = floorStart;
-    const rangeEnd = sharedCol;
-    const designFormula = `=SUM(${ws.getColumn(firstQuantityCol).letter}${r}:${ws.getColumn(rangeEnd).letter}${r})`;
-    row.getCell(totalCol).value = formulaCell(designFormula, designAmount);
+    const sharedRow = shared?.rowIndexByKey.get(item.key);
+    if (sharedRow) quantityRefs.push(`${excelQuote(shared.ws.name)}!E${sharedRow}`);
+    else unlinkedQty += item.sharedQty;
+    const quantityExpression = [...quantityRefs, unlinkedQty].join("+");
+    row.getCell(5).value = quantityRefs.length && quantityExpression.length < 8000
+      ? formulaCell(`=ROUND(${quantityExpression},2)`, item.totalDesignQty)
+      : item.totalDesignQty;
     const decimals = item.unit === "m" ? 2 : 0;
-    const bufferFormula = `=IF(${ws.getColumn(totalCol).letter}${r}<=0,0,ROUNDUP(${ws.getColumn(totalCol).letter}${r}*${model.bufferPct}/100,${decimals}))`;
-    row.getCell(bufferCol).value = formulaCell(bufferFormula, item.bufferQty);
-    row.getCell(finalCol).value = formulaCell(
-      `=${ws.getColumn(totalCol).letter}${r}+${ws.getColumn(bufferCol).letter}${r}`,
-      item.finalQty,
-    );
-    styleDataRow(
-      row,
-      rowIndexByKey.size === 0 ||
-        model.rows[rowIndexByKey.size - 1]?.category !== item.category,
-    );
+    row.getCell(6).value = item.bufferPct ? formulaCell(
+      `=IF(E${r}<=0,0,ROUNDUP(E${r}*${item.bufferPct}/100,${decimals}))`,
+      item.bufferQty,
+    ) : 0;
+    row.getCell(7).value = formulaCell(`=E${r}+F${r}`, item.finalQty);
+    row.height = Math.max(18, 5 + 13 * Math.ceil(item.supplyName.length / 65));
+    row.eachCell({ includeEmpty: true }, (cell, column) => {
+      cell.border = supplyBorder;
+      cell.alignment = { horizontal: column === 3 ? "left" : column >= 5 ? "right" : "center", vertical: "middle", wrapText: true };
+    });
+    row.getCell(7).font = { bold: true };
+    for (const column of [5, 6, 7])
+      row.getCell(column).numFmt = item.unit === "m" ? "#,##0.00" : "#,##0.##";
+    const range = categoryRanges.get(category);
+    categoryRanges.set(category, { start: range?.start ?? r, end: r });
     rowIndexByKey.set(item.key, r);
-    row.outlineLevel = 1;
   }
-  const last = Math.max(5, ws.rowCount);
-  ws.autoFilter = {
-    from: { row: 5, column: 1 },
-    to: { row: last, column: finalCol },
-  };
-  for (let c = floorStart; c <= finalCol; c++)
-    ws.getColumn(c).numFmt = "#,##0.00;[Red]-#,##0.00;–";
-  ws.printArea = `A1:${ws.getColumn(finalCol).letter}${last}`;
-  return {
-    ws,
-    rowIndexByKey,
-    columns: { floorStart, sharedCol, totalCol, bufferCol, finalCol },
-  };
+  ws.pageSetup.fitToPage = true;
+  ws.pageSetup.fitToWidth = 1;
+  ws.pageSetup.printArea = `A1:G${ws.rowCount}`;
+  ws.headerFooter.oddFooter = `&LIndoorPlanning | Saved revision ${data.revision || "Not recorded"}&RPage &P of &N`;
+  return { ws, rowIndexByKey, categoryRanges };
 }
 
 function frequencyList(data) {
@@ -550,7 +534,7 @@ function summarySheet(
     ["Supported frequencies", frequencyList(data), ""],
     [
       "Design compatibility",
-      data.settings.designCompatibility || "Not assessed",
+      data.settings.compatibility || "Not assessed",
       "",
     ],
     [
@@ -599,34 +583,6 @@ function summarySheet(
   };
   row++;
   const buildingName = building?.ws.name;
-  const categoryCol = "A";
-  const finalColLetter = building?.columns.finalCol
-    ? building.ws.getColumn(building.columns.finalCol).letter
-    : null;
-  const designColLetter = building?.columns.totalCol
-    ? building.ws.getColumn(building.columns.totalCol).letter
-    : null;
-  const reference = (category, col) =>
-    buildingName
-      ? formulaCell(
-          `=SUMIF(${excelQuote(buildingName)}!$${categoryCol}:$${categoryCol},"${category}",${excelQuote(buildingName)}!$${col}:$${col})`,
-          model.rows
-            .filter((item) => item.category === category)
-            .reduce(
-              (sum, item) =>
-                sum +
-                (col === finalColLetter ? item.finalQty : item.totalDesignQty),
-              0,
-            ),
-        )
-      : model.rows
-          .filter((item) => item.category === category)
-          .reduce(
-            (sum, item) =>
-              sum +
-              (col === finalColLetter ? item.finalQty : item.totalDesignQty),
-            0,
-          );
   for (const category of [
     "Antennas",
     "Splitters",
@@ -639,9 +595,15 @@ function summarySheet(
     "Accessories",
   ]) {
     const unit = category === "RF feeder cables" ? "m" : "nos";
+    const range = building?.categoryRanges.get(category);
+    const quantity = model.rows
+      .filter((item) => item.category === category)
+      .reduce((sum, item) => sum + item.totalDesignQty, 0);
     ws.addRow([
       `Total ${category.toLowerCase()}`,
-      designColLetter ? reference(category, designColLetter) : "Not included",
+      range
+        ? formulaCell(`=SUM(${excelQuote(buildingName)}!E${range.start}:E${range.end})`, quantity)
+        : buildingName ? quantity : "Not included",
       `${unit}; building design quantity`,
     ]);
   }
@@ -652,7 +614,7 @@ function summarySheet(
   ]);
   ws.addRow([
     "Final purchase quantities",
-    finalColLetter ? "See item rows in Building BOQ" : "Not included",
+    buildingName ? `See item rows in ${buildingName}` : "Not included",
     "Units remain separate; quantities are not combined across units.",
   ]);
   const byCable = model.rows.filter((item) => item.group === "cables");
@@ -661,11 +623,11 @@ function summarySheet(
     ws.addRow(["Cable length by type", "Design quantity", "Unit"]);
     styleHeader(ws.getRow(row));
     for (const item of byCable) {
-      const r = ws.addRow([
+      ws.addRow([
         item.name,
-        buildingName && designColLetter
+        buildingName
           ? formulaCell(
-              `=${excelQuote(buildingName)}!${designColLetter}${building.rowIndexByKey.get(item.key)}`,
+              `=${excelQuote(buildingName)}!E${building.rowIndexByKey.get(item.key)}`,
               item.totalDesignQty,
             )
           : item.totalDesignQty,
@@ -685,24 +647,19 @@ function summarySheet(
   floorHeader.values = ["Floor", "Area (m²)", "Antenna Quantity"];
   styleHeader(floorHeader);
   row++;
+  const antennaItems = model.rows.filter((item) => item.group === "antennas");
   for (const floor of model.selectedFloors) {
-    const floorName = floorSheets.get(floor.id)?.ws.name;
-    const rowQty = model.rows
-      .filter((item) => item.group === "antennas")
+    const floorSheet = floorSheets.get(floor.id);
+    const floorName = floorSheet?.ws.name;
+    const rowQty = antennaItems
       .reduce((sum, item) => sum + (item.allocations.get(floor.id) || 0), 0);
     const floorLink = floorName
       ? { text: floor.name, hyperlink: `#${excelQuote(floorName)}!A1` }
       : floor.name;
-    const floorCol = building?.ws.getColumn(
-      building.columns.floorStart + model.selectedFloors.indexOf(floor),
-    ).letter;
-    const formula =
-      buildingName && floorSheets.get(floor.id) && building
-        ? formulaCell(
-            `=SUMIF(${excelQuote(buildingName)}!$A$6:$A$${building.ws.rowCount},"Antennas",${excelQuote(buildingName)}!$${floorCol}$6:$${floorCol}$${building.ws.rowCount})`,
-            rowQty,
-          )
-        : rowQty;
+    const antennaRows = antennaItems.map((item) => floorSheet?.rowIndexByKey.get(item.key)).filter(Boolean);
+    const formula = antennaRows.length
+      ? formulaCell(`=SUM(${excelQuote(floorName)}!E${antennaRows[0]}:E${antennaRows.at(-1)})`, rowQty)
+      : rowQty;
     const r = ws.addRow([floorLink, number(floor.area), formula]);
     r.getCell(1).font = { color: { argb: "FF0563C1" }, underline: true };
   }
@@ -894,7 +851,7 @@ function writeDetailedSheets(book, model, data, options, projectName) {
       item.name,
       item.unit,
       item.totalDesignQty,
-      model.bufferPct,
+      item.bufferPct,
       item.bufferQty,
       item.finalQty,
       item.basis.join("; "),

@@ -6,9 +6,8 @@ import { documentMetadata, metadataProblems } from "../../infra/export/reportCen
 import "./CellularReports.css";
 
 const options = [
-  ["design", "Design PDF", "Floor plans, equipment, cabling and trunking"],
-  ["schematic", "DAS schematic PDF", "Connected wiring diagrams and vertical feeders"],
-  ["coverage", "Coverage PDFs", "One file per selected carrier"],
+  ["design", "Design Report PDF", "Trunking diagram and floor plans with antenna and cable locations"],
+  ["coverage", "Prediction PDFs by frequency", "One file per selected carrier and metric"],
   ["coverageBook", "Frequency-wise prediction PDF", "Selected carriers and metrics in one document"],
   ["comparison", "Coverage comparison PDF", "Side-by-side coverage by floor"],
   ["boq", "BOQ Excel", "Summary, equipment specifications, supply and services"],
@@ -62,7 +61,7 @@ export default function CellularReports({ plan, onClose, captureProject, onSaveS
   const hasSurvey = Boolean(template.address.trim() && (template.observations.trim() || template.photos.length));
   const hasRates = Boolean(template.currency.trim() && template.rates.trim());
   const ready = {
-    design: plan.floors.length > 0, schematic: plan.floors.length > 0, cableSchedule: plan.floors.length > 0,
+    design: plan.floors.length > 0, cableSchedule: plan.floors.length > 0,
     boq: plan.floors.length > 0, model3d: plan.floors.length > 0, feasibility: hasSurvey, costing: hasRates,
     link: selectedCarriers.length > 0, coverage: readyCarriers.length > 0 && readyCarriers.length === selectedCarriers.length,
     coverageBook: readyCarriers.length > 0 && readyCarriers.length === selectedCarriers.length,
@@ -70,7 +69,7 @@ export default function CellularReports({ plan, onClose, captureProject, onSaveS
     compliance: readyCarriers.length > 0 && readyCarriers.length === selectedCarriers.length,
   };
   const unavailable = {
-    design: "Add a floor first", schematic: "Add a floor first", cableSchedule: "Add a floor first", boq: "Add a floor first", model3d: "Add a floor first", link: "Select a carrier",
+    design: "Add a floor first", cableSchedule: "Add a floor first", boq: "Add a floor first", model3d: "Add a floor first", link: "Select a carrier",
     coverage: "Select carriers with current predictions", coverageBook: "Select carriers with current predictions", comparison: "Select at least two carriers with current predictions",
     compliance: "Select carriers with current predictions", feasibility: "Add a site address and observations or photos",
     costing: "Add a currency and rate card",
@@ -82,19 +81,16 @@ export default function CellularReports({ plan, onClose, captureProject, onSaveS
   const fullyReady = selected.length > 0 && selected.every((item) => ready[item]) && (!needsCoverage || metrics.length > 0);
   const readyToExport = metadataOk && (fullyReady || (allowPartial && readiness.anyAvailable));
   useEffect(() => { dialog.current?.showModal(); }, []);
-  const preset = (all) => {
+  const preset = (pack) => {
     setError("");
-    setBundle(all);
-    if (!all) { setSelected(["design"]); setCarrierIds([]); return; }
+    setBundle(pack);
+    if (!pack) { setSelected(["design"]); setCarrierIds([]); return; }
     const current = available.filter((item) => item.ready);
-    setCarrierIds((current.length ? current : available).map((item) => item.carrier.id));
+    const saved = available.filter((item) => item.run);
+    setCarrierIds((current.length ? current : saved.length ? saved : available).map((item) => item.carrier.id));
     setSelected([
-      ...(plan.floors.length ? ["design", "schematic", "boq", "cableSchedule", "model3d"] : []),
-      ...(available.length ? ["link"] : []),
-      ...(current.length ? ["coverage", "coverageBook", "compliance"] : []),
-      ...(current.length > 1 ? ["comparison"] : []),
-      ...(hasSurvey ? ["feasibility"] : []),
-      ...(hasRates ? ["costing"] : []),
+      ...(plan.floors.length ? ["design", "boq"] : []),
+      ...(available.length ? ["link", "coverage"] : []),
     ]);
   };
   const toggle = (set, id) => set((prev) => prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]);
@@ -131,7 +127,7 @@ export default function CellularReports({ plan, onClose, captureProject, onSaveS
       <fieldset disabled={Boolean(status)}>
         <div className="report-presets">
           <button type="button" onClick={() => preset(false)}>Design only</button>
-          <button type="button" onClick={() => preset(true)}>Full report pack</button>
+          <button type="button" onClick={() => preset(true)}>Client report pack</button>
         </div>
         <div className="report-options">
           {options.map(([id, label, detail]) => (
@@ -181,6 +177,8 @@ export default function CellularReports({ plan, onClose, captureProject, onSaveS
             {field("anchorName", "Anchor name")}
             {field("buildingType", "Building type")}
             {field("designType", "Design type (SISO or MIMO)")}
+            {field("siteName", "BOQ site name")}
+            {field("supplyFrequencyRange", "BOQ supply specification")}
             {field("architecture", "Network architecture")}
             {field("compatibility", "Design compatibility")}
             {field("uncoveredReason", "Reason for uncovered area")}
@@ -191,6 +189,7 @@ export default function CellularReports({ plan, onClose, captureProject, onSaveS
             {field("currency", "Rate card currency")}
             {textArea("observations", "Survey observations", { rows: 3 })}
             {textArea("itemCodes", "Item codes (part ID, item code per line)", { rows: 3 })}
+            {textArea("itemDescriptions", "Supply descriptions (part ID, description per line)", { rows: 3 })}
             {textArea("rates", "Rates (part or service ID, amount per line)", { rows: 3 })}
             {textArea("commercial", "Accessory and service rules (JSON)", { rows: 4, placeholder: '{"accessories":[{"id":"clamp","name":"Cable clamp","unit":"nos","basis":"feederMetres","per":2}]}' })}            {(selected.includes("boq") || selected.includes("costing")) && <section className="report-boq-options">
               <h4>BOQ workbook</h4>

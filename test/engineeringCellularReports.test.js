@@ -1,12 +1,14 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import Excel from "exceljs";
+import { PDFDocument } from "pdf-lib";
 import { buildCellularReportData, reportSettings } from "../src/infra/cellular/reportData.js";
 import { engineeringPath } from "../src/infra/cellular/reportEngineering.js";
 import { cellularWorkbook } from "../src/infra/cellular/reportWorkbook.js";
+import { designPdf } from "../src/infra/cellular/reportPdf.js";
 import { dasDesignInput } from "../src/infra/cellular/designInput.js";
 import { cellularStamp, cellularStampMatches } from "../src/utils/savedResults.js";
-import { floorTopology, reportSectorStyles } from "../src/infra/cellular/reportTopology.js";
+import { floorTopology, reportSectorStyles, trunkBranches } from "../src/infra/cellular/reportTopology.js";
 import { dasPlan } from "./fixtures/predictionPlans.js";
 
 const near = (a, b) => assert.ok(Math.abs(a - b) < 1e-8, `${a} differs from ${b}`);
@@ -61,6 +63,8 @@ test("horizontal and detailed traces reconcile the reference calculation and a s
   near(data.budgets[1].rows[0].activeGain, 3);
   const book = await open(data, "link");
   const horizontal = book.getWorksheet("Horizontal link budget");
+  assert.equal(book.worksheets[0], horizontal);
+  assert.deepEqual(horizontal.getRow(4).values.slice(1, 4), ["Antenna ID", "Operator", "System ID"]);
   const value = (ws, title, row) => ws.getRow(row).getCell(ws.getRow(4).values.indexOf(title)).value;
   assert.ok(horizontal.model.merges.length >= 7);
   assert.equal(horizontal.views[0].ySplit, 4);
@@ -71,10 +75,41 @@ test("horizontal and detailed traces reconcile the reference calculation and a s
   near(value(horizontal, "RF cable attenuation subtotal (dB)", 6), -16);
   assert.equal(horizontal.getRow(4).values.includes("Path loss (dB)"), false);
   const detail = book.getWorksheet("Detailed path steps");
+  assert.equal(detail.state, "hidden");
   assert.equal(value(detail, "From floor", 7), "First");
   assert.equal(value(detail, "Length basis", 7), "Specified length");
   near(value(detail, "Output (dBm)", 8), 6.91);
   near(value(detail, "Gain (dB)", 13), 3);
+});
+
+test("the design report can export trunking alone as a single normal drawing sheet", async () => {
+  const plan = dasPlan();
+  const antenna = plan.sources.find(({ id }) => id === "a2");
+  antenna.floorId = "f1";
+  const data = await buildCellularReportData({
+    project: { name: "Engineering fixture", plan },
+    settings: reportSettings(),
+    selection: { reports: ["design", "schematic"], metadata: { sections: ["schematics"] } },
+  });
+  assert.deepEqual(data.selection.reports, ["design"]);
+  const pdf = await PDFDocument.load(await designPdf(data));
+  assert.deepEqual(pdf.getPages().map((page) => page.getSize()), [{ width: 842, height: 595 }]);
+});
+
+test("trunk branches continue through same-floor couplers and put a split feeder in another lane", () => {
+  const edge = (id, from, to, fromFloor, toFloor) => ({
+    id, from, to, fromNode: { floorId: fromFloor }, toNode: { floorId: toFloor },
+  });
+  const links = [
+    edge("roof", "bts", "shaft", "roof", "f5"),
+    edge("local", "shaft", "coupler", "f5", "f5"),
+    edge("through", "coupler", "f4-shaft", "f5", "f4"),
+    edge("tap", "coupler", "f3-shaft", "f5", "f3"),
+    edge("other-bts", "source2", "f2-shaft", "roof", "f2"),
+  ];
+  assert.deepEqual(trunkBranches(links).map((branch) => branch.map(({ id }) => id)), [
+    ["roof", "through"], ["other-bts"], ["tap"],
+  ]);
 });
 
 test("BOQ workbook formulas reconcile with a single shared feeder schedule and configurable commercial rules", async () => {

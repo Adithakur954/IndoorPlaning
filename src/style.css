@@ -4083,6 +4083,75 @@ p.warn {
   color: #718b82;
   font-size: 12px;
 }
+.das-feed-legend {
+  flex: none;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+  padding: 6px 12px;
+  border-bottom: 1px solid #e6eeeb;
+  background: #f8faf9;
+  color: #2f4741;
+  font-size: 12px;
+}
+.das-feed-legend button,
+.das-feed-choice input {
+  min-height: 28px;
+  border: 1px solid #d3dfda;
+  border-radius: 5px;
+  background: #fff;
+  color: inherit;
+  cursor: pointer;
+  font: inherit;
+}
+.das-feed-legend button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 8px;
+}
+.das-feed-legend button[aria-pressed="true"] {
+  border-color: var(--das-feed-color, #46605a);
+  background: #eff5f2;
+  font-weight: 600;
+}
+.das-feed-legend button:disabled {
+  cursor: default;
+  opacity: 0.55;
+}
+.das-feed-choice,
+.das-wire-key,
+.das-wire-key span {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+.das-feed-choice input {
+  width: 28px;
+  height: 28px;
+  padding: 3px;
+}
+.das-feed-swatch,
+.das-wire-key i {
+  width: 18px;
+  border-top: 2px solid var(--das-feed-color, #6b8079);
+}
+.das-wire-key {
+  flex-wrap: wrap;
+  gap: 6px 14px;
+  color: #46605a;
+}
+.das-wire-key .cross-floor {
+  border-top-style: dashed;
+}
+.das-shaft-feed {
+  font-size: 10px;
+  font-weight: 600;
+  paint-order: stroke;
+  stroke: #fff;
+  stroke-width: 3px;
+}
 .das-schematic-body {
   flex: 1;
   min-height: 0;
@@ -4110,7 +4179,7 @@ p.warn {
 .das-node {
   cursor: pointer;
 }
-.das-node:hover rect:first-child {
+.das-node:hover .das-node-box {
   fill: #f7faf9;
 }
 .das-node-name {
@@ -4467,7 +4536,7 @@ p.warn {
   cursor: grabbing;
   user-select: none;
 }
-.das-node.is-dragging rect:first-child {
+.das-node.is-dragging .das-node-box {
   filter: drop-shadow(0 4px 8px #0b2a2233);
 }
 .das-schematic-toolbar button:disabled {

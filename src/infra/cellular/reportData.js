@@ -16,10 +16,9 @@ import {
   cellularRoomStatistics,
 } from "./mapStatistics.js";
 import { cellularCoverageThreshold, cellularOf, mapRanges, predictionProblems } from "./model.js";
-import { dasFloorBoq } from "./optimizer.js";
-import { buildCellularBoqModel } from "./reportBoq.js";
+import { buildCellularBoqModel, procurementFloorBoq } from "./reportBoq.js";
 import { createExportMapCache } from "../export/mapCache.js";
-import { documentMetadata, metadataProblems } from "../export/reportCentre.js";
+import { documentMetadata, metadataProblems, reportDocumentIds } from "../export/reportCentre.js";
 
 export function carrierHeading(carrier) {
   const operator = carrier.operator || carrier.name;
@@ -33,8 +32,7 @@ export const signalName = (carrier, result = null) => cellularMetricLabel(carrie
 
 export const CELLULAR_REPORT_METRICS = Object.freeze(["rsrp", "sinr"]);
 export const CELLULAR_REPORT_DOCUMENTS = Object.freeze({
-  design: "Design PDF",
-  schematic: "DAS schematic PDF",
+  design: "Design Report PDF",
   coverage: "Coverage PDFs",
   coverageBook: "Frequency-wise prediction PDF",
   comparison: "Coverage comparison PDF",
@@ -63,10 +61,11 @@ export function reportSettings(raw = {}) {
   return {
     company: raw.company || "", customer: raw.customer || "", designer: raw.designer || "", address: raw.address || "",
     observations: raw.observations || "", photos: Array.isArray(raw.photos) ? raw.photos : [],
-    itemCodes: raw.itemCodes || "", rates: raw.rates || "", currency: raw.currency || "",
+    itemCodes: raw.itemCodes || "", itemDescriptions: raw.itemDescriptions || "", rates: raw.rates || "", currency: raw.currency || "",
     bufferPct: raw.bufferPct ?? 0, goalPct: raw.goalPct ?? "",
     designType: raw.designType || "", architecture: raw.architecture || "", buildingType: raw.buildingType || "",
-    siteId: raw.siteId || "", businessPartner: raw.businessPartner || "", anchorName: raw.anchorName || "",
+    siteId: raw.siteId || "", siteName: raw.siteName || "", supplyFrequencyRange: raw.supplyFrequencyRange || "",
+    businessPartner: raw.businessPartner || "", anchorName: raw.anchorName || "",
     compatibility: raw.compatibility || "", uncoveredReason: raw.uncoveredReason || "", commercial: raw.commercial || "",
     boqOptions: raw.boqOptions || {},
     minEirp: raw.minEirp ?? "", maxEirp: raw.maxEirp ?? "",
@@ -74,6 +73,7 @@ export function reportSettings(raw = {}) {
 }
 
 export function normalizeCellularReportSelection(selection, floors) {
+  const reports = reportDocumentIds(selection.reports);
   const floorIds = [...new Set(selection.floorIds || [])];
   const knownFloors = new Set(floors.map((floor) => floor.id));
   const unknownFloors = floorIds.filter((id) => !knownFloors.has(id));
@@ -81,9 +81,9 @@ export function normalizeCellularReportSelection(selection, floors) {
   const metrics = [...new Set(selection.metrics === undefined ? ["rsrp"] : selection.metrics)];
   const unsupported = metrics.filter((metric) => !CELLULAR_REPORT_METRICS.includes(metric));
   if (unsupported.length) throw Error(`Unsupported cellular report metric: ${unsupported.join(", ")}.`);
-  if (selection.reports.some((key) => ["coverage", "coverageBook", "comparison", "compliance"].includes(key)) && !metrics.length)
+  if (reports.some((key) => ["coverage", "coverageBook", "comparison", "compliance"].includes(key)) && !metrics.length)
     throw Error("Select at least one RF metric for coverage reports.");
-  return { ...selection, floorIds, metrics, carrierIds: [...new Set(selection.carrierIds || [])], allowPartial: Boolean(selection.allowPartial) };
+  return { ...selection, reports, floorIds, metrics, carrierIds: [...new Set(selection.carrierIds || [])], allowPartial: Boolean(selection.allowPartial) };
 }
 
 /** Whole building or the selected floors, with a label for every document. */
@@ -102,7 +102,7 @@ export function reportScope(floors, floorIds) {
  */
 export function cellularExportReadiness(plan, rawSelection, settings = reportSettings(plan.cellularReport)) {
   const floors = plan.floors || [];
-  const reports = rawSelection.reports || [];
+  const reports = reportDocumentIds(rawSelection.reports);
   const metrics = rawSelection.metrics === undefined ? ["rsrp"] : [...new Set(rawSelection.metrics)];
   const options = reportCarrierOptions(plan);
   const chosen = options.filter((o) => (rawSelection.carrierIds || []).includes(o.carrier.id));
@@ -110,7 +110,7 @@ export function cellularExportReadiness(plan, rawSelection, settings = reportSet
   const add = (document, status, reasons = [], extra = {}) => items.push({ document, label: CELLULAR_REPORT_DOCUMENTS[document] || document, status, reasons, ...extra });
   const unsupportedMetrics = metrics.filter((m) => !CELLULAR_REPORT_METRICS.includes(m));
   for (const document of reports) {
-    if (["design", "schematic", "boq", "cableSchedule", "model3d"].includes(document)) {
+    if (["design", "boq", "cableSchedule", "model3d"].includes(document)) {
       add(document, floors.length ? "ready" : "unavailable", floors.length ? [] : ["Add a floor first."]);
     } else if (document === "feasibility") {
       const ok = Boolean(settings.address.trim() && (settings.observations.trim() || settings.photos.length));
@@ -187,7 +187,7 @@ function buffered(item, bufferPct, codes) {
   const total = Math.ceil(required * precision - 1e-9) / precision;
   return { ...item, code: codes.get(item.partId) || item.code, bufferPct, buffer: required - item.qty, required, total };
 }
-const boqLines = (plan, floorId) => dasFloorBoq(plan, floorId, { exact: true }).filter((item) => item.group !== "risers" || item.partId !== "riser");
+const boqLines = (plan, floorId) => procurementFloorBoq(plan, floorId, { exact: true });
 
 function mergeBoq(lists) {
   const out = new Map();
@@ -246,6 +246,7 @@ export async function buildCellularReportData({ project, settings, selection, pr
   };
   if (selection.reports.some((key) => key === "boq" || key === "costing")) {
     const codes = keyedReportLines(settings.itemCodes);
+    const descriptions = keyedReportLines(settings.itemDescriptions || "");
     const bufferPct = Number(settings.bufferPct);
     if (!Number.isFinite(bufferPct) || bufferPct < 0 || bufferPct > 100) throw Error("Enter a BOQ buffer from 0 to 100 percent.");
     const commercial = reportCommercialSettings(settings.commercial);
@@ -256,7 +257,8 @@ export async function buildCellularReportData({ project, settings, selection, pr
       floors: reportFloors, area: scopeArea, supply });
     data.boqByFloor = rawByFloor.map(({ floor, lines }) => ({ floor, lines: lines.map(enrich) }));
     data.boq = [...supply, ...commercialLines.accessories].map(enrich);
-    data.boqModel = buildCellularBoqModel({ plan, floors, floorIds: scope.floorIds, bufferPct, options: selection.boqOptions, itemCodes: codes });
+    data.boqModel = buildCellularBoqModel({ plan, floors, floorIds: scope.floorIds, bufferPct, options: selection.boqOptions,
+      itemCodes: codes, itemDescriptions: descriptions, accessories: commercialLines.accessories });
     data.services = commercialLines.services.map((row) => ({ ...row, code: codes.get(row.partId) || row.code }));
     if (selection.reports.includes("costing") || selection.boqOptions?.includeCostSummary) {
       try {

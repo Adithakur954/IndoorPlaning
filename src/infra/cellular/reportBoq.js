@@ -1,6 +1,9 @@
 ﻿import { dasCatalogue } from "./das.js";
 import { dasFloorBoq } from "./optimizer.js";
 
+export const procurementFloorBoq = (plan, floorId, options) =>
+  dasFloorBoq(plan, floorId, options).filter((item) => item.group !== "risers" || item.partId !== "riser");
+
 export const DEFAULT_CELLULAR_BOQ_OPTIONS = Object.freeze({
   mode: "standard",
   includeFloorSheets: true,
@@ -160,6 +163,8 @@ export function buildCellularBoqModel({
   bufferPct = 0,
   options = {},
   itemCodes = new Map(),
+  itemDescriptions = new Map(),
+  accessories = [],
 }) {
   const config = cellularBoqOptions(options);
   const percent = Number(bufferPct);
@@ -185,13 +190,15 @@ export function buildCellularBoqModel({
     orderedFloors.map((floor) => [
       floor.id,
       linesByKey(
-        dasFloorBoq(plan, floor.id).filter((line) => line.group !== "sources"),
+        procurementFloorBoq(plan, floor.id).filter((line) => line.group !== "sources"),
       ),
     ]),
   );
-  const buildingLines = linesByKey(dasFloorBoq(plan));
+  const buildingLines = linesByKey(procurementFloorBoq(plan));
+  const accessoryLines = linesByKey(accessories);
   const allKeys = new Set([
     ...buildingLines.keys(),
+    ...accessoryLines.keys(),
     ...[...floorLines.values()].flatMap((entries) => [...entries.keys()]),
   ]);
   const catalogue = dasCatalogue(plan);
@@ -203,8 +210,10 @@ export function buildCellularBoqModel({
     }
   const rows = [...allKeys]
     .map((key) => {
+      const accessory = accessoryLines.get(key);
       const base =
         buildingLines.get(key) ||
+        accessory ||
         [...floorLines.values()]
           .map((entries) => entries.get(key))
           .find(Boolean);
@@ -212,7 +221,8 @@ export function buildCellularBoqModel({
         (sum, floor) => sum + number(floorLines.get(floor.id).get(key)?.qty),
         0,
       );
-      const sharedQty = Math.max(0, round2(number(base?.qty) - allFloorQty));
+      const accessoryQty = base?.unit === "m" ? round2(number(accessory?.qty)) : Math.ceil(number(accessory?.qty) - 1e-9);
+      const sharedQty = Math.max(0, round2(number(buildingLines.get(key)?.qty) - allFloorQty)) + accessoryQty;
       const allocations = new Map(
         selectedFloors.map((floor) => [
           floor.id,
@@ -225,7 +235,8 @@ export function buildCellularBoqModel({
       );
       const commonQty = config.includeShared ? sharedQty : 0;
       const totalDesignQty = round2(selectedQty + commonQty);
-      const exactBuffer = (totalDesignQty * percent) / 100;
+      const itemBufferPct = accessory?.bufferPct ?? percent;
+      const exactBuffer = (totalDesignQty * itemBufferPct) / 100;
       const bufferQty =
         base?.unit === "m"
           ? Math.ceil(exactBuffer * 100 - 1e-9) / 100
@@ -250,8 +261,9 @@ export function buildCellularBoqModel({
         group: base?.group || "accessories",
         category: boqCategoryName(base?.group || "accessories"),
         partId: base?.partId || "",
-        code: itemCodes.get(base?.partId) || "",
+        code: itemCodes.get(base?.partId) || base?.code || part?.itemCode || "",
         name,
+        supplyName: itemDescriptions.get(base?.partId) || fullName || name,
         unit: base?.unit || "nos",
         source: base?.source || part?.source || "",
         basis: [...new Set(base?.basis || [])],
@@ -259,6 +271,7 @@ export function buildCellularBoqModel({
         allocations,
         sharedQty: commonQty,
         totalDesignQty,
+        bufferPct: itemBufferPct,
         bufferQty,
         finalQty,
         floorBuffers: new Map(
@@ -292,7 +305,7 @@ export function buildCellularBoqModel({
         (CATEGORY_ORDER.indexOf(b.group) < 0
           ? 99
           : CATEGORY_ORDER.indexOf(b.group)) ||
-      a.name.localeCompare(b.name) ||
+      a.name.localeCompare(b.name, undefined, { numeric: true }) ||
       a.partId.localeCompare(b.partId),
   );
   const sharedRows = rows.filter((row) => row.sharedQty > 0);
