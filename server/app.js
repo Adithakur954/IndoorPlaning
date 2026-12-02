@@ -40,6 +40,7 @@ app.use((error, _req, res, _next) => {
   // The browser closed the connection mid-upload (reload, navigation, a newer
   // autosave): nobody is left to answer, and it is not a server fault.
   if (error.type === "request.aborted" || error.code === "ECONNABORTED") return;
+  if (error.type === "entity.too.large") return res.status(413).json({ error: "Request exceeds the configured upload limit." });
   console.error(error);
   res.status(500).json({ error: "Server error" });
 });

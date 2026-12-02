@@ -18,6 +18,57 @@ struct Backends {
     children: Mutex<Vec<Child>>,
     ready: Vec<PathBuf>,
 }
+struct ApiBase(String);
+
+fn associated_project(path: &Path) -> bool {
+    path.extension()
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("stracer"))
+}
+
+fn import_open_project(app: &tauri::AppHandle, path: &Path) -> Result<String, String> {
+    let size = fs::metadata(path)
+        .map_err(|e| format!("Cannot open project file: {e}"))?
+        .len();
+    if size == 0 || size > 1024 * 1024 * 1024 {
+        return Err("The .stracer file is empty or exceeds the 1 GiB limit.".into());
+    }
+    let bytes = fs::read(path).map_err(|e| format!("Cannot read project file: {e}"))?;
+    let endpoint = app.state::<ApiBase>().0.clone();
+    let response = reqwest::blocking::Client::new()
+        .post(format!(
+            "{endpoint}/api/projects/portable/import?conflict=new"
+        ))
+        .header("content-type", "application/octet-stream")
+        .body(bytes)
+        .send()
+        .map_err(|e| format!("The project import service is unavailable: {e}"))?;
+    let status = response.status();
+    let body: Value = response
+        .json()
+        .map_err(|e| format!("The project import response was invalid: {e}"))?;
+    if !status.is_success() {
+        return Err(body["error"]
+            .as_str()
+            .unwrap_or("Project import failed.")
+            .to_string());
+    }
+    body["project"]["id"]
+        .as_str()
+        .map(str::to_string)
+        .ok_or_else(|| "Project import did not return an identity.".into())
+}
+
+fn notify_project_open(window: &tauri::WebviewWindow, result: Result<String, String>) {
+    let detail = match result {
+        Ok(id) => json!({"projectId": id}),
+        Err(error) => json!({"error": error}),
+    };
+    if let Ok(detail) = serde_json::to_string(&detail) {
+        let script = format!("(() => {{ let attempts = 0; const send = () => {{ if (window.__stracerReady) window.dispatchEvent(new CustomEvent('stracer-project-open', {{ detail: {detail} }})); else if (++attempts < 40) setTimeout(send, 250); }}; send(); }})();");
+        let _ = window.eval(&script);
+    }
+}
+
 impl Backends {
     fn stop(&self) {
         if let Ok(mut children) = self.children.lock() {
@@ -228,6 +279,10 @@ fn main() {
     // Headless launch checks exercise the exact packaged runtimes without a window.
     let smoke = std::env::args().any(|arg| arg == "--smoke-test");
     let ui_smoke = std::env::args().any(|arg| arg == "--ui-smoke-test");
+    let initial_project = std::env::args_os()
+        .skip(1)
+        .map(PathBuf::from)
+        .find(|path| associated_project(path));
     if smoke {
         let result = (|| -> Result<(), Box<dyn std::error::Error>> {
             let executable = std::env::current_exe()?;
@@ -283,10 +338,18 @@ fn main() {
     }
     let mut builder = tauri::Builder::default();
     if !ui_smoke {
-        builder = builder.plugin(tauri_plugin_single_instance::init(|app, _, _| {
+        builder = builder.plugin(tauri_plugin_single_instance::init(|app, argv, _| {
             if let Some(window) = app.get_webview_window("main") {
                 let _ = window.show();
                 let _ = window.set_focus();
+                if let Some(path) = argv
+                    .iter()
+                    .skip(1)
+                    .map(PathBuf::from)
+                    .find(|path| associated_project(path))
+                {
+                    notify_project_open(&window, import_open_project(app, &path));
+                }
             }
         }));
     }
@@ -309,8 +372,10 @@ fn main() {
                 let payload = app.path().resource_dir()?.join("payload");
                 let (backends, url) = start(&payload, &data)?;
                 app.manage(backends);
+                app.manage(ApiBase(url.clone()));
                 url
             };
+            if live { app.manage(ApiBase(url.clone())); }
             let target: reqwest::Url = url.parse()?;
             let origin = target.origin();
             let handle = app.handle().clone();
@@ -392,6 +457,9 @@ fn main() {
                     backends.stop();
                 }
                 return Err(error.into());
+            }
+            if let (Some(path), Some(window)) = (initial_project.as_ref(), app.get_webview_window("main")) {
+                notify_project_open(&window, import_open_project(app.handle(), path));
             }
             Ok(())
         })

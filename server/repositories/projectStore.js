@@ -77,16 +77,27 @@ export function openProjectStore({ databaseFile, legacyFile }) {
       if (!validPlan(plan)) throw new Error("Invalid project plan");
       putPlan.run(id, JSON.stringify(plan));
       deleteRuns.run(id);
-      for (const [slot, entry] of Object.entries(plan.savedResults || {})) {
-        const ids = new Set([
-          typeof entry === "string" ? entry : entry?.jobId,
-          ...Object.values(entry?.runs || {}).map((run) => run?.jobId),
-        ]);
-        for (const jobId of ids) {
-          if (typeof jobId === "string" && jobId)
-            insertRun.run(id, slot, jobId);
+      const references = new Map();
+      const visit = (value, slot = "history") => {
+        if (!value || typeof value !== "object") return;
+        if (!Array.isArray(value) && typeof value.jobId === "string") {
+          const jobs = references.get(slot) || new Set(); jobs.add(value.jobId); references.set(slot, jobs);
         }
-      }
+        if (Array.isArray(value)) value.forEach((item) => visit(item, slot));
+        else for (const [key, item] of Object.entries(value)) {
+          if (key === "savedResults" && item && typeof item === "object") {
+            for (const [savedSlot, ref] of Object.entries(item)) {
+              if (typeof ref === "string") { const jobs = references.get(savedSlot) || new Set(); jobs.add(ref); references.set(savedSlot, jobs); }
+              else visit(ref, savedSlot);
+            }
+          } else if (key === "jobId" && typeof item === "string") {
+            const jobs = references.get(slot) || new Set(); jobs.add(item); references.set(slot, jobs);
+          } else visit(item, slot);
+        }
+      };
+      visit(plan);
+      for (const [slot, ids] of references) for (const jobId of ids)
+        if (jobId) insertRun.run(id, slot, jobId);
     }
     function insert(item) {
       if (!validPlan(item.plan)) throw new Error("Invalid project plan");
@@ -164,6 +175,25 @@ export function openProjectStore({ databaseFile, legacyFile }) {
         return { ...details, plan: JSON.parse(planJson) };
       },
       create: (item) => transaction(() => insert(item)),
+      importProject(item, { replace = false, expectedUpdatedAt } = {}) {
+        if (!validPlan(item?.plan) || !String(item?.name || "").trim()) throw new Error("Invalid imported project");
+        const current = this.get(item.id);
+        if (current && !replace) throw new Error("A project with this identity already exists");
+        if (current && expectedUpdatedAt && current.updatedAt !== expectedUpdatedAt) throw new Error("Project changed while the import was being staged. Review the current project and retry.");
+        if (current) {
+          const backupDir = path.join(path.dirname(databaseFile), "backups");
+          mkdirSync(backupDir, { recursive: true });
+          const backupFile = path.join(backupDir, `project-${item.id}-${Date.now()}.sqlite`);
+          db.exec(`VACUUM INTO '${backupFile.replaceAll("'", "''")}'`);
+          return transaction(() => {
+            db.prepare("UPDATE projects SET name = ?, created_at = ?, updated_at = ?, floor_count = ?, room_count = ? WHERE id = ?")
+              .run(item.name, item.createdAt, item.updatedAt, item.plan.floors.length, item.plan.rooms.length, item.id);
+            writePlan(item.id, item.plan);
+            return this.get(item.id);
+          });
+        }
+        return transaction(() => insert(item));
+      },
       // baseUpdatedAt: the version the caller loaded or last saved. When the
       // stored project is newer (saved from another window, or an import), the
       // save is refused: { conflict: the stored project }.
