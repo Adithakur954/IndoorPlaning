@@ -27,6 +27,7 @@ import {
 } from "../../utils/logOverlay.js";
 
 import { floorSourceLabels } from "../../infra/cellular/floorLabels.js";
+import { floorCableDisplay } from "../../infra/cellular/floorCableDisplay.js";
 
 const AP_FONT = 0.4;
 
@@ -379,7 +380,7 @@ export default function Plan2D({
     sources = plan.sources.filter((s) => s.floorId === floorId),
     furniture = plan.furniture.filter((f) => f.floorId === floorId);
   const sourceLabels = floorSourceLabels(sources);
-  const cableLabelText = (c) => `${c.isTap ? "tap " : ""}${formatLength(c.lengthM, unit)}`;
+  const cableLabelText = (c) => [`${c.isTap ? "tap " : ""}${formatLength(c.lengthM, unit)}`, c.floorLink].filter(Boolean).join(" · ");
   useEffect(() => {
     // a different floor starts framed on its own content
     setPan({ x: 0, z: 0 });
@@ -471,6 +472,7 @@ export default function Plan2D({
   const apR = Math.max(0.38, 7 * mPerPx);
   const apFont = Math.max(AP_FONT, 12 * mPerPx);
   const apStroke = Math.max(0.12, 2 * mPerPx);
+  const displayCables = useMemo(() => floorCableDisplay(dasCables, apStroke * 4), [dasCables, apStroke]);
   const grid = Number(snapGrid) > 0 ? Number(snapGrid) : 0.5;
   const onGrid = (v) => Math.round(v / grid) * grid;
   const point = (e, shouldSnap = snap) => {
@@ -1094,7 +1096,7 @@ export default function Plan2D({
         });
     }
     if (shown("sources") && showDasCableLengths) {
-      for (const cable of dasCables) {
+      for (const cable of displayCables) {
         if (!cable.anchor || !Number.isFinite(cable.lengthM)) continue;
         const { x, z: y } = cable.anchor;
         items.push({
@@ -1108,7 +1110,7 @@ export default function Plan2D({
       }
     }
     return layoutLabels(items, obstacles);
-  }, [furniture, sources, hiddenLayers, showFurnitureNames, showWifiNames, showDasNames, showDasCableLengths, dasCables, unit, apR, apFont, apStroke]);
+  }, [furniture, sources, hiddenLayers, showFurnitureNames, showWifiNames, showDasNames, showDasCableLengths, displayCables, unit, apR, apFont, apStroke]);
   const ranges = getMetricRanges(plan, metric);
   const color = (value) => getMetricColor(value, ranges);
   const cells = logGrid
@@ -1705,25 +1707,30 @@ export default function Plan2D({
           </g>
         )}
         {shown("sources") &&
-          dasCables.map((c) => {
+          displayCables.map((c) => {
             const on = selected?.type === "dascable" && selected.id === c.id;
+            const colour = on ? "#e8790a" : c.otherFloor ? "#1d4ed8" : "#7c3aed";
             const lengthSpot = showDasCableLengths && labelSpots[`c:${c.id}`];
-            const tapSpot = c.isTap && c.anchor ? { x: c.anchor.x, y: c.anchor.z } : null;
-            const labelSpot = lengthSpot || tapSpot;
+            const standaloneLabel = (on && c.floorLink) || (c.isTap ? "tap" : "");
+            const labelSpot = lengthSpot || (standaloneLabel && c.anchor && { x: c.anchor.x, y: c.anchor.z - apFont * 0.7 });
             return (
               <g key={c.id} onPointerDown={(e) => {
                 e.stopPropagation();
                 if (tool === "select") onSelect(entity("dascable", c.id));
               }}>
-                <title>{`${c.fromName} \u2192 ${c.toName}. ${c.otherFloor ? "Full inter-floor run" : "Cable length"}: ${Number.isFinite(c.lengthM) ? `${formatLength(c.lengthM, unit)}${c.estimated ? " (estimated)" : ""}` : "Unavailable"}`}</title>
+                <title>{[
+                  `${c.fromName} \u2192 ${c.toName}`,
+                  c.floorLink,
+                  `${c.otherFloor ? "Full inter-floor run" : "Cable length"}: ${Number.isFinite(c.lengthM) ? `${formatLength(c.lengthM, unit)}${c.estimated ? " (estimated)" : ""}` : "Unavailable"}`,
+                ].filter(Boolean).join(". ")}</title>
                 {c.runs.map((run, i) => (
                   <g key={i}>
                     {/* wide invisible line: easy to click */}
-                    <polyline points={run.map((p) => `${p.x},${p.z}`).join(" ")} fill="none" stroke="transparent" strokeWidth={apR * 1.6} />
+                    <polyline points={run.map((p) => `${p.x},${p.z}`).join(" ")} fill="none" stroke="transparent" strokeWidth={apStroke * 3.6} />
                     <polyline
                       points={run.map((p) => `${p.x},${p.z}`).join(" ")}
                       fill="none"
-                      stroke={on ? "#e8790a" : "#7c3aed"}
+                      stroke={colour}
                       strokeWidth={apStroke * (on ? 2.2 : 1.5)}
                       strokeLinejoin="round"
                       strokeDasharray={c.otherFloor ? `${apR} ${apR / 2}` : undefined}
@@ -1732,9 +1739,9 @@ export default function Plan2D({
                 ))}
                 {labelSpot && (
                   <text x={labelSpot.x} y={labelSpot.y} fontSize={apFont * 0.85} fontWeight={600}
-                    fill={on ? "#9a3412" : "#5b21b6"} textAnchor="middle" dominantBaseline={lengthSpot ? "middle" : undefined}
+                    fill={on ? "#9a3412" : c.otherFloor ? "#1d4ed8" : "#5b21b6"} textAnchor="middle" dominantBaseline="middle"
                     className="plan-label das-cable-label" pointerEvents="none">
-                    {lengthSpot ? cableLabelText(c) : "tap"}
+                    {lengthSpot ? cableLabelText(c) : standaloneLabel}
                   </text>
                 )}
                 {on && tool === "select" && onCableBend && c.route && (
