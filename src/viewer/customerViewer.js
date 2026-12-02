@@ -62,7 +62,8 @@ export function startViewer(container = document.getElementById("viewer")) {
   const camera = new THREE.PerspectiveCamera(50, 1, 0.05, 5000);
   const controls = new OrbitControls(camera, renderer.domElement);
   controls.enableDamping = true;
-  const state = { root: null, floors: [], heatmaps: [], floor: "all", exploded: false, gap: 6, layers: new Set(LAYERS.map(([id]) => id)), deviceTypes: new Set(DEVICE_TYPES.map(([id]) => id)), heatmap: null, selected: null };
+  const state = { root: null, floors: [], heatmaps: [], floor: "all", exploded: false, gap: 6, layers: new Set(LAYERS.map(([id]) => id)), deviceTypes: new Set(DEVICE_TYPES.map(([id]) => id)), heatmap: null, selected: null,
+    labelMode: "type", labelSize: 1, labelAntennas: true, labelPassive: true, labelBts: true, labelRisers: true, labelCables: false, labelSprites: [] };
   window.__viewer = { state, scene, camera, controls, renderer, THREE };
 
   const resize = () => {
@@ -76,8 +77,97 @@ export function startViewer(container = document.getElementById("viewer")) {
   resize();
   renderer.setAnimationLoop(() => {
     controls.update();
+    updateLabels();
     renderer.render(scene, camera);
   });
+
+  function labelText(data) {
+    const id = data.name || data.id || "RF device";
+    if (data.kind === "cable") {
+      const length = Number.isFinite(data.routeLengthM) ? `${data.routeLengthM.toFixed(2)} m` : null;
+      const detail = state.labelMode === "model" ? data.cable : data.deviceType;
+      return [data.reportCableId || "RF cable", detail, length].filter(Boolean).join(" | ");
+    }
+    if (state.labelMode === "id") return id;
+    if (state.labelMode === "model") return [id, data.model].filter(Boolean).join(" | ");
+    return [id, data.displayName || data.type].filter(Boolean).join(" | ");
+  }
+
+  function paintLabel(sprite, text) {
+    const canvas = document.createElement("canvas");
+    canvas.width = 768;
+    canvas.height = 128;
+    const ctx = canvas.getContext("2d");
+    ctx.font = "600 40px Arial, sans-serif";
+    const width = Math.min(canvas.width, Math.ceil(ctx.measureText(text).width + 36));
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    ctx.fillStyle = "rgba(255,255,255,.94)";
+    ctx.strokeStyle = "rgba(34,59,56,.45)";
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.roundRect(2, 3, width - 4, 118, 18);
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = "#183e3a";
+    ctx.textBaseline = "middle";
+    ctx.fillText(text, 18, 64, width - 36);
+    const texture = new THREE.CanvasTexture(canvas);
+    texture.colorSpace = THREE.SRGBColorSpace;
+    sprite.material.map?.dispose();
+    sprite.material.map = texture;
+    sprite.material.needsUpdate = true;
+    sprite.userData.labelWidth = width / canvas.height;
+  }
+
+  function addObjectLabel(object) {
+    const data = object.userData || {};
+    if (!(data.kind === "equipment" || data.kind === "cable")) return;
+    if (!object.geometry) return;
+    object.geometry.computeBoundingBox();
+    const bounds = object.geometry.boundingBox;
+    if (!bounds) return;
+    const sprite = new THREE.Sprite(new THREE.SpriteMaterial({ transparent: true, depthTest: false, depthWrite: false }));
+    sprite.renderOrder = 100;
+    sprite.userData = { labelFor: object, labelKind: data.kind };
+    object.add(sprite);
+    const center = bounds.getCenter(new THREE.Vector3());
+    const size = bounds.getSize(new THREE.Vector3());
+    sprite.position.set(center.x, bounds.max.y + Math.max(0.12, size.y * 0.16), center.z);
+    paintLabel(sprite, labelText(data));
+    state.labelSprites.push(sprite);
+  }
+
+  function updateLabels() {
+    if (!state.root || !state.labelSprites.length) return;
+    const size = new THREE.Box3().setFromObject(state.root).getSize(new THREE.Vector3()).length() || 10;
+    const selected = state.selected;
+    const ordered = [...state.labelSprites].sort((a, b) => Number(b.userData.labelFor === selected) - Number(a.userData.labelFor === selected));
+    const occupied = [];
+    const rect = renderer.domElement.getBoundingClientRect();
+    for (const sprite of ordered) {
+      const object = sprite.userData.labelFor, data = object.userData || {};
+      let visible = state.labelMode !== "off" && object.visible && object.parent?.visible !== false;
+      if (data.kind === "cable") visible = visible && state.labelCables;
+      else if (["antenna", "panel-antenna"].includes(data.deviceType)) visible = visible && state.labelAntennas;
+      else if (data.deviceType === "source") visible = visible && state.labelBts;
+      else if (data.deviceType === "riser" || data.deviceType === "riser-cable") visible = visible && state.labelRisers;
+      else visible = visible && state.labelPassive;
+      if (!visible) { sprite.visible = false; continue; }
+      const world = sprite.getWorldPosition(new THREE.Vector3());
+      const distance = camera.position.distanceTo(world);
+      if (state.floor === "all" && distance > size * 0.42 && object !== selected) { sprite.visible = false; continue; }
+      const px = distance * 2 * Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)) / Math.max(1, rect.height);
+      const width = THREE.MathUtils.clamp(sprite.userData.labelWidth * 64, 76, 220) * state.labelSize;
+      const height = 24 * state.labelSize;
+      sprite.scale.set(px * width, px * height, 1);
+      const projected = world.project(camera);
+      const x = (projected.x + 1) * rect.width / 2, y = (1 - projected.y) * rect.height / 2;
+      const box = { x1: x - width / 2, x2: x + width / 2, y1: y - height / 2, y2: y + height / 2 };
+      const collision = occupied.some((b) => box.x1 < b.x2 + 5 && box.x2 + 5 > b.x1 && box.y1 < b.y2 + 3 && box.y2 + 3 > b.y1);
+      sprite.visible = projected.z > -1 && projected.z < 1 && !collision;
+      if (sprite.visible) occupied.push(box);
+    }
+  }
 
   function apply() {
     if (!state.root) return;
@@ -93,6 +183,7 @@ export function startViewer(container = document.getElementById("viewer")) {
       if (o.userData?.deviceType) on = on && state.deviceTypes.has(o.userData.deviceType);
       o.visible = on;
     });
+    updateLabels();
     legend();
     rfLegend();
   }
@@ -201,6 +292,15 @@ export function startViewer(container = document.getElementById("viewer")) {
     const explode = el("input", { type: "checkbox", id: "exploded", on: { change: (e) => { state.exploded = e.target.checked; apply(); fit(); } } });
     const heat = el("select", { id: "heatmap", on: { change: (e) => { state.heatmap = e.target.value || null; apply(); } } },
       el("option", { value: "", text: "No heatmap" }), ...state.heatmaps.map((h) => el("option", { value: h.key, text: h.label })));
+    const labelMode = el("select", { id: "label-mode", "aria-label": "Equipment label mode", on: { change: (e) => {
+      state.labelMode = e.target.value;
+      for (const sprite of state.labelSprites) paintLabel(sprite, labelText(sprite.userData.labelFor.userData));
+      updateLabels();
+    } } }, el("option", { value: "off", text: "Off" }), el("option", { value: "id", text: "Equipment ID" }),
+      el("option", { value: "type", text: "ID + type / rating", selected: "" }), el("option", { value: "model", text: "ID + model" }));
+    const labelSize = el("input", { type: "range", min: "0.7", max: "1.5", step: "0.1", value: "1", "aria-label": "Label size", on: { input: (e) => { state.labelSize = Number(e.target.value); updateLabels(); } } });
+    const labelChecks = [["labelAntennas", "Show antenna labels"], ["labelPassive", "Show passive device labels"], ["labelBts", "Show BTS labels"], ["labelRisers", "Show riser labels"], ["labelCables", "Show cable labels"]]
+      .map(([key, text]) => el("label", {}, el("input", { type: "checkbox", checked: state[key] ? "" : null, on: { change: (e) => { state[key] = e.target.checked; updateLabels(); } } }), ` ${text}`));
     const layers = LAYERS.map(([id, label]) => el("label", {}, el("input", { type: "checkbox", checked: "", "data-layer": id,
       on: { change: (e) => { if (e.target.checked) state.layers.add(id); else state.layers.delete(id); apply(); } } }), ` ${label}`));
     const shot = el("button", { type: "button", id: "screenshot", on: { click: () => {
@@ -215,6 +315,7 @@ export function startViewer(container = document.getElementById("viewer")) {
       el("label", {}, "Floor ", floorSel),
       el("label", {}, explode, " Exploded floors"),
       el("fieldset", {}, el("legend", { text: "Layers" }), ...layers),
+      el("fieldset", {}, el("legend", { text: "Equipment labels" }), el("label", {}, "Labels ", labelMode), el("label", {}, "Size ", labelSize), ...labelChecks),
       el("fieldset", {}, el("legend", { text: "RF Equipment Legend" }), rfLegendBox),
       el("label", {}, "Heatmap ", heat),
       legendBox,
@@ -249,6 +350,7 @@ export function startViewer(container = document.getElementById("viewer")) {
       scene.add(gltf.scene);
       state.floors = [];
       state.heatmaps = [];
+      state.labelSprites = [];
       root.traverse((o) => {
         if (o.userData.kind === "floor") state.floors.push({ id: o.userData.floorId, name: o.userData.name || o.name, elevation: o.userData.elevation || 0, object: o });
         if (o.userData.layer === "heatmap") {
@@ -264,6 +366,7 @@ export function startViewer(container = document.getElementById("viewer")) {
             o.material.depthWrite = false;
           }
         }
+        if (o.userData.kind === "equipment" || o.userData.kind === "cable") addObjectLabel(o);
       });
       state.floors.sort((a, b) => a.elevation - b.elevation);
       state.heatmap = state.heatmaps[0]?.key || null;

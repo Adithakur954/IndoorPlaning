@@ -60,13 +60,72 @@ const label = (text, size) => {
 };
 
 export async function render3dImage(options) {
-  // no browser drawing surface (tests, a server) or no WebGL: no 3D picture, the report says so
+  // If WebGL is unavailable in a desktop WebView, draw the same saved project
+  // geometry as a clearly identified isometric vector fallback.
   if (typeof document === "undefined") return null;
   try {
     return await draw3d(options);
-  } catch {
-    return null;
+  } catch (error) {
+    console.warn("report-3d-renderer-failed", { floorId: options.floorId, message: error?.message || String(error) });
+    try {
+      return drawIsometricFallback(options, error?.message || "WebGL rendering unavailable");
+    } catch (fallbackError) {
+      console.warn("report-3d-fallback-failed", { floorId: options.floorId, message: fallbackError?.message || String(fallbackError) });
+      return null;
+    }
   }
+}
+
+async function drawIsometricFallback({ plan, floorId, aps = [], title = "" }, reason) {
+  const rooms = (plan.rooms || []).filter((r) => r.floorId === floorId);
+  const areas = [...rooms, ...boundaryAreas(plan, floorId)];
+  if (!areas.length) return null;
+  const W = 1800, H = 1050, canvas = document.createElement("canvas");
+  canvas.width = W; canvas.height = H;
+  const ctx = canvas.getContext("2d");
+  const project = (p) => ({ x: (p.x - p.z) * 0.72, y: (p.x + p.z) * 0.34 - (p.y || 0) * 0.9 });
+  const raw = areas.flatMap((area) => pointsOf(area).map(project));
+  for (const wall of plan.interiorWalls || []) if (wall.floorId === floorId) {
+    raw.push(project({ x: +wall.x1, z: +wall.z1 }), project({ x: +wall.x2, z: +wall.z2 }));
+  }
+  for (const item of aps) raw.push(project({ x: item.x, z: item.z, y: item.heightM || 1.5 }));
+  if (!raw.length) return null;
+  const minX = Math.min(...raw.map((p) => p.x)), maxX = Math.max(...raw.map((p) => p.x));
+  const minY = Math.min(...raw.map((p) => p.y)), maxY = Math.max(...raw.map((p) => p.y));
+  const s = Math.min((W - 180) / Math.max(1, maxX - minX), (H - 210) / Math.max(1, maxY - minY));
+  const at = (p) => ({ x: 90 + (p.x - minX) * s, y: 84 + (p.y - minY) * s });
+  ctx.fillStyle = "#fff"; ctx.fillRect(0, 0, W, H);
+  ctx.fillStyle = "#193c39"; ctx.font = "700 24px sans-serif"; ctx.fillText(title, 24, 36);
+  ctx.fillStyle = "#7c3aed"; ctx.font = "600 15px sans-serif";
+  ctx.fillText(`ISOMETRIC FALLBACK FROM PROJECT GEOMETRY | ${reason}`, 24, 62);
+  for (const area of areas) {
+    const pts = pointsOf(area).map((p) => at(project(p)));
+    if (pts.length < 3) continue;
+    ctx.beginPath(); ctx.moveTo(pts[0].x, pts[0].y); pts.slice(1).forEach((p) => ctx.lineTo(p.x, p.y)); ctx.closePath();
+    ctx.fillStyle = "#e8eeec"; ctx.fill(); ctx.strokeStyle = "#647874"; ctx.lineWidth = 2; ctx.stroke();
+  }
+  for (const wall of (plan.interiorWalls || []).filter((w) => w.floorId === floorId)) {
+    const a = at(project({ x: +wall.x1, z: +wall.z1 })), b = at(project({ x: +wall.x2, z: +wall.z2 }));
+    ctx.strokeStyle = wall.material === "glass" ? "#77a9b8" : "#415753"; ctx.lineWidth = Math.max(2, (+wall.thickness || 0.12) * s * 0.5);
+    ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y); ctx.stroke();
+  }
+  const cables = plan.cellular?.cables || [];
+  const byId = new Map((plan.sources || []).map((item) => [item.id, item]));
+  for (const cable of cables) {
+    const route = cableRoute3D(plan, cable), pts = route.points.filter((p) => p.floorId === floorId).map((p) => at(project(p)));
+    if (pts.length < 2) continue;
+    ctx.strokeStyle = route.estimated ? "#94a3b8" : "#0e7490"; ctx.lineWidth = 3; ctx.setLineDash(route.estimated ? [8, 6] : []);
+    ctx.beginPath(); ctx.moveTo(pts[0].x, pts[0].y); pts.slice(1).forEach((p) => ctx.lineTo(p.x, p.y)); ctx.stroke(); ctx.setLineDash([]);
+  }
+  for (const ap of aps) {
+    const p = at(project({ x: ap.x, z: ap.z, y: ap.heightM || 1.5 }));
+    ctx.fillStyle = ap.color || (ap.kind === "das" ? "#ea580c" : "#0891b2"); ctx.beginPath(); ctx.arc(p.x, p.y, 7, 0, Math.PI * 2); ctx.fill();
+    if (ap.name) { ctx.font = "11px sans-serif"; ctx.fillStyle = "#173c39"; ctx.fillText(ap.name, p.x + 8, p.y - 5); }
+  }
+  ctx.fillStyle = "#35504a"; ctx.font = "14px sans-serif";
+  ctx.fillText(`Saved rooms: ${rooms.length} | RF devices: ${aps.length} | RF routes: ${cables.filter((c) => byId.has(c.from) && byId.has(c.to)).length}`, 24, H - 24);
+  const blob = await new Promise((resolve, reject) => canvas.toBlob((value) => value ? resolve(value) : reject(Error("Fallback canvas image encoding failed")), "image/png"));
+  return { bytes: new Uint8Array(await blob.arrayBuffer()), width: W, height: H, fallback: true };
 }
 
 async function draw3d({ plan, floorId, cells = [], ranges = [], aps = [], rfLegend = [], title = "", legendTitle = "Signal (dBm):" }) {
@@ -90,8 +149,8 @@ async function draw3d({ plan, floorId, cells = [], ranges = [], aps = [], rfLege
   let renderer;
   try {
     renderer = new THREE.WebGLRenderer({ canvas: view, antialias: true, preserveDrawingBuffer: true, alpha: false });
-  } catch {
-    return null; // no WebGL on this computer
+  } catch (error) {
+    throw new Error(`WebGL renderer creation failed: ${error?.message || error}`);
   }
   const scene = new THREE.Scene();
   scene.background = new THREE.Color("#f4f7f6");

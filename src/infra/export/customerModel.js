@@ -133,6 +133,7 @@ export function buildCustomerModel(plan, { name = "Building", snapshotKey = null
   const feeds = schematicFeeds((plan.sources || []).filter((node) => node.kind === "das" || node.kind === "cellular"), plan.cellular?.cables || []);
   const feedPalette = ["#1d4ed8", "#b45309", "#047857", "#7e22ce", "#be123c", "#0e7490"];
   const connectedEquipment = new Map();
+  const cableReportRefs = new Map((plan.cellular?.cables || []).map((cable, i) => [cable.id, `RF-C${String(i + 1).padStart(3, "0")}`]));
   for (const cable of plan.cellular?.cables || []) {
     if (!connectedEquipment.has(cable.from)) connectedEquipment.set(cable.from, []);
     if (!connectedEquipment.has(cable.to)) connectedEquipment.set(cable.to, []);
@@ -179,7 +180,20 @@ export function buildCustomerModel(plan, { name = "Building", snapshotKey = null
       const cataloguePart = s.kind === "cellular" ? antenna : s.dasType === "splitter" ? catalogue.splitters?.[s.partId]
         : s.dasType === "coupler" ? catalogue.couplers?.[s.partId] : s.dasType === "combiner" ? catalogue.inline?.[s.partId]
           : s.dasType === "riser" ? catalogue.risers?.[s.partId] : null;
-      const ports = (plan.cellular?.cables || []).filter((c) => c.from === s.id || c.to === s.id).map((c) => `${c.from === s.id ? "OUT" : "IN"} ${c.port || "-"}: ${c.from === s.id ? c.to : c.from}`);
+      const portConnections = (plan.cellular?.cables || []).filter((c) => c.from === s.id || c.to === s.id).map((c) => {
+        const direction = c.from === s.id ? "OUT" : "IN";
+        const equipmentId = c.from === s.id ? c.to : c.from;
+        return { direction, port: c.port || null, equipmentId,
+          equipmentName: plan.sources.find((item) => item.id === equipmentId)?.name || equipmentId };
+      });
+      const splitter = s.dasType === "splitter" ? catalogue.splitters?.[s.partId] : null;
+      const coupler = s.dasType === "coupler" ? catalogue.couplers?.[s.partId] : null;
+      const combiner = s.dasType === "combiner" ? catalogue.inline?.[s.partId] : null;
+      const displayName = s.kind === "cellular" ? antenna?.name
+        : s.dasType === "splitter" && splitter?.ways ? `${splitter.ways}-way splitter`
+          : s.dasType === "coupler" && Number.isFinite(coupler?.couplingDb) ? `${coupler.couplingDb} dB directional coupler`
+            : s.dasType === "combiner" && combiner ? `Combiner ${combiner.inputs}×${combiner.outputs}`
+              : s.dasType === "source" ? "BTS source" : s.dasType || null;
       mesh.userData = {
         layer: "equipment",
         deviceType,
@@ -191,8 +205,13 @@ export function buildCustomerModel(plan, { name = "Building", snapshotKey = null
         floorId: floor.id,
         heightAboveFloorM: h,
         model: engineering ? model || null : null,
+        displayName: displayName || null,
+        outputCount: s.dasType === "splitter" ? splitter?.ways ?? null : s.dasType === "combiner" ? combiner?.outputs ?? null : null,
+        couplingDb: s.dasType === "coupler" ? coupler?.couplingDb ?? null : null,
+        configuration: s.dasType === "combiner" && combiner ? `${combiner.inputs} inputs / ${combiner.outputs} outputs` : null,
         manufacturer: engineering ? cataloguePart?.manufacturer || cataloguePart?.vendor || null : null,
-        ports: engineering ? ports.join("; ") : null,
+        ports: engineering ? portConnections.map((connection) => `${connection.direction} ${connection.port || "-"}: ${connection.equipmentName}`).join("; ") : null,
+        portConnections: engineering ? portConnections : null,
         connectedEquipment: engineering ? (connectedEquipment.get(s.id) || []).map((id) => plan.sources.find((item) => item.id === id)?.name || id).join(", ") : null,
         feedColor: feeds.nodeFeeds.get(s.id)?.size === 1 ? feedPalette[feeds.feeds.findIndex((f) => f.id === [...feeds.nodeFeeds.get(s.id)][0]) % feedPalette.length] : null,
         ...(s.kind === "wifi" ? { band: s.band ?? null, channel: s.channel ?? null, txPowerDbm: s.txPowerDbm ?? null } : {}),
@@ -255,6 +274,7 @@ export function buildCustomerModel(plan, { name = "Building", snapshotKey = null
       deviceType: isJumper ? "jumper" : from?.floorId !== to?.floorId ? "riser-cable" : "feeder-cable",
       kind: "cable",
       id: cable.id,
+      reportCableId: cableReportRefs.get(cable.id),
       name: line.name,
       cable: engineering ? catalogue.cables?.[cable.cableId]?.name || cable.cableId || null : null,
       routeLengthM: Math.round(length * 100) / 100,

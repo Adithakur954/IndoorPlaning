@@ -64,3 +64,14 @@ Bring the Wi-Fi DOCX and cabling exports into the Report Centre dialog and the p
 ## Design drawing continuation (2026-12-02)
 
 The implementation status file records the new source rooted DAS distribution report, floor sector allocation, actual project-geometry 3D report views, typed customer model and offline RF visibility legend. Next, visually inspect A4/A3 PDFs from an authorized representative DAS project, verify continuation placement and cable-length labels on a large network, improve terrace/floor drawing context and collision-aware labels, and finish the Lucide migration across editor, report and settings controls. The supplied Ravindra PDFs/project fixture were not available in the provided attachment directory for this continuation.
+
+## RF drawing and label correction follow-up (2026-12-02)
+
+- Implemented tighter five-row RF schematic pagination, human-readable cable references and continuation destinations, catalogue-backed RF metadata, individual labeled devices in the main and exported 3D views, and a labeled geometry fallback for report rendering failures. See `REPORT_IMPLEMENTATION_STATUS.md` for verification results and the synthetic fixture PDF.
+- Remaining acceptance work is project-specific: obtain the Ravinder report ZIP, inspect the actual 35-page report and every RF sheet, reconcile all 261 GLB devices and 127 antenna IDs to project data, and capture whole-building and isolated-floor views with the application server stopped.
+- Add browser-level checks for WebGL failure/fallback rendering, screenshot capture, projected label collision and visibility after floor isolation/explosion. The local environment has no usable browser automation session, and the viewer E2E prerequisite package is absent.
+- Revisit dense crossover routing and A4/A3 bounds using the actual customer graph; source-level pagination changes have not been visually accepted against that graph.
+
+## Package recovery update (2026-12-02)
+
+The Ravinder archive was later found in `C:\Users\HP\Downloads`, so the earlier “not available” items above are superseded for package-level regeneration and model reconciliation. The updated package is `artifacts/ravinder_plan-cellular-reports-fixed.zip`: 40-page report, 13 new RF sheets, refreshed index, ten actual-GLB floor views, enriched self-contained offline viewer, and matching manifest checksums. All 261 exported equipment objects, 259 cables and 127 antenna schedule IDs were reconciled. Whole-building and isolated-floor offline viewer checks were captured. Schematic text and page structure were validated, but all-page raster visual acceptance remains open because the local PDF rasterizer was unavailable and Edge's vector contact-sheet render crashed. The package does not include the original editable project snapshot.

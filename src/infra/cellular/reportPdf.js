@@ -347,16 +347,21 @@ function rfDistributionPages(doc, data, styles) {
   const sharedOwners = new Map();
   const edgeOwners = new Map();
   const edgeRefs = new Map(data.cables.map((edge, i) => [edge.id, `RF-C${String(i + 1).padStart(3, "0")}`]));
+  const displayNodeName = (node) => {
+    if (node.name && !/^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/i.test(node.name)) return node.name;
+    const category = node.kind === "cellular" ? "Antenna" : node.dasType === "source" ? "BTS" : node.dasType || "RF device";
+    return `${category} ${nodes.filter((item) => item.kind === node.kind && item.dasType === node.dasType && item.id.localeCompare(node.id) <= 0).length}`;
+  };
   if (!sourceLayouts.length) {
     const page = doc.page("RF distribution | configured sources", data.name);
     doc.text(page, "No connected BTS-to-end-antenna network is configured in this project scope.", PAD, 450, 11, WIDTH - 2 * PAD, true);
   }
   sourceLayouts.forEach((layout, sourceIndex) => layout.columns.forEach((column, rank) => column.forEach((node, row) => {
-    const ref = `RF-S${String(sourceIndex + 1).padStart(2, "0")}-${String(Math.floor(row / 8) + 1).padStart(3, "0")}`;
+    const ref = `RF-S${String(sourceIndex + 1).padStart(2, "0")}-${String(Math.floor(row / 5) + 1).padStart(3, "0")}`;
     if (!sharedOwners.has(node.id)) sharedOwners.set(node.id, ref);
   })));
   sourceLayouts.forEach((layout, sourceIndex) => {
-    const rowBand = new Map(layout.columns.flatMap((column) => column.map((node, row) => [node.id, Math.floor(row / 8)])));
+    const rowBand = new Map(layout.columns.flatMap((column) => column.map((node, row) => [node.id, Math.floor(row / 5)])));
     for (const edge of layout.edges) if (!edgeOwners.has(edge.id)) {
       const band = rowBand.get(edge.fromNode.id) || 0;
       edgeOwners.set(edge.id, { sourceIndex, pageRef: `RF-S${String(sourceIndex + 1).padStart(2, "0")}-${String(band + 1).padStart(3, "0")}` });
@@ -364,16 +369,16 @@ function rfDistributionPages(doc, data, styles) {
   });
   sourceLayouts.forEach((layout, sourceIndex) => {
     const maxRows = Math.max(1, ...layout.columns.map((column) => column.length));
-    const pageCount = Math.ceil(maxRows / 8);
-    const sourceLabel = (layout.sources || [layout.source]).map((source) => source.name || source.id).join(" + ");
+    const pageCount = Math.ceil(maxRows / 5);
+    const sourceLabel = (layout.sources || [layout.source]).map(displayNodeName).join(" + ");
     for (let band = 0; band < pageCount; band++) {
       const pageRef = `RF-S${String(sourceIndex + 1).padStart(2, "0")}-${String(band + 1).padStart(3, "0")}`;
-      index.push([pageRef, sourceLabel, `Branch rows ${band * 8 + 1}-${Math.min(maxRows, band * 8 + 8)}`]);
+      index.push([pageRef, sourceLabel, `Branch rows ${band * 5 + 1}-${Math.min(maxRows, band * 5 + 5)}`]);
       const page = doc.page(`RF distribution | ${sourceLabel}`, `${data.name} | ${pageRef} | source to configured endpoints`);
-      const columns = layout.columns.map((column) => column.slice(band * 8, band * 8 + 8));
+      const columns = layout.columns.map((column) => column.slice(band * 5, band * 5 + 5));
       const depth = Math.max(1, columns.length - 1);
       const xAt = (rank) => PAD + 72 + rank * Math.max(72, (WIDTH - 2 * PAD - 155) / depth);
-      const rowAt = (i, count) => 444 - (i + 0.5) * (Math.min(44, 340 / Math.max(1, count)));
+      const rowAt = (i, count) => 446 - (i + 0.5) * (360 / Math.max(1, count));
       const positions = new Map();
       columns.forEach((column, rank) => column.forEach((node, i) => positions.set(node.id, { x: xAt(rank), y: rowAt(i, column.length), rank, i })));
       layout.edges.forEach((edge) => {
@@ -393,9 +398,10 @@ function rfDistributionPages(doc, data, styles) {
           sectorLine(page, { x: midX, y: a.y }, { x: midX, y: b.y }, feedStyles, 1.15);
           sectorLine(page, { x: midX, y: b.y }, { x: b.x - 29, y: b.y }, feedStyles, 1.15);
           const cableKind = edge.part?.fixedLengthM ? "jumper" : "feeder";
-          const feeds = feedStyles.map((feed) => feed.name || feed.id).join(" + ");
-          const caption = `${edge.id} | ${feeds} | ${edge.label || edge.cableId || cableKind} | ${cableKind} | ${lengthCaption(edge)}${edge.estimated ? " estimated" : ""}`;
-          doc.text(page, caption, midX - 35, (a.y + b.y) / 2 + 4, 7, 95);
+          const suppliedLabel = edge.label && !/^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/i.test(edge.label) ? edge.label : null;
+          const cableName = suppliedLabel || catalogue.cables?.[edge.cableId]?.name || cableKind;
+          const caption = `${ref} | ${cableName} | ${lengthCaption(edge)}${edge.estimated ? " estimated" : ""}`;
+          doc.text(page, caption, midX - 38, (a.y + b.y) / 2 + 4, 7.2, 108);
           doc.text(page, edge.outputLabel, a.x + 31, a.y + 3, 7, 42);
           if (edge.toNode.dasType) doc.text(page, edge.inputLabel, b.x - 71, b.y + 3, 7, 40);
         } else {
@@ -404,7 +410,9 @@ function rfDistributionPages(doc, data, styles) {
           const outgoing = Boolean(a), stubX = outgoing ? WIDTH - PAD - 10 : PAD + 5;
           page.drawLine({ start: { x: present.x + (outgoing ? 30 : -30), y: present.y }, end: { x: stubX, y: present.y }, thickness: 0.8, color: ACCENT, dashArray: [3, 2] });
           const sameSource = owner?.sourceIndex === sourceIndex;
-          doc.text(page, `${ref} ${sameSource ? outgoing ? "Continued" : "From previous" : `Shared | see ${owner?.pageRef}`}`, outgoing ? stubX - 105 : stubX, present.y + 4, 7, 100);
+          const direction = outgoing ? "To" : "From";
+          const destination = outgoing ? sharedOwners.get(edge.to) : owner?.pageRef;
+          doc.text(page, `${ref} ${sameSource ? `${direction} ${destination || "connected sheet"}` : `Shared | see ${owner?.pageRef}`}`, outgoing ? stubX - 105 : stubX, present.y + 4, 7, 100);
         }
       });
       columns.forEach((column) => column.forEach((node) => {
@@ -412,16 +420,16 @@ function rfDistributionPages(doc, data, styles) {
         const sharedRef = sharedOwners.get(node.id);
         if (sharedRef && sharedRef !== pageRef) {
           page.drawRectangle({ x: p.x - 29, y: p.y - 15, width: 58, height: 30, color: white, borderColor: ACCENT, borderWidth: 0.8, borderDashArray: [3, 2] });
-          doc.text(page, `Shared | ${node.name || node.id}`, p.x - 27, p.y + 2, 7, 54, true);
+          doc.text(page, `Shared | ${displayNodeName(node)}`, p.x - 27, p.y + 2, 7, 54, true);
           doc.text(page, `See ${sharedRef}`, p.x - 27, p.y - 8, 7, 54);
           return;
         }
         page.drawRectangle({ x: p.x - 29, y: p.y - 15, width: 58, height: 30, color: white, borderColor: pdfColor(symbol.color), borderWidth: 1.25 });
         symbolAt(page, symbol, p.x, p.y, 7);
-        doc.text(page, node.name || node.id, p.x - 27, p.y - 24, 7.5, 54, true);
+        doc.text(page, displayNodeName(node), p.x - 27, p.y - 24, 7.5, 54, true);
         const floor = floorOf(data, node.floorId);
         doc.text(page, `${symbol.label} | ${floor}`, p.x - 31, p.y + 18, 7, 64);
-        if (node.partId || part?.name) doc.text(page, `${node.partId || ""} ${part?.name || ""}`.trim(), p.x - 30, p.y - 32, 7, 62);
+        if (part?.name) doc.text(page, part.name, p.x - 30, p.y - 32, 7, 62);
       }));
       const warnings = [layout.cyclic.length ? `Cycle/ambiguous path: ${layout.cyclic.join(", ")}` : "", layout.multiInput.length ? `Multiple inputs: ${layout.multiInput.join(", ")}` : ""].filter(Boolean);
       if (warnings.length) doc.text(page, warnings.join(" | "), PAD, 59, 7.3, WIDTH - 2 * PAD);
@@ -432,11 +440,18 @@ function rfDistributionPages(doc, data, styles) {
   const unconnected = nodes.filter((node) => node.kind === "cellular" && !graph.layouts.some((layout) => layout.nodes.some((item) => item.id === node.id)));
   if (graph.disconnected.length || graph.invalidEdges.length || unconnected.length) {
     rowsPage(doc, "RF network items requiring review", data.name, [["Item", 190], ["Classification", 180], ["Details", 400]], [
-      ...unconnected.map((node) => [node.name || node.id, "Unfed antenna", floorOf(data, node.floorId)]),
-      ...graph.disconnected.filter((node) => node.kind !== "cellular").map((node) => [node.name || node.id, "Disconnected component", `${node.dasType || node.kind} | ${floorOf(data, node.floorId)}`]),
-      ...graph.invalidEdges.map((edge) => [edge.id, "Unresolved cable endpoint", `${edge.from} -> ${edge.to}`]),
+      ...unconnected.map((node) => [displayNodeName(node), "Unfed antenna", floorOf(data, node.floorId)]),
+      ...graph.disconnected.filter((node) => node.kind !== "cellular").map((node) => [displayNodeName(node), "Disconnected component", `${node.dasType || node.kind} | ${floorOf(data, node.floorId)}`]),
+      ...graph.invalidEdges.map((edge) => [edgeRefs.get(edge.id), "Unresolved cable endpoint", `${displayNodeName(data.nodes.get(edge.from) || { id: edge.from })} -> ${displayNodeName(data.nodes.get(edge.to) || { id: edge.to })}`]),
     ]);
   }
+}
+
+/** Build just the port-aware RF sheets and index for package-level regression. */
+export async function rfDistributionPdf(data) {
+  const doc = await documentFor(data, "RF distribution schematic", { drawing: true });
+  rfDistributionPages(doc, data, designFeedStyles(data));
+  return doc.save();
 }
 
 export async function designPdf(data, progress = () => {}) {
@@ -500,6 +515,7 @@ export async function designPdf(data, progress = () => {}) {
   }
   if (on("schematics")) trunkingPages(doc, data, styles, reportFloorIds);
   if (on("rfDistribution")) rfDistributionPages(doc, data, styles);
+  const missing3dFloors = [];
   if (on("threeDOverview")) for (const floor of reportFloors) {
     const equipment = [...data.nodes.values()].filter((node) => node.floorId === floor.id && ["cellular", "das"].includes(node.kind)).map((node) => ({
       ...node, kind: node.kind, antennaType: node.kind === "cellular" ? catalogue.antennas?.[node.antennaModelId]?.type : undefined,
@@ -508,10 +524,16 @@ export async function designPdf(data, progress = () => {}) {
     const image = await render3dImage({ plan: data.plan, floorId: floor.id, aps: equipment,
       rfLegend: [...styles.legend, styles.unassigned].map(({ name, color }) => ({ label: name || "Unassigned feed", color })),
       title: `${floor.name} | 3D building and RF distribution` });
+    if (!image) {
+      missing3dFloors.push([floor.name, "No usable saved floor geometry or image renderer/fallback surface"]);
+      continue;
+    }
     const page = doc.page(`${floor.name} | 3D design overview`, `${data.name} | actual project geometry and configured RF equipment`);
-    if (image) await doc.picture(page, image, { x: PAD, y: 76, w: WIDTH - 2 * PAD, h: 440 });
-    else doc.text(page, "A 3D view could not be rendered because this floor has no usable architectural geometry or the rendering surface is unavailable.", PAD, 450, 10, WIDTH - 2 * PAD);
+    await doc.picture(page, image, { x: PAD, y: 76, w: WIDTH - 2 * PAD, h: 440 });
+    if (image.fallback) doc.text(page, "ISOMETRIC FALLBACK | drawn from saved project geometry because WebGL capture failed", PAD, 65, 8, WIDTH - 2 * PAD, true);
   }
+  if (missing3dFloors.length) rowsPage(doc, "3D overview generation warnings", data.name,
+    [["Floor", 180], ["Warning", 560]], missing3dFloors);
   if (on("floorPlans")) for (const floor of reportFloors) {
     progress(`Rendering design for ${floor.name}`);
     const hasBts = sources.some((node) => node.floorId === floor.id);
