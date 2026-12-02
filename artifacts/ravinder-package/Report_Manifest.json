@@ -1,0 +1,1136 @@
+{
+  "projectName": "ravinder_plan",
+  "projectRevision": "2026-12-02T12:28:01.869Z",
+  "documentRef": null,
+  "documentRevision": "A",
+  "pageSize": "A4",
+  "snapshotKey": "104dfa32092ecf",
+  "snapshotCapturedAt": "2026-12-02T12:28:01.911Z",
+  "exportedAt": "2026-12-02T13:17:51.912Z",
+  "reports": [
+    "design",
+    "link",
+    "model3d"
+  ],
+  "scope": {
+    "kind": "building",
+    "label": "Whole building"
+  },
+  "floors": [
+    {
+      "id": "bbc3e9f8-35c4-4ba3-a0bd-6ca40c1077e3",
+      "name": "Terrace"
+    },
+    {
+      "id": "3f4459cd-51c0-4272-8ed8-1bba32b9ad9c",
+      "name": "7th Floor"
+    },
+    {
+      "id": "1065cc33-e425-4918-8934-a5aa5a37acab",
+      "name": "6th Floor"
+    },
+    {
+      "id": "5e2e88af-91c3-4b3b-b322-3cb295575bcc",
+      "name": "5th Floor"
+    },
+    {
+      "id": "b81493ba-49cd-4386-b622-8fe7223f74ef",
+      "name": "4th Floor"
+    },
+    {
+      "id": "cdfbb06f-cbad-4d28-9927-1fd87b3f9820",
+      "name": "3rd Floor"
+    },
+    {
+      "id": "2b95d819-ef8f-49c5-bf86-8e6491a51962",
+      "name": "2nd Floor"
+    },
+    {
+      "id": "level-1",
+      "name": "1st Floor"
+    },
+    {
+      "id": "cd3eaf0e-5261-4d28-9676-7da87e30fc40",
+      "name": "Ground Floor"
+    },
+    {
+      "id": "47639799-e012-4ae4-ae32-7dfbaa116d87",
+      "name": "Basement Floor"
+    }
+  ],
+  "carriers": [
+    "09ace857-5d13-4ee2-bbac-658b770cdf4a"
+  ],
+  "metrics": [],
+  "predictions": [],
+  "assumptions": [],
+  "warnings": [
+    {
+      "carrierId": "09ace857-5d13-4ee2-bbac-658b770cdf4a",
+      "warning": "Sector 1 inline: estimated cable route height"
+    },
+    {
+      "carrierId": "09ace857-5d13-4ee2-bbac-658b770cdf4a",
+      "warning": "Sector 1 4Ã—4: estimated cable route height"
+    },
+    {
+      "carrierId": "09ace857-5d13-4ee2-bbac-658b770cdf4a",
+      "warning": "7F S1 Shaft L Â· 1: estimated cable route height"
+    },
+    {
+      "carrierId": "09ace857-5d13-4ee2-bbac-658b770cdf4a",
+      "warning": "7F-CP3: estimated cable route height"
+    },
+    {
+      "carrierId": "09ace857-5d13-4ee2-bbac-658b770cdf4a",
+      "warning": "7F-CP5: estimated cable route height"
+    },
+    {
+      "carrierId": "09ace857-5d13-4ee2-bbac-658b770cdf4a",
+      "warning": "7F-SP1: estimated cable route height"
+    },
+    {
+      "carrierId": "09ace857-5d13-4ee2-bbac-658b770cdf4a",
+      "warning": "7F-A1: estimated cable route height"
+    },
+    {
+      "carrierId": "09ace857-5d13-4ee2-bbac-658b770cdf4a",
+      "warning": "7F-A2: estimated cable route height"
+    },
+    {
+      "carrierId": "09ace857-5d13-4ee2-bbac-658b770cdf4a",
+      "warning": "7F-A3: estimated cable route height"
+    },
+    {
+      "carrierId": "09ace857-5d13-4ee2-bbac-658b770cdf4a",
+      "warning": "6F S1 Shaft L Â· 1: estimated cable route height"
+    },
+    {
+      "carrierId": "09ace857-5d13-4ee2-bbac-658b770cdf4a",
+      "warning": "6F-CP7: estimated cable route height"
+    },
+    {
+      "carrierId": "09ace857-5d13-4ee2-bbac-658b770cdf4a",
+      "warning": "6F-A1: estimated cable route height"
+    },
+    {
+      "carrierId": "09ace857-5d13-4ee2-bbac-658b770cdf4a",
+      "warning": "5F S1 Shaft L Â· 1: estimated cable route height"
+    },
+    {
+      "carrierId": "09ace857-5d13-4ee2-bbac-658b770cdf4a",
+      "warning": "5F-CP14: estimated cable route height"
+    },
+    {
+      "carrierId": "09ace857-5d13-4ee2-bbac-658b770cdf4a",
+      "warning": "5F-CP9: estimated cable route height"
+    },
+    {
+      "carrierId": "09ace857-5d13-4ee2-bbac-658b770cdf4a",
+      "warning": "5F-A1: estimated cable route height"
+    },
+    {
+      "carrierId": "09ace857-5d13-4ee2-bbac-658b770cdf4a",
+      "warning": "5F-SP11: estimated cable route height"
+    },
+    {
+      "carrierId": "09ace857-5d13-4ee2-bbac-658b770cdf4a",
+      "warning": "5F-A2: estimated cable route height"
+    },
+    {
+      "carrierId": "09ace857-5d13-4ee2-bbac-658b770cdf4a",
+      "warning": "5F-A3: estimated cable route height"
+    },
+    {
+      "carrierId": "09ace857-5d13-4ee2-bbac-658b770cdf4a",
+      "warning": "4F S1 Shaft L Â· 1: estimated cable route height"
+    },
+    {
+      "carrierId": "09ace857-5d13-4ee2-bbac-658b770cdf4a",
+      "warning": "4F-SP22: estimated cable route height"
+    },
+    {
+      "carrierId": "09ace857-5d13-4ee2-bbac-658b770cdf4a",
+      "warning": "4F-CP15: estimated cable route height"
+    },
+    {
+      "carrierId": "09ace857-5d13-4ee2-bbac-658b770cdf4a",
+      "warning": "4F-A1: estimated cable route height"
+    },
+    {
+      "carrierId": "09ace857-5d13-4ee2-bbac-658b770cdf4a",
+      "warning": "4F-SP17: estimated cable route height"
+    },
+    {
+      "carrierId": "09ace857-5d13-4ee2-bbac-658b770cdf4a",
+      "warning": "4F-A3: estimated cable route height"
+    },
+    {
+      "carrierId": "09ace857-5d13-4ee2-bbac-658b770cdf4a",
+      "warning": "4F-A2: estimated cable route height"
+    },
+    {
+      "carrierId": "09ace857-5d13-4ee2-bbac-658b770cdf4a",
+      "warning": "5F S1 Shaft T Â· 2: estimated cable route height"
+    },
+    {
+      "carrierId": "09ace857-5d13-4ee2-bbac-658b770cdf4a",
+      "warning": "5F-CP36: estimated cable route height"
+    },
+    {
+      "carrierId": "09ace857-5d13-4ee2-bbac-658b770cdf4a",
+      "warning": "3F S1 Shaft L Â· 1: estimated cable route height"
+    },
+    {
+      "carrierId": "09ace857-5d13-4ee2-bbac-658b770cdf4a",
+      "warning": "3F-CP20: estimated cable route height"
+    },
+    {
+      "carrierId": "09ace857-5d13-4ee2-bbac-658b770cdf4a",
+      "warning": "3F-A1: estimated cable route height"
+    },
+    {
+      "carrierId": "09ace857-5d13-4ee2-bbac-658b770cdf4a",
+      "warning": "3F-SP37: estimated cable route height"
+    },
+    {
+      "carrierId": "09ace857-5d13-4ee2-bbac-658b770cdf4a",
+      "warning": "3F S1 Shaft T Â· 3: estimated cable route height"
+    },
+    {
+      "carrierId": "09ace857-5d13-4ee2-bbac-658b770cdf4a",
+      "warning": "3F-CP73: estimated cable route height"
+    },
+    {
+      "carrierId": "09ace857-5d13-4ee2-bbac-658b770cdf4a",
+      "warning": "2F S1 Shaft R Â· 4: estimated cable route height"
+    },
+    {
+      "carrierId": "09ace857-5d13-4ee2-bbac-658b770cdf4a",
+      "warning": "2F-CP101: estimated cable route height"
+    },
+    {
+      "carrierId": "09ace857-5d13-4ee2-bbac-658b770cdf4a",
+      "warning": "5F-SP23: estimated cable route height"
+    },
+    {
+      "carrierId": "09ace857-5d13-4ee2-bbac-658b770cdf4a",
+      "warning": "5F-SP29: estimated cable route height"
+    },
+    {
+      "carrierId": "09ace857-5d13-4ee2-bbac-658b770cdf4a",
+      "warning": "5F-SP25: estimated cable route height"
+    },
+    {
+      "carrierId": "09ace857-5d13-4ee2-bbac-658b770cdf4a",
+      "warning": "5F-A4: estimated cable route height"
+    },
+    {
+      "carrierId": "09ace857-5d13-4ee2-bbac-658b770cdf4a",
+      "warning": "5F-A5: estimated cable route height"
+    },
+    {
+      "carrierId": "09ace857-5d13-4ee2-bbac-658b770cdf4a",
+      "warning": "5F-SP27: estimated cable route height"
+    },
+    {
+      "carrierId": "09ace857-5d13-4ee2-bbac-658b770cdf4a",
+      "warning": "5F-A6: estimated cable route height"
+    },
+    {
+      "carrierId": "09ace857-5d13-4ee2-bbac-658b770cdf4a",
+      "warning": "5F-A7: estimated cable route height"
+    },
+    {
+      "carrierId": "09ace857-5d13-4ee2-bbac-658b770cdf4a",
+      "warning": "5F-CP31: estimated cable route height"
+    },
+    {
+      "carrierId": "09ace857-5d13-4ee2-bbac-658b770cdf4a",
+      "warning": "5F-A8: estimated cable route height"
+    },
+    {
+      "carrierId": "09ace857-5d13-4ee2-bbac-658b770cdf4a",
+      "warning": "5F-CP35: estimated cable route height"
+    },
+    {
+      "carrierId": "09ace857-5d13-4ee2-bbac-658b770cdf4a",
+      "warning": "5F-A9: estimated cable route height"
+    },
+    {
+      "carrierId": "09ace857-5d13-4ee2-bbac-658b770cdf4a",
+      "warning": "5F-A10: estimated cable route height"
+    },
+    {
+      "carrierId": "09ace857-5d13-4ee2-bbac-658b770cdf4a",
+      "warning": "4F S1 Shaft T Â· 2: estimated cable route height"
+    },
+    {
+      "carrierId": "09ace857-5d13-4ee2-bbac-658b770cdf4a",
+      "warning": "4F-CP46: estimated cable route height"
+    },
+    {
+      "carrierId": "09ace857-5d13-4ee2-bbac-658b770cdf4a",
+      "warning": "3F-A3: estimated cable route height"
+    },
+    {
+      "carrierId": "09ace857-5d13-4ee2-bbac-658b770cdf4a",
+      "warning": "3F-A2: estimated cable route height"
+    },
+    {
+      "carrierId": "09ace857-5d13-4ee2-bbac-658b770cdf4a",
+      "warning": "4F-SP40: estimated cable route height"
+    },
+    {
+      "carrierId": "09ace857-5d13-4ee2-bbac-658b770cdf4a",
+      "warning": "4F-SP42: estimated cable route height"
+    },
+    {
+      "carrierId": "09ace857-5d13-4ee2-bbac-658b770cdf4a",
+      "warning": "4F-A4: estimated cable route height"
+    },
+    {
+      "carrierId": "09ace857-5d13-4ee2-bbac-658b770cdf4a",
+      "warning": "4F-A5: estimated cable route height"
+    },
+    {
+      "carrierId": "09ace857-5d13-4ee2-bbac-658b770cdf4a",
+      "warning": "4F-SP44: estimated cable route height"
+    },
+    {
+      "carrierId": "09ace857-5d13-4ee2-bbac-658b770cdf4a",
+      "warning": "4F-A6: estimated cable route height"
+    },
+    {
+      "carrierId": "09ace857-5d13-4ee2-bbac-658b770cdf4a",
+      "warning": "4F-A7: estimated cable route height"
+    },
+    {
+      "carrierId": "09ace857-5d13-4ee2-bbac-658b770cdf4a",
+      "warning": "4F-A8: estimated cable route height"
+    },
+    {
+      "carrierId": "09ace857-5d13-4ee2-bbac-658b770cdf4a",
+      "warning": "4F-CP52: estimated cable route height"
+    },
+    {
+      "carrierId": "09ace857-5d13-4ee2-bbac-658b770cdf4a",
+      "warning": "4F-SP50: estimated cable route height"
+    },
+    {
+      "carrierId": "09ace857-5d13-4ee2-bbac-658b770cdf4a",
+      "warning": "4F-A9: estimated cable route height"
+    },
+    {
+      "carrierId": "09ace857-5d13-4ee2-bbac-658b770cdf4a",
+      "warning": "4F-A10: estimated cable route height"
+    },
+    {
+      "carrierId": "09ace857-5d13-4ee2-bbac-658b770cdf4a",
+      "warning": "4F-CP54: estimated cable route height"
+    },
+    {
+      "carrierId": "09ace857-5d13-4ee2-bbac-658b770cdf4a",
+      "warning": "4F-SP56: estimated cable route height"
+    },
+    {
+      "carrierId": "09ace857-5d13-4ee2-bbac-658b770cdf4a",
+      "warning": "4F-A11: estimated cable route height"
+    },
+    {
+      "carrierId": "09ace857-5d13-4ee2-bbac-658b770cdf4a",
+      "warning": "4F-A12: estimated cable route height"
+    },
+    {
+      "carrierId": "09ace857-5d13-4ee2-bbac-658b770cdf4a",
+      "warning": "4F-A13: estimated cable route height"
+    },
+    {
+      "carrierId": "09ace857-5d13-4ee2-bbac-658b770cdf4a",
+      "warning": "4F-A14: estimated cable route height"
+    },
+    {
+      "carrierId": "09ace857-5d13-4ee2-bbac-658b770cdf4a",
+      "warning": "4F-SP66: estimated cable route height"
+    },
+    {
+      "carrierId": "09ace857-5d13-4ee2-bbac-658b770cdf4a",
+      "warning": "4F-CP67: estimated cable route height"
+    },
+    {
+      "carrierId": "09ace857-5d13-4ee2-bbac-658b770cdf4a",
+      "warning": "4F-A15: estimated cable route height"
+    },
+    {
+      "carrierId": "09ace857-5d13-4ee2-bbac-658b770cdf4a",
+      "warning": "4F-CP60: estimated cable route height"
+    },
+    {
+      "carrierId": "09ace857-5d13-4ee2-bbac-658b770cdf4a",
+      "warning": "4F-A16: estimated cable route height"
+    },
+    {
+      "carrierId": "09ace857-5d13-4ee2-bbac-658b770cdf4a",
+      "warning": "4F-SP62: estimated cable route height"
+    },
+    {
+      "carrierId": "09ace857-5d13-4ee2-bbac-658b770cdf4a",
+      "warning": "4F-A17: estimated cable route height"
+    },
+    {
+      "carrierId": "09ace857-5d13-4ee2-bbac-658b770cdf4a",
+      "warning": "4F-CP69: estimated cable route height"
+    },
+    {
+      "carrierId": "09ace857-5d13-4ee2-bbac-658b770cdf4a",
+      "warning": "4F-A19: estimated cable route height"
+    },
+    {
+      "carrierId": "09ace857-5d13-4ee2-bbac-658b770cdf4a",
+      "warning": "4F-A18: estimated cable route height"
+    },
+    {
+      "carrierId": "09ace857-5d13-4ee2-bbac-658b770cdf4a",
+      "warning": "4F-A20: estimated cable route height"
+    },
+    {
+      "carrierId": "09ace857-5d13-4ee2-bbac-658b770cdf4a",
+      "warning": "3F-CP70: estimated cable route height"
+    },
+    {
+      "carrierId": "09ace857-5d13-4ee2-bbac-658b770cdf4a",
+      "warning": "3F-CP71: estimated cable route height"
+    },
+    {
+      "carrierId": "09ace857-5d13-4ee2-bbac-658b770cdf4a",
+      "warning": "3F-A7: estimated cable route height"
+    },
+    {
+      "carrierId": "09ace857-5d13-4ee2-bbac-658b770cdf4a",
+      "warning": "3F-CP83: estimated cable route height"
+    },
+    {
+      "carrierId": "09ace857-5d13-4ee2-bbac-658b770cdf4a",
+      "warning": "3F-SP76: estimated cable route height"
+    },
+    {
+      "carrierId": "09ace857-5d13-4ee2-bbac-658b770cdf4a",
+      "warning": "3F-A6: estimated cable route height"
+    },
+    {
+      "carrierId": "09ace857-5d13-4ee2-bbac-658b770cdf4a",
+      "warning": "3F-A18: estimated cable route height"
+    },
+    {
+      "carrierId": "09ace857-5d13-4ee2-bbac-658b770cdf4a",
+      "warning": "3F-SP91: estimated cable route height"
+    },
+    {
+      "carrierId": "09ace857-5d13-4ee2-bbac-658b770cdf4a",
+      "warning": "3F-CP85: estimated cable route height"
+    },
+    {
+      "carrierId": "09ace857-5d13-4ee2-bbac-658b770cdf4a",
+      "warning": "3F-SP98: estimated cable route height"
+    },
+    {
+      "carrierId": "09ace857-5d13-4ee2-bbac-658b770cdf4a",
+      "warning": "3F-SP86: estimated cable route height"
+    },
+    {
+      "carrierId": "09ace857-5d13-4ee2-bbac-658b770cdf4a",
+      "warning": "3F-A13: estimated cable route height"
+    },
+    {
+      "carrierId": "09ace857-5d13-4ee2-bbac-658b770cdf4a",
+      "warning": "3F-A11: estimated cable route height"
+    },
+    {
+      "carrierId": "09ace857-5d13-4ee2-bbac-658b770cdf4a",
+      "warning": "3F-SP81: estimated cable route height"
+    },
+    {
+      "carrierId": "09ace857-5d13-4ee2-bbac-658b770cdf4a",
+      "warning": "3F-A10: estimated cable route height"
+    },
+    {
+      "carrierId": "09ace857-5d13-4ee2-bbac-658b770cdf4a",
+      "warning": "3F-A12: estimated cable route height"
+    },
+    {
+      "carrierId": "09ace857-5d13-4ee2-bbac-658b770cdf4a",
+      "warning": "3F-A9: estimated cable route height"
+    },
+    {
+      "carrierId": "09ace857-5d13-4ee2-bbac-658b770cdf4a",
+      "warning": "3F-SP89: estimated cable route height"
+    },
+    {
+      "carrierId": "09ace857-5d13-4ee2-bbac-658b770cdf4a",
+      "warning": "3F-A4: estimated cable route height"
+    },
+    {
+      "carrierId": "09ace857-5d13-4ee2-bbac-658b770cdf4a",
+      "warning": "3F-A19: estimated cable route height"
+    },
+    {
+      "carrierId": "09ace857-5d13-4ee2-bbac-658b770cdf4a",
+      "warning": "3F-SP92: estimated cable route height"
+    },
+    {
+      "carrierId": "09ace857-5d13-4ee2-bbac-658b770cdf4a",
+      "warning": "3F-A20: estimated cable route height"
+    },
+    {
+      "carrierId": "09ace857-5d13-4ee2-bbac-658b770cdf4a",
+      "warning": "3F-A8: estimated cable route height"
+    },
+    {
+      "carrierId": "09ace857-5d13-4ee2-bbac-658b770cdf4a",
+      "warning": "3F-A5: estimated cable route height"
+    },
+    {
+      "carrierId": "09ace857-5d13-4ee2-bbac-658b770cdf4a",
+      "warning": "3F-CP95: estimated cable route height"
+    },
+    {
+      "carrierId": "09ace857-5d13-4ee2-bbac-658b770cdf4a",
+      "warning": "3F-A17: estimated cable route height"
+    },
+    {
+      "carrierId": "09ace857-5d13-4ee2-bbac-658b770cdf4a",
+      "warning": "3F-SP99: estimated cable route height"
+    },
+    {
+      "carrierId": "09ace857-5d13-4ee2-bbac-658b770cdf4a",
+      "warning": "3F-A16: estimated cable route height"
+    },
+    {
+      "carrierId": "09ace857-5d13-4ee2-bbac-658b770cdf4a",
+      "warning": "3F-A15: estimated cable route height"
+    },
+    {
+      "carrierId": "09ace857-5d13-4ee2-bbac-658b770cdf4a",
+      "warning": "3F-A14: estimated cable route height"
+    },
+    {
+      "carrierId": "09ace857-5d13-4ee2-bbac-658b770cdf4a",
+      "warning": "2F-A19: estimated cable route height"
+    },
+    {
+      "carrierId": "09ace857-5d13-4ee2-bbac-658b770cdf4a",
+      "warning": "2F-CP103: estimated cable route height"
+    },
+    {
+      "carrierId": "09ace857-5d13-4ee2-bbac-658b770cdf4a",
+      "warning": "2F-A20: estimated cable route height"
+    },
+    {
+      "carrierId": "09ace857-5d13-4ee2-bbac-658b770cdf4a",
+      "warning": "2F-CP105: estimated cable route height"
+    },
+    {
+      "carrierId": "09ace857-5d13-4ee2-bbac-658b770cdf4a",
+      "warning": "2F-A21: estimated cable route height"
+    },
+    {
+      "carrierId": "09ace857-5d13-4ee2-bbac-658b770cdf4a",
+      "warning": "2F-A22: estimated cable route height"
+    },
+    {
+      "carrierId": "09ace857-5d13-4ee2-bbac-658b770cdf4a",
+      "warning": "Sector 2 inline: estimated cable route height"
+    },
+    {
+      "carrierId": "09ace857-5d13-4ee2-bbac-658b770cdf4a",
+      "warning": "Sector 2 4Ã—4: estimated cable route height"
+    },
+    {
+      "carrierId": "09ace857-5d13-4ee2-bbac-658b770cdf4a",
+      "warning": "2F S2 Shaft T Â· 1: estimated cable route height"
+    },
+    {
+      "carrierId": "09ace857-5d13-4ee2-bbac-658b770cdf4a",
+      "warning": "2F-SP17: estimated cable route height"
+    },
+    {
+      "carrierId": "09ace857-5d13-4ee2-bbac-658b770cdf4a",
+      "warning": "2F-CP16: estimated cable route height"
+    },
+    {
+      "carrierId": "09ace857-5d13-4ee2-bbac-658b770cdf4a",
+      "warning": "2F-SP15: estimated cable route height"
+    },
+    {
+      "carrierId": "09ace857-5d13-4ee2-bbac-658b770cdf4a",
+      "warning": "2F-SP19: estimated cable route height"
+    },
+    {
+      "carrierId": "09ace857-5d13-4ee2-bbac-658b770cdf4a",
+      "warning": "2F-A9: estimated cable route height"
+    },
+    {
+      "carrierId": "09ace857-5d13-4ee2-bbac-658b770cdf4a",
+      "warning": "2F-SP2: estimated cable route height"
+    },
+    {
+      "carrierId": "09ace857-5d13-4ee2-bbac-658b770cdf4a",
+      "warning": "2F-SP4: estimated cable route height"
+    },
+    {
+      "carrierId": "09ace857-5d13-4ee2-bbac-658b770cdf4a",
+      "warning": "2F-A12: estimated cable route height"
+    },
+    {
+      "carrierId": "09ace857-5d13-4ee2-bbac-658b770cdf4a",
+      "warning": "2F-CP6: estimated cable route height"
+    },
+    {
+      "carrierId": "09ace857-5d13-4ee2-bbac-658b770cdf4a",
+      "warning": "2F-A13: estimated cable route height"
+    },
+    {
+      "carrierId": "09ace857-5d13-4ee2-bbac-658b770cdf4a",
+      "warning": "2F-SP8: estimated cable route height"
+    },
+    {
+      "carrierId": "09ace857-5d13-4ee2-bbac-658b770cdf4a",
+      "warning": "2F-A14: estimated cable route height"
+    },
+    {
+      "carrierId": "09ace857-5d13-4ee2-bbac-658b770cdf4a",
+      "warning": "2F-SP11: estimated cable route height"
+    },
+    {
+      "carrierId": "09ace857-5d13-4ee2-bbac-658b770cdf4a",
+      "warning": "2F-A16: estimated cable route height"
+    },
+    {
+      "carrierId": "09ace857-5d13-4ee2-bbac-658b770cdf4a",
+      "warning": "2F-A17: estimated cable route height"
+    },
+    {
+      "carrierId": "09ace857-5d13-4ee2-bbac-658b770cdf4a",
+      "warning": "2F-A18: estimated cable route height"
+    },
+    {
+      "carrierId": "09ace857-5d13-4ee2-bbac-658b770cdf4a",
+      "warning": "2F-A8: estimated cable route height"
+    },
+    {
+      "carrierId": "09ace857-5d13-4ee2-bbac-658b770cdf4a",
+      "warning": "2F-A15: estimated cable route height"
+    },
+    {
+      "carrierId": "09ace857-5d13-4ee2-bbac-658b770cdf4a",
+      "warning": "1F S2 Shaft T Â· 1: estimated cable route height"
+    },
+    {
+      "carrierId": "09ace857-5d13-4ee2-bbac-658b770cdf4a",
+      "warning": "1F-CP31: estimated cable route height"
+    },
+    {
+      "carrierId": "09ace857-5d13-4ee2-bbac-658b770cdf4a",
+      "warning": "2F S2 Shaft L Â· 2: estimated cable route height"
+    },
+    {
+      "carrierId": "09ace857-5d13-4ee2-bbac-658b770cdf4a",
+      "warning": "2F-CP55: estimated cable route height"
+    },
+    {
+      "carrierId": "09ace857-5d13-4ee2-bbac-658b770cdf4a",
+      "warning": "1F S2 Shaft R Â· 3: estimated cable route height"
+    },
+    {
+      "carrierId": "09ace857-5d13-4ee2-bbac-658b770cdf4a",
+      "warning": "1F-CP82: estimated cable route height"
+    },
+    {
+      "carrierId": "09ace857-5d13-4ee2-bbac-658b770cdf4a",
+      "warning": "GF S2 Shaft T Â· 4: estimated cable route height"
+    },
+    {
+      "carrierId": "09ace857-5d13-4ee2-bbac-658b770cdf4a",
+      "warning": "GF-SP115: estimated cable route height"
+    },
+    {
+      "carrierId": "09ace857-5d13-4ee2-bbac-658b770cdf4a",
+      "warning": "2F-A10: estimated cable route height"
+    },
+    {
+      "carrierId": "09ace857-5d13-4ee2-bbac-658b770cdf4a",
+      "warning": "2F-A11: estimated cable route height"
+    },
+    {
+      "carrierId": "09ace857-5d13-4ee2-bbac-658b770cdf4a",
+      "warning": "1F-CP23: estimated cable route height"
+    },
+    {
+      "carrierId": "09ace857-5d13-4ee2-bbac-658b770cdf4a",
+      "warning": "1F-SP32: estimated cable route height"
+    },
+    {
+      "carrierId": "09ace857-5d13-4ee2-bbac-658b770cdf4a",
+      "warning": "1F-SP21: estimated cable route height"
+    },
+    {
+      "carrierId": "09ace857-5d13-4ee2-bbac-658b770cdf4a",
+      "warning": "A1: estimated cable route height"
+    },
+    {
+      "carrierId": "09ace857-5d13-4ee2-bbac-658b770cdf4a",
+      "warning": "A2: estimated cable route height"
+    },
+    {
+      "carrierId": "09ace857-5d13-4ee2-bbac-658b770cdf4a",
+      "warning": "1F-SP27: estimated cable route height"
+    },
+    {
+      "carrierId": "09ace857-5d13-4ee2-bbac-658b770cdf4a",
+      "warning": "A3: estimated cable route height"
+    },
+    {
+      "carrierId": "09ace857-5d13-4ee2-bbac-658b770cdf4a",
+      "warning": "A4: estimated cable route height"
+    },
+    {
+      "carrierId": "09ace857-5d13-4ee2-bbac-658b770cdf4a",
+      "warning": "A5: estimated cable route height"
+    },
+    {
+      "carrierId": "09ace857-5d13-4ee2-bbac-658b770cdf4a",
+      "warning": "1F-SP29: estimated cable route height"
+    },
+    {
+      "carrierId": "09ace857-5d13-4ee2-bbac-658b770cdf4a",
+      "warning": "A6: estimated cable route height"
+    },
+    {
+      "carrierId": "09ace857-5d13-4ee2-bbac-658b770cdf4a",
+      "warning": "1F-SP34: estimated cable route height"
+    },
+    {
+      "carrierId": "09ace857-5d13-4ee2-bbac-658b770cdf4a",
+      "warning": "A12: estimated cable route height"
+    },
+    {
+      "carrierId": "09ace857-5d13-4ee2-bbac-658b770cdf4a",
+      "warning": "A20: estimated cable route height"
+    },
+    {
+      "carrierId": "09ace857-5d13-4ee2-bbac-658b770cdf4a",
+      "warning": "A11: estimated cable route height"
+    },
+    {
+      "carrierId": "09ace857-5d13-4ee2-bbac-658b770cdf4a",
+      "warning": "2F-CP39: estimated cable route height"
+    },
+    {
+      "carrierId": "09ace857-5d13-4ee2-bbac-658b770cdf4a",
+      "warning": "2F-CP37: estimated cable route height"
+    },
+    {
+      "carrierId": "09ace857-5d13-4ee2-bbac-658b770cdf4a",
+      "warning": "2F-A1: estimated cable route height"
+    },
+    {
+      "carrierId": "09ace857-5d13-4ee2-bbac-658b770cdf4a",
+      "warning": "2F-CP41: estimated cable route height"
+    },
+    {
+      "carrierId": "09ace857-5d13-4ee2-bbac-658b770cdf4a",
+      "warning": "2F-A2: estimated cable route height"
+    },
+    {
+      "carrierId": "09ace857-5d13-4ee2-bbac-658b770cdf4a",
+      "warning": "2F-A3: estimated cable route height"
+    },
+    {
+      "carrierId": "09ace857-5d13-4ee2-bbac-658b770cdf4a",
+      "warning": "2F-CP48: estimated cable route height"
+    },
+    {
+      "carrierId": "09ace857-5d13-4ee2-bbac-658b770cdf4a",
+      "warning": "2F-CP43: estimated cable route height"
+    },
+    {
+      "carrierId": "09ace857-5d13-4ee2-bbac-658b770cdf4a",
+      "warning": "2F-A4: estimated cable route height"
+    },
+    {
+      "carrierId": "09ace857-5d13-4ee2-bbac-658b770cdf4a",
+      "warning": "2F-A5: estimated cable route height"
+    },
+    {
+      "carrierId": "09ace857-5d13-4ee2-bbac-658b770cdf4a",
+      "warning": "2F-CP46: estimated cable route height"
+    },
+    {
+      "carrierId": "09ace857-5d13-4ee2-bbac-658b770cdf4a",
+      "warning": "2F-A6: estimated cable route height"
+    },
+    {
+      "carrierId": "09ace857-5d13-4ee2-bbac-658b770cdf4a",
+      "warning": "2F-A7: estimated cable route height"
+    },
+    {
+      "carrierId": "09ace857-5d13-4ee2-bbac-658b770cdf4a",
+      "warning": "1F S2 Shaft L Â· 2: estimated cable route height"
+    },
+    {
+      "carrierId": "09ace857-5d13-4ee2-bbac-658b770cdf4a",
+      "warning": "1F-CP56: estimated cable route height"
+    },
+    {
+      "carrierId": "09ace857-5d13-4ee2-bbac-658b770cdf4a",
+      "warning": "1F-SP50: estimated cable route height"
+    },
+    {
+      "carrierId": "09ace857-5d13-4ee2-bbac-658b770cdf4a",
+      "warning": "1F-CP51: estimated cable route height"
+    },
+    {
+      "carrierId": "09ace857-5d13-4ee2-bbac-658b770cdf4a",
+      "warning": "A17: estimated cable route height"
+    },
+    {
+      "carrierId": "09ace857-5d13-4ee2-bbac-658b770cdf4a",
+      "warning": "1F-SP53: estimated cable route height"
+    },
+    {
+      "carrierId": "09ace857-5d13-4ee2-bbac-658b770cdf4a",
+      "warning": "A19: estimated cable route height"
+    },
+    {
+      "carrierId": "09ace857-5d13-4ee2-bbac-658b770cdf4a",
+      "warning": "A18: estimated cable route height"
+    },
+    {
+      "carrierId": "09ace857-5d13-4ee2-bbac-658b770cdf4a",
+      "warning": "1F-CP59: estimated cable route height"
+    },
+    {
+      "carrierId": "09ace857-5d13-4ee2-bbac-658b770cdf4a",
+      "warning": "GF S2 Shaft L Â· 2: estimated cable route height"
+    },
+    {
+      "carrierId": "09ace857-5d13-4ee2-bbac-658b770cdf4a",
+      "warning": "GF-SP72: estimated cable route height"
+    },
+    {
+      "carrierId": "09ace857-5d13-4ee2-bbac-658b770cdf4a",
+      "warning": "1F-CP57: estimated cable route height"
+    },
+    {
+      "carrierId": "09ace857-5d13-4ee2-bbac-658b770cdf4a",
+      "warning": "A13: estimated cable route height"
+    },
+    {
+      "carrierId": "09ace857-5d13-4ee2-bbac-658b770cdf4a",
+      "warning": "A14: estimated cable route height"
+    },
+    {
+      "carrierId": "09ace857-5d13-4ee2-bbac-658b770cdf4a",
+      "warning": "1F-CP62: estimated cable route height"
+    },
+    {
+      "carrierId": "09ace857-5d13-4ee2-bbac-658b770cdf4a",
+      "warning": "A15: estimated cable route height"
+    },
+    {
+      "carrierId": "09ace857-5d13-4ee2-bbac-658b770cdf4a",
+      "warning": "A16: estimated cable route height"
+    },
+    {
+      "carrierId": "09ace857-5d13-4ee2-bbac-658b770cdf4a",
+      "warning": "GF-CP74: estimated cable route height"
+    },
+    {
+      "carrierId": "09ace857-5d13-4ee2-bbac-658b770cdf4a",
+      "warning": "GF-SP70: estimated cable route height"
+    },
+    {
+      "carrierId": "09ace857-5d13-4ee2-bbac-658b770cdf4a",
+      "warning": "GF-A9: estimated cable route height"
+    },
+    {
+      "carrierId": "09ace857-5d13-4ee2-bbac-658b770cdf4a",
+      "warning": "GF-CP66: estimated cable route height"
+    },
+    {
+      "carrierId": "09ace857-5d13-4ee2-bbac-658b770cdf4a",
+      "warning": "GF-A10: estimated cable route height"
+    },
+    {
+      "carrierId": "09ace857-5d13-4ee2-bbac-658b770cdf4a",
+      "warning": "GF-SP68: estimated cable route height"
+    },
+    {
+      "carrierId": "09ace857-5d13-4ee2-bbac-658b770cdf4a",
+      "warning": "GF-A11: estimated cable route height"
+    },
+    {
+      "carrierId": "09ace857-5d13-4ee2-bbac-658b770cdf4a",
+      "warning": "GF-A12: estimated cable route height"
+    },
+    {
+      "carrierId": "09ace857-5d13-4ee2-bbac-658b770cdf4a",
+      "warning": "GF-A13: estimated cable route height"
+    },
+    {
+      "carrierId": "09ace857-5d13-4ee2-bbac-658b770cdf4a",
+      "warning": "GF-CP86: estimated cable route height"
+    },
+    {
+      "carrierId": "09ace857-5d13-4ee2-bbac-658b770cdf4a",
+      "warning": "1F-CP75: estimated cable route height"
+    },
+    {
+      "carrierId": "09ace857-5d13-4ee2-bbac-658b770cdf4a",
+      "warning": "1F-CP77: estimated cable route height"
+    },
+    {
+      "carrierId": "09ace857-5d13-4ee2-bbac-658b770cdf4a",
+      "warning": "1F-CP79: estimated cable route height"
+    },
+    {
+      "carrierId": "09ace857-5d13-4ee2-bbac-658b770cdf4a",
+      "warning": "A7: estimated cable route height"
+    },
+    {
+      "carrierId": "09ace857-5d13-4ee2-bbac-658b770cdf4a",
+      "warning": "A8: estimated cable route height"
+    },
+    {
+      "carrierId": "09ace857-5d13-4ee2-bbac-658b770cdf4a",
+      "warning": "A9: estimated cable route height"
+    },
+    {
+      "carrierId": "09ace857-5d13-4ee2-bbac-658b770cdf4a",
+      "warning": "A10: estimated cable route height"
+    },
+    {
+      "carrierId": "09ace857-5d13-4ee2-bbac-658b770cdf4a",
+      "warning": "GF S2 Shaft R Â· 3: estimated cable route height"
+    },
+    {
+      "carrierId": "09ace857-5d13-4ee2-bbac-658b770cdf4a",
+      "warning": "GF-CP94: estimated cable route height"
+    },
+    {
+      "carrierId": "09ace857-5d13-4ee2-bbac-658b770cdf4a",
+      "warning": "GF-SP92: estimated cable route height"
+    },
+    {
+      "carrierId": "09ace857-5d13-4ee2-bbac-658b770cdf4a",
+      "warning": "GF-CP83: estimated cable route height"
+    },
+    {
+      "carrierId": "09ace857-5d13-4ee2-bbac-658b770cdf4a",
+      "warning": "GF-A7: estimated cable route height"
+    },
+    {
+      "carrierId": "09ace857-5d13-4ee2-bbac-658b770cdf4a",
+      "warning": "GF-A17: estimated cable route height"
+    },
+    {
+      "carrierId": "09ace857-5d13-4ee2-bbac-658b770cdf4a",
+      "warning": "GF-SP88: estimated cable route height"
+    },
+    {
+      "carrierId": "09ace857-5d13-4ee2-bbac-658b770cdf4a",
+      "warning": "GF-A14: estimated cable route height"
+    },
+    {
+      "carrierId": "09ace857-5d13-4ee2-bbac-658b770cdf4a",
+      "warning": "GF-A15: estimated cable route height"
+    },
+    {
+      "carrierId": "09ace857-5d13-4ee2-bbac-658b770cdf4a",
+      "warning": "GF-CP90: estimated cable route height"
+    },
+    {
+      "carrierId": "09ace857-5d13-4ee2-bbac-658b770cdf4a",
+      "warning": "GF-A16: estimated cable route height"
+    },
+    {
+      "carrierId": "09ace857-5d13-4ee2-bbac-658b770cdf4a",
+      "warning": "GF-A8: estimated cable route height"
+    },
+    {
+      "carrierId": "09ace857-5d13-4ee2-bbac-658b770cdf4a",
+      "warning": "GF-CP96: estimated cable route height"
+    },
+    {
+      "carrierId": "09ace857-5d13-4ee2-bbac-658b770cdf4a",
+      "warning": "GF-CP104: estimated cable route height"
+    },
+    {
+      "carrierId": "09ace857-5d13-4ee2-bbac-658b770cdf4a",
+      "warning": "GF-CP98: estimated cable route height"
+    },
+    {
+      "carrierId": "09ace857-5d13-4ee2-bbac-658b770cdf4a",
+      "warning": "GF-A3: estimated cable route height"
+    },
+    {
+      "carrierId": "09ace857-5d13-4ee2-bbac-658b770cdf4a",
+      "warning": "GF-A2: estimated cable route height"
+    },
+    {
+      "carrierId": "09ace857-5d13-4ee2-bbac-658b770cdf4a",
+      "warning": "GF-A4: estimated cable route height"
+    },
+    {
+      "carrierId": "09ace857-5d13-4ee2-bbac-658b770cdf4a",
+      "warning": "GF-A1: estimated cable route height"
+    },
+    {
+      "carrierId": "09ace857-5d13-4ee2-bbac-658b770cdf4a",
+      "warning": "GF-CP101: estimated cable route height"
+    },
+    {
+      "carrierId": "09ace857-5d13-4ee2-bbac-658b770cdf4a",
+      "warning": "GF-A6: estimated cable route height"
+    },
+    {
+      "carrierId": "09ace857-5d13-4ee2-bbac-658b770cdf4a",
+      "warning": "GF-A5: estimated cable route height"
+    },
+    {
+      "carrierId": "09ace857-5d13-4ee2-bbac-658b770cdf4a",
+      "warning": "GF-SP107: estimated cable route height"
+    },
+    {
+      "carrierId": "09ace857-5d13-4ee2-bbac-658b770cdf4a",
+      "warning": "GF-SP111: estimated cable route height"
+    },
+    {
+      "carrierId": "09ace857-5d13-4ee2-bbac-658b770cdf4a",
+      "warning": "GF-SP105: estimated cable route height"
+    },
+    {
+      "carrierId": "09ace857-5d13-4ee2-bbac-658b770cdf4a",
+      "warning": "GF-A18: estimated cable route height"
+    },
+    {
+      "carrierId": "09ace857-5d13-4ee2-bbac-658b770cdf4a",
+      "warning": "GF-A19: estimated cable route height"
+    },
+    {
+      "carrierId": "09ace857-5d13-4ee2-bbac-658b770cdf4a",
+      "warning": "GF-CP113: estimated cable route height"
+    },
+    {
+      "carrierId": "09ace857-5d13-4ee2-bbac-658b770cdf4a",
+      "warning": "GF-SP109: estimated cable route height"
+    },
+    {
+      "carrierId": "09ace857-5d13-4ee2-bbac-658b770cdf4a",
+      "warning": "GF-A20: estimated cable route height"
+    },
+    {
+      "carrierId": "09ace857-5d13-4ee2-bbac-658b770cdf4a",
+      "warning": "GF-A21: estimated cable route height"
+    },
+    {
+      "carrierId": "09ace857-5d13-4ee2-bbac-658b770cdf4a",
+      "warning": "GF-A22: estimated cable route height"
+    },
+    {
+      "carrierId": "09ace857-5d13-4ee2-bbac-658b770cdf4a",
+      "warning": "GF-CP119: estimated cable route height"
+    },
+    {
+      "carrierId": "09ace857-5d13-4ee2-bbac-658b770cdf4a",
+      "warning": "BF S2 Shaft T Â· 4: estimated cable route height"
+    },
+    {
+      "carrierId": "09ace857-5d13-4ee2-bbac-658b770cdf4a",
+      "warning": "BF-CP130: estimated cable route height"
+    },
+    {
+      "carrierId": "09ace857-5d13-4ee2-bbac-658b770cdf4a",
+      "warning": "GF-CP116: estimated cable route height"
+    },
+    {
+      "carrierId": "09ace857-5d13-4ee2-bbac-658b770cdf4a",
+      "warning": "GF-A23: estimated cable route height"
+    },
+    {
+      "carrierId": "09ace857-5d13-4ee2-bbac-658b770cdf4a",
+      "warning": "GF-A24: estimated cable route height"
+    },
+    {
+      "carrierId": "09ace857-5d13-4ee2-bbac-658b770cdf4a",
+      "warning": "GF-A25: estimated cable route height"
+    },
+    {
+      "carrierId": "09ace857-5d13-4ee2-bbac-658b770cdf4a",
+      "warning": "BF-SP121: estimated cable route height"
+    },
+    {
+      "carrierId": "09ace857-5d13-4ee2-bbac-658b770cdf4a",
+      "warning": "BF-A1: estimated cable route height"
+    },
+    {
+      "carrierId": "09ace857-5d13-4ee2-bbac-658b770cdf4a",
+      "warning": "BF-CP129: estimated cable route height"
+    },
+    {
+      "carrierId": "09ace857-5d13-4ee2-bbac-658b770cdf4a",
+      "warning": "BF-SP128: estimated cable route height"
+    },
+    {
+      "carrierId": "09ace857-5d13-4ee2-bbac-658b770cdf4a",
+      "warning": "BF-A5: estimated cable route height"
+    },
+    {
+      "carrierId": "09ace857-5d13-4ee2-bbac-658b770cdf4a",
+      "warning": "BF-A6: estimated cable route height"
+    },
+    {
+      "carrierId": "09ace857-5d13-4ee2-bbac-658b770cdf4a",
+      "warning": "BF-A2: estimated cable route height"
+    },
+    {
+      "carrierId": "09ace857-5d13-4ee2-bbac-658b770cdf4a",
+      "warning": "BF-A4: estimated cable route height"
+    },
+    {
+      "carrierId": "09ace857-5d13-4ee2-bbac-658b770cdf4a",
+      "warning": "BF-A3: estimated cable route height"
+    }
+  ],
+  "statisticsPolicy": null,
+  "metricDefinitions": [],
+  "skipped": [],
+  "includedFiles": [
+    "01_Design_Plans/ravinder_plan-design-report.pdf",
+    "04_Link_Budget/ravinder_plan-link-budget.xlsx",
+    "05_3D_Model/Building_Model.glb",
+    "05_3D_Model/Interactive_3D_Viewer.html",
+    "README.txt",
+    "Report_Manifest.json"
+  ],
+  "checksums": {
+    "01_Design_Plans/ravinder_plan-design-report.pdf": "61986195f1ad4ea5f99d8cc9911cfac704fe1524cfcb57b76629bbe38c35fc05",
+    "04_Link_Budget/ravinder_plan-link-budget.xlsx": "74fa19a4c2c9dc07ee82bdc30b7f7eb87bedb1e8b1af9503700a45c12446ed22",
+    "05_3D_Model/Building_Model.glb": "1b3cd01b2ac348cfbf885789d1746bdd5b6feea7778715f46c387d6a8d17b84e",
+    "05_3D_Model/Interactive_3D_Viewer.html": "c8f4b698aa2af771c7493b4b3163395854430f78c9910c297d4f9ca7d507a57a"
+  },
+  "profile": "customer",
+  "model3d": {
+    "floors": 10,
+    "walls": 820,
+    "slabs": 152,
+    "equipment": 261,
+    "cables": 259,
+    "heatmaps": 0,
+    "glbBytes": 3065260,
+    "embedded": true,
+    "antennaPowerStatus": "included",
+    "displayLabels": true,
+    "equipmentObjects": 261
+  }
+}

@@ -21,19 +21,42 @@ test("customer model: floors as groups, layers and metadata on every part, no pr
   assert.ok(parts.every((o) => ["slabs", "walls", "equipment", "cables", "heatmap"].includes(o.userData.layer)));
   const antenna = parts.find((o) => o.userData.id === "a1");
   assert.equal(antenna.userData.type, "Omni SISO");
+  assert.equal(antenna.userData.displayName, "Omni SISO");
   assert.equal(antenna.userData.deviceType, "antenna");
   assert.match(antenna.userData.ports, /IN/);
+  assert.match(antenna.userData.ports, /SP1/i, "port annotation uses the connected device name instead of its UUID");
+  assert.doesNotMatch(antenna.userData.ports, /sp-1|equipment-/i);
+  assert.equal(antenna.userData.portConnections[0].equipmentId, "sp", "the internal ID remains available as traceability metadata");
   assert.ok(antenna.userData.connectedEquipment);
+  const splitter = parts.find((o) => o.userData.id === "sp");
+  assert.equal(splitter.userData.outputCount, 2);
+  assert.match(splitter.userData.displayName, /2-way splitter/i);
   assert.equal(antenna.position.y, 3, "height above the floor plus the floor elevation");
   const cable = parts.find((o) => o.userData.kind === "cable");
   assert.ok(cable.userData.routeLengthM > 0);
+  assert.match(cable.userData.reportCableId, /^RF-C00[1-3]$/);
   const text = JSON.stringify(parts.map((o) => o.userData));
   assert.doesNotMatch(text, /rate|price|cost|licen[cs]e|token/i);
+});
+
+test("customer model exposes catalogue coupling rating as a coupler, not a capacitor", () => {
+  const plan = dasPlan();
+  plan.cellular.catalogue = { couplers: { "cp-5": { name: "5 dB directional coupler", couplingDb: 5, tapLossDb: 5, throughLossDb: 0.5 } } };
+  plan.sources.push({ id: "cp129", floorId: "f0", kind: "das", dasType: "coupler", partId: "cp-5", name: "BF-CP129", x: 5, z: 5 });
+  const { group } = buildCustomerModel(plan);
+  let coupler;
+  group.traverse((o) => { if (o.userData.id === "cp129") coupler = o; });
+  assert.equal(coupler.userData.deviceType, "coupler");
+  assert.equal(coupler.userData.couplingDb, 5);
+  assert.match(coupler.userData.displayName, /5 dB directional coupler/i);
+  assert.equal(coupler.userData.outputCount, null);
 });
 
 test("viewer page: inline script and model, strict CSP, no external URL", async () => {
   const script = await bundleCustomerViewer();
   assert.match(script, /RF equipment legend/i);
+  assert.match(script, /Equipment labels/);
+  assert.match(script, /ID \+ type \/ rating/);
   assert.match(script, /deviceTypes/);
   const html = viewerHtml({ title: "A <b> & C", viewerScript: script + "</script>", glb: new Uint8Array([1, 2, 3]), footer: "Rev A" });
   assert.match(html, /<title>A &lt;b&gt; &amp; C<\/title>/);

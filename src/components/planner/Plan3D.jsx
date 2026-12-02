@@ -1,7 +1,7 @@
 import { floorWallSolids, ownerOfFace } from "../../utils/wallSolids.js";
 import { snapPoint, snapSettings, snapTargets } from "../../utils/cadSnap.js";
 import { floorDrawOffset, floorStack } from "../../utils/buildingCoords.js";
-import { cableRoute3D, DEFAULT_ROUTE_HEIGHT_M } from "../../infra/cellular/das.js";
+import { cableRoute3D, DEFAULT_ROUTE_HEIGHT_M, dasCatalogue } from "../../infra/cellular/das.js";
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { Canvas, useThree } from "@react-three/fiber";
 import {
@@ -193,7 +193,26 @@ const mountHeight = (s) => hasMountHeight(s) ? Number(s.heightM) : DEFAULT_ROUTE
 // between parts and antennas. Cable geometry and length use the same 3D route
 // (das.js cableRoute3D / cableLengthM), including endpoint mounting heights
 // and floor elevations. Inferred route heights are shown as dashed estimates.
-function Das3D({ plan, floorId, mode, onSelect, onPlace, snapAt, tool, showNames, dasPorts, cablePick, cableStartPort }) {
+function equipmentLabel(plan, source, mode) {
+  if (mode === "off") return "";
+  const id = source.name || source.id;
+  if (mode === "id") return id;
+  const catalogue = dasCatalogue(plan);
+  const part = source.kind === "cellular" ? catalogue.antennas?.[source.antennaModelId]
+    : source.dasType === "splitter" ? catalogue.splitters?.[source.partId]
+      : source.dasType === "coupler" ? catalogue.couplers?.[source.partId]
+        : source.dasType === "combiner" ? catalogue.inline?.[source.partId] : null;
+  const detail = mode === "model" ? (part?.name || source.model || source.partId || (source.kind === "wifi" ? "Wi-Fi access point" : null))
+    : source.kind === "cellular" ? (part?.name || (source.antennaModelId ? "Antenna" : null))
+      : source.dasType === "splitter" && part?.ways ? `${part.ways}-way splitter`
+        : source.dasType === "coupler" && Number.isFinite(part?.couplingDb) ? `${part.couplingDb} dB coupler`
+          : source.dasType === "combiner" && part ? `Combiner ${part.inputs}×${part.outputs}`
+      : source.kind === "wifi" ? "Wi-Fi access point"
+        : source.dasType === "source" ? `BTS${source.sectorId ? ` | ${source.sectorId}` : ""}` : source.dasType || "RF equipment";
+  return [id, detail].filter(Boolean).join(" | ");
+}
+
+function Das3D({ plan, floorId, mode, onSelect, onPlace, snapAt, tool, showNames, labelMode, labelScale = 1, dasPorts, cablePick, cableStartPort }) {
   const parts = plan.sources.filter((s) => s.floorId === floorId && s.kind === "das");
   const heightOf = mountHeight;
   const offset = (fid) => (fid === floorId ? 0 : mode === "floor" ? null : floorDrawOffset(plan, fid, floorId, mode));
@@ -264,9 +283,9 @@ function Das3D({ plan, floorId, mode, onSelect, onPlace, snapAt, tool, showNames
               {(ports.ports || []).map((p, i) => pick(p.id, "out", Boolean(p.cableId), 0.28, (i - ((ports.ports.length - 1) / 2)) * 0.16))}
             </group>;
           })()}
-          {showNames && (
-            <Html position={[0, 0.35, 0]} center style={{ whiteSpace: "nowrap", fontSize: 10, color: "#183e3a", pointerEvents: "none" }}>
-              {s.name}{hasMountHeight(s) ? "" : " · height estimated"}
+          {showNames && labelMode !== "off" && (
+            <Html position={[0, (s.dasType === "riser" ? heightOf(s) : 0.1) + 0.18, 0]} center style={{ whiteSpace: "nowrap", fontSize: 10 * labelScale, color: "#183e3a", pointerEvents: "none" }}>
+              {equipmentLabel(plan, s, labelMode)}{hasMountHeight(s) ? "" : " · height estimated"}
             </Html>
           )}
         </group>
@@ -908,6 +927,8 @@ function Scene({
   showFurnitureNames = true,
   showWifiNames = true,
   showDasNames = true,
+  labelMode = "type",
+  labelScale = 1,
   showMeasurements = false,
   cables = null,
   racks = null,
@@ -1154,7 +1175,7 @@ function Scene({
       )}
       {stackMode !== "floor" && <OtherFloors plan={plan} floorId={floorId} mode={stackMode} />}
       {shown("sources") && (
-        <Das3D plan={plan} floorId={floorId} mode={stackMode} onSelect={onSelect} onPlace={onPlace} snapAt={snapAt} tool={tool} showNames={showDasNames} dasPorts={dasPorts} cablePick={cablePick} cableStartPort={cableStartPort} />
+        <Das3D plan={plan} floorId={floorId} mode={stackMode} onSelect={onSelect} onPlace={onPlace} snapAt={snapAt} tool={tool} showNames={showDasNames} labelMode={labelMode} labelScale={labelScale} dasPorts={dasPorts} cablePick={cablePick} cableStartPort={cableStartPort} />
       )}
       {showMeasurements && (
         <Measurements3D plan={plan} floorId={floorId} rooms={rooms} walls={walls} shown={shown} />
@@ -1321,18 +1342,18 @@ function Scene({
                 emissiveIntensity={0.5}
               />
             </mesh>
-            {showWifiNames && (
+            {showWifiNames && labelMode !== "off" && (
               <Html
                 position={[0, 0.5, 0]}
                 center
                 style={{
                   whiteSpace: "nowrap",
-                  fontSize: 11,
+                  fontSize: 11 * labelScale,
                   color: "#183e3a",
                   pointerEvents: "none",
                 }}
               >
-                {s.name}{hasMountHeight(s) ? "" : " · height estimated"}
+                {equipmentLabel(plan, s, labelMode)}{hasMountHeight(s) ? "" : " · height estimated"}
               </Html>
             )}
           </group>
@@ -1390,6 +1411,8 @@ export default function Plan3D(props) {
   // "high" on a GPU; "low" when WebGL falls back to software (CPU) rendering
   const [quality, setQuality] = useState("high");
   const [maxAnisotropy, setMaxAnisotropy] = useState(1);
+  const [labelMode, setLabelMode] = useState("type");
+  const [labelScale, setLabelScale] = useState(1);
   // one floor, the whole building, or the building with floors pulled apart
   const [stackMode, setStackMode] = useState("floor");
   const floorCount = props.plan?.floors?.length || 0;
@@ -1428,6 +1451,8 @@ export default function Plan3D(props) {
         >
           <Scene
             {...props}
+            labelMode={labelMode}
+            labelScale={labelScale}
             stackMode={floorCount > 1 ? stackMode : "floor"}
             quality={quality}
             maxAnisotropy={maxAnisotropy}
@@ -1436,6 +1461,12 @@ export default function Plan3D(props) {
           />
         </Canvas>
         <NavControls apiRef={navApi} compassRef={compassRef} />
+        <div className="plan3d-labels" role="group" aria-label="3D equipment labels">
+          <label>Labels <select aria-label="Equipment label mode" value={labelMode} onChange={(e) => setLabelMode(e.target.value)}>
+            <option value="off">Off</option><option value="id">Equipment ID</option><option value="type">ID + type / rating</option><option value="model">ID + model</option>
+          </select></label>
+          <label>Size <input aria-label="Equipment label size" type="range" min="0.7" max="1.5" step="0.1" value={labelScale} onChange={(e) => setLabelScale(Number(e.target.value))} /></label>
+        </div>
         {floorCount > 1 && (
           <div className="plan3d-stack" role="group" aria-label="Floors shown">
             {[
