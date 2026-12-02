@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512" fill="none">
+  <rect x="102" y="35" width="308" height="442" rx="24" fill="#fff" stroke="#174D43" stroke-width="18"/>
+  <path d="M337 35v91h73" stroke="#174D43" stroke-width="18" stroke-linejoin="round"/>
+  <path d="m158 256 98-65 98 65v91H158v-91Z" fill="#E8F3EF" stroke="#0D7662" stroke-width="17" stroke-linejoin="round"/>
+  <path d="M215 347v-76h82v76M256 271v76" stroke="#0D7662" stroke-width="15" stroke-linejoin="round"/>
+  <path d="M158 390h196" stroke="#A8C6BC" stroke-width="12" stroke-linecap="round"/>
+  <text x="256" y="450" text-anchor="middle" fill="#174D43" font-family="Arial, sans-serif" font-size="54" font-weight="700" letter-spacing="8">IDA</text>
+</svg>

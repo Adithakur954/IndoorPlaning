@@ -13,9 +13,10 @@ import {
 import { desktopSimulationProxy, simulationRoutes } from "./desktopProxy.js";
 
 export const app = express();
-app.use(simulationRoutes, desktopSimulationProxy);
 // The cellular module is sold separately: checked here and again by the service.
-app.use("/api/cellular", requireFeature("cellular"), desktopSimulationProxy);
+app.use("/api/cellular", requireLicense, requireFeature("cellular"), desktopSimulationProxy);
+// Keep the separately licensed route ahead of the generic simulation proxy.
+app.use(simulationRoutes, requireLicense, desktopSimulationProxy);
 app.use(express.json({ limit: "120mb" }));
 app.get("/api/health", (_req, res) =>
   res.json({ ok: true, service: "indoor-planner-api", licenseRequired: true }),

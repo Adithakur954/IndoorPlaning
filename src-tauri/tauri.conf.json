@@ -17,17 +17,17 @@
     "active": true,
     "targets": ["nsis"],
     "fileAssociations": [{
-      "ext": ["stracer"],
-      "name": "S-Tracer Portable Project",
-      "description": "Portable Indoor Planner project",
-      "mimeType": "application/vnd.stracer.project",
+      "ext": ["ida", "stracer"],
+      "name": "Indoor Design Archive",
+      "description": "Indoor Planner project archive",
+      "mimeType": "application/vnd.indoorplanner.ida",
       "role": "Editor"
     }],
-    "resources": { "../build/desktop/payload/": "payload/" },
+    "resources": { "../build/desktop/payload/": "payload/", "icons/ida.ico": "ida.ico" },
     "icon": ["icons/32x32.png", "icons/128x128.png", "icons/icon.ico"],
     "windows": {
       "webviewInstallMode": { "type": "downloadBootstrapper", "silent": true },
-      "nsis": { "installMode": "currentUser", "displayLanguageSelector": false }
+      "nsis": { "installMode": "currentUser", "displayLanguageSelector": false, "installerHooks": "nsis/ida-association.nsh" }
     }
   }
 }

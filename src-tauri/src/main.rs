@@ -21,8 +21,9 @@ struct Backends {
 struct ApiBase(String);
 
 fn associated_project(path: &Path) -> bool {
-    path.extension()
-        .is_some_and(|ext| ext.eq_ignore_ascii_case("stracer"))
+    path.extension().is_some_and(|ext| {
+        ext.eq_ignore_ascii_case("ida") || ext.eq_ignore_ascii_case("stracer")
+    })
 }
 
 fn import_open_project(app: &tauri::AppHandle, path: &Path) -> Result<String, String> {
@@ -30,7 +31,7 @@ fn import_open_project(app: &tauri::AppHandle, path: &Path) -> Result<String, St
         .map_err(|e| format!("Cannot open project file: {e}"))?
         .len();
     if size == 0 || size > 1024 * 1024 * 1024 {
-        return Err("The .stracer file is empty or exceeds the 1 GiB limit.".into());
+        return Err("The IDA file is empty or exceeds the 1 GiB limit.".into());
     }
     let bytes = fs::read(path).map_err(|e| format!("Cannot read project file: {e}"))?;
     let endpoint = app.state::<ApiBase>().0.clone();

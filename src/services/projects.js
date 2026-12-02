@@ -8,7 +8,7 @@ export async function exportProject(id, { mode = "complete", history = true } = 
   if (!response.ok) throw Error((await response.json().catch(() => null))?.error || "Project export failed");
   const blob = await response.blob();
   const name = response.headers.get("content-disposition")?.match(/filename\*=UTF-8''([^;]+)/i)?.[1];
-  return { blob, name: name ? decodeURIComponent(name) : "project.stracer" };
+  return { blob, name: name ? decodeURIComponent(name) : "project.ida" };
 }
 export async function inspectProjectArchive(file) {
   const response = await fetch("/api/projects/portable/inspect", { method: "POST", headers: { "content-type": "application/octet-stream" }, body: file });

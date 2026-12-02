@@ -1,6 +1,8 @@
-# Portable project format (`.stracer`)
+# Indoor Design Archive (IDA) format (`.ida`)
 
-The `.stracer` file is a ZIP archive. It contains `manifest.json`, the editable
+The `.ida` file is a ZIP archive. Existing `.stracer` files remain supported as
+legacy imports. The internal format marker `stracer-portable-project` is
+unchanged for compatibility. An IDA contains `manifest.json`, the editable
 project at `project/plan.json`, and optionally saved simulation job directories
 below `predictions/jobs/<job-id>/`. It is a single-project transfer or backup;
 it is not a copy of the application database, license database, or the user's
@@ -32,9 +34,9 @@ explicit migration before import; a newer format is not silently interpreted.
 - **Design only** includes the editable plan and embedded floor images, removes
   saved-result references, and marks other job references unavailable.
 - **Customer review** remains the existing report package and offline viewer
-  workflow. It is not an editable `.stracer` file.
+  workflow. It is not an editable `.ida` file.
 
-The server validates ZIP paths, entry count, declared expanded size, compression
+The server validates archive contents and ZIP paths, entry count, declared expanded size, compression
 ratio, project JSON, listed files, and SHA-256 checksums. Limits are 20,000
 files, 2 GiB expanded content, and a 1 GiB compressed upload/download. Archive
 extraction is staged under the simulation data directory; files are installed
@@ -42,9 +44,16 @@ before the SQLite project transaction and removed if that transaction fails.
 Replacing a project first creates a SQLite backup in `data/backups/`. Project
 plans store floor images inline, so they are covered by the plan checksum.
 
+The import preview is derived from the validated manifest and plan. It reports
+the required licensed workspaces, counts, older-schema migration, and omitted
+prediction results. Project APIs enforce the same module entitlements on list,
+read, write, delete, import, and export; changing an archive's extension does
+not change its contents or bypass validation.
+
 ZIP entries are currently buffered by JSZip within these limits. Streaming
 extraction/generation, cancellation, comprehensive privacy field selection,
 and model compatibility comparison are follow-up work. The Tauri build declares
-the `.stracer` association and forwards opened files to the import route, but
-the Windows installer flow still needs validation. The archive is integrity
+`.ida` and legacy `.stracer` associations and forwards opened files to the
+import route; the separate IDA icon is provided at multiple Windows icon sizes.
+The Windows installer flow still needs validation. The archive is integrity
 checked, not signed or encrypted.
