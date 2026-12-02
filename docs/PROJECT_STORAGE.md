@@ -63,5 +63,10 @@ For a consistent manual backup, stop both services and copy the entire data
 directory, including simulation outputs (and any separately configured output
 directory). Do not copy only the main SQLite file while the app is running:
 committed data may still be in its WAL file. For live backups use SQLite's backup
-API. Scheduled backups and a user-facing export/import flow are not implemented
-by this storage migration.
+API. The `.stracer` single-project transfer and backup format is documented in
+[Portable project format](PORTABLE_PROJECT_FORMAT.md). It packages one plan and,
+in complete mode, referenced completed result job folders; it does not copy the
+live SQLite database or licensing records. Sharing progress is tracked in
+[implementation status](../PROJECT_SHARING_IMPLEMENTATION_STATUS.md) and the
+[roadmap](../PROJECT_SHARING_ROADMAP.md). Portability is not yet certified by
+the requested two-independent-system integration test.

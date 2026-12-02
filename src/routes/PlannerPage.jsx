@@ -6,7 +6,7 @@ import React, {
   useState,
 } from "react";
 import { useNavigate, useParams } from "react-router-dom";
-import { getProject, saveProject } from "../services/projects.js";
+import { exportProject, getProject, saveProject } from "../services/projects.js";
 import { initialPlan, uid } from "../models/plan.js";
 import {
   areaOf,
@@ -456,6 +456,18 @@ export default function PlannerPage() {
     );
     saveChain.current = run.catch(() => {});
     return run;
+  };
+  const shareProject = async (mode) => {
+    if (!project || saveState === "Saving…") return;
+    try {
+      clearTimeout(saveTimer.current);
+      setSaveState("Saving…");
+      const saved = await saveNow(project.id, projectName, plan);
+      baseVersion.current = saved.updatedAt;
+      setProject(saved); setSaveState("Saved");
+      const { blob, name } = await exportProject(project.id, { mode });
+      downloadBlob(blob, name);
+    } catch (error) { setMessage(error.message); setSaveState("Save failed"); }
   };
   const loadNewer = (id) => {
     setMessage("This project was changed elsewhere (another window or an import). The newer version is now open; your last change here was not saved.");
@@ -3297,6 +3309,14 @@ Cancel: ${what} of the optimised design instead.`,
               onChange={(e) => setProjectName(e.target.value)}
               aria-label="Project name"
             />
+            <details className="project-file-menu">
+              <summary>File</summary>
+              <div className="legend-menu-popover" role="menu">
+                <button type="button" disabled={saveState === "Saving…"} onClick={() => shareProject("complete")}>Share complete project…</button>
+                <button type="button" disabled={saveState === "Saving…"} onClick={() => shareProject("design-only")}>Share design only…</button>
+                <button type="button" disabled={reportBusy} onClick={() => downloadReportPackage()}>Customer review package…</button>
+              </div>
+            </details>
           </div>
           <div className="sidebar-heading">
             {WORKSPACES[workspace].label.toUpperCase()} WORKSPACE
