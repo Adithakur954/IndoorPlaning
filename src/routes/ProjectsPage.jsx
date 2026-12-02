@@ -16,29 +16,10 @@ import {
   saveProject,
 } from "../services/projects.js";
 import { WORKSPACES, useWorkspace, workspaceOf } from "../workspace.js";
+import { AppIcon } from "../components/ui/AppIcon.jsx";
 
 const companyLogo = `data:image/svg+xml;utf8,${encodeURIComponent(companySvg.replace(/viewBox="[^"]*"/, 'viewBox="70 110 620 300"'))}`;
-const ICONS = {
-  wifi: ["M2 8.8a16 16 0 0 1 20 0", "M5 12a11 11 0 0 1 14 0", "M8.5 15.5a5.5 5.5 0 0 1 7 0", "M12 19h.01"],
-  cellular: ["M3 20 8 14l3 3 9-11", "M15 6h5v5"],
-  projects: ["M3 7.5 12 3l9 4.5-9 4.5-9-4.5Z", "M3 12l9 4.5 9-4.5", "M3 16.5 12 21l9-4.5"],
-  recent: ["M3 12a9 9 0 1 0 2.7-6.4L3 8", "M3 3v5h5", "M12 7v5l3 2"],
-  favorite: ["m12 3 2.7 5.5 6.1.9-4.4 4.3 1 6.1-5.4-2.9-5.4 2.9 1-6.1-4.4-4.3 6.1-.9L12 3Z"],
-  search: ["m20 20-4.5-4.5", "M17 10.5a6.5 6.5 0 1 1-13 0 6.5 6.5 0 0 1 13 0Z"],
-  import: ["M12 15V3", "m7 8 5-5 5 5", "M4 14v5a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-5"],
-  add: ["M12 5v14", "M5 12h14"],
-  share: ["M12 16V3", "m7 8 5-5 5 5", "M5 13v6a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-6"],
-  rename: ["m4 16.5-.8 4.3 4.3-.8L20 7.5 16.5 4 4 16.5Z", "m14.5 6 3.5 3.5"],
-  duplicate: ["M8 8V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-4", "M5 8h8a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V10a2 2 0 0 1 2-2Z"],
-  delete: ["M4 7h16", "M10 11v6", "M14 11v6", "m5 7 1 14h12l1-14", "M9 7V4h6v3"],
-  settings: ["M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8Z", "M19.4 15a1.7 1.7 0 0 0 .3 1.9l.1.1-2.8 2.8-.1-.1a1.7 1.7 0 0 0-1.9-.3 1.7 1.7 0 0 0-1 1.6v.2h-4v-.2a1.7 1.7 0 0 0-1-1.6 1.7 1.7 0 0 0-1.9.3l-.1.1-2.8-2.8.1-.1a1.7 1.7 0 0 0 .3-1.9 1.7 1.7 0 0 0-1.6-1H3v-4h.2a1.7 1.7 0 0 0 1.6-1 1.7 1.7 0 0 0-.3-1.9l-.1-.1 2.8-2.8.1.1a1.7 1.7 0 0 0 1.9.3 1.7 1.7 0 0 0 1-1.6V3h4v.2a1.7 1.7 0 0 0 1 1.6 1.7 1.7 0 0 0 1.9-.3l.1-.1 2.8 2.8-.1.1a1.7 1.7 0 0 0-.3 1.9 1.7 1.7 0 0 0 1.6 1h.2v4H21a1.7 1.7 0 0 0-1.6 1Z"],
-  list: ["M8 6h13", "M8 12h13", "M8 18h13", "M3 6h.01", "M3 12h.01", "M3 18h.01"],
-  grid: ["M3 3h8v8H3z", "M13 3h8v8h-8z", "M3 13h8v8H3z", "M13 13h8v8h-8z"],
-  more: ["M5 12h.01", "M12 12h.01", "M19 12h.01"],
-};
-function Icon({ name, size = 18 }) {
-  return <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">{(ICONS[name] || []).map((d, i) => <path key={`${name}-${i}`} d={d} />)}</svg>;
-}
+const Icon = ({ name, size = 18 }) => <AppIcon name={name} size={size} />;
 function Brand() {
   return <div className="brand dashboard-brand"><img className="brand-logo" src={companyLogo} alt="Company logo" /><div><strong>Indoor Planner</strong><small>Spatial design and RF analysis</small></div></div>;
 }

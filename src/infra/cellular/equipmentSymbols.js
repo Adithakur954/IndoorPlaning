@@ -1,12 +1,15 @@
 // Equipment pictograms shared by the printed plans and vector schematics.
 export const equipmentSymbols = {
-  antenna: { label: "Antenna", color: "#263A68", round: true, strokes: [[[-0.65, -0.65], [0.65, 0.65]], [[-0.65, 0.65], [0.65, -0.65]]] },
-  splitter: { label: "Splitter", color: "#137363", round: true, strokes: [[[-0.7, 0], [-0.13, 0], [0.65, -0.58]], [[-0.13, 0], [0.65, 0.58]]] },
-  coupler: { label: "Coupler", color: "#225192", strokes: [[[-0.68, 0.27], [0.68, 0.27]], [[-0.36, 0.04], [0.21, -0.5], [0.68, -0.5]]] },
-  combiner: { label: "Combiner", color: "#643B96", strokes: [[[-0.66, 0.55], [0.02, 0], [-0.66, -0.55]], [[0.02, 0], [0.68, 0]]] },
-  riser: { label: "Shaft / riser", color: "#3C5559", strokes: [[[0, 0.65], [0, -0.56]], [[-0.47, -0.09], [0, -0.56], [0.47, -0.09]]] },
-  source: { label: "BTS / source", color: "#A0492D", strokes: [[[-0.5, 0.6], [0, -0.53], [0.5, 0.6]], [[-0.34, 0.26], [0.34, 0.26]]] },
-  equipment: { label: "Other equipment", color: "#475569", strokes: [[[-0.52, 0], [0.52, 0]]] },
+  antenna: { type: "antenna", label: "Omni antenna", legendDescription: "Ceiling mounted omni antenna", color: "#263A68", round: true, threeDMesh: "cylinder", ports: { rf: [0, 0.65] }, strokes: [[[-0.65, 0], [0.65, 0]], [[-0.4, 0.35], [0, 0.65], [0.4, 0.35]], [[-0.4, -0.35], [0, -0.65], [0.4, -0.35]]] },
+  directionalAntenna: { type: "directional-antenna", label: "Directional antenna", legendDescription: "Wall mounted directional or panel antenna", color: "#263A68", threeDMesh: "panel", ports: { rf: [0, -0.65] }, strokes: [[[-0.55, -0.65], [0.55, -0.65], [0.55, 0.65], [-0.55, 0.65], [-0.55, -0.65]], [[0, -0.38], [0.38, 0], [0, 0.38]]] },
+  splitter: { type: "splitter", label: "Splitter", legendDescription: "Passive power divider; ports are shown on the connected edges", color: "#137363", round: true, threeDMesh: "box", ports: { in: [-0.7, 0], out1: [0.65, -0.58], out2: [0.65, 0.58] }, strokes: [[[-0.7, 0], [-0.13, 0], [0.65, -0.58]], [[-0.13, 0], [0.65, 0.58]]] },
+  splitter2: { type: "splitter-2way", label: "2-way splitter", legendDescription: "Two output passive power divider", color: "#137363", round: true, threeDMesh: "box", ports: { in: [-0.7, 0], out1: [0.65, -0.58], out2: [0.65, 0.58] }, strokes: [[[-0.7, 0], [-0.13, 0], [0.65, -0.58]], [[-0.13, 0], [0.65, 0.58]]] },
+  splitter3: { type: "splitter-3way", label: "3-way splitter", legendDescription: "Three output passive power divider", color: "#137363", threeDMesh: "box", ports: { in: [-0.7, 0], out1: [0.65, -0.65], out2: [0.65, 0], out3: [0.65, 0.65] }, strokes: [[[-0.7, 0], [-0.12, 0]], [[-0.12, 0], [0.65, -0.65]], [[-0.12, 0], [0.65, 0]], [[-0.12, 0], [0.65, 0.65]] ] },
+  coupler: { type: "coupler", label: "Directional coupler", legendDescription: "Directional coupler with separate through and tap paths", color: "#225192", threeDMesh: "cylinder", ports: { in: [-0.68, 0.27], through: [0.68, 0.27], tap: [0.68, -0.5] }, strokes: [[[-0.68, 0.27], [0.68, 0.27]], [[-0.36, 0.04], [0.21, -0.5], [0.68, -0.5]]] },
+  combiner: { type: "combiner", label: "Combiner", legendDescription: "Combining stage with configured input feeds", color: "#643B96", threeDMesh: "box", ports: { in1: [-0.66, 0.55], in2: [-0.66, -0.55], out: [0.68, 0] }, strokes: [[[-0.66, 0.55], [0.02, 0], [-0.66, -0.55]], [[0.02, 0], [0.68, 0]]] },
+  riser: { type: "riser", label: "Shaft / riser", legendDescription: "Building shaft carrying the feeder between floors", color: "#3C5559", threeDMesh: "vertical-cylinder", ports: { in: [0, 0.65], out: [0, -0.56] }, strokes: [[[0, 0.65], [0, -0.56]], [[-0.47, -0.09], [0, -0.56], [0.47, -0.09]]] },
+  source: { type: "source", label: "BTS / source", legendDescription: "Configured BTS or repeater source", color: "#A0492D", threeDMesh: "cabinet", ports: { out: [0, -0.53] }, strokes: [[[-0.5, 0.6], [0, -0.53], [0.5, 0.6]], [[-0.34, 0.26], [0.34, 0.26]]] },
+  equipment: { type: "other", label: "Other equipment", legendDescription: "Supported project equipment", color: "#475569", threeDMesh: "box", ports: {}, strokes: [[[-0.52, 0], [0.52, 0]]] },
 };
 
-export const equipmentSymbol = (node) => equipmentSymbols[node?.kind === "cellular" ? "antenna" : node?.dasType] || equipmentSymbols.equipment;
+export const equipmentSymbol = (node) => equipmentSymbols[node?.symbolType || (node?.kind === "cellular" ? "antenna" : node?.dasType)] || equipmentSymbols.equipment;

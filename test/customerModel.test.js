@@ -20,7 +20,10 @@ test("customer model: floors as groups, layers and metadata on every part, no pr
   group.traverse((o) => o !== group && o.userData.kind !== "floor" && parts.push(o));
   assert.ok(parts.every((o) => ["slabs", "walls", "equipment", "cables", "heatmap"].includes(o.userData.layer)));
   const antenna = parts.find((o) => o.userData.id === "a1");
-  assert.equal(antenna.userData.type, "Cellular antenna");
+  assert.equal(antenna.userData.type, "Omni SISO");
+  assert.equal(antenna.userData.deviceType, "antenna");
+  assert.match(antenna.userData.ports, /IN/);
+  assert.ok(antenna.userData.connectedEquipment);
   assert.equal(antenna.position.y, 3, "height above the floor plus the floor elevation");
   const cable = parts.find((o) => o.userData.kind === "cable");
   assert.ok(cable.userData.routeLengthM > 0);
@@ -30,6 +33,8 @@ test("customer model: floors as groups, layers and metadata on every part, no pr
 
 test("viewer page: inline script and model, strict CSP, no external URL", async () => {
   const script = await bundleCustomerViewer();
+  assert.match(script, /RF equipment legend/i);
+  assert.match(script, /deviceTypes/);
   const html = viewerHtml({ title: "A <b> & C", viewerScript: script + "</script>", glb: new Uint8Array([1, 2, 3]), footer: "Rev A" });
   assert.match(html, /<title>A &lt;b&gt; &amp; C<\/title>/);
   assert.match(html, /default-src 'none'/);

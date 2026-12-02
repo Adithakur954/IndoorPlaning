@@ -17,10 +17,10 @@
 |---|---|---|
 | 1 | Audit and immutable project/prediction export snapshot | **done** |
 | 1b | Engineering report correctness (area-weighted statistics, NR labels, pinned maps, schema, compatibility, scope, readiness, partial export) | **done** |
-| 2 | Unified Report Centre configuration, design-plan PDF, frequency-wise prediction reports | **partial** (shared metadata/sections/page size in cellular PDFs, workbooks, deck and Wi-Fi DOCX; Wi-Fi exports not yet in the same dialog) |
+| 2 | Unified Report Centre configuration, design-plan PDF, frequency-wise prediction reports | **partial** (cellular design PDF now includes selectable connected RF distribution, source allocation and project-geometry 3D sections; visual A4/A3 review and remaining design drawing improvements open) |
 | 3 | Consolidated BOQ, detailed link budget and separate Wi-Fi/DAS cable schedules | **partial** (cellular BOQ simplified and verified; Wi-Fi cable schedule still separate) |
-| 4 | Network schematics and customer PowerPoint presentations | **partial** (Wi-Fi cabling PPTX and cellular feasibility PPTX exist) |
-| 5 | Customer architectural GLB and standalone offline interactive viewer | **done (minimum features, verified offline)**; clipping, measurement and walkthrough open |
+| 4 | Network schematics and customer PowerPoint presentations | **partial** (source rooted DAS network layout, port-aware connected PDF section, continuation references and diagnostics added; dense crossing/large-network visual verification remains open) |
+| 5 | Customer architectural GLB and standalone offline interactive viewer | **partial update** (typed DAS geometry, feed colors, port/connection metadata and separate RF visibility legend added; run offline regression after this update; clipping, measurement and walkthrough remain open) |
 | 6 | Complete ZIP package, manifest, privacy controls and export configuration | **done for cellular** (folders 01â€“07, checksums, customer and internal profiles); Wi-Fi files not yet in the package |
 | 7 | Real-project verification, browser testing and performance optimization | **open** |
 
@@ -60,3 +60,7 @@ The cellular BOQ now defaults to a building matrix plus one seven-column sheet p
 ## Exact next task
 
 Bring the Wi-Fi DOCX and cabling exports into the Report Centre dialog and the package, and add Wi-Fi layers to the 3D model. Then start the prediction-integration items (history difference views, Wi-Fi retained snapshots). See `REPORT_IMPLEMENTATION_STATUS.md`.
+
+## Design drawing continuation (2026-12-02)
+
+The implementation status file records the new source rooted DAS distribution report, floor sector allocation, actual project-geometry 3D report views, typed customer model and offline RF visibility legend. Next, visually inspect A4/A3 PDFs from an authorized representative DAS project, verify continuation placement and cable-length labels on a large network, improve terrace/floor drawing context and collision-aware labels, and finish the Lucide migration across editor, report and settings controls. The supplied Ravindra PDFs/project fixture were not available in the provided attachment directory for this continuation.

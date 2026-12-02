@@ -1,6 +1,7 @@
 import React from "react";
 import { LEGEND_SECTIONS } from "./MapLegend.jsx";
 import { LAYERS } from "../../config/layers.js";
+import { AppIcon } from "../ui/AppIcon.jsx";
 
 const toolLabels = {
   select: "Select",
@@ -57,7 +58,7 @@ export function EditorQuickTools({ tool, setTool }) {
           title={label}
           onClick={() => setTool(value)}
         >
-          <span aria-hidden="true">{icon}</span>
+          <AppIcon name={value === "select" ? "cursor" : value} />
           <span className="editor-tool-label">{label}</span>
         </button>
       ))}

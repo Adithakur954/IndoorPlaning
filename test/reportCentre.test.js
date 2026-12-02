@@ -93,7 +93,7 @@ test("legacy schematic selections download the same single design report", async
   assert.equal(result.name, "DAS-design-report.pdf");
   assert.equal(result.blob.type, "application/pdf");
   const pdf = await PDFDocument.load(await result.blob.arrayBuffer());
-  assert.equal(pdf.getPageCount(), 4 + project.plan.floors.length);
+  assert.ok(pdf.getPageCount() > 4 + project.plan.floors.length, "the selected design PDF includes the connected RF distribution section");
 });
 
 test("BOQ lines carry category, manufacturer and model; unpriced items are warnings, not silently costed", async () => {

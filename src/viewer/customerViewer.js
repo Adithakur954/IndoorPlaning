@@ -20,11 +20,18 @@ const LAYERS = [
   ["cables", "Cables"],
   ["heatmap", "Heatmap"],
 ];
+const DEVICE_TYPES = [
+  ["antenna", "Omni antennas"], ["panel-antenna", "Panel antennas"], ["splitter", "Splitters"],
+  ["coupler", "Couplers"], ["combiner", "Combiners"], ["source", "BTS sources"],
+  ["other-passive", "Other passive equipment"], ["active-equipment", "Active equipment"],
+  ["cable-tray", "Cable trays"], ["feeder-cable", "Feeder cables"], ["jumper", "Jumpers"], ["riser", "Risers"], ["riser-cable", "Riser cables"],
+];
 const HIDDEN_KEYS = new Set(["kind", "layer", "heatmapKey", "legend", "floorId"]);
 
 function el(tag, attrs = {}, ...children) {
   const node = document.createElement(tag);
   for (const [k, v] of Object.entries(attrs)) {
+    if (v == null || v === false) continue;
     if (k === "on") for (const [ev, fn] of Object.entries(v)) node.addEventListener(ev, fn);
     else if (k === "text") node.textContent = v;
     else node.setAttribute(k, v);
@@ -55,7 +62,7 @@ export function startViewer(container = document.getElementById("viewer")) {
   const camera = new THREE.PerspectiveCamera(50, 1, 0.05, 5000);
   const controls = new OrbitControls(camera, renderer.domElement);
   controls.enableDamping = true;
-  const state = { root: null, floors: [], heatmaps: [], floor: "all", exploded: false, gap: 6, layers: new Set(LAYERS.map(([id]) => id)), heatmap: null, selected: null };
+  const state = { root: null, floors: [], heatmaps: [], floor: "all", exploded: false, gap: 6, layers: new Set(LAYERS.map(([id]) => id)), deviceTypes: new Set(DEVICE_TYPES.map(([id]) => id)), heatmap: null, selected: null };
   window.__viewer = { state, scene, camera, controls, renderer, THREE };
 
   const resize = () => {
@@ -83,9 +90,11 @@ export function startViewer(container = document.getElementById("viewer")) {
       if (!layer || o.userData.kind === "floor") return;
       let on = state.layers.has(layer);
       if (layer === "heatmap") on = on && o.userData.heatmapKey === state.heatmap;
+      if (o.userData?.deviceType) on = on && state.deviceTypes.has(o.userData.deviceType);
       o.visible = on;
     });
     legend();
+    rfLegend();
   }
 
   function fit() {
@@ -109,6 +118,7 @@ export function startViewer(container = document.getElementById("viewer")) {
   const panel = document.getElementById("panel");
   const info = el("div", { class: "info", id: "info", text: "Click equipment or a cable for its details." });
   const legendBox = el("div", { class: "legend", id: "legend" });
+  const rfLegendBox = el("div", { class: "rf-legend", id: "rf-legend" });
   function legend() {
     legendBox.replaceChildren();
     const h = state.heatmaps.find((x) => x.key === state.heatmap);
@@ -116,6 +126,19 @@ export function startViewer(container = document.getElementById("viewer")) {
     legendBox.append(el("strong", { text: h.label }));
     for (const item of h.legend || []) legendBox.append(el("div", {}, el("span", { class: "swatch", style: `background:${item.color}` }), el("span", { text: item.label })));
     if (h.note) legendBox.append(el("small", { text: h.note }));
+  }
+  function rfLegend() {
+    rfLegendBox.replaceChildren();
+    rfLegendBox.append(el("strong", { text: "RF equipment legend" }));
+    for (const [id, label] of DEVICE_TYPES) {
+      const present = [];
+      state.root?.traverse((o) => { if (o.userData?.deviceType === id) present.push(o); });
+      if (!present.length) continue;
+      const control = el("input", { type: "checkbox", checked: state.deviceTypes.has(id) ? "" : null, "aria-label": `Show ${label.toLowerCase()}`,
+        on: { change: (e) => { if (e.target.checked) state.deviceTypes.add(id); else state.deviceTypes.delete(id); apply(); } } });
+      const item = el("label", { class: `rf-legend-item${state.deviceTypes.has(id) ? "" : " is-off"}`, title: `Show or hide ${label.toLowerCase()}` }, control, ` ${label} (${present.length})`);
+      rfLegendBox.append(item);
+    }
   }
   function select(object) {
     if (state.selected?.material?.emissive) state.selected.material.emissive.set(state.selected.userData.__emissive || "#000000");
@@ -160,6 +183,7 @@ export function startViewer(container = document.getElementById("viewer")) {
       el("label", {}, "Floor ", floorSel),
       el("label", {}, explode, " Exploded floors"),
       el("fieldset", {}, el("legend", { text: "Layers" }), ...layers),
+      el("fieldset", {}, el("legend", { text: "RF Equipment Legend" }), rfLegendBox),
       el("label", {}, "Heatmap ", heat),
       legendBox,
       el("div", { class: "buttons" }, el("button", { type: "button", id: "fit", on: { click: fit }, text: "Fit view" }), shot),
@@ -205,6 +229,7 @@ export function startViewer(container = document.getElementById("viewer")) {
       state.floors.sort((a, b) => a.elevation - b.elevation);
       state.heatmap = state.heatmaps[0]?.key || null;
       buildPanel();
+      rfLegend();
       const heat = document.getElementById("heatmap");
       if (heat && state.heatmap) heat.value = state.heatmap;
       apply();

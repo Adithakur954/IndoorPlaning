@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from "react";
 import { useFrame, useThree } from "@react-three/fiber";
 import * as THREE from "three";
+import { AppIcon } from "../ui/AppIcon.jsx";
 
 // Map-style navigation for the 3D view: a camera rig that lives inside the
 // <Canvas> and exposes smooth zoom / rotate / tilt / pan / fit moves, and a
@@ -176,27 +177,9 @@ export function CameraRig({ apiRef, compassRef, box, fitKey }) {
   return null;
 }
 
-const Icon = ({ d, size = 18 }) => (
-  <svg viewBox="0 0 24 24" width={size} height={size} aria-hidden="true"
-    fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
-    <path d={d} />
-  </svg>
-);
 const ICONS = {
-  plus: "M12 5v14M5 12h14",
-  minus: "M5 12h14",
-  up: "M6 15l6-6 6 6",
-  down: "M6 9l6 6 6-6",
-  left: "M15 6l-6 6 6 6",
-  right: "M9 6l6 6-6 6",
-  // four-way "move" arrows
-  rotL: "M3 12a9 9 0 1 0 3-6.7M3 4v5h5",
-  rotR: "M21 12a9 9 0 1 1-3-6.7M21 4v5h-5",
-  // double chevrons: change the viewing angle (tilt)
-  tiltUp: "M7 13l5-5 5 5M7 18l5-5 5 5",
-  tiltDown: "M7 6l5 5 5-5M7 11l5 5 5-5",
-  fit: "M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5",
-  move: "M12 3v18M3 12h18M12 3l-3 3M12 3l3 3M12 21l-3-3M12 21l3-3M3 12l3-3M3 12l3 3M21 12l-3-3M21 12l-3 3",
+  plus: "zoomIn", minus: "zoomOut", up: "arrowUp", down: "arrowDown", left: "arrowLeft", right: "arrowRight",
+  rotL: "rotateLeft", rotR: "rotateRight", tiltUp: "arrowUp", tiltDown: "arrowDown", fit: "fit", move: "move",
 };
 
 // Bottom-left "move" control, like a web map: one button that opens pan
@@ -232,7 +215,7 @@ export function NavControls({ apiRef, compassRef }) {
   const btn = (cls, label, icon, handlers) => (
     <button className={`nav3d-btn ${cls}`} title={label} aria-label={label}
       tabIndex={open ? 0 : -1} {...handlers}>
-      <Icon d={icon} />
+      <AppIcon name={icon} />
     </button>
   );
   return (
@@ -248,7 +231,7 @@ export function NavControls({ apiRef, compassRef }) {
         title={open ? "Hide move controls" : "Move the view"}
         aria-label={open ? "Hide move controls" : "Show move controls"}
         onClick={() => setOpen((v) => !v)}>
-        <Icon d={ICONS.move} size={20} />
+        <AppIcon name={ICONS.move} size={20} />
       </button>
       {btn("zin", "Zoom in", ICONS.plus, hold("zoom", 0.8))}
       {btn("left", "Move left", ICONS.left, hold("pan", -0.2, 0))}
