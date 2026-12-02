@@ -196,6 +196,7 @@ export function buildCellularBoqModel({
   );
   const buildingLines = linesByKey(procurementFloorBoq(plan));
   const accessoryLines = linesByKey(accessories);
+  const accessoryOrder = new Map(accessories.map((line, index) => [itemKey(line), index]));
   const allKeys = new Set([
     ...buildingLines.keys(),
     ...accessoryLines.keys(),
@@ -272,6 +273,8 @@ export function buildCellularBoqModel({
         sharedQty: commonQty,
         totalDesignQty,
         bufferPct: itemBufferPct,
+        showZero: config.includeShared && accessory?.showZero,
+        estimated: accessory?.estimated,
         bufferQty,
         finalQty,
         floorBuffers: new Map(
@@ -295,7 +298,7 @@ export function buildCellularBoqModel({
     })
     .filter(
       (row) =>
-        config.includeZeroItems || row.totalDesignQty > 0 || row.finalQty > 0,
+        config.includeZeroItems || row.showZero || row.totalDesignQty > 0 || row.finalQty > 0,
     );
   rows.sort(
     (a, b) =>
@@ -305,6 +308,7 @@ export function buildCellularBoqModel({
         (CATEGORY_ORDER.indexOf(b.group) < 0
           ? 99
           : CATEGORY_ORDER.indexOf(b.group)) ||
+      (accessoryOrder.get(a.key) ?? -1) - (accessoryOrder.get(b.key) ?? -1) ||
       a.name.localeCompare(b.name, undefined, { numeric: true }) ||
       a.partId.localeCompare(b.partId),
   );

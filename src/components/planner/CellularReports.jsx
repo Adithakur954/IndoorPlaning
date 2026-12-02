@@ -122,7 +122,7 @@ export default function CellularReports({ plan, onClose, captureProject, onSaveS
       onCancel={(event) => { event.preventDefault(); if (!status) onClose(); }}>
       <header>
         <h2 id="cellular-report-title">Export cellular reports</h2>
-        <button type="button" disabled={Boolean(status)} onClick={onClose} aria-label="Close export reports">Ã—</button>
+        <button type="button" disabled={Boolean(status)} onClick={onClose} aria-label="Close export reports">&times;</button>
       </header>
       <fieldset disabled={Boolean(status)}>
         <div className="report-presets">

@@ -1,5 +1,6 @@
 ﻿import JSZip from "jszip";
 import { buildCellularReportData, carrierHeading } from "./reportData.js";
+import { carrierLabel } from "./bands.js";
 import { assertReportSnapshot, createReportSnapshot, isReportSnapshot } from "../export/reportSnapshot.js";
 import { sha256Hex } from "../export/checksum.js";
 import { documentControlRows, reportDocumentIds } from "../export/reportCentre.js";
@@ -149,15 +150,22 @@ export async function reportHeatmaps(data) {
   const out = [];
   for (const item of data.coverage || []) {
     const colorOf = rangesColorFn(item.ranges);
-    const legend = item.ranges.map((r) => ({ color: r.color, label: `${Number.isFinite(r.min) ? r.min : "<"} to ${Number.isFinite(r.max) ? r.max : ""} ${item.unit}`.replace("< to", "below").replace(/to\s+(dBm?|dB)$/, "and above $1") }));
+    const bands = [...item.ranges].reverse();
     for (const page of item.pages) {
-      const { map, floor } = page;
+      const { map, floor, cells } = page;
       const grid = metricGridOf(map, item.metric);
       if (!grid) continue;
+      // Match the editor's receiver cells, including the no-signal values.
+      const values = cells.map((cell) => cell.dbm).filter(Number.isFinite);
+      const legend = bands.map(({ color, label, min }) => ({
+        color, label,
+        countAtOrAbove: Number.isFinite(min) ? values.filter((value) => value >= min).length : null,
+      }));
       out.push({
         key: `${item.carrier.id}/${item.metric}`,
-        label: `${item.carrier.freqMHz} MHz ${item.carrier.technology || ""} - ${item.label?.short || item.metric}`.replace(/\s+/g, " "),
+        label: `${carrierLabel(item.carrier)} - ${item.label?.short || item.metric}`,
         floorId: floor.id, xCentersM: map.xCentersM, zCentersM: map.zCentersM, cellSizeM: map.cellSizeM, values: grid, colorOf, legend,
+        legendStats: { sampleCount: values.length, sum: values.reduce((a, b) => a + b, 0), unit: item.unit, target: item.threshold },
         mask: [...areaMask({ nx: map.xCentersM.length, nz: map.zCentersM.length, xCentersM: map.xCentersM, zCentersM: map.zCentersM }, floor.predictionArea)].map((v) => v === 1),
         jobId: item.run.jobId, modelVersion: item.model,
         note: `${item.label?.long || item.metric}. Saved prediction (${item.run.jobId}); colours per grid cell, not interpolated.`,

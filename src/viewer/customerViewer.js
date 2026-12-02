@@ -7,7 +7,7 @@
 // Model conventions (glTF extras = Object3D.userData):
 //   root  userData.kind "building"; floors are children with kind "floor"
 //   every mesh/line has userData.layer: slabs | walls | equipment | cables | heatmap
-//   heatmaps: userData.heatmapKey, label, legend [{ color, label }]
+//   heatmaps: userData.heatmapKey, label, legend [{ color, label, countAtOrAbove? }], legendStats?
 //   equipment: userData.kind "equipment" with its metadata fields
 import * as THREE from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
@@ -121,11 +121,43 @@ export function startViewer(container = document.getElementById("viewer")) {
   const rfLegendBox = el("div", { class: "rf-legend", id: "rf-legend" });
   function legend() {
     legendBox.replaceChildren();
+    legendBox.hidden = true;
     const h = state.heatmaps.find((x) => x.key === state.heatmap);
     if (!h || !state.layers.has("heatmap")) return;
-    legendBox.append(el("strong", { text: h.label }));
-    for (const item of h.legend || []) legendBox.append(el("div", {}, el("span", { class: "swatch", style: `background:${item.color}` }), el("span", { text: item.label })));
-    if (h.note) legendBox.append(el("small", { text: h.note }));
+    legendBox.hidden = false;
+    legendBox.append(el("strong", { text: "Legend" }), el("small", { text: h.label }));
+    const all = state.floor === "all";
+    const maps = all ? h.maps : h.maps.filter((map) => map.floorId === state.floor);
+    const first = maps[0];
+    if (!first) {
+      legendBox.append(el("small", { text: "No saved heatmap for this floor." }));
+      return;
+    }
+    const stats = maps.map((map) => map.legendStats);
+    const hasStats = stats.every(Boolean);
+    const sampleCount = hasStats ? stats.reduce((sum, row) => sum + row.sampleCount, 0) : 0;
+    if (hasStats) {
+      const scope = all ? "All floors with this heatmap" : state.floors.find((floor) => floor.id === state.floor)?.name;
+      if (scope) legendBox.append(el("small", { text: scope }));
+      legendBox.append(el("small", { text: sampleCount ? "% of receiver samples at or above each threshold" : "No receiver samples in this view." }));
+    }
+    for (const [i, item] of (first.legend || []).entries()) {
+      let share = "";
+      if (sampleCount && Number.isFinite(item.countAtOrAbove)) {
+        const count = maps.reduce((sum, map) => sum + map.legend[i].countAtOrAbove, 0);
+        share = ` (${((100 * count) / sampleCount).toFixed(1)}%)`;
+      }
+      legendBox.append(el("div", { class: "legend-row" }, el("span", { class: "swatch", style: `background:${item.color}` }),
+        el("span", { text: item.label + share })));
+    }
+    if (sampleCount) {
+      const average = stats.reduce((sum, row) => sum + row.sum, 0) / sampleCount;
+      legendBox.append(el("small", { class: "legend-average", text: `Average: ${average.toFixed(2)} ${stats[0].unit}` }));
+    }
+    if (Number.isFinite(first.legendStats?.target)) {
+      legendBox.append(el("small", { text: `Target: ${first.legendStats.target} ${first.legendStats.unit}` }));
+    }
+    if (first.note) legendBox.append(el("small", { text: first.note }));
   }
   function rfLegend() {
     rfLegendBox.replaceChildren();
@@ -219,11 +251,18 @@ export function startViewer(container = document.getElementById("viewer")) {
       state.heatmaps = [];
       root.traverse((o) => {
         if (o.userData.kind === "floor") state.floors.push({ id: o.userData.floorId, name: o.userData.name || o.name, elevation: o.userData.elevation || 0, object: o });
-        if (o.userData.layer === "heatmap" && !state.heatmaps.some((h) => h.key === o.userData.heatmapKey))
-          state.heatmaps.push({ key: o.userData.heatmapKey, label: o.userData.label, legend: o.userData.legend, note: o.userData.note });
-        if (o.isMesh && o.material && o.userData.layer === "heatmap") {
-          o.material.transparent = true;
-          o.material.depthWrite = false;
+        if (o.userData.layer === "heatmap") {
+          const { heatmapKey: key, label } = o.userData;
+          let heatmap = state.heatmaps.find((h) => h.key === key);
+          if (!heatmap) {
+            heatmap = { key, label, maps: [] };
+            state.heatmaps.push(heatmap);
+          }
+          heatmap.maps.push(o.userData);
+          if (o.isMesh && o.material) {
+            o.material.transparent = true;
+            o.material.depthWrite = false;
+          }
         }
       });
       state.floors.sort((a, b) => a.elevation - b.elevation);

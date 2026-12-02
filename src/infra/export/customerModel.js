@@ -84,6 +84,7 @@ function heatmapPlane(heatmap, elevation) {
     label: heatmap.label,
     floorId: heatmap.floorId,
     legend: heatmap.legend || [],
+    legendStats: heatmap.legendStats || null,
     note: heatmap.note || "Saved prediction result; colours per cell, not interpolated.",
     jobId: heatmap.jobId || null,
     modelVersion: heatmap.modelVersion || null,
@@ -109,7 +110,7 @@ function rfGeometry(node, catalogue) {
 /**
  * The customer model as a Three.js group. options: { name, snapshotKey,
  * heatmaps: [{ key, label, floorId, xCentersM, zCentersM, cellSizeM, values (rows z),
- * colorOf(v) -> [r,g,b], legend, mask?, jobId?, modelVersion? }] }.
+ * colorOf(v) -> [r,g,b], legend, legendStats?, mask?, jobId?, modelVersion? }] }.
  * Returns { group, summary }.
  */
 export function buildCustomerModel(plan, { name = "Building", snapshotKey = null, heatmaps = [], floorIds = null, antennaPowers = new Map(), engineering = true } = {}) {

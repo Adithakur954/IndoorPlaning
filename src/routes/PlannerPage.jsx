@@ -129,6 +129,8 @@ import { useCellularPrediction } from "../hooks/useCellularPrediction.js";
 import { cellularOf, newAntennaFields } from "../infra/cellular/model.js";
 import {
   DAS_TYPES,
+  cableLengthEstimated,
+  cableLengthM,
   cableProblem,
   cableRoute,
   newCable,
@@ -261,6 +263,9 @@ export default function PlannerPage() {
     [showRoomNames, setShowRoomNames] = useState(true),
     [showFurnitureNames, setShowFurnitureNames] = useState(true),
     [showWifiNames, setShowWifiNames] = useState(true),
+    [showDasNames, setShowDasNames] = useState(true),
+    [showAntennaPortPower, setShowAntennaPortPower] = useState(true),
+    [showDasCableLengths, setShowDasCableLengths] = useState(false),
     [showMeasurements, setShowMeasurements] = useState(false),
     [showCables, setShowCables] = useState(false),
     [message, setMessage] = useState(""),
@@ -416,6 +421,9 @@ export default function PlannerPage() {
       showRoomNames,
       showFurnitureNames,
       showWifiNames,
+      showDasNames,
+      showAntennaPortPower,
+      showDasCableLengths,
       showMeasurements,
     };
     if (JSON.stringify(plan.preferences) === JSON.stringify(preferences))
@@ -437,6 +445,9 @@ export default function PlannerPage() {
     showRoomNames,
     showFurnitureNames,
     showWifiNames,
+    showDasNames,
+    showAntennaPortPower,
+    showDasCableLengths,
     showMeasurements,
     project?.id,
     plan.preferences,
@@ -529,6 +540,9 @@ export default function PlannerPage() {
       setShowRoomNames(pref.showRoomNames !== false);
       setShowFurnitureNames(pref.showFurnitureNames !== false);
       setShowWifiNames(pref.showWifiNames !== false);
+      setShowDasNames(pref.showDasNames !== false);
+      setShowAntennaPortPower(pref.showAntennaPortPower !== false);
+      setShowDasCableLengths(pref.showDasCableLengths === true);
       setShowMeasurements(pref.showMeasurements === true);
       setSelected(null);
       setPanelMode("selection");
@@ -2933,6 +2947,7 @@ Cancel: ${what} of the optimised design instead.`,
   }, [tool]);
   // DAS cables with an end on this floor (dashed when the other end is on another floor)
   const dasCables = useMemo(() => {
+    const sources = new Map(plan.sources.map((source) => [source.id, source]));
     return (plan.cellular?.cables || []).flatMap((c) => {
       const route = cableRoute(plan, c);
       if (route.length < 2 || !route.some((p) => p.floorId === floorId)) return [];
@@ -2950,16 +2965,32 @@ Cancel: ${what} of the optimised design instead.`,
       if (run.length) runs.push(run);
       // a cable that only touches this floor at one end: a short stub toward the shaft
       const drawn = runs.map((r) => (r.length > 1 ? r : [r[0], { x: r[0].x + 1.2, z: r[0].z - 1.2 }]));
-      const first = drawn[0];
-      const mid = first[Math.floor((first.length - 1) / 2)];
-      const next = first[Math.floor((first.length - 1) / 2) + 1] || mid;
+      // Use the longest visible section to leave room for equipment labels at the ends.
+      let longest = -1;
+      let anchor;
+      for (const run of drawn) {
+        for (let i = 1; i < run.length; i++) {
+          const a = run[i - 1];
+          const b = run[i];
+          const span = Math.hypot(b.x - a.x, b.z - a.z);
+          if (span > longest) {
+            longest = span;
+            anchor = { x: (a.x + b.x) / 2, z: (a.z + b.z) / 2 };
+          }
+        }
+      }
       return [{
         id: c.id,
         otherFloor,
         runs: drawn,
         // ends and bends in order (bend j is route[j + 1]), for reshaping the cable
         route,
-        label: c.port === "tap" ? { text: "tap", x: (mid.x + next.x) / 2, z: (mid.z + next.z) / 2 } : null,
+        anchor,
+        isTap: c.port === "tap",
+        lengthM: cableLengthM(plan, c),
+        estimated: cableLengthEstimated(plan, c),
+        fromName: sources.get(c.from)?.name || c.from,
+        toName: sources.get(c.to)?.name || c.to,
       }];
     });
   }, [plan, floorId]);
@@ -3089,6 +3120,9 @@ Cancel: ${what} of the optimised design instead.`,
     showRoomNames,
     showFurnitureNames,
     showWifiNames,
+    showDasNames,
+    showAntennaPortPower,
+    showDasCableLengths,
     showMeasurements,
     cableDesign,
     selected,
@@ -3442,6 +3476,27 @@ Cancel: ${what} of the optimised design instead.`,
                     checked: showWifiNames,
                     onChange: setShowWifiNames,
                     defaultOn: true,
+                  },
+                  workspace === "cellular" && {
+                    id: "dasnames",
+                    label: "DAS equipment names",
+                    checked: showDasNames,
+                    onChange: setShowDasNames,
+                    defaultOn: true,
+                  },
+                  workspace === "cellular" && {
+                    id: "antpower",
+                    label: "Antenna port power (2D)",
+                    checked: showAntennaPortPower,
+                    onChange: setShowAntennaPortPower,
+                    defaultOn: true,
+                  },
+                  workspace === "cellular" && {
+                    id: "daslengths",
+                    label: "Cable lengths (2D)",
+                    checked: showDasCableLengths,
+                    onChange: setShowDasCableLengths,
+                    defaultOn: false,
                   },
                   workspace === "wifi" && {
                     id: "cables",

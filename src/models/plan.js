@@ -40,6 +40,9 @@ export const initialPlan = () => ({
     showRoomNames: true,
     showFurnitureNames: true,
     showWifiNames: true,
+    showDasNames: true,
+    showAntennaPortPower: true,
+    showDasCableLengths: false,
     showMeasurements: false,
   },
 });

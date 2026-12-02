@@ -193,7 +193,7 @@ const mountHeight = (s) => hasMountHeight(s) ? Number(s.heightM) : DEFAULT_ROUTE
 // between parts and antennas. Cable geometry and length use the same 3D route
 // (das.js cableRoute3D / cableLengthM), including endpoint mounting heights
 // and floor elevations. Inferred route heights are shown as dashed estimates.
-function Das3D({ plan, floorId, mode, onSelect, onPlace, snapAt, tool, showLabels, dasPorts, cablePick, cableStartPort }) {
+function Das3D({ plan, floorId, mode, onSelect, onPlace, snapAt, tool, showNames, dasPorts, cablePick, cableStartPort }) {
   const parts = plan.sources.filter((s) => s.floorId === floorId && s.kind === "das");
   const heightOf = mountHeight;
   const offset = (fid) => (fid === floorId ? 0 : mode === "floor" ? null : floorDrawOffset(plan, fid, floorId, mode));
@@ -264,7 +264,7 @@ function Das3D({ plan, floorId, mode, onSelect, onPlace, snapAt, tool, showLabel
               {(ports.ports || []).map((p, i) => pick(p.id, "out", Boolean(p.cableId), 0.28, (i - ((ports.ports.length - 1) / 2)) * 0.16))}
             </group>;
           })()}
-          {showLabels && (
+          {showNames && (
             <Html position={[0, 0.35, 0]} center style={{ whiteSpace: "nowrap", fontSize: 10, color: "#183e3a", pointerEvents: "none" }}>
               {s.name}{hasMountHeight(s) ? "" : " · height estimated"}
             </Html>
@@ -907,6 +907,7 @@ function Scene({
   showRoomNames = true,
   showFurnitureNames = true,
   showWifiNames = true,
+  showDasNames = true,
   showMeasurements = false,
   cables = null,
   racks = null,
@@ -1153,7 +1154,7 @@ function Scene({
       )}
       {stackMode !== "floor" && <OtherFloors plan={plan} floorId={floorId} mode={stackMode} />}
       {shown("sources") && (
-        <Das3D plan={plan} floorId={floorId} mode={stackMode} onSelect={onSelect} onPlace={onPlace} snapAt={snapAt} tool={tool} showLabels={showWifiNames} dasPorts={dasPorts} cablePick={cablePick} cableStartPort={cableStartPort} />
+        <Das3D plan={plan} floorId={floorId} mode={stackMode} onSelect={onSelect} onPlace={onPlace} snapAt={snapAt} tool={tool} showNames={showDasNames} dasPorts={dasPorts} cablePick={cablePick} cableStartPort={cableStartPort} />
       )}
       {showMeasurements && (
         <Measurements3D plan={plan} floorId={floorId} rooms={rooms} walls={walls} shown={shown} />
@@ -1320,7 +1321,7 @@ function Scene({
                 emissiveIntensity={0.5}
               />
             </mesh>
-            {(s.kind !== "wifi" || showWifiNames) && (
+            {showWifiNames && (
               <Html
                 position={[0, 0.5, 0]}
                 center

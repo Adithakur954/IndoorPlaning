@@ -36,11 +36,15 @@ export function viewerHtml({ title = "Building model", viewerScript, glb = null,
   #panel fieldset { border: 1px solid #d5dfdb; margin: 8px 0; }
   .buttons { display: flex; gap: 6px; margin: 10px 0; }
   .buttons button { flex: 1; }
-  .legend div { display: flex; align-items: center; gap: 6px; font-size: 12px; }
+  .legend { padding: 8px 10px; border: 1px solid #d5dfdb; border-radius: 8px; }
+  .legend strong, .legend small { display: block; }
+  .legend small { margin: 3px 0; color: #50645e; }
+  .legend-row { display: flex; align-items: center; gap: 6px; font-size: 12px; }
+  .legend .legend-average { margin-top: 7px; }
+  .swatch { width: 14px; height: 8px; flex: none; border-radius: 2px; }
   .rf-legend-item { font-size: 12px; cursor: pointer; }
   .rf-legend-item input { margin-right: 3px; }
   .rf-legend-item.is-off { color: #84938e; }
-  .swatch { width: 14px; height: 10px; display: inline-block; border: 1px solid #0002; }
   .info table { border-collapse: collapse; font-size: 12px; width: 100%; }
   .info th { text-align: left; color: #50645e; font-weight: 500; padding-right: 6px; vertical-align: top; }
   .note { color: #50645e; display: block; margin-top: 10px; }

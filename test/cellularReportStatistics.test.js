@@ -14,7 +14,7 @@ import {
   cellularRoomStatistics,
 } from "../src/infra/cellular/mapStatistics.js";
 import { buildCellularReportData, cellularExportReadiness, reportScope, signalName } from "../src/infra/cellular/reportData.js";
-import { cellularReportManifest } from "../src/infra/cellular/reportExport.js";
+import { cellularReportManifest, reportHeatmaps } from "../src/infra/cellular/reportExport.js";
 import { createExportMapCache } from "../src/infra/export/mapCache.js";
 import { assertReportSnapshot, createReportSnapshot, validateReportSnapshot } from "../src/infra/export/reportSnapshot.js";
 import { REPORT_SNAPSHOT_SCHEMA } from "../src/infra/export/reportSnapshotSchema.js";
@@ -84,6 +84,33 @@ test("NR equal-spread RSRP is never labelled SS-RSRP", () => {
   assert.match(cellularMetricLabel(nrCarrier, "rsrp").definition, /not a validated SS-RSRP/);
   assert.equal(cellularMetricLabel(nrCarrier, "rsrp", { referenceSignal: { model: "ssbEpre" } }).short, "SS-RSRP");
   assert.equal(signalName({ technology: "LTE" }), "RSRP");
+});
+
+test("3D export records cumulative legend counts from each floor's receiver cells", async () => {
+  const plan = readyPlan();
+  const cache = createExportMapCache({
+    getSimulation: async () => doneJob(),
+    getMap: async (_jobId, file) => file === "f0.json"
+      ? gridMap({ value: (x) => x === 1 ? null : -70 - x })
+      : gridMap({ floorId: "f1", value: () => -95 }),
+  });
+  const data = await buildCellularReportData({ project: { name: "P", plan }, settings: settings(),
+    selection: { reports: ["model3d"], carrierIds: ["c1"], metrics: ["rsrp", "sinr"] }, maps: cache });
+  const heatmaps = await reportHeatmaps(data);
+  assert.equal(heatmaps.length, 4);
+  const rsrp = data.coverage.find((item) => item.metric === "rsrp");
+  assert.ok(rsrp.pages.find((page) => page.floor.id === "f0").cells.some((cell) => cell.dbm === -150));
+  for (const item of data.coverage) {
+    const bands = [...item.ranges].reverse();
+    for (const page of item.pages) {
+      const heatmap = heatmaps.find((map) => map.key === `c1/${item.metric}` && map.floorId === page.floor.id);
+      const values = page.cells.map((cell) => cell.dbm);
+      assert.deepEqual(heatmap.legendStats, { sampleCount: values.length, sum: values.reduce((a, b) => a + b, 0),
+        unit: item.unit, target: item.threshold });
+      assert.deepEqual(heatmap.legend.map(({ label, countAtOrAbove }) => [label, countAtOrAbove]),
+        bands.map(({ label, min }) => [label, Number.isFinite(min) ? values.filter((value) => value >= min).length : null]));
+    }
+  }
 });
 
 test("map compatibility covers height, carrier, definition, coordinate system, grid alignment and mask", () => {

@@ -344,6 +344,37 @@ test("building supply uses approved descriptions and includes calculated accesso
   assert.match(clipRows[0].getCell(6).value.formula, /\*25\/100/);
 });
 
+test("accessories follow buffered cable, specific equipment and other unrounded accessory estimates", async () => {
+  const plan = multiFloorPlan();
+  for (const cable of plan.cellular.cables) {
+    delete cable.specifiedLengthM;
+    cable.connectors = 0;
+  }
+  const rule = (id, basis, extra) => ({ id, name: id, unit: "nos", basis, bufferPct: 0, ...extra });
+  const settings = reportSettings({ bufferPct: 5, commercial: JSON.stringify({ accessories: [
+    rule("saddles", "feederPurchaseMetres", { factor: 0.6 }),
+    rule("screws", "accessoryQty", { accessoryId: "saddles", factor: 2 }),
+    rule("clamps", "partQty", { partId: "builtin-omni-siso", factor: 0.6 }),
+    rule("tape", "connectorPurchaseQty", { per: 10, showZero: true }),
+  ] }) });
+  const totals = async () => {
+    const data = await buildCellularReportData({
+      project: { name: "Accessory test", plan }, settings, selection: { reports: ["boq"] },
+    });
+    const rows = new Map(data.boqModel.rows.map((row) => [row.partId, row]));
+    const feeder = rows.get("1/2").finalQty;
+    assert.equal(rows.get("saddles").totalDesignQty, Math.ceil(feeder * 0.6));
+    assert.equal(rows.get("screws").totalDesignQty, Math.ceil(feeder * 0.6 * 2));
+    assert.equal(rows.get("clamps").totalDesignQty, 2);
+    assert.equal(rows.get("tape").totalDesignQty, 0);
+    assert.match(rows.get("tape").basis.join(" "), /no connectors recorded/);
+    return rows.get("saddles").totalDesignQty;
+  };
+  const before = await totals();
+  plan.sources.find(({ id }) => id === "ant-f1").x += 8;
+  assert.ok(await totals() > before);
+});
+
 test("report data attaches the BOQ model to the immutable export path and prices configured services", async () => {
   const plan = initialPlan();
   const settings = reportSettings({
