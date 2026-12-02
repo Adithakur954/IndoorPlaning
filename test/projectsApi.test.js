@@ -52,6 +52,32 @@ test("project HTTP API preserves its contract using SQLite storage", async () =>
     assert.equal((await send("/" + item.id, "DELETE")).status, 204);
     assert.equal((await fetch(base + "/" + item.id)).status, 404);
     assert.deepEqual(await (await fetch(base)).json(), []);
+
+    // The cellular feature guard must run before the generic simulation proxy,
+    // including requests made directly without opening the dashboard.
+    const upstream = await import("node:http");
+    const simulation = upstream.createServer((_req, res) => res.end("upstream"));
+    simulation.listen(0, "127.0.0.1");
+    await new Promise((resolve) => simulation.once("listening", resolve));
+    const previousMode = process.env.INDOOR_LICENSE_MODE;
+    const previousPort = process.env.SIM_PORT;
+    const previousKey = process.env.LICENSE_PUBLIC_KEY_FILE;
+    try {
+      process.env.SIM_PORT = String(simulation.address().port);
+      const active = await fetch(`http://127.0.0.1:${server.address().port}/api/cellular/predictions`);
+      assert.equal(active.status, 200);
+      assert.equal(await active.text(), "upstream");
+      process.env.INDOOR_LICENSE_MODE = "production";
+      delete process.env.LICENSE_PUBLIC_KEY_FILE;
+      const guarded = await fetch(`http://127.0.0.1:${server.address().port}/api/cellular/predictions`);
+      assert.equal(guarded.status, 402);
+      assert.equal((await guarded.json()).code, "LICENSE_REQUIRED");
+    } finally {
+      if (previousMode === undefined) delete process.env.INDOOR_LICENSE_MODE; else process.env.INDOOR_LICENSE_MODE = previousMode;
+      if (previousPort === undefined) delete process.env.SIM_PORT; else process.env.SIM_PORT = previousPort;
+      if (previousKey === undefined) delete process.env.LICENSE_PUBLIC_KEY_FILE; else process.env.LICENSE_PUBLIC_KEY_FILE = previousKey;
+      await new Promise((resolve) => simulation.close(resolve));
+    }
   } finally {
     await new Promise((resolve) => server.close(resolve));
     projectStore().close();

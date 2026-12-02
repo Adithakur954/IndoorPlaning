@@ -33,7 +33,7 @@
 - [x] Add bounded archive checks, path checks, checksums, and staged installation.
 - [ ] Add field-level privacy filtering and prove license/secrets/unrelated projects are excluded.
 - [ ] Add streaming, disk capacity checks, cancellation, and large-file performance tests.
-- [x] Add `.stracer` association and initial/second-instance open forwarding in Tauri; use native save dialog already provided by the desktop shell.
+- [x] Add `.ida` and legacy `.stracer` associations, file-open forwarding, and the IDA icon; use the native save dialog already provided by the desktop shell.
 - [ ] Validate the Windows installer registration and double-click/second-instance paths on an installed build.
 
 ## Milestone 6 — Independent-system verification

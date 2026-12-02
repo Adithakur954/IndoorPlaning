@@ -13,6 +13,7 @@ const MAX_EXPANDED_BYTES = 2 * 1024 * 1024 * 1024;
 const MAX_FILES = 20_000;
 const SIM_DIR = path.resolve(process.env.SIM_DATA_DIR || path.join(dataDir, "simulations"));
 const digest = (bytes) => crypto.createHash("sha256").update(bytes).digest("hex");
+const workspaceOf = (plan) => plan.projectType === "cellular" || (!plan.projectType && (plan.sources || []).some((s) => s.kind === "cellular" || s.kind === "das") && !(plan.sources || []).some((s) => s.kind !== "cellular" && s.kind !== "das")) ? "cellular" : "wifi";
 const safeRelative = (name) => {
   if (typeof name !== "string" || !name || name.includes("\\") || name.startsWith("/") || /^[A-Za-z]:/.test(name)) return false;
   const parts = name.split("/");
@@ -157,7 +158,7 @@ export async function exportPortableProject(projectId, { mode = "complete", incl
   const manifest = {
     format: "stracer-portable-project", formatVersion: PORTABLE_FORMAT_VERSION,
     applicationVersion: "1.0.4", projectSchemaVersion: Number(plan.schemaVersion) || 1,
-    project: { id: project.id, name: project.name, createdAt: project.createdAt, modifiedAt: project.updatedAt },
+    project: { id: project.id, name: project.name, workspace: workspaceOf(plan), createdAt: project.createdAt, modifiedAt: project.updatedAt },
     exportedAt: now, mode, files: entries, includedAssets: [],
     includedPredictionJobs: exportedJobs,
     unavailablePredictionJobs,
@@ -167,7 +168,7 @@ export async function exportPortableProject(projectId, { mode = "complete", incl
   zip.file("manifest.json", JSON.stringify(manifest, null, 2));
   const bytes = await zip.generateAsync({ type: "nodebuffer", compression: "DEFLATE", compressionOptions: { level: 6 }, streamFiles: true });
   if (bytes.length > MAX_ARCHIVE_BYTES) throw Error("Portable archive exceeds the 1 GiB size limit.");
-  return { bytes, name: `${project.name.replace(/[^\p{L}\p{N}._ -]/gu, "_") || "project"}.stracer`, manifest };
+  return { bytes, name: `${project.name.replace(/[^\p{L}\p{N}._ -]/gu, "_") || "project"}.ida`, manifest };
 }
 
 export async function inspectPortableProject(input) {
@@ -176,7 +177,7 @@ export async function inspectPortableProject(input) {
   preflightZip(bytes);
   let zip;
   try { zip = await JSZip.loadAsync(bytes, { createFolders: false }); }
-  catch { throw Error("The .stracer archive is invalid or corrupted."); }
+  catch { throw Error("The IDA archive is invalid or corrupted. The legacy .stracer extension is also supported."); }
   const names = Object.keys(zip.files);
   if (names.length > MAX_FILES || new Set(names).size !== names.length) throw Error("Archive contains too many or duplicate entries.");
   let expanded = 0;
@@ -196,7 +197,7 @@ export async function inspectPortableProject(input) {
   let manifest, plan;
   try { [manifest, plan] = await Promise.all([manifestFile.async("string").then(JSON.parse), planFile.async("string").then(JSON.parse)]); }
   catch { throw Error("Archive contains invalid project JSON."); }
-  if (manifest.format !== "stracer-portable-project" || manifest.formatVersion !== PORTABLE_FORMAT_VERSION) throw Error("This .stracer archive version is not supported.");
+  if (manifest.format !== "stracer-portable-project" || manifest.formatVersion !== PORTABLE_FORMAT_VERSION) throw Error("This IDA archive version is not supported.");
   if (!manifest.project || typeof manifest.project.id !== "string" || !manifest.project.id || typeof manifest.project.name !== "string") throw Error("Archive project identity is invalid.");
   if (!validPlan(plan)) throw Error("Archive does not contain a valid editable project plan.");
   if ((Number(plan.schemaVersion) || 1) > PLAN_SCHEMA_VERSION || Number(manifest.projectSchemaVersion || 1) > PLAN_SCHEMA_VERSION) throw Error("This project schema is newer than the installed application.");
@@ -223,10 +224,10 @@ export async function inspectPortableProject(input) {
   return { zip, manifest, plan };
 }
 
-export async function importPortableProject(input, { conflict = "new", confirmed = false } = {}) {
+export async function importPortableProject(input, { conflict = "new", confirmed = false, validatedArchive = null } = {}) {
   if (!["new", "replace", "cancel"].includes(conflict)) throw Error("Choose import as new, replace or cancel.");
   if (conflict === "replace" && !confirmed) throw Error("Replacing a project requires explicit confirmation.");
-  const { zip, manifest, plan: inputPlan } = await inspectPortableProject(input);
+  const { zip, manifest, plan: inputPlan } = validatedArchive || await inspectPortableProject(input);
   const existing = projectStore().get(manifest.project?.id);
   if (existing && conflict === "cancel") return { conflict: true };
   if (existing && conflict === "replace" && !confirmed) throw Error("Replacing a project requires explicit confirmation.");
@@ -248,7 +249,7 @@ export async function importPortableProject(input, { conflict = "new", confirmed
     }
   };
   replaceRefs(plan);
-  const staging = path.join(SIM_DIR, `.stracer-import-${crypto.randomUUID()}`);
+  const staging = path.join(SIM_DIR, `.ida-import-${crypto.randomUUID()}`);
   await fs.mkdir(staging, { recursive: true });
   const installed = [];
   try {

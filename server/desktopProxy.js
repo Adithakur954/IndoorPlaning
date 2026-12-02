@@ -4,7 +4,6 @@ export const simulationRoutes = [
   "/api/scenes",
   "/api/simulations",
   "/api/optimizations",
-  "/api/cellular",
   "/api/jobs",
   "/api/model-version",
   "/api/cache",

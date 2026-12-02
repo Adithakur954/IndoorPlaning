@@ -34,7 +34,7 @@ await new Promise((resolve, reject) => {
       : reject(new Error(`Icon generation failed (${code})`)),
   );
 });
-const keep = new Set(["source.svg", "32x32.png", "128x128.png", "icon.ico"]);
+const keep = new Set(["source.svg", "32x32.png", "128x128.png", "icon.ico", "ida-source.svg", "ida.ico"]);
 for (const entry of await readdir(iconDir)) {
   if (keep.has(entry)) continue;
   const target = path.resolve(iconDir, entry);

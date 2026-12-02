@@ -91,6 +91,10 @@ export async function requireLicense(_req, res, next) {
     license,
   });
 }
+export async function featureEnabled(name) {
+  const license = await status();
+  return ["active", "development"].includes(license.status) && featureAllowed(license, name);
+}
 // Guards a module that is sold separately, for example the cellular IBS/DAS
 // add-on. Wi-Fi routes never use it, so they are not affected.
 export function requireFeature(name) {

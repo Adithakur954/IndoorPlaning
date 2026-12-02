@@ -1,7 +1,7 @@
 // Wi-Fi and Cellular are separate workspaces. Every project belongs to one of
 // them; the license decides which workspaces exist on this computer. With
-// one licensed module the app opens straight into it; with both it asks once
-// per app session (switchable from the projects page header).
+// one licensed module the app opens straight into it; multiple licensed
+// workspaces are switchable from the project library navigation.
 import { useEffect, useState } from "react";
 import { licensedFeatures } from "./services/cellular.js";
 
@@ -11,6 +11,10 @@ export const WORKSPACES = {
 };
 const ORDER = ["wifi", "cellular"];
 const STORAGE_KEY = "indoorPlanner.workspace";
+
+export const workspacesFromLicense = (features) => ORDER.filter((id) => features?.includes(id));
+export const selectedWorkspace = (licensed, chosen) =>
+  licensed.length === 1 ? licensed[0] : licensed.includes(chosen) ? chosen : null;
 
 // The workspace of a project: the type saved when it was created, else (older
 // projects) cellular only when it has cellular antennas and no Wi-Fi AP.
@@ -33,23 +37,28 @@ function stored() {
 }
 
 // { ready, licensed: ["wifi", ...], workspace: "wifi" | "cellular" | null, choose }
-// workspace is null only while both are licensed and none is chosen yet.
+// workspace is null until the license response is available or has no modules.
 export function useWorkspace() {
   const [licensed, setLicensed] = useState(null);
   const [chosen, setChosen] = useState(stored);
   useEffect(() => {
     let off = false;
-    licensedFeatures().then((features) => {
+    const refresh = () => licensedFeatures().then((features) => {
       if (off) return;
-      const list = ORDER.filter((id) => features.includes(id));
-      // no readable feature list (e.g. status unreachable): Wi-Fi, as an old license
-      setLicensed(list.length ? list : ["wifi"]);
+      const list = workspacesFromLicense(features);
+      setLicensed(list);
     });
+    refresh();
+    window.addEventListener("focus", refresh);
+    window.addEventListener("license-required", refresh);
     return () => {
       off = true;
+      window.removeEventListener("focus", refresh);
+      window.removeEventListener("license-required", refresh);
     };
   }, []);
   const choose = (id) => {
+    if (licensed && !licensed.includes(id)) return;
     try {
       sessionStorage.setItem(STORAGE_KEY, id);
     } catch {
@@ -57,12 +66,6 @@ export function useWorkspace() {
     }
     setChosen(id);
   };
-  const workspace = !licensed
-    ? null
-    : licensed.length === 1
-      ? licensed[0]
-      : licensed.includes(chosen)
-        ? chosen
-        : null;
+  const workspace = licensed ? selectedWorkspace(licensed, chosen) : null;
   return { ready: Boolean(licensed), licensed: licensed || [], workspace, choose };
 }
