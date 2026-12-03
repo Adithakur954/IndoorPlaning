@@ -6,7 +6,7 @@ import { cableLengthEstimated, cableLengthM, cableRoute, cableRoute3D, dasCatalo
 import { cableReportGeometry, engineeringPath } from "./reportEngineering.js";
 import { commercialReportLines, reportCommercialSettings, supplySpecifications } from "./reportCommercial.js";
 import { dasBudgetInput, dasDesignInput } from "./designInput.js";
-import { cellularCells } from "./mapCells.js";
+import { cellularPredictionCells } from "./mapCells.js";
 import {
   cellularBuildingStatistics,
   cellularFloorArea,
@@ -439,8 +439,7 @@ export async function buildCellularReportData({ project, settings, selection, pr
             if (needsCompleteCarrier) break;
             continue;
           }
-          const asAreas = (polygons = []) => polygons.map(({ outer, holes }) => ({ shape: "polygon", polygonPoints: outer, holes }));
-          const cells = cellularCells(map, asAreas(floor.predictionArea.include), asAreas(floor.predictionArea.exclude), { metric, threshold });
+          const cells = cellularPredictionCells(map, floor.predictionArea, { metric, threshold });
           const stats = cellularMapStatistics(map, floor.predictionArea, { metric, threshold });
           const rooms = cellularRoomStatistics(map, floor.rooms, floor.predictionArea, { metric, threshold });
           pages.push({ floor, map, cells, stats, rooms, grid: JSON.stringify([map.cellSizeM, map.xCentersM, map.zCentersM]) });
