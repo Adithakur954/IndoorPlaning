@@ -10,12 +10,13 @@ import React, { useEffect, useRef, useState } from "react";
 import { Pencil } from "lucide-react";
 import { DEFAULT_CATALOGUE } from "../../infra/cellular/engine/catalogue.js";
 import { couplerTapLossDb, couplerThroughLossDb, lossAtFrequency, splitterLossDb } from "../../infra/cellular/engine/passive.js";
-import { connectorOf, dasCatalogue } from "../../infra/cellular/das.js";
+import { connectorOf, dasCatalogue, dasEquipmentOptions } from "../../infra/cellular/das.js";
 import { cellularOf } from "../../infra/cellular/model.js";
 import {
   GROUP_OF,
   addImportedParts,
   cableTemplateCsv,
+  editPassivePart,
   parseCsv,
   partTemplateCsv,
   partsFromRows,
@@ -80,13 +81,7 @@ function propertiesOf(type, part, carrierMHz) {
     rf.push(["Outputs", `${part.ways}`]);
     rf.push(["Loss per output", `${fmt(splitterLossDb(part))} dB`]);
     rf.push(["  of which the even split", `${fmt(10 * Math.log10(part.ways))} dB`]);
-    const ownLoss = Number.isFinite(part.excessLossDb)
-      ? part.excessLossDb
-      : Number.isFinite(part.datasheetInsertionLossDb)
-        ? part.datasheetInsertionLossDb - 10 * Math.log10(part.ways)
-        : Number.isFinite(part.insertionLossDb)
-          ? part.insertionLossDb - 10 * Math.log10(part.ways)
-          : 0;
+    const ownLoss = splitterLossDb(part) - 10 * Math.log10(part.ways);
     rf.push(["  of which the part's own loss", `${fmt(ownLoss)} dB`]);
   }
   if (type === "coupler") {
@@ -199,19 +194,22 @@ export default function PartPickerDialog({ tool, value, extras, plan, mutate, ca
   const type = info.type;
   const group = GROUP_OF[type];
   const catalogue = dasCatalogue(plan);
-  const parts = [
+  const placementParts = [
     ...(type === "cable" ? [AUTO_CABLE] : []),
-    ...Object.values(catalogue[group] || {}).filter((p) => !info.only || info.only(p)),
+    ...(type === "cable" ? Object.values(catalogue[group]) : dasEquipmentOptions(plan, type)).filter((p) => !info.only || info.only(p)),
   ];
   const fileInput = useRef(null);
   const [report, setReport] = useState(null);
   const [maker, setMaker] = useState("all");
   const [query, setQuery] = useState("");
-  const [chosen, setChosen] = useState(parts.some((p) => p.id === value) ? value : parts[0]?.id);
+  const [chosen, setChosen] = useState(placementParts.some((p) => p.id === value) ? value : placementParts[0]?.id);
   const [connectors, setConnectors] = useState(extras?.connectors ?? 2);
   const [extraM, setExtraM] = useState(extras?.extraM ?? 0);
   const [editValues, setEditValues] = useState(null);
   const [editError, setEditError] = useState("");
+  const canPlace = placementParts.some((p) => p.id === chosen);
+  const preview = !canPlace && catalogue[group][chosen];
+  const parts = preview ? [...placementParts, preview] : placementParts;
   const makers = [...new Set(parts.filter((p) => !p.auto).map(manufacturerOf))];
   const shown = parts.filter(
     (p) =>
@@ -221,6 +219,7 @@ export default function PartPickerDialog({ tool, value, extras, plan, mutate, ca
   const part = parts.find((p) => p.id === chosen);
   const builtIn = (id) => Boolean(DEFAULT_CATALOGUE[group]?.[id]);
   const projectPart = Boolean(cellularOf(plan).catalogue[group]?.[part?.id]);
+  const canUpdate = part && !part.auto && (type !== "cable" || projectPart);
   const editableFields = type === "splitter"
     ? ["model", "name", "manufacturer", "source", "freqMinMHz", "freqMaxMHz", "maxPowerW", "ways", "datasheetInsertionLossDb"]
     : type === "coupler"
@@ -231,82 +230,134 @@ export default function PartPickerDialog({ tool, value, extras, plan, mutate, ca
           ? ["model", "name", "manufacturer", "source", "freqMinMHz", "freqMaxMHz", "maxPowerW", "lossDb"]
           : ["model", "name", "manufacturer", "source", "maxPowerW", "fixedLengthM", "lossDbPer100m"];
   const openEdit = () => {
-    setEditValues(Object.fromEntries(editableFields.map((key) => [key,
-      key === "lossDbPer100m" ? (part.lossDbPer100m || []).map(({ freqMHz, loss }) => `${freqMHz}: ${loss}`).join("\n") : part[key] ?? ""]
-    )));
+    const defaults = {
+      ...part,
+      model: part.model || part.name,
+      manufacturer: manufacturerOf(part),
+      source: part.source || "Built-in equipment profile",
+      ...(type === "splitter" && { datasheetInsertionLossDb: splitterLossDb(part) }),
+      ...(type === "coupler" && { tapLossDb: couplerTapLossDb(part), throughLossDb: couplerThroughLossDb(part) }),
+      ...(type === "combiner" && { inputs: portsOf(type, part).ins.length, outputs: portsOf(type, part).outs.length }),
+      ...(type === "cable" && { lossDbPer100m: (part.lossDbPer100m || []).map(({ freqMHz, loss }) => `${freqMHz}: ${loss}`).join("\n") }),
+    };
+    setEditValues(Object.fromEntries(editableFields.map((key) => [key, defaults[key] ?? ""])));
     setEditError("");
   };
+  const connectedPortIssue = (next) => {
+    if (type !== "splitter" && type !== "combiner") return "";
+    const outputCount = type === "splitter" ? next.ways : next.outputs ?? 1;
+    const cables = cellularOf(plan).cables;
+    for (const node of plan.sources || []) {
+      if (node.kind !== "das" || node.dasType !== type || node.partId !== part.id) continue;
+      const outgoing = cables.filter((cable) => cable.from === node.id);
+      if (outgoing.length > outputCount || outgoing.some((cable) => Number(/^out(\d+)$/i.exec(cable.port || "")?.[1]) > outputCount)) {
+        return `${node.name} uses outputs that this model would no longer have. Save as a new model or repair its connections first.`;
+      }
+    }
+    return "";
+  };
   const saveEdited = (mode) => {
-    const next = { ...part, ...editValues };
+    if (mode === "update" && !canUpdate) return;
+    let next = { ...part, ...editValues };
     for (const key of editableFields) {
-      if (["model", "name", "manufacturer", "source", "lossDbPer100m"].includes(key)) continue;
+      if (["model", "name", "manufacturer", "source"].includes(key)) {
+        next[key] = editValues[key].trim();
+        continue;
+      }
+      if (key === "lossDbPer100m") continue;
       if (editValues[key] === "") { delete next[key]; continue; }
       const value = Number(editValues[key]);
       if (!Number.isFinite(value) || value < 0) return setEditError(`${key} must be zero or greater.`);
       next[key] = value;
     }
-    for (const key of ["model", "name", "source"])
-      if (!String(editValues[key] || "").trim()) return setEditError(`${key} is required.`);
+    if (!next.model || !next.name || !next.manufacturer || !next.source)
+      return setEditError("Enter a model number, name, manufacturer and source.");
     for (const key of ["maxPowerW", "freqMinMHz", "freqMaxMHz", "fixedLengthM"])
       if (next[key] != null && !(next[key] > 0)) return setEditError(`${key} must be above zero.`);
     if (next.freqMinMHz != null && next.freqMaxMHz != null && next.freqMinMHz >= next.freqMaxMHz)
       return setEditError("Minimum frequency must be below maximum frequency.");
     if (type === "splitter") {
-      const ideal = 10 * Math.log10(next.ways);
       if (!Number.isInteger(next.ways) || next.ways < 2 || next.ways > 16) return setEditError("Splitter outputs must be a whole number from 2 to 16.");
-      if (!Number.isFinite(next.datasheetInsertionLossDb) || next.datasheetInsertionLossDb < ideal - 0.05) return setEditError(`Total insertion loss must be at least ${ideal.toFixed(1)} dB, including the even split.`);
-      next.excessLossDb = Math.max(0, next.datasheetInsertionLossDb - ideal);
     }
-    if (type === "coupler" && !(next.couplingDb > 0 && next.couplingDb <= 40 && next.tapLossDb >= 0 && next.throughLossDb >= 0)) return setEditError("Enter valid, independent tap and through losses and a coupling value from 0 to 40 dB.");
     if (type === "combiner" && (![next.inputs, next.outputs].every((n) => Number.isInteger(n) && n >= 1 && n <= 8))) return setEditError("Combiner port counts must be whole numbers from 1 to 8.");
     if (type === "cable") {
       const rows = String(editValues.lossDbPer100m || "").split(/\r?\n/).map((line) => line.trim()).filter(Boolean).map((line) => line.split(/[:,\s]+/).filter(Boolean).map(Number));
-      if (rows.length < 2 || rows.some(([f, loss]) => !(f > 0 && loss >= 0) || !Number.isFinite(f + loss))) return setEditError("Enter at least two frequency:loss rows, one per line, using dB per 100 m.");
+      if (rows.length < 2 || rows.some(([f, loss, ...extra]) => extra.length || !(f > 0 && loss >= 0) || !Number.isFinite(f + loss))) return setEditError("Enter at least two frequency:loss rows, one per line, using dB per 100 m.");
       next.lossDbPer100m = rows.map(([freqMHz, loss]) => ({ freqMHz, loss })).sort((a, b) => a.freqMHz - b.freqMHz);
       if (next.lossDbPer100m.some((row, i, all) => i && row.freqMHz <= all[i - 1].freqMHz)) return setEditError("Cable frequencies must be unique.");
+      next.vendor = next.manufacturer;
+      if (next.model !== part.model || next.manufacturer !== manufacturerOf(part)) delete next.itemCode;
+    } else {
+      try {
+        next = editPassivePart(type, part, {
+          ...next,
+          loss: type === "splitter" ? next.datasheetInsertionLossDb : next.lossDb,
+          couplingDb: next.couplingDb ?? "",
+          tap: next.tapLossDb,
+          through: next.throughLossDb,
+        }, next);
+      } catch (error) {
+        return setEditError(error.message);
+      }
     }
     if (mode === "update") {
-      const nodes = (plan.sources || []).filter((node) => node.kind === "das" && node.partId === part.id);
-      const cableIssues = cellularOf(plan).cables.flatMap((cable) => {
-        if (!nodes.some((node) => node.id === cable.from)) return [];
-        const port = String(cable.port || "out1").toLowerCase();
-        const match = /^out(\d+)$/.exec(port);
-        const invalid = type === "splitter" ? Boolean(match && Number(match[1]) > next.ways)
-          : type === "combiner" ? Boolean(match && Number(match[1]) > next.outputs)
-            : type === "coupler" ? !["through", "tap"].includes(port) : false;
-        return invalid ? [`${cable.id} uses ${cable.port || "an output"}`] : [];
-      });
-      if (cableIssues.length) return setEditError(`This update would invalidate connected ports: ${cableIssues.slice(0, 4).join(", ")}. Save as a new model or repair these connections first.`);
+      const issue = connectedPortIssue(next);
+      if (issue) return setEditError(issue);
     }
     const now = new Date().toISOString();
     if (mode === "new") next.id = `custom-${globalThis.crypto?.randomUUID?.() || `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`}`;
     next.revision = mode === "update" ? Number(part.revision || 0) + 1 : 1;
     next.updatedAt = now;
-    next.source = String(editValues.source || "").trim();
     next.imported = true;
-    mutate((p) => {
-      const c = cellularOf(p);
-      return { ...p, cellular: { ...c, prediction: undefined,
-        catalogue: { ...c.catalogue, [group]: { ...c.catalogue[group], [next.id]: next } } } };
-    });
+    saveProjectPart(next);
+    setMaker("all");
+    setQuery("");
     setChosen(next.id);
     setEditValues(null);
     setEditError("");
   };
+  const saveProjectPart = (next) => {
+    const sameModel = next.id === part.id;
+    const changedIdentity = next.model !== part.model || manufacturerOf(next) !== manufacturerOf(part);
+    const changedName = next.name !== part.name;
+    const removeLine = (value) => typeof value === "string"
+      ? value.split(/\r?\n/).filter((line) => line.split(",", 1)[0].trim() !== part.id).join("\n")
+      : value;
+    mutate((p) => {
+      const report = p.cellularReport;
+      return {
+        ...p,
+        cellular: { ...addImportedParts(p.cellular || {}, { [group]: { [next.id]: next } }), prediction: undefined },
+        ...(report && sameModel && (changedIdentity || changedName) && { cellularReport: {
+          ...report,
+          itemDescriptions: removeLine(report.itemDescriptions),
+          ...(changedIdentity && { itemCodes: removeLine(report.itemCodes) }),
+        } }),
+      };
+    });
+  };
   const useForProject = () => {
     const copy = { ...part, imported: true, source: part.source || "Built-in equipment profile", revision: 1, updatedAt: new Date().toISOString() };
-    mutate((p) => { const c = cellularOf(p); return { ...p, cellular: { ...c, prediction: undefined, catalogue: { ...c.catalogue, [group]: { ...c.catalogue[group], [part.id]: copy } } } }; });
+    saveProjectPart(copy);
   };
   const inUse = (id) =>
     type === "cable"
       ? cellularOf(plan).cables.some((c) => c.cableId === id)
       : (plan.sources || []).some((x) => x.kind === "das" && x.partId === id);
+  const cancelEdit = () => {
+    setEditValues(null);
+    setEditError("");
+  };
 
   useEffect(() => {
-    const onKey = (e) => e.key === "Escape" && onCancel();
+    const onKey = (e) => {
+      if (e.key !== "Escape") return;
+      if (editValues) cancelEdit();
+      else onCancel();
+    };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [onCancel]);
+  }, [editValues, onCancel]);
 
   const importFile = async (file) => {
     if (!file) return;
@@ -333,18 +384,28 @@ export default function PartPickerDialog({ tool, value, extras, plan, mutate, ca
       const { [id]: _gone, ...rest } = c.catalogue[group] || {}; // eslint-disable-line no-unused-vars
       return { ...p, cellular: { ...c, prediction: undefined, catalogue: { ...c.catalogue, [group]: rest } } };
     });
+  const resetPart = () => {
+    const issue = connectedPortIssue(DEFAULT_CATALOGUE[group][part.id]);
+    if (issue) return setEditError(issue);
+    removeImported(part.id);
+    setEditError("");
+  };
   const pick = (id) => onPick(id, type === "cable" ? { connectors, extraM } : undefined);
   const ok = (e) => {
     e?.preventDefault();
-    if (part) pick(part.id);
+    if (editValues && canUpdate) saveEdited("update");
+    if (!editValues && canPlace) pick(chosen);
   };
   // arrow keys move through the list
   const step = (e) => {
-    if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
+    if (editValues || (e.key !== "ArrowDown" && e.key !== "ArrowUp")) return;
     e.preventDefault();
     const i = shown.findIndex((p) => p.id === chosen);
     const next = shown[Math.max(0, Math.min(shown.length - 1, i + (e.key === "ArrowDown" ? 1 : -1)))];
-    if (next) setChosen(next.id);
+    if (next) {
+      setChosen(next.id);
+      setEditError("");
+    }
   };
   const template = () =>
     type === "cable"
@@ -363,6 +424,7 @@ export default function PartPickerDialog({ tool, value, extras, plan, mutate, ca
             <div className="pp-import">
               <button
                 type="button"
+                disabled={Boolean(editValues)}
                 onClick={() => fileInput.current?.click()}
                 title="Add parts from a CSV or Excel file in a template's format (parts or cables): each row goes to its own list"
               >
@@ -421,8 +483,12 @@ export default function PartPickerDialog({ tool, value, extras, plan, mutate, ca
                     role="option"
                     aria-selected={p.id === chosen}
                     className={p.id === chosen ? "selected" : ""}
-                    onClick={() => setChosen(p.id)}
-                    onDoubleClick={() => pick(p.id)}
+                    onClick={() => {
+                      if (editValues) return;
+                      setChosen(p.id);
+                      setEditError("");
+                    }}
+                    onDoubleClick={() => !editValues && p !== preview && pick(p.id)}
                   >
                     <strong>
                       {p.model || p.name}
@@ -459,6 +525,7 @@ export default function PartPickerDialog({ tool, value, extras, plan, mutate, ca
                 {editValues ? (
                   <div className="pp-edit-values" aria-label="Edit equipment values">
                     <strong>Edit values · {part.model || part.name}</strong>
+                    {canUpdate && <p className="hint">Updating this model applies the values to every part assigned to it in the project.</p>}
                     <div className="pp-edit-fields">
                       {editableFields.map((key) => (
                         <label key={key}>
@@ -475,91 +542,88 @@ export default function PartPickerDialog({ tool, value, extras, plan, mutate, ca
                     {editError && <p className="pp-report has-errors" role="alert">{editError}</p>}
                     <div className="pp-edit-actions">
                       <button type="button" onClick={() => saveEdited("new")}>Save as New Model</button>
-                      <button type="button" disabled={!projectPart} onClick={() => saveEdited("update")}>Update Custom Model</button>
-                      <button type="button" onClick={() => setEditValues(null)}>Done</button>
+                      {canUpdate && <button type="submit">
+                        {projectPart ? "Update Custom Model" : "Save Project Override"}
+                      </button>}
                     </div>
                   </div>
                 ) : (
                   <>
-                <div className="pp-title">
-                  <strong>{part.model || part.name}</strong>
-                  <span>{part.auto ? "" : manufacturerOf(part)}</span>
-                </div>
-                {part.imported && (
-                  <div className="pp-imported">
-                    <span>{builtIn(part.id) ? "Built-in model, with imported values." : "Imported into this project."}</span>
-                    <button
-                      type="button"
-                      disabled={!builtIn(part.id) && inUse(part.id)}
-                      title={
-                        builtIn(part.id)
-                          ? "Go back to the built-in values of this model"
-                          : inUse(part.id)
-                            ? "In use on the plan: change or delete those first"
-                            : "Remove this model from the project"
-                      }
-                      onClick={() => {
-                        removeImported(part.id);
-                        if (!builtIn(part.id)) setChosen(parts.find((p) => p.id !== part.id)?.id);
-                      }}
-                    >
-                      {builtIn(part.id) ? "Use built-in values" : "Remove"}
-                    </button>
-                  </div>
-                )}
-                <div className="pp-edit-actions">
-                  <button type="button" disabled={part.auto} onClick={openEdit}><Pencil size={14} aria-hidden="true" /> Edit Values</button>
-                  {builtIn(part.id) && !projectPart && <button type="button" onClick={useForProject}>Use for This Project</button>}
-                  {builtIn(part.id) && projectPart && <button type="button" onClick={() => removeImported(part.id)}>Reset to Defaults</button>}
-                </div>
-                <table className="pp-props">
-                  {propertiesOf(type, part, carrierMHz).map(([section, rows]) => (
-                    <tbody key={section}>
-                      <tr className="pp-section">
-                        <th colSpan={2}>{section}</th>
-                      </tr>
-                      {rows.map(([k, v]) => (
-                        <tr key={k}>
-                          <td className={k.startsWith("  ") ? "pp-sub" : ""}>{k.trim()}</td>
-                          <td>{v}</td>
-                        </tr>
+                    <div className="pp-title">
+                      <strong>{part.model || part.name}</strong>
+                      <span>{part.auto ? "" : manufacturerOf(part)}</span>
+                    </div>
+                    {!canPlace && <p className="hint">Approve this model in the DAS optimiser to place it on the plan.</p>}
+                    {projectPart && !builtIn(part.id) && (
+                      <div className="pp-imported">
+                        <span>Saved in this project.</span>
+                        <button
+                          type="button"
+                          disabled={inUse(part.id)}
+                          title={inUse(part.id) ? "In use on the plan: change or delete those first" : "Remove this model from the project"}
+                          onClick={() => {
+                            removeImported(part.id);
+                            setChosen(parts.find((p) => p.id !== part.id)?.id);
+                          }}
+                        >
+                          Remove
+                        </button>
+                      </div>
+                    )}
+                    <div className="pp-edit-actions">
+                      <button type="button" disabled={part.auto} onClick={openEdit}><Pencil size={14} aria-hidden="true" /> Edit Values</button>
+                      {builtIn(part.id) && !projectPart && <button type="button" onClick={useForProject}>Use for This Project</button>}
+                      {builtIn(part.id) && projectPart && <button type="button" onClick={resetPart}>Reset to Defaults</button>}
+                    </div>
+                    {editError && <p className="pp-report has-errors" role="alert">{editError}</p>}
+                    <table className="pp-props">
+                      {propertiesOf(type, part, carrierMHz).map(([section, rows]) => (
+                        <tbody key={section}>
+                          <tr className="pp-section">
+                            <th colSpan={2}>{section}</th>
+                          </tr>
+                          {rows.map(([k, v]) => (
+                            <tr key={k}>
+                              <td className={k.startsWith("  ") ? "pp-sub" : ""}>{k.trim()}</td>
+                              <td>{v}</td>
+                            </tr>
+                          ))}
+                        </tbody>
                       ))}
-                    </tbody>
-                  ))}
-                  {type === "cable" && (
-                    <tbody>
-                      <tr className="pp-section">
-                        <th colSpan={2}>Each new cable</th>
-                      </tr>
-                      <tr>
-                        <td>Connectors ({DEFAULT_CATALOGUE.connector.lossDb} dB each)</td>
-                        <td>
-                          <input
-                            type="number"
-                            min="0"
-                            step="1"
-                            className="pp-input"
-                            value={connectors}
-                            onChange={(e) => setConnectors(Math.max(0, Math.round(Number(e.target.value) || 0)))}
-                          />
-                        </td>
-                      </tr>
-                      <tr>
-                        <td>Extra length (m)</td>
-                        <td>
-                          <input
-                            type="number"
-                            min="0"
-                            step="0.5"
-                            className="pp-input"
-                            value={extraM}
-                            onChange={(e) => setExtraM(Math.max(0, Number(e.target.value) || 0))}
-                          />
-                        </td>
-                      </tr>
-                    </tbody>
-                  )}
-                </table>
+                      {type === "cable" && (
+                        <tbody>
+                          <tr className="pp-section">
+                            <th colSpan={2}>Each new cable</th>
+                          </tr>
+                          <tr>
+                            <td>Connectors ({DEFAULT_CATALOGUE.connector.lossDb} dB each)</td>
+                            <td>
+                              <input
+                                type="number"
+                                min="0"
+                                step="1"
+                                className="pp-input"
+                                value={connectors}
+                                onChange={(e) => setConnectors(Math.max(0, Math.round(Number(e.target.value) || 0)))}
+                              />
+                            </td>
+                          </tr>
+                          <tr>
+                            <td>Extra length (m)</td>
+                            <td>
+                              <input
+                                type="number"
+                                min="0"
+                                step="0.5"
+                                className="pp-input"
+                                value={extraM}
+                                onChange={(e) => setExtraM(Math.max(0, Number(e.target.value) || 0))}
+                              />
+                            </td>
+                          </tr>
+                        </tbody>
+                      )}
+                    </table>
                   </>
                 )}
               </>
@@ -570,12 +634,12 @@ export default function PartPickerDialog({ tool, value, extras, plan, mutate, ca
         </div>
         <footer className="dialog-actions part-picker-foot">
           <small className="hint">
-            {type === "cable"
+            {editValues ? "Save the project catalogue entry to use these values in the link budget and next prediction." : type === "cable"
               ? "Double-click a cable, or choose it and press OK, then draw the cables on the plan."
               : "Double-click a model, or choose it and press OK, then click on the plan to place it."}
           </small>
-          <button type="button" onClick={onCancel}>Cancel</button>
-          <button type="submit" className="primary" disabled={!part}>OK</button>
+          <button type="button" onClick={editValues ? cancelEdit : onCancel}>{editValues ? "Cancel edit" : "Cancel"}</button>
+          {!editValues && <button type="submit" className="primary" disabled={!canPlace}>OK</button>}
         </footer>
       </form>
     </div>

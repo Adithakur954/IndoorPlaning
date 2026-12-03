@@ -20,11 +20,12 @@ const getPanelMaxWidth = () =>
     Math.max(MIN_PANEL_WIDTH, window.innerWidth - 240 - 360),
   );
 import MapLegend from "../planner/MapLegend.jsx";
-import CellularPanel from "../planner/CellularPanel.jsx";
+import CellularPanel, { CellularAntennaInspector } from "../planner/CellularPanel.jsx";
 import CellularLegend from "../planner/CellularLegend.jsx";
 import { DasCableInspector, DasPartInspector, DasToolBar } from "../planner/DasInspector.jsx";
 import PartPickerDialog, { PART_TYPES } from "../planner/PartPickerDialog.jsx";
 import { DAS_TYPES } from "../../infra/cellular/das.js";
+import { BUILDING_EQUIPMENT_NAMES } from "../../infra/cellular/equipmentNames.js";
 import { cellularOf } from "../../infra/cellular/model.js";
 import PredictionPanel from "../planner/PredictionPanel.jsx";
 import OptimizationPanel from "../planner/OptimizationPanel.jsx";
@@ -574,6 +575,9 @@ export default function DesignPanel({
               />
             ) : obj ? (
               <>
+                {selected.type === "source" && obj.kind === "cellular" && (
+                  <CellularAntennaInspector plan={plan} antenna={obj} mutate={mutate} cellular={cellular} />
+                )}
                 {selected.type === "wall" && obj && !obj.curve && (
                   <div className="inspector-fields wall-constraint-controls">
                     <button type="button" onClick={() => addConstraint?.("dimension", obj.id)}>
@@ -598,9 +602,9 @@ export default function DesignPanel({
                     : selected.type === "dascable"
                       ? [] // DasCableInspector below
                     : selected.type === "source" && obj.kind === "das"
-                      ? ["name", "x", "z"]
+                      ? plan.equipmentNaming === BUILDING_EQUIPMENT_NAMES ? ["x", "z"] : ["name", "x", "z"]
                     : selected.type === "source" && workspace === "cellular"
-                      ? ["name", "x", "z", "heightM"] // the rest is in the Cellular panel
+                      ? ["x", "z"]
                     : selected.type === "source"
                       ? [
                           "name",
@@ -932,6 +936,7 @@ export default function DesignPanel({
                 )}
                 {selected.type === "source" && obj.kind === "das" && (
                   <>
+                    {plan.equipmentNaming === BUILDING_EQUIPMENT_NAMES && <p className="hint"><strong>{obj.name}</strong></p>}
                     <DasPartInspector plan={plan} part={obj} mutate={mutate} cellular={cellular} />
                     <button type="button" className="danger-text" onClick={deleteObj}>
                       Delete {obj.name} and its cables (Delete key)
@@ -940,11 +945,6 @@ export default function DesignPanel({
                 )}
                 {selected.type === "dascable" && (
                   <DasCableInspector plan={plan} cable={obj} mutate={mutate} cellular={cellular} onDelete={deleteObj} />
-                )}
-                {selected.type === "source" && obj.kind === "cellular" && (
-                  <button type="button" className="secondary-button" onClick={() => setPanelMode("cellular")}>
-                    Antenna model, sector, power and direction →
-                  </button>
                 )}
                 {selected.type === "source" && workspace === "wifi" && (
                   <div className="sectors">

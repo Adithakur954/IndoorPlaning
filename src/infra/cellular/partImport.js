@@ -248,3 +248,39 @@ export function addImportedParts(cellular, parts) {
   for (const group of Object.keys(EMPTY())) merged[group] = { ...(cat[group] || {}), ...(parts[group] || {}) };
   return { ...cellular, catalogue: merged };
 }
+
+// Loss fields use the same representation consumed by both RF engines.
+export function editPassivePart(type, part, fields, values = part) {
+  const model = fields.model.trim();
+  const name = fields.name.trim();
+  const manufacturer = fields.manufacturer.trim();
+  if (!model || !name || !manufacturer) throw Error("Enter a model number, name and manufacturer.");
+  const loss = (value) => typeof value === "string" && value.trim() === "" ? NaN : Number(value);
+  const insertion = loss(fields.loss);
+  const tap = loss(fields.tap);
+  const through = loss(fields.through);
+  const next = { ...values, model, name, manufacturer, vendor: manufacturer };
+  if (type === "splitter") {
+    const ideal = 10 * Math.log10(next.ways);
+    if (!Number.isFinite(insertion) || insertion < ideal)
+      throw Error(`Loss per output must be at least ${(Math.ceil(ideal * 100) / 100).toFixed(2)} dB for ${next.ways} outputs.`);
+    next.datasheetInsertionLossDb = insertion;
+    next.excessLossDb = insertion - ideal;
+  } else if (type === "coupler") {
+    const couplingDb = loss(fields.couplingDb ?? fields.tap);
+    if (!(couplingDb > 0 && couplingDb <= 40)) throw Error("Enter a coupling value above 0 and up to 40 dB.");
+    if (!(tap > 0 && tap <= 40 && through >= 0 && through < tap))
+      throw Error("Enter a tap loss above 0 and up to 40 dB and a through loss from 0 dB up to the tap loss.");
+    if (10 ** (-tap / 10) + 10 ** (-through / 10) > 1 + 1e-9)
+      throw Error("The through and tap losses would send out more power than the coupler receives.");
+    Object.assign(next, { couplingDb, tapLossDb: tap, throughLossDb: through });
+  } else {
+    if (!Number.isFinite(insertion) || insertion < 0) throw Error("Enter an insertion loss of 0 dB or more.");
+    next.lossDb = insertion;
+  }
+  if (name === part.name && part.model && part.model !== model) next.name = name.replace(part.model, model);
+  if (!fields.source) next.source = part.source?.startsWith("Project edit") ? part.source : ["Project edit", part.source].filter(Boolean).join(" · ");
+  if (model !== part.model || (part.manufacturer || part.vendor) && manufacturer !== (part.manufacturer || part.vendor))
+    delete next.itemCode;
+  return next;
+}

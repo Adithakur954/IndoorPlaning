@@ -47,6 +47,8 @@ export const DEFAULT_SETTINGS = {
   // how the map is coloured: "smooth" blends the colours between the edges (as
   // the design tool's legend), "bands" gives one flat colour per band
   mapStyle: "smooth",
+  // run a carrier's prediction again by itself a moment after the design changes (as Wi-Fi does)
+  autoPredict: true,
 };
 
 export const IBWAVE_RECEIVER_PRESET = { ueAntennaGainDbi: 2.1, ueBodyLossDb: 3 };

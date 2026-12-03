@@ -14,23 +14,26 @@ export default Field;
 
 // Number box that keeps what is being typed ("-", "0.", "-7") and passes on
 // only complete numbers, so negative values can be typed from scratch.
-function NumberInput({ value, onChange, step, min }) {
+function NumberInput({ value, onChange, step, min, placeholder, allowEmpty }) {
   const [text, setText] = useState(String(value ?? ""));
   useEffect(() => {
     // follow outside changes, but never overwrite a half-typed number
-    if (Number(text) !== Number(value) || text === "")
-      setText(String(value ?? ""));
+    const next = String(value ?? "");
+    if (next === "" || text === "" || Number(text) !== Number(next)) setText(next);
   }, [value]); // eslint-disable-line react-hooks/exhaustive-deps
   return (
     <input
       type="number"
       step={step}
       min={min}
+      placeholder={placeholder}
       value={text}
       onChange={(e) => {
         setText(e.target.value);
         const n = Number(e.target.value);
-        if (e.target.value !== "" && Number.isFinite(n)) onChange(n);
+        if (e.target.value === "") {
+          if (allowEmpty && !e.target.validity.badInput) onChange("");
+        } else if (Number.isFinite(n)) onChange(n);
       }}
       onBlur={() => setText(String(value ?? ""))}
     />
@@ -48,6 +51,7 @@ function Field({
   optionLabels, // optional { value: text shown } for the options
   measurement = null,
   allowEmpty = false,
+  placeholder,
 }) {
   const unit = useMeasurementUnit();
   const isLength = type === "number" && (measurement === "length" || /\(m\)$/.test(label));
@@ -123,12 +127,15 @@ function Field({
           onChange={handleChange}
           step={displayStep}
           min={displayMin}
+          placeholder={placeholder}
+          allowEmpty={allowEmpty}
         />
       ) : (
         <input
           type={type}
           step={step}
           min={min}
+          placeholder={placeholder}
           value={value ?? ""}
           onChange={(e) => onChange(e.target.value)}
         />

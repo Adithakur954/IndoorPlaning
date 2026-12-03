@@ -4,7 +4,8 @@ import { bbox, boundaryAreas, inside, pointsOf } from "./geometry.js";
 import { buildWalls } from "./wallGraph.js";
 import { heatmapCanvas } from "./heatmapImage.js";
 import { materialColors, materialLabels } from "../config/materialColors.js";
-import { equipmentSymbol } from "../infra/cellular/equipmentSymbols.js";
+import { drawSymbolCanvas, symbolPart } from "../infra/cellular/editorSymbols.js";
+import { dasCatalogue } from "../infra/cellular/das.js";
 
 const PX_PER_M = 40;
 const MARGIN_M = 1;
@@ -36,6 +37,7 @@ export async function renderFloorImage({
   scaleBar = false,
 }) {
   const rooms = plan.rooms.filter((r) => r.floorId === floorId);
+  const catalogue = dasCatalogue(plan);
   const areas = [...rooms, ...boundaryAreas(plan, floorId)];
   const walls = buildWalls(plan, floorId);
   const points = [
@@ -310,22 +312,24 @@ export async function renderFloorImage({
   for (const ap of aps) {
     const cx = X(ap.x),
       cy = Z(ap.z);
-    const symbol = ap.kind === "das" || ap.kind === "cellular" ? equipmentSymbol(ap) : null;
-    ctx.beginPath();
-    if (symbol && !symbol.round) ctx.rect(cx - 8, cy - 8, 16, 16);
-    else ctx.arc(cx, cy, 8, 0, Math.PI * 2);
-    ctx.fillStyle = ap.color || symbol?.color || "#111827";
-    ctx.fill();
-    ctx.lineWidth = 2.5;
-    ctx.strokeStyle = "#ffffff";
-    ctx.stroke();
-    if (symbol) {
-      ctx.lineWidth = 1.6;
-      ctx.beginPath();
-      for (const [[x, y], ...points] of symbol.strokes) {
-        ctx.moveTo(cx + x * 8, cy + y * 8);
-        for (const [px, py] of points) ctx.lineTo(cx + px * 8, cy + py * 8);
+    if (ap.kind === "das" || ap.kind === "cellular") {
+      // a feed / sector colour shows as a ring around the symbol
+      if (ap.color) {
+        ctx.beginPath();
+        ctx.arc(cx, cy, 12.5, 0, Math.PI * 2);
+        ctx.lineWidth = 3;
+        ctx.strokeStyle = ap.color;
+        ctx.stroke();
       }
+      // the floor plan editor's symbol (splitter outputs, coupler dB, BTS ...)
+      drawSymbolCanvas(ctx, ap, symbolPart(ap, catalogue), cx, cy, 9, 2);
+    } else {
+      ctx.beginPath();
+      ctx.arc(cx, cy, 8, 0, Math.PI * 2);
+      ctx.fillStyle = ap.color || "#111827";
+      ctx.fill();
+      ctx.lineWidth = 2.5;
+      ctx.strokeStyle = "#ffffff";
       ctx.stroke();
     }
     if (ap.name || ap.id) equipmentLabels.push({ text: ap.name || ap.id, x: cx, y: cy });

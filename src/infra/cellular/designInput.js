@@ -4,6 +4,7 @@ import { bandProblems, patternFor } from "./antennaPattern.js";
 import { bandEntry, patternFileFor } from "./antennaPattern.js";
 import { carrierLabel, resourceBlocksFor, rsrpOffsetDb } from "./bands.js";
 import { dasCatalogue } from "./das.js";
+import { syncEquipmentNames } from "./equipmentNames.js";
 import { cellularOf, defaultAntennaModel } from "./model.js";
 
 export function parseDasMounts(text) {
@@ -90,11 +91,11 @@ export function dasDesignInput(plan, carrierId, floorId, options = {}) {
 }
 
 export function applyDasDesign(plan, design) {
-  return {
+  return syncEquipmentNames(plan, {
     ...plan,
     sources: [...plan.sources.filter((item) => !["cellular", "das"].includes(item.kind)), ...design.sources],
     cellular: { ...plan.cellular, cables: design.cables },
-  };
+  });
 }
 
 export function dasBudgetInput(plan, carrier) {

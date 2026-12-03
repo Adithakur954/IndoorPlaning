@@ -271,15 +271,14 @@ export async function buildSceneFiles(plan, options = {}) {
       if (floor === top)
         meshes.polygon("ceiling", "concrete", pts, y0 + height);
     }
-    if (!outlines.length)
-      for (const room of rooms) {
-        if (nestedInside.has(room.id)) continue;
-        const pts = pointsOf(room),
-          height = Number(room.height) || 3;
-        meshes.polygon("slab", "concrete", pts, y0, room.holes || []);
-        if (floor === top)
-          meshes.polygon("ceiling", "concrete", pts, y0 + height, room.holes || []);
-      }
+    for (const room of rooms) {
+      if (!room.outdoorSlab && (outlines.length || nestedInside.has(room.id))) continue;
+      const pts = pointsOf(room),
+        height = Number(room.height) || 3;
+      meshes.polygon("slab", "concrete", pts, y0, room.holes || []);
+      if (floor === top && !room.outdoorSlab)
+        meshes.polygon("ceiling", "concrete", pts, y0 + height, room.holes || []);
+    }
     // Walls: shared walls, walls on the boundary and walls of rooms inside
     // other rooms are merged into one wall each (see wallGraph.js).
     for (const wall of buildWalls(plan, floor.id)) {

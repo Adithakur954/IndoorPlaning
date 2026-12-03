@@ -4,6 +4,7 @@ import React, { useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import packageJson from "../../package.json";
 import { initialPlan } from "../models/plan.js";
+import { BUILDING_EQUIPMENT_NAMES } from "../infra/cellular/equipmentNames.js";
 import idaIcon from "../assets/ida-file-icon.svg";
 import {
   createProject,
@@ -70,7 +71,18 @@ export default function ProjectsPage() {
   useEffect(() => { refresh(); }, []);
   const activeWorkspace = workspace || licensed[0] || null;
   const create = () => setCreating(true);
-  const finishCreate = async (name) => { setCreating(false); try { const p = await createProject(name, { ...initialPlan(), projectType: activeWorkspace }); navigate(`/projects/${encodeURIComponent(p.id)}/design`); } catch (e) { setMessage(e.message); } };
+  const finishCreate = async (name) => {
+    setCreating(false);
+    try {
+      const p = await createProject(name, {
+        ...initialPlan(), projectType: activeWorkspace,
+        ...(activeWorkspace === "cellular" && { equipmentNaming: BUILDING_EQUIPMENT_NAMES }),
+      });
+      navigate(`/projects/${encodeURIComponent(p.id)}/design`);
+    } catch (e) {
+      setMessage(e.message);
+    }
+  };
   const remove = async (p) => { if (!window.confirm(`Delete “${p.name}”?`)) return; try { await deleteProject(p.id); await refresh(); } catch (e) { setMessage(e.message); } };
   const rename = async (p) => { const name = window.prompt("Project name", p.name)?.trim(); if (!name || name === p.name) return; try { const current = await getProject(p.id); await saveProject(p.id, name, current.plan, current.updatedAt); await refresh(); } catch (e) { setMessage(e.message); } };
   const duplicate = async (p) => { try { const current = await getProject(p.id); const copy = await createProject(`${p.name} copy`, current.plan); await refresh(); navigate(`/projects/${encodeURIComponent(copy.id)}/design`); } catch (e) { setMessage(e.message); } };

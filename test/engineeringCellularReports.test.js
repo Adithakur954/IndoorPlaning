@@ -158,3 +158,20 @@ test("sector colours follow connected antennas through shared and separate feede
   assert.deepEqual(floorTopology([...nodes.values()], cables).map((col) => col.map((node) => node.id)),
     [["bts"], ["mid", "unused"], ["a1", "a2"]]);
 });
+
+test("BOQ quantities show whole counts without a trailing decimal point and metres with two decimals", async () => {
+  const { cellularEngineeringWorkbook, quantityFormat } = await import("../src/infra/cellular/reportBoqWorkbook.js");
+  assert.equal(quantityFormat("nos", [1, 0, 1]), "#,##0");
+  assert.equal(quantityFormat("nos", [2.5]), "#,##0.##");
+  assert.equal(quantityFormat("m", [10]), "#,##0.00");
+  const data = await buildCellularReportData({ project: { name: "Formats", plan: dasPlan() }, settings: reportSettings({}), selection: { reports: ["boq"] } });
+  for (const bytes of [await cellularWorkbook(data, "boq"), await cellularEngineeringWorkbook(data, { reports: ["boq"] })]) {
+    const book = new Excel.Workbook();
+    await book.xlsx.load(Buffer.from(bytes));
+    // every whole-number count cell uses the whole-number format
+    book.eachSheet((ws) => ws.eachRow((row) => row.eachCell((cell) => {
+      const v = typeof cell.value === "number" ? cell.value : cell.value?.result;
+      if (Number.isInteger(v) && /0\.##$/.test(cell.numFmt || "")) assert.fail(`${ws.name}!${cell.address} shows ${v} as "${v}."`);
+    })));
+  }
+});

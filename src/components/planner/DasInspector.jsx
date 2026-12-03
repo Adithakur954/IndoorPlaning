@@ -2,6 +2,8 @@
 // with what the network gives at the band chosen in Prediction.
 import React from "react";
 import Field from "../ui/Field.jsx";
+import RadioUnitsEditor from "./RadioUnitsEditor.jsx";
+import { formatLength, useMeasurementUnit } from "../../utils/measurementUnits.jsx";
 import { carrierLabel } from "../../infra/cellular/bands.js";
 import { DEFAULT_CATALOGUE } from "../../infra/cellular/engine/catalogue.js";
 import { couplerTapLossDb, couplerThroughLossDb, splitterLossDb } from "../../infra/cellular/engine/passive.js";
@@ -9,9 +11,11 @@ import { cellularOf } from "../../infra/cellular/model.js";
 import {
   DAS_TYPES,
   DEFAULT_SOURCE_POWER_DBM,
+  cableLengthM,
   cableRoute3D,
   connectorOf,
   dasCatalogue,
+  dasEquipmentOptions,
   outputPorts,
   portsOf,
 } from "../../infra/cellular/das.js";
@@ -31,7 +35,9 @@ export function DasPartInspector({ plan, part, mutate, cellular }) {
   const input = c.cables.find((x) => x.to === part.id);
   const name = (id) => plan.sources.find((s) => s.id === id)?.name || "?";
   const das = cellular?.budget;
-  const inDbm = das?.nodeInputDbm[part.id];
+  const inDbm = das?.nodeInputDbm?.[part.id];
+  const choices = dasEquipmentOptions(plan, part.dasType, part.partId);
+  const model = choices.find((item) => item.id === part.partId);
   return (
     <div className="inspector-fields">
       <p className="hint">
@@ -53,32 +59,31 @@ export function DasPartInspector({ plan, part, mutate, cellular }) {
         ) : (
           <p className="hint">Add a band in Network &amp; RF to set this source's output power.</p>
         ))}
+      {part.dasType === "source" && (
+        <RadioUnitsEditor
+          part={part}
+          onChange={(next) => mutate((p) => ({ ...p, sources: p.sources.map((s) => (s.id === part.id ? next : s)) }))}
+        />
+      )}
       {part.dasType === "splitter" && (
-        <div className="segmented" role="group" aria-label="Splitter outputs">
-          {Object.values(dasCatalogue(plan).splitters).map((sp) => (
-            <button
-              key={sp.id}
-              type="button"
-              className={part.partId === sp.id ? "active" : ""}
-              disabled={outputs.length > sp.ways}
-              title={`${sp.name} ${sp.model || ""}: ${fmt(splitterLossDb(sp))} dB per output`}
-              onClick={() => patch({ partId: sp.id })}
-            >
-              {sp.ways}-way · {fmt(splitterLossDb(sp))} dB
-            </button>
-          ))}
-        </div>
+        <Field label="Splitter model" value={part.partId || "s2"}
+          options={choices.filter((sp) => sp.id === part.partId || outputs.length <= sp.ways).map((sp) => sp.id)}
+          optionLabels={Object.fromEntries(choices.map((sp) => [
+            sp.id, `${sp.model || sp.name} · ${sp.ways}-way · ${fmt(splitterLossDb(sp))} dB per output`,
+          ]))}
+          onChange={(v) => patch({ partId: v })}
+        />
       )}
       {part.dasType === "coupler" && (
         <>
           <Field
-            label="Coupling"
+            label="Coupler model"
             value={part.partId || "c10"}
-            options={Object.keys(dasCatalogue(plan).couplers)}
+            options={choices.map((cp) => cp.id)}
             optionLabels={Object.fromEntries(
-              Object.values(dasCatalogue(plan).couplers).map((cp) => [
+              choices.map((cp) => [
                 cp.id,
-                `${cp.couplingDb} dB: tap −${fmt(couplerTapLossDb(cp))} dB, through −${fmt(couplerThroughLossDb(cp))} dB`,
+                `${cp.model || cp.name} · tap ${fmt(couplerTapLossDb(cp))} dB, through ${fmt(couplerThroughLossDb(cp))} dB`,
               ]),
             )}
             onChange={(v) => patch({ partId: v })}
@@ -88,11 +93,11 @@ export function DasPartInspector({ plan, part, mutate, cellular }) {
       )}
       {part.dasType === "combiner" && (
         <Field
-          label="Combiner"
+          label="Combiner model"
           value={part.partId || "cm21"}
-          options={Object.values(dasCatalogue(plan).inline).filter((x) => x.model || x.imported).map((x) => x.id)}
+          options={choices.filter((x) => x.model || x.imported).map((x) => x.id)}
           optionLabels={Object.fromEntries(
-            Object.values(dasCatalogue(plan).inline).filter((x) => x.model || x.imported).map((x) => [x.id, `${x.model || x.name}: −${fmt(x.lossDb)} dB`]),
+            choices.map((x) => [x.id, `${x.model || x.name} · ${fmt(x.lossDb)} dB loss`]),
           )}
           onChange={(v) => patch({ partId: v })}
         />
@@ -120,27 +125,18 @@ export function DasPartInspector({ plan, part, mutate, cellular }) {
           At {carrierLabel(carrier)}: {fmt(inDbm)} dBm {part.dasType === "source" ? "output" : "arriving at this part"}.
         </p>
       )}
-      {das?.errors.map((e) => (
+      {das?.errors?.map((e) => (
         <p key={e} className="warn">
           {e}
         </p>
       ))}
-      {sourceNote(
-        part.dasType === "splitter"
-          ? dasCatalogue(plan).splitters[part.partId]
-          : part.dasType === "coupler"
-            ? dasCatalogue(plan).couplers[part.partId]
-            : part.dasType === "combiner"
-              ? dasCatalogue(plan).inline[part.partId]
-              : part.dasType === "riser"
-                ? dasCatalogue(plan).risers[part.partId]
-                : null,
-      )}
+      {sourceNote(model)}
     </div>
   );
 }
 
 export function DasCableInspector({ plan, cable, mutate, cellular, onDelete }) {
+  const unit = useMeasurementUnit();
   const carrier = activeCarrier(plan, cellular);
   const name = (id) => plan.sources.find((s) => s.id === id)?.name || "?";
   const from = plan.sources.find((s) => s.id === cable.from);
@@ -157,6 +153,7 @@ export function DasCableInspector({ plan, cable, mutate, cellular, onDelete }) {
   // what makes the route uncertain: missing floors, invalid levels, a floor change without a riser point
   const routeIssues = cableRoute3D(plan, cable).issues || [];
   const hasSpecifiedLength = Number.isFinite(cable.specifiedLengthM) && cable.specifiedLengthM >= 0;
+  const autoLengthM = hasSpecifiedLength ? null : cableLengthM(plan, cable);
   const ports = from ? outputPorts(plan, from) : [];
   return (
     <div className="inspector-fields">
@@ -184,6 +181,7 @@ export function DasCableInspector({ plan, cable, mutate, cellular, onDelete }) {
         type="number"
         min={0}
         allowEmpty
+        placeholder={Number.isFinite(autoLengthM) ? `Auto · ${formatLength(autoLengthM, unit)}` : undefined}
         value={hasSpecifiedLength ? cable.specifiedLengthM : ""}
         onChange={(v) => patch({ specifiedLengthM: String(v).trim() === "" ? null : Math.max(0, Number(v) || 0) })}
       />

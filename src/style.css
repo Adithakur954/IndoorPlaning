@@ -735,6 +735,7 @@ small {
 }
 .main-editor-content:not([hidden]) {
   display: flex;
+  flex-direction: column;
   flex: 1;
   min-width: 0;
   min-height: 0;
@@ -4579,6 +4580,89 @@ p.warn {
 .das-inspector-note {
   margin: 0;
   color: #46605a;
+}
+/* radio units of a BTS (design plan and floor plan inspectors) */
+.radio-units {
+  display: grid;
+  gap: 6px;
+  padding: 8px 0;
+  border-top: 1px solid #e6eeeb;
+  border-bottom: 1px solid #e6eeeb;
+}
+.radio-units-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  color: #1f3a33;
+}
+.radio-units-head button {
+  height: 26px;
+  padding: 0 8px;
+  font-size: 12px;
+}
+.radio-units .hint {
+  margin: 0;
+}
+.radio-unit {
+  border: 1px solid #dce7e2;
+  border-radius: 6px;
+  background: #fbfdfc;
+}
+.radio-unit > summary {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 8px;
+  cursor: pointer;
+  color: #1f3a33;
+  font-weight: 600;
+  font-size: 12px;
+}
+.radio-unit > summary span {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.radio-unit > summary em {
+  font-style: normal;
+  font-weight: 500;
+  font-size: 11px;
+  color: #b45309;
+}
+.radio-unit-fields {
+  display: grid;
+  gap: 8px;
+  padding: 4px 8px 10px;
+}
+.radio-unit-fields label {
+  display: grid;
+  gap: 4px;
+  color: #5b746d;
+  font-size: 12px;
+}
+.radio-unit-fields .ru-add {
+  display: flex;
+  gap: 4px;
+}
+.radio-unit-fields .ru-add input {
+  flex: 1;
+  min-width: 0;
+}
+.radio-unit-fields .ru-add button {
+  height: 30px;
+  padding: 0 8px;
+  font-size: 12px;
+}
+.radio-unit-fields input,
+.radio-unit-fields select {
+  box-sizing: border-box;
+  width: 100%;
+  height: 30px;
+  padding: 0 8px;
+  font-size: 12.5px;
 }
 .das-inspector-actions {
   display: flex;

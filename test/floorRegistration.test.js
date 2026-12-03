@@ -1,7 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { floorImageTiles, registerFloorDrawing } from "../src/utils/floorRegistration.js";
-import { floorSourceLabels } from "../src/infra/cellular/floorLabels.js";
 
 test("registration preserves the shared outline and matches the raster, floor geometry and equipment", () => {
   const fixed = { id: "outline", floorId: "2", points: [{ x: 1, z: 1 }, { x: 9, z: 1 }, { x: 9, z: 11 }] };
@@ -35,18 +34,4 @@ test("registration preserves the shared outline and matches the raster, floor ge
   assert.deepEqual(restored.images["2"].registration.z, [[0, 0], [0.5, 0.5], [1, 1]]);
   assert.deepEqual(restored.rooms, plan.rooms);
   assert.throws(() => registerFloorDrawing(plan, "2", { x, z: [[1, 11], [9, 1]] }), /preserve the order/);
-});
-
-test("floor labels are short, unique and stable when the source array is reordered", () => {
-  const sources = [
-    { id: "a", kind: "cellular", name: "2F-A22" },
-    { id: "s", kind: "das", name: "2F-SP19" },
-    { id: "coupler", kind: "das", name: "2F-CP105" },
-    { id: "r", kind: "das", dasType: "riser", name: "2F S1 Shaft R · 4" },
-    { id: "manual", kind: "das", name: "SP1" },
-  ];
-  const labels = new Map([["a", "A22"], ["s", "SP2"], ["coupler", "CP1"], ["r", "Shaft R"], ["manual", "SP1"]]);
-  assert.deepEqual(floorSourceLabels(sources), labels);
-  assert.deepEqual(floorSourceLabels(sources.toReversed()), labels);
-  assert.equal(sources[0].name, "2F-A22");
 });

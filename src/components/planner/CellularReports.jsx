@@ -124,7 +124,8 @@ export default function CellularReports({ plan, onClose, captureProject, onSaveS
   const ready = {
     design: plan.floors.length > 0, cableSchedule: plan.floors.length > 0,
     boq: plan.floors.length > 0, model3d: plan.floors.length > 0, feasibility: hasSurvey, costing: hasRates,
-    link: selectedCarriers.length > 0, coverage: readyCarriers.length > 0 && readyCarriers.length === selectedCarriers.length,
+    // no carrier ticked: the link budget covers every carrier of the project
+    link: selectedCarriers.length > 0 || (available.length > 0 && !selected.some((id) => coverageKeys.has(id))), coverage: readyCarriers.length > 0 && readyCarriers.length === selectedCarriers.length,
     coverageBook: readyCarriers.length > 0 && readyCarriers.length === selectedCarriers.length,
     comparison: readyCarriers.length > 1 && readyCarriers.length === selectedCarriers.length,
     compliance: readyCarriers.length > 0 && readyCarriers.length === selectedCarriers.length,
@@ -167,7 +168,7 @@ export default function CellularReports({ plan, onClose, captureProject, onSaveS
   );
   async function download() {
     setError("");
-    setStatus("Saving the design revisionâ€¦");
+    setStatus("Saving the design revision…");
     try {
       const snapshot = await captureProject();
       const { exportCellularReports } = await import("../../infra/cellular/reportExport.js");

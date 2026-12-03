@@ -2,7 +2,9 @@
 // positions and ambiguous (diagonal) floor changes.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { cableLengthEstimated, cableLengthM, cableRoute3D } from "../src/infra/cellular/das.js";
+import { cableLengthEstimated, cableLengthM, cableRoute3D, dasEquipmentOptions, newDasPart } from "../src/infra/cellular/das.js";
+import { couplerTapLossDb, couplerThroughLossDb, splitterLossDb } from "../src/infra/cellular/engine/passive.js";
+import { editPassivePart } from "../src/infra/cellular/partImport.js";
 
 const near = (a, b, tol = 1e-9) => assert.ok(Math.abs(a - b) <= tol, `expected ${b}, got ${a}`);
 const base = (extra = {}) => ({
@@ -75,4 +77,38 @@ test("stated connector positions move the cable ends to the ports", () => {
   near(route.points.at(-1).z, 0.1);
   // 0.1 up to the route height, 5.8 along, 0.1 across to the antenna's port
   near(cableLengthM(plan, c), 0.1 + Math.hypot(5.8, 0.1));
+});
+
+test("approved project equipment appears in placement while an assigned legacy model stays visible", () => {
+  const plan = base({ cellular: {
+    catalogue: {
+      splitters: { "sp0642-2w": { id: "sp0642-2w", ways: 2, model: "Frog 2-way" } },
+      inline: { "project-combiner": { id: "project-combiner", model: "Frog 4x4" } },
+    },
+    optimizationParts: { mode: "approved", splitters: ["sp0642-2w"] },
+  } });
+  assert.deepEqual(dasEquipmentOptions(plan, "splitter").map((part) => part.model), ["Frog 2-way"]);
+  assert.deepEqual(dasEquipmentOptions(plan, "splitter", "s2").map((part) => part.id), ["sp0642-2w", "s2"]);
+  assert.equal(newDasPart(plan, "splitter", "g", { x: 0, z: 0 }, "sp", { partId: "s2" }).partId, "sp0642-2w");
+  assert.equal(newDasPart(plan, "combiner", "g", { x: 0, z: 0 }, "cm").partId, "project-combiner");
+});
+
+test("editing a passive model updates the loss fields used by the calculators", () => {
+  const fields = { model: "New model", name: "Splitter Old model", manufacturer: "New manufacturer", loss: "7.2" };
+  const original = { id: "sp", ways: 4, model: "Old model", name: fields.name, excessLossDb: 0.6, itemCode: "old-code" };
+  const splitter = editPassivePart("splitter", original, fields);
+  assert.equal(splitter.id, original.id);
+  assert.equal(splitter.name, "Splitter New model");
+  assert.equal(splitter.itemCode, undefined);
+  assert.equal(splitterLossDb(splitter), 7.2);
+  assert.throws(() => editPassivePart("splitter", original, { ...fields, loss: "5" }), /must be at least/);
+  const coupler = editPassivePart("coupler", { id: "cp", couplingDb: 7 }, { ...fields, tap: "7", through: "1.6" });
+  assert.equal(couplerTapLossDb(coupler), 7);
+  assert.equal(couplerThroughLossDb(coupler), 1.6);
+  const editedCoupler = editPassivePart("coupler", coupler, { ...fields, couplingDb: "6", tap: "7", through: "1.6" }, { ...coupler, maxPowerW: 50 });
+  assert.equal(editedCoupler.couplingDb, 6);
+  assert.equal(couplerTapLossDb(editedCoupler), 7);
+  assert.equal(editedCoupler.maxPowerW, 50);
+  assert.throws(() => editPassivePart("coupler", coupler, { ...fields, couplingDb: "6", tap: "7", through: "0.1" }), /more power/);
+  assert.equal(editPassivePart("combiner", { id: "cm", lossDb: 3.8 }, fields).lossDb, 7.2);
 });

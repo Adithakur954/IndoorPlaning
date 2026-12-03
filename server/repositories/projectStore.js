@@ -11,6 +11,8 @@ export const validPlan = (plan) =>
     Array.isArray(plan.rooms),
   );
 
+export const RADIO_UNIT_OPTION_KINDS = ["operator", "technology", "band", "frequency"];
+
 // Portable schema: the future Tauri backend can open this same database.
 export function openProjectStore({ databaseFile, legacyFile }) {
   mkdirSync(path.dirname(databaseFile), { recursive: true });
@@ -32,7 +34,7 @@ export function openProjectStore({ databaseFile, legacyFile }) {
     );
     transaction(() => {
       const version = db.prepare("PRAGMA user_version").get().user_version;
-      if (version > 2)
+      if (version > 3)
         throw new Error(`Unsupported project database version: ${version}`);
       if (version === 0)
         db.exec(`
@@ -78,6 +80,19 @@ export function openProjectStore({ databaseFile, legacyFile }) {
             PRIMARY KEY(equipment_id, revision)
           ) STRICT;
           PRAGMA user_version = 2;
+        `);
+      }
+      // the choices of the radio unit form (operator, technology, band,
+      // frequency) that users added; shared by every project
+      if ((db.prepare("PRAGMA user_version").get().user_version) === 2) {
+        db.exec(`
+          CREATE TABLE radio_unit_options (
+            kind TEXT NOT NULL CHECK(kind IN ('operator','technology','band','frequency')),
+            value TEXT NOT NULL CHECK(length(trim(value)) > 0 AND length(value) <= 80),
+            created_at TEXT NOT NULL,
+            PRIMARY KEY(kind, value)
+          ) STRICT;
+          PRAGMA user_version = 3;
         `);
       }
     });
@@ -292,6 +307,23 @@ export function openProjectStore({ databaseFile, legacyFile }) {
           if (current.revision !== Number(expectedRevision)) throw new Error("Equipment changed since it was loaded. Reload it before deleting.");
           return Boolean(db.prepare("DELETE FROM equipment_catalogue WHERE id = ?").run(id).changes);
         });
+      },
+      listRadioUnitOptions() {
+        const out = { operator: [], technology: [], band: [], frequency: [] };
+        for (const row of db.prepare("SELECT kind, value FROM radio_unit_options ORDER BY kind, created_at, value").all()) out[row.kind].push(row.value);
+        return out;
+      },
+      addRadioUnitOption(kind, value) {
+        const text = String(value ?? "").trim();
+        if (!RADIO_UNIT_OPTION_KINDS.includes(kind)) throw new Error("Unknown radio unit option list.");
+        if (!text || text.length > 80) throw new Error("Enter a value of 1 to 80 characters.");
+        if (kind === "frequency" && !(Number(text) > 0)) throw new Error("A frequency is a number of MHz above 0.");
+        db.prepare("INSERT INTO radio_unit_options(kind, value, created_at) VALUES (?, ?, ?) ON CONFLICT(kind, value) DO NOTHING")
+          .run(kind, kind === "frequency" ? String(Number(text)) : text, new Date().toISOString());
+        return this.listRadioUnitOptions();
+      },
+      deleteRadioUnitOption(kind, value) {
+        return Boolean(db.prepare("DELETE FROM radio_unit_options WHERE kind = ? AND value = ?").run(kind, String(value ?? "")).changes);
       },
       close: () => db.close(),
     };

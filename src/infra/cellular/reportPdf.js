@@ -3,7 +3,8 @@ import { renderFloorImage, bandLabel } from "../../utils/reportImages.js";
 import { rangesColorFn } from "../../utils/heatmapImage.js";
 import { carrierHeading, signalName } from "./reportData.js";
 import { PAGE_SIZES, documentControlRows, sectionOn } from "../export/reportCentre.js";
-import { equipmentSymbol, equipmentSymbols } from "./equipmentSymbols.js";
+import { equipmentSymbol } from "./equipmentSymbols.js";
+import { symbolKind, symbolPart, symbolShapes, SYMBOL_COLORS } from "./editorSymbols.js";
 import { reportSectorStyles, trunkBranches } from "./reportTopology.js";
 import { schematicFeeds } from "./schematicWires.js";
 import { sourceNetworkLayouts } from "./reportNetworkLayout.js";
@@ -125,7 +126,7 @@ async function documentFor(data, title, { drawing = false } = {}) {
     return y - lineHeight;
   }
   await control();
-  return { pdf, page, text, paragraph, picture, save, font };
+  return { pdf, page, text, paragraph, picture, save, font, bold };
 }
 
 function designRoutes(data, floorId, styles) {
@@ -183,25 +184,36 @@ function rowsPage(doc, heading, subheading, columns, rows) {
 const floorOf = (data, id) => data.floors.find((floor) => floor.id === id)?.name || "Unassigned";
 const white = rgb(1, 1, 1);
 const pdfColor = (hex) => rgb(...[1, 3, 5].map((offset) => parseInt(hex.slice(offset, offset + 2), 16) / 255));
-function symbolAt(page, symbol, x, y, radius = 7) {
-  const color = pdfColor(symbol.color);
-  if (symbol.round) page.drawCircle({ x, y, size: radius, color });
-  else page.drawRectangle({ x: x - radius, y: y - radius, width: 2 * radius, height: 2 * radius, color });
-  for (const stroke of symbol.strokes) for (let i = 1; i < stroke.length; i++) {
-    const [ax, ay] = stroke[i - 1], [bx, by] = stroke[i];
-    page.drawLine({ start: { x: x + ax * radius, y: y - ay * radius }, end: { x: x + bx * radius, y: y - by * radius }, thickness: 1.15, color: white });
+// The floor plan editor's symbol (editorSymbols.js) at (x, y) on a PDF page.
+const shapeColor = (value) => value === "white" ? white : pdfColor(value);
+function symbolAt(doc, page, node, catalogue, x, y, radius = 7) {
+  const part = symbolPart(node, catalogue);
+  for (const s of symbolShapes(node, part, radius, radius * 0.2)) {
+    if (s.type === "circle")
+      page.drawCircle({ x: x + s.cx, y: y - s.cy, size: s.r, color: shapeColor(s.fill), borderColor: shapeColor(s.stroke), borderWidth: s.width });
+    else if (s.type === "rect") {
+      const r = Math.min(s.rx, s.w / 2, s.h / 2), x0 = s.x, y0 = s.y, x1 = s.x + s.w, y1 = s.y + s.h;
+      const d = `M${x0 + r} ${y0}H${x1 - r}Q${x1} ${y0} ${x1} ${y0 + r}V${y1 - r}Q${x1} ${y1} ${x1 - r} ${y1}H${x0 + r}Q${x0} ${y1} ${x0} ${y1 - r}V${y0 + r}Q${x0} ${y0} ${x0 + r} ${y0}Z`;
+      page.drawSvgPath(d, { x, y, color: shapeColor(s.fill), borderColor: shapeColor(s.stroke), borderWidth: s.width });
+    } else if (s.type === "path")
+      page.drawSvgPath(s.d.map((line) => line.map(([px, py], i) => `${i ? "L" : "M"}${px} ${py}`).join("")).join(""),
+        { x, y, borderColor: shapeColor(s.stroke), borderWidth: s.width, borderLineCap: 1 });
+    else {
+      const text = clean(s.text), w = doc.bold.widthOfTextAtSize(text, s.size);
+      page.drawText(text, { x: x + s.x - w / 2, y: y - s.y - s.size * 0.35, size: s.size, font: doc.bold, color: shapeColor(s.fill) });
+    }
   }
 }
 
 function equipmentLegend(doc, page, items, catalogue, top) {
-  const symbols = [...new Map(items.map((node) => { const symbol = rfSymbol(node, catalogue); return [symbol.type, symbol]; })).values()];
+  const kinds = [...new Map(items.map((node) => { const kind = symbolKind(node, symbolPart(node, catalogue)); return [kind.key, { ...kind, node }]; })).values()];
   const perRow = Math.max(1, Math.floor((WIDTH - 2 * PAD) / 150));
-  symbols.forEach((symbol, index) => {
+  kinds.forEach((kind, index) => {
     const x = PAD + 8 + index % perRow * 150, y = top - Math.floor(index / perRow) * 13;
-    symbolAt(page, symbol, x, y, 5);
-    doc.text(page, symbol.label, x + 10, y - 3, 7.5, 136);
+    symbolAt(doc, page, kind.node, catalogue, x, y, 5);
+    doc.text(page, kind.label, x + 10, y - 3, 7.5, 136);
   });
-  return Math.max(1, Math.ceil(symbols.length / perRow)) * 13;
+  return Math.max(1, Math.ceil(kinds.length / perRow)) * 13;
 }
 
 const sectorLegendHeight = (styles, width) => Math.ceil((styles.legend.length + 1) / Math.max(1, Math.floor((width - 2 * PAD) / 144))) * 13;
@@ -330,13 +342,13 @@ function trunkingPages(doc, data, styles, scope) {
           const lineStyles = styles.forCable(cable.id);
           sectorLine(page, { x: lane, y: start }, { x: lane, y: end }, lineStyles, 1.7);
           if (present(from)) {
-            symbolAt(page, rfSymbol(cable.fromNode, catalogue), lane, start, 5.5);
+            symbolAt(doc, page, cable.fromNode, catalogue, lane, start, 5.5);
             const source = cable.id === first.id ? cable.fromNode.name : [cable.fromNode.name, portCaption(cable)].filter(Boolean).join(" / ");
             doc.text(page, source, lane + 9, start - 2, 7, colWidth - 20);
           }
           if (present(to)) {
             // Match component pictograms with the detailed RF sheet.
-            symbolAt(page, rfSymbol(cable.toNode, catalogue), lane, end, 5.5);
+            symbolAt(doc, page, cable.toNode, catalogue, lane, end, 5.5);
             doc.text(page, shaftCaption(cable.toNode), lane + 9, end - 2, 7.5, colWidth - 20, true);
             doc.text(page, lengthCaption(cable, catalogue), lane + 9, end - (down ? 11 : -9), 7, colWidth - 20);
           }
@@ -347,13 +359,6 @@ function trunkingPages(doc, data, styles, scope) {
       doc.text(page, "Vertical line: configured feeder   |   component symbol: floor transition   |   ~ estimated cable length", PAD, 55, 8);
     }
   }
-}
-
-function rfSymbol(node, catalogue) {
-  if (node.kind === "cellular") return /panel/i.test(catalogue.antennas?.[node.antennaModelId]?.type || "")
-    ? equipmentSymbols.directionalAntenna : equipmentSymbols.antenna;
-  if (node.dasType === "splitter") return equipmentSymbols[`splitter${catalogue.splitters?.[node.partId]?.ways || ""}`] || equipmentSymbols.splitter;
-  return equipmentSymbols[node.dasType] || equipmentSymbols.equipment;
 }
 
 function rfDistributionPages(doc, data, styles) {
@@ -387,7 +392,7 @@ function rfDistributionPages(doc, data, styles) {
       const headEnds = (layout.sources || [layout.source]).map((node, i) => `${displayNodeName(node)}${Number.isFinite(node.powerDbm) ? ` ${node.powerDbm} dBm` : ""}`).join("   ");
       doc.text(page, headEnds || sourceLabel, PAD + 4, 501, 9, 520, true);
       doc.text(page, `Source / headend configuration    ${sourceLabel}`, PAD + 4, 486, 7.5, 510);
-      page.drawLine({ start: { x: PAD + 3, y: 477 }, end: { x: WIDTH - PAD - 3, y: 477 }, thickness: 0.7, color: pdfColor(equipmentSymbols.source.color) });
+      page.drawLine({ start: { x: PAD + 3, y: 477 }, end: { x: WIDTH - PAD - 3, y: 477 }, thickness: 0.7, color: pdfColor(SYMBOL_COLORS.source) });
       const positions = new Map(sheet.nodes.map((item) => [item.node.id, item]));
       // Orthogonal feeder routes: source-side drop, dedicated vertical lane,
       // then a horizontal branch into the actual component/antenna endpoint.
@@ -406,10 +411,10 @@ function rfDistributionPages(doc, data, styles) {
         if (a && b && edge.outputLabel) doc.text(page, edge.outputLabel, Math.min(points[1].x + 2, points[2].x + 2), (a.y + b.y) / 2 + 3, 6, 34);
       });
       for (const { node, x, y } of sheet.nodes) {
-        const symbol = rfSymbol(node, catalogue), part = parts(node);
+        const part = parts(node), symbol = symbolKind(node, symbolPart(node, catalogue));
         const antenna = node.kind === "cellular";
         const radius = antenna ? 6 : 5.5;
-        symbolAt(page, symbol, x, y, radius);
+        symbolAt(doc, page, node, catalogue, x, y, radius);
         if (antenna) {
           doc.text(page, displayNodeName(node), x + 10, y + 3, 7.1, 76, true);
           doc.text(page, `${floorOf(data, node.floorId)} | ${symbol.label}`, x + 10, y - 7, 6.1, 92);
@@ -465,6 +470,9 @@ export async function designPdf(data, progress = () => {}) {
     const allocatedAntennaIds = new Set(networkLayouts.flatMap((layout) => layout.terminals
       .filter((node) => node.kind === "cellular" && reportFloorIds.has(node.floorId)).map((node) => node.id)));
     const evaluatedArea = data.coverage[0]?.building?.areaM2?.evaluated;
+    const buildingAreaBases = [...new Set(data.floors.filter((floor) => floor.area > 0 && floor.areaBasis).map((floor) => floor.areaBasis))];
+    const buildingAreaBasis = buildingAreaBases.length ? buildingAreaBases.join(" and ") : "recorded floor areas";
+    const outdoorArea = reportFloors.reduce((sum, floor) => sum + (floor.outdoorArea || 0), 0);
     rowsPage(doc, "Design summary", data.name, [["Item", 170], ["Design information", 600]], [
       ["Site", data.meta?.site || data.settings.address || data.name],
       ["Address", data.settings.address],
@@ -472,8 +480,9 @@ export async function designPdf(data, progress = () => {}) {
       ["Scope", data.scope?.label || "Whole building"],
       ["Floors", `${reportFloors.length} (${reportFloors.filter((floor) => /terrace|roof/i.test(floor.name)).map((floor) => floor.name).join(", ") || "no terrace recorded"})`],
       ["Basement floors", reportFloors.filter((floor) => /basement|cellar/i.test(floor.name)).map((floor) => floor.name).join(", ") || "None recorded"],
-      ["Total building area", `${data.area.toFixed(1)} m² (${reportFloors[0]?.areaBasis || "recorded floor areas"})`],
-      ["Intended design area", `${(data.scopeArea ?? data.area).toFixed(1)} m²`],
+      ["Total building area", `${data.area.toFixed(1)} m² (${buildingAreaBasis})`],
+      ["Physical area in scope", `${(data.scopeArea ?? data.area).toFixed(1)} m²`],
+      ...(outdoorArea > 0 ? [["Outdoor slabs included in scope", `${outdoorArea.toFixed(1)} m²`]] : []),
       ["Evaluated prediction area", Number.isFinite(evaluatedArea) ? `${evaluatedArea.toFixed(1)} m² (${carrierHeading(data.coverage[0].carrier)} | ${data.coverage[0].metric.toUpperCase()} saved map)` : "Not available (no saved map loaded)"],
       ["Antennas", `${reportFloors.reduce((sum, floor) => sum + antennaCount(floor.id), 0)} (${allocatedAntennaIds.size} physically reachable, ${reportFloors.reduce((sum, floor) => sum + antennaCount(floor.id), 0) - allocatedAntennaIds.size} not physically connected)`],
       ["RF equipment", [...data.nodes.values()].filter((node) => node.kind === "das").length],
