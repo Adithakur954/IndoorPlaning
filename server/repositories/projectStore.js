@@ -32,7 +32,7 @@ export function openProjectStore({ databaseFile, legacyFile }) {
     );
     transaction(() => {
       const version = db.prepare("PRAGMA user_version").get().user_version;
-      if (version > 1)
+      if (version > 2)
         throw new Error(`Unsupported project database version: ${version}`);
       if (version === 0)
         db.exec(`
@@ -60,6 +60,26 @@ export function openProjectStore({ databaseFile, legacyFile }) {
         CREATE INDEX simulation_runs_job_id ON simulation_runs(job_id);
         PRAGMA user_version = 1;
       `);
+      if ((db.prepare("PRAGMA user_version").get().user_version) === 1) {
+        db.exec(`
+          CREATE TABLE equipment_catalogue (
+            id TEXT PRIMARY KEY,
+            category TEXT NOT NULL CHECK(category IN ('antennas','cables','couplers','splitters','inline','risers')),
+            name TEXT NOT NULL CHECK(length(trim(name)) > 0),
+            revision INTEGER NOT NULL CHECK(revision > 0),
+            spec_json TEXT NOT NULL CHECK(json_valid(spec_json)),
+            updated_at TEXT NOT NULL
+          ) STRICT;
+          CREATE TABLE equipment_catalogue_revisions (
+            equipment_id TEXT NOT NULL REFERENCES equipment_catalogue(id) ON DELETE CASCADE,
+            revision INTEGER NOT NULL,
+            spec_json TEXT NOT NULL CHECK(json_valid(spec_json)),
+            saved_at TEXT NOT NULL,
+            PRIMARY KEY(equipment_id, revision)
+          ) STRICT;
+          PRAGMA user_version = 2;
+        `);
+      }
     });
 
     const insertProject = db.prepare(`INSERT INTO projects
@@ -73,6 +93,12 @@ export function openProjectStore({ databaseFile, legacyFile }) {
     const deleteRuns = db.prepare(
       "DELETE FROM simulation_runs WHERE project_id = ?",
     );
+    const listEquipment = db.prepare("SELECT id, category, name, revision, spec_json AS specJson, updated_at AS updatedAt FROM equipment_catalogue ORDER BY category, name, id");
+    const getEquipment = db.prepare("SELECT id, category, name, revision, spec_json AS specJson, updated_at AS updatedAt FROM equipment_catalogue WHERE id = ?");
+    const saveEquipment = db.prepare(`INSERT INTO equipment_catalogue(id,category,name,revision,spec_json,updated_at)
+      VALUES(?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET category=excluded.category,name=excluded.name,revision=excluded.revision,spec_json=excluded.spec_json,updated_at=excluded.updated_at`);
+    const addEquipmentRevision = db.prepare("INSERT INTO equipment_catalogue_revisions(equipment_id,revision,spec_json,saved_at) VALUES(?,?,?,?)");
+    const equipmentRevisions = db.prepare("SELECT revision, spec_json AS specJson, saved_at AS savedAt FROM equipment_catalogue_revisions WHERE equipment_id = ? ORDER BY revision");
     function writePlan(id, plan) {
       if (!validPlan(plan)) throw new Error("Invalid project plan");
       putPlan.run(id, JSON.stringify(plan));
@@ -222,6 +248,40 @@ export function openProjectStore({ databaseFile, legacyFile }) {
             db.prepare("DELETE FROM projects WHERE id = ?").run(id).changes,
           ),
         ),
+      listEquipment: () => listEquipment.all().map((row) => ({ ...row, spec: JSON.parse(row.specJson), specJson: undefined })),
+      getEquipment(id) {
+        const row = getEquipment.get(id);
+        return row ? { ...row, spec: JSON.parse(row.specJson), specJson: undefined, revisions: equipmentRevisions.all(id).map((item) => ({ ...item, spec: JSON.parse(item.specJson), specJson: undefined })) } : null;
+      },
+      saveEquipment({ id, category, spec, expectedRevision }) {
+        if (!/^[A-Za-z0-9._-]{1,100}$/.test(String(id || "")) || !["antennas", "cables", "couplers", "splitters", "inline", "risers"].includes(category) || !spec || typeof spec !== "object" || Array.isArray(spec) || !String(spec.name || "").trim()) throw new Error("Invalid equipment catalogue record");
+        if (category === "antennas" && (!Array.isArray(spec.bands) || !spec.bands.length || spec.bands.some((band) => !(Number(band.fromMHz) > 0 && Number(band.toMHz) > Number(band.fromMHz) && Number.isFinite(Number(band.gainDbi)) && Number(band.gainDbi) >= -10 && Number(band.gainDbi) <= 30)))) throw new Error("Antenna bands need valid frequency ranges and gain values.");
+        if (category === "splitters") {
+          const minimum = 10 * Math.log10(Number(spec.ways));
+          const insertion = Number(spec.datasheetInsertionLossDb);
+          if (!(Number.isInteger(Number(spec.ways)) && Number(spec.ways) >= 2) || (Number.isFinite(insertion) && insertion < minimum - 0.05) || (Number(spec.excessLossDb) < 0)) throw new Error("Splitter insertion loss cannot be below its theoretical division loss; excess loss must be non-negative.");
+        }
+        if (category === "couplers" && Number(spec.tapLossDb) + 0.05 < Number(spec.couplingDb)) throw new Error("Coupler tap loss cannot be less than its coupling value.");
+        for (const key of ["lossDb", "throughLossDb", "tapLossDb", "excessLossDb", "datasheetInsertionLossDb", "maxPowerW"])
+          if (spec[key] != null && (!Number.isFinite(Number(spec[key])) || Number(spec[key]) < 0)) throw new Error(`${key} must be a non-negative number.`);
+        for (const row of [...(spec.lossDbPer100m || []), ...(spec.losses || [])]) if (!(Number(row.freqMHz) > 0 && Number(row.lossDb ?? row.loss) >= 0)) throw new Error("Frequency-specific losses require a positive frequency and non-negative loss.");
+        return transaction(() => {
+          const current = getEquipment.get(id);
+          if ((current?.revision || 0) !== Number(expectedRevision || 0)) throw new Error("Equipment changed since it was loaded. Reload it before saving.");
+          const revision = (current?.revision || 0) + 1, updatedAt = new Date().toISOString(), specJson = JSON.stringify(spec);
+          saveEquipment.run(id, category, String(spec.name).trim(), revision, specJson, updatedAt);
+          addEquipmentRevision.run(id, revision, specJson, updatedAt);
+          return this.getEquipment(id);
+        });
+      },
+      deleteEquipment(id, expectedRevision) {
+        return transaction(() => {
+          const current = getEquipment.get(id);
+          if (!current) return false;
+          if (current.revision !== Number(expectedRevision)) throw new Error("Equipment changed since it was loaded. Reload it before deleting.");
+          return Boolean(db.prepare("DELETE FROM equipment_catalogue WHERE id = ?").run(id).changes);
+        });
+      },
       close: () => db.close(),
     };
   } catch (error) {

@@ -64,8 +64,16 @@ export function validateAntenna(raw, index = 0) {
     ...(raw?.itemCode ? { itemCode: String(raw.itemCode) } : {}),
     ...(raw?.polarization ? { polarization: String(raw.polarization) } : {}),
     ...(Number.isFinite(num(raw?.maxPowerW)) ? { maxPowerW: num(raw.maxPowerW) } : {}),
+    ...(raw?.connectorType ? { connectorType: String(raw.connectorType).trim() } : {}),
+    ...(raw?.vswr !== undefined && raw?.vswr !== "" ? { vswr: num(raw.vswr) } : {}),
+    ...(raw?.pimDbc !== undefined && raw?.pimDbc !== "" ? { pimDbc: num(raw.pimDbc) } : {}),
+    ...(raw?.dimensions && typeof raw.dimensions === "object" ? { dimensions: Object.fromEntries(["widthMm", "heightMm", "depthMm", "diameterMm"].filter((key) => raw.dimensions[key] !== "" && raw.dimensions[key] != null).map((key) => [key, num(raw.dimensions[key])])) } : {}),
     source: String(raw?.source || "imported catalogue file"),
   };
+  if (entry.vswr !== undefined && !(entry.vswr >= 1 && entry.vswr <= 5)) errors.push(`${where}: VSWR must be 1 to 5`);
+  if (entry.pimDbc !== undefined && !(entry.pimDbc <= -80 && entry.pimDbc >= -180)) errors.push(`${where}: PIM must be -80 to -180 dBc`);
+  if (entry.maxPowerW !== undefined && !(entry.maxPowerW > 0)) errors.push(`${where}: maximum power must be greater than zero`);
+  for (const [key, value] of Object.entries(entry.dimensions || {})) if (!(value > 0 && value < 10000)) errors.push(`${where}: ${key} must be a positive millimetre value`);
   return { entry, errors };
 }
 

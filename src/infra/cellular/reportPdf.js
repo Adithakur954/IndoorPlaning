@@ -9,6 +9,7 @@ import { schematicFeeds } from "./schematicWires.js";
 import { sourceNetworkLayouts } from "./reportNetworkLayout.js";
 import { dasCatalogue } from "./das.js";
 import { render3dImage } from "../../utils/report3d.js";
+import { layoutFeederNetwork } from "./reportFeederLayout.js";
 
 const INK = rgb(0.12, 0.22, 0.24);
 const PALE = rgb(0.92, 0.96, 0.95);
@@ -355,8 +356,6 @@ function rfSymbol(node, catalogue) {
 function rfDistributionPages(doc, data, styles) {
   const nodes = [...data.nodes.values()], graph = sourceNetworkLayouts(nodes, data.cables);
   const catalogue = dasCatalogue(data.plan), index = [];
-  const antennasPerSheet = 4;
-  const ranksPerSheet = 7;
   const sourceLayouts = graph.networks.filter((item) => item.edges.length);
   const edgeRefs = new Map(data.cables.map((edge, i) => [edge.id, `RF-C${String(i + 1).padStart(3, "0")}`]));
   const displayNodeName = (node) => {
@@ -374,115 +373,54 @@ function rfDistributionPages(doc, data, styles) {
       .sort((a, b) => (data.floors.find((floor) => floor.id === b.floorId)?.elevation || 0) - (data.floors.find((floor) => floor.id === a.floorId)?.elevation || 0)
         || displayNodeName(a).localeCompare(displayNodeName(b), undefined, { numeric: true }));
     const terminals = antennas.length ? antennas : layout.terminals.length ? layout.terminals : layout.nodes;
-    const incoming = new Map(), outgoing = new Map();
-    for (const edge of layout.edges) {
-      if (!incoming.has(edge.to)) incoming.set(edge.to, []);
-      if (!outgoing.has(edge.from)) outgoing.set(edge.from, []);
-      incoming.get(edge.to).push(edge);
-      outgoing.get(edge.from).push(edge);
-    }
-    const rankById = new Map(layout.columns.flatMap((column, rank) => column.map((node) => [node.id, rank])));
-    const ordered = [...layout.nodes].sort((a, b) => (rankById.get(b.id) || 0) - (rankById.get(a.id) || 0));
-    const minX = PAD + 110, maxX = WIDTH - PAD - 110;
-    for (let batchStart = 0; batchStart < terminals.length; batchStart += antennasPerSheet) {
-      const batch = terminals.slice(batchStart, batchStart + antennasPerSheet);
-      const slots = new Map(batch.map((node, i) => [node.id, i]));
-      const included = new Set(), queue = batch.map((node) => node.id);
-      while (queue.length) {
-        const id = queue.pop();
-        if (included.has(id)) continue;
-        included.add(id);
-        for (const edge of incoming.get(id) || []) queue.push(edge.from);
-      }
-      const descendants = new Map();
-      for (const node of ordered) {
-        if (!included.has(node.id)) continue;
-        const leafSlots = new Set(slots.has(node.id) ? [slots.get(node.id)] : []);
-        for (const edge of outgoing.get(node.id) || []) {
-          for (const slot of descendants.get(edge.to) || []) leafSlots.add(slot);
+    const drawing = layoutFeederNetwork(layout, data.floors, { width: WIDTH, height: HEIGHT, margin: PAD, top: 436, bottom: 94, antennaRowsPerPage: 17, minAntennaRowGap: 20, sourceX: 74, antennaX: 690 });
+    const incomingCount = (nodeId) => layout.edges.filter((edge) => edge.to === nodeId).length;
+    const parts = (node) => node.partId ? catalogue.splitters?.[node.partId] || catalogue.couplers?.[node.partId] || catalogue.inline?.[node.partId] || catalogue.risers?.[node.partId] : null;
+    drawing.pages.forEach((sheet, sheetIndex) => {
+      const pageRef = sheet.ref;
+      const page = doc.page(`Trunking diagram | ${sourceLabel}`, `${data.name} | ${pageRef} | antennas ${sheetIndex * sheet.endpoints.length + 1}-${Math.min(terminals.length, sheetIndex * sheet.endpoints.length + sheet.endpoints.length)} of ${terminals.length}`);
+      // Compact BTS/headend band is separate from the feeder area.
+      const headEnds = (layout.sources || [layout.source]).map((node, i) => `${displayNodeName(node)}${Number.isFinite(node.powerDbm) ? ` ${node.powerDbm} dBm` : ""}`).join("   ");
+      doc.text(page, headEnds || sourceLabel, PAD + 4, 501, 9, 520, true);
+      doc.text(page, `Source / headend configuration    ${sourceLabel}`, PAD + 4, 486, 7.5, 510);
+      page.drawLine({ start: { x: PAD + 3, y: 477 }, end: { x: WIDTH - PAD - 3, y: 477 }, thickness: 0.7, color: pdfColor(equipmentSymbols.source.color) });
+      const positions = new Map(sheet.nodes.map((item) => [item.node.id, item]));
+      // Orthogonal feeder routes: source-side drop, dedicated vertical lane,
+      // then a horizontal branch into the actual component/antenna endpoint.
+      sheet.routes.forEach(({ edge, points, label }) => {
+        const lineStyles = styles.forCable(edge.id);
+        for (let i = 1; i < points.length; i++) sectorLine(page, points[i - 1], points[i], lineStyles, 1.15);
+        const caption = lengthCaption(edge);
+        if (caption) doc.text(page, caption, label.x, label.y + 2, 6.7, 38);
+        const a = positions.get(edge.from), b = positions.get(edge.to);
+        if (a && b && edge.outputLabel) doc.text(page, edge.outputLabel, Math.min(points[1].x + 2, points[2].x + 2), (a.y + b.y) / 2 + 3, 6, 34);
+      });
+      for (const { node, x, y } of sheet.nodes) {
+        const symbol = rfSymbol(node, catalogue), part = parts(node);
+        const antenna = node.kind === "cellular";
+        const radius = antenna ? 6 : 5.5;
+        symbolAt(page, symbol, x, y, radius);
+        if (antenna) {
+          doc.text(page, displayNodeName(node), x + 10, y + 3, 7.1, 76, true);
+          doc.text(page, `${floorOf(data, node.floorId)} | ${symbol.label}`, x + 10, y - 7, 6.1, 92);
+        } else {
+          const name = displayNodeName(node);
+          const rating = part?.ways ? `${part.ways}-WAY` : part?.tapLossDb != null ? `${part.tapLossDb} dB` : part?.couplingDb != null ? `${part.couplingDb} dB` : part?.name || symbol.label;
+          doc.text(page, `${name}${incomingCount(node.id) > 1 ? " (combined input)" : ""}`, x + 8, y + 2, 6.6, 73, true);
+          doc.text(page, rating, x + 8, y - 7, 5.9, 78);
         }
-        descendants.set(node.id, [...leafSlots]);
       }
-      const positions = new Map();
-      for (const node of included) {
-        const leafSlots = descendants.get(node) || [];
-        const x = leafSlots.length
-          ? minX + leafSlots.reduce((sum, slot) => sum + (batch.length === 1 ? (maxX - minX) / 2 : slot * (maxX - minX) / (batch.length - 1)), 0) / leafSlots.length
-          : (minX + maxX) / 2;
-        positions.set(node, { x, rank: rankById.get(node) || 0 });
-      }
-      const byRank = new Map();
-      for (const id of included) {
-        const rank = positions.get(id).rank;
-        if (!byRank.has(rank)) byRank.set(rank, []);
-        byRank.get(rank).push(id);
-      }
-      for (const ids of byRank.values()) {
-        ids.sort((a, b) => positions.get(a).x - positions.get(b).x || displayNodeName(layout.nodes.find((node) => node.id === a)).localeCompare(displayNodeName(layout.nodes.find((node) => node.id === b))));
-        const minGap = 124;
-        for (let i = 1; i < ids.length; i++) {
-          const prev = positions.get(ids[i - 1]), current = positions.get(ids[i]);
-          if (current.x - prev.x < minGap) current.x = prev.x + minGap;
-        }
-        const overflow = positions.get(ids.at(-1)).x - maxX;
-        if (overflow > 0) for (const id of ids) positions.get(id).x -= overflow;
-      }
-      const maxRank = Math.max(0, ...[...included].map((id) => positions.get(id).rank));
-      const groupRef = `RF-S${String(sourceIndex + 1).padStart(2, "0")}-${String(batchStart / antennasPerSheet + 1).padStart(3, "0")}`;
-      const rankStep = ranksPerSheet - 1;
-      for (let firstRank = 0; firstRank <= maxRank; firstRank += rankStep) {
-        const lastRank = Math.min(maxRank, firstRank + ranksPerSheet - 1);
-        const segment = Math.floor(firstRank / rankStep) + 1;
-        const pageRef = segment === 1 ? groupRef : `${groupRef}-${segment}`;
-        const siblingNote = batchStart + batch.length < terminals.length ? " | additional antenna paths on separate sheets" : "";
-        const page = doc.page(`RF distribution | ${sourceLabel}`, `${data.name} | ${pageRef} | antennas ${batchStart + 1}-${batchStart + batch.length} of ${terminals.length}${siblingNote}`);
-        const rankGap = lastRank === firstRank ? 52 : Math.min(58, 340 / (lastRank - firstRank));
-        const yAt = (rank) => 444 - (rank - firstRank) * rankGap;
-        const visible = new Set([...included].filter((id) => {
-          const rank = positions.get(id).rank;
-          return rank >= firstRank && rank <= lastRank;
-        }));
-        for (const edge of layout.edges) {
-          const a = positions.get(edge.from), b = positions.get(edge.to);
-          const fromVisible = visible.has(edge.from), toVisible = visible.has(edge.to);
-          if (fromVisible && toVisible) {
-            const fromY = yAt(a.rank), toY = yAt(b.rank), midY = (fromY + toY) / 2;
-            const feedStyles = styles.forCable(edge.id);
-            sectorLine(page, { x: a.x, y: fromY - 22 }, { x: a.x, y: midY }, feedStyles, 1.2);
-            sectorLine(page, { x: a.x, y: midY }, { x: b.x, y: midY }, feedStyles, 1.2);
-            sectorLine(page, { x: b.x, y: midY }, { x: b.x, y: toY + 22 }, feedStyles, 1.2);
-            const port = edge.outputLabel ? `${edge.outputLabel} ` : "";
-            const cableCaption = `${port}${edgeRefs.get(edge.id)} ${lengthCaption(edge)}`.trim();
-            const labelX = Math.max(PAD + 2, Math.min(WIDTH - PAD - 118, (a.x + b.x) / 2 - 56));
-            const siblings = outgoing.get(edge.from) || [];
-            const labelShift = (siblings.indexOf(edge) - (siblings.length - 1) / 2) * 7;
-            doc.text(page, cableCaption, labelX, midY + 3 + labelShift, 6.6, 116);
-          } else if (fromVisible || toVisible) {
-            const current = fromVisible ? edge.from : edge.to;
-            const p = positions.get(current), y = yAt(p.rank);
-            const direction = fromVisible ? "down" : "up";
-            const sign = direction === "down" ? -1 : 1;
-            page.drawLine({ start: { x: p.x, y: y + sign * 22 }, end: { x: p.x, y: y + sign * 34 }, thickness: 0.9, color: ACCENT, dashArray: [3, 2] });
-          }
-        }
-        for (const id of visible) {
-          const node = layout.nodes.find((item) => item.id === id), p = positions.get(id), y = yAt(p.rank);
-          const symbol = rfSymbol(node, catalogue);
-          const part = node.partId ? catalogue.splitters?.[node.partId] || catalogue.couplers?.[node.partId] || catalogue.inline?.[node.partId] || catalogue.risers?.[node.partId] : null;
-          page.drawRectangle({ x: p.x - 56, y: y - 21, width: 112, height: 42, color: white, borderColor: pdfColor(symbol.color), borderWidth: 1.2 });
-          symbolAt(page, symbol, p.x - 39, y, 8);
-          doc.text(page, displayNodeName(node), p.x - 27, y + 5, 7.3, 80, true);
-          doc.text(page, `${symbol.label} | ${floorOf(data, node.floorId)}`, p.x - 27, y - 5, 6.5, 80);
-          if (part?.name) doc.text(page, part.name, p.x - 27, y - 15, 6.2, 80);
-        }
-        const offPageBranches = [...visible].filter((id) => (outgoing.get(id) || []).some((edge) => included.has(edge.to) && !visible.has(edge.to)));
-        if (offPageBranches.length) doc.text(page, "Dashed vertical ends continue on the next drawing sheet.", PAD, 71, 7.2, WIDTH - 2 * PAD);
-        const warnings = [layout.cyclic.length ? `Cycle/ambiguous path: ${layout.cyclic.join(", ")}` : "", layout.multiInput.length ? `Multiple inputs: ${layout.multiInput.length} multi-input component(s)` : ""].filter(Boolean);
-        if (warnings.length) doc.text(page, warnings.join(" | "), PAD, 59, 7.2, WIDTH - 2 * PAD);
-        else doc.text(page, "Vertical flow: BTS to RF components to antennas | cable labels show port, reference and length", PAD, 59, 7.2, WIDTH - 2 * PAD);
-        index.push([pageRef, sourceLabel, `Antenna paths ${batchStart + 1}-${batchStart + batch.length}; segment ${segment}`]);
-      }
-    }
+      const valid = sheet.validation;
+      const warnings = [
+        !valid.valid ? `Layout checks: ${valid.errors.slice(0, 3).join("; ")}` : "",
+        layout.cyclic.length ? `Cycle/ambiguous path: ${layout.cyclic.join(", ")}` : "",
+        layout.multiInput.length ? `${layout.multiInput.length} component(s) have multiple inputs` : "",
+      ].filter(Boolean);
+      doc.text(page, warnings.join(" | ") || "Feeder trunks at left | horizontal antenna branches at right | cable labels show length in metres", PAD, 69, 7, WIDTH - 2 * PAD);
+      const paired = sheetIndex + 1 < drawing.pages.length ? `Continue: ${drawing.pages[sheetIndex + 1].ref}` : sheetIndex ? `From: ${drawing.pages[sheetIndex - 1].ref}` : "";
+      if (paired) doc.text(page, paired, WIDTH - PAD - 130, 55, 7, 125);
+      index.push([pageRef, sourceLabel, `Antenna paths ${sheetIndex * sheet.endpoints.length + 1}-${Math.min(terminals.length, sheetIndex * sheet.endpoints.length + sheet.endpoints.length)}`]);
+    });
   });
   if (index.length) rowsPage(doc, "RF distribution drawing index", data.name, [["Drawing reference", 180], ["Configured source", 250], ["Contents", 340]], index);
   const unconnected = nodes.filter((node) => node.kind === "cellular" && !graph.layouts.some((layout) => layout.nodes.some((item) => item.id === node.id)));
@@ -582,14 +520,15 @@ export async function designPdf(data, progress = () => {}) {
     const image = await render3dImage({ plan: data.plan, floorId: floor.id, aps: equipment,
       rfLegend: [...styles.legend, styles.unassigned].map(({ name, color }) => ({ label: name || "Unassigned feed", color })),
       title: `${floor.name} | 3D building and RF distribution` });
-    if (!image || image.fallback) {
+    if (!image) {
       missing3dFloors.push([floor.name, image?.fallback
-        ? "A true 3D render was unavailable; the isometric preview was omitted."
+        ? `Fallback unavailable: ${image.reason || "no image returned"}`
         : "No usable saved floor geometry or image renderer was available."]);
       continue;
     }
     const page = doc.page(`${floor.name} | 3D design overview`, `${data.name} | actual project geometry and configured RF equipment`);
     await doc.picture(page, image, { x: PAD, y: 76, w: WIDTH - 2 * PAD, h: 440 });
+    if (image.fallback) doc.text(page, `Geometry based isometric fallback | ${image.reason || "WebGL unavailable"}`, PAD + 4, 61, 7, WIDTH - 2 * PAD - 8);
   }
   if (missing3dFloors.length) rowsPage(doc, "3D overview generation warnings", data.name,
     [["Floor", 180], ["Warning", 560]], missing3dFloors);
