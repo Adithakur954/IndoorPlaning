@@ -13,11 +13,12 @@ export function layoutFeederNetwork(network, floors, options = {}) {
     margin: 34,
     top: 468,
     bottom: 74,
-    antennaRowsPerPage: 18,
-    minAntennaRowGap: 18,
+    antennaRowsPerPage: 10,
+    minAntennaRowGap: 30,
     sourceX: 66,
     antennaX: 670,
     symbolRadius: 5,
+    cableLabelWidth: 38,
     ...options,
   };
   const nodes = network.nodes || [];
@@ -89,6 +90,7 @@ export function layoutFeederNetwork(network, floors, options = {}) {
     // row band so the authoritative connections stay legible and unchanged.
     const byRank = new Map();
     for (const id of included) {
+      if (nodeById.get(id).kind === "cellular") continue;
       const rank = positioned.get(id).rank;
       if (!byRank.has(rank)) byRank.set(rank, []);
       byRank.get(rank).push(id);
@@ -132,8 +134,38 @@ export function layoutFeederNetwork(network, floors, options = {}) {
             { x: lane, y: b.y },
             { x: right, y: b.y },
           ],
-          label: { x: Math.min(cfg.width - cfg.margin - 38, lane + 3), y: labelY },
+          label: { x: Math.max(cfg.margin, Math.min(cfg.width - cfg.margin - cfg.cableLabelWidth, lane - cfg.cableLabelWidth / 2)), y: labelY },
         });
+      }
+    }
+    const usedLabels = [];
+    const labelBlocked = (box) => {
+      if (usedLabels.some((other) => box.x1 < other.x2 && box.x2 > other.x1 && box.y1 < other.y2 && box.y2 > other.y1)) return true;
+      for (const { node, x, y } of positioned.size ? [...included].map((id) => ({ node: nodeById.get(id), ...positioned.get(id) })) : []) {
+        const antenna = node.kind === "cellular";
+        const label = antenna
+          ? { x1: x + 8, x2: x + 108, y1: y - 9, y2: y + 7 }
+          : { x1: x - 20, x2: x + 20, y1: y - 17, y2: y + 12 };
+        if (box.x1 < label.x2 && box.x2 > label.x1 && box.y1 < label.y2 && box.y2 > label.y1) return true;
+      }
+      return false;
+    };
+    for (const route of routes) {
+      const original = { ...route.label };
+      const shifts = [0, cfg.cableLabelWidth, -cfg.cableLabelWidth, cfg.cableLabelWidth * 2, -cfg.cableLabelWidth * 2, cfg.cableLabelWidth * 3, -cfg.cableLabelWidth * 3];
+      const offsets = [0, 9, -9, 18, -18, 27, -27, 36, -36, 45, -45, 54, -54, 63, -63, 72, -72, 81, -81, 90, -90, 99, -99, 108, -108, 117, -117, 126, -126];
+      const candidates = shifts.flatMap((dx) => offsets.map((dy) => ({ x: original.x + dx, y: original.y + dy })))
+        .filter((point) => point.x >= cfg.margin && point.x + cfg.cableLabelWidth <= cfg.width - cfg.margin && point.y - 1 >= cfg.bottom && point.y + 8 <= cfg.top)
+        .sort((a, b) => Math.abs(a.x - original.x) + Math.abs(a.y - original.y) - (Math.abs(b.x - original.x) + Math.abs(b.y - original.y)));
+      const chosen = candidates.find((point) => !labelBlocked({ x1: point.x - 1, x2: point.x + cfg.cableLabelWidth, y1: point.y - 1, y2: point.y + 8 }));
+      if (chosen) {
+        route.label.x = chosen.x;
+        route.label.y = chosen.y;
+        const placement = { x1: chosen.x - 1, x2: chosen.x + cfg.cableLabelWidth, y1: chosen.y - 1, y2: chosen.y + 8 };
+        usedLabels.push(placement);
+      } else {
+        route.annotationOverlap = true;
+        usedLabels.push({ x1: original.x - 1, x2: original.x + cfg.cableLabelWidth, y1: original.y - 1, y2: original.y + 8 });
       }
     }
     const ref = `RF-S${String(network.index || 1).padStart(2, "0")}-${String(pageIndex + 1).padStart(3, "0")}`;
@@ -144,6 +176,7 @@ export function layoutFeederNetwork(network, floors, options = {}) {
       routes,
       rowGap,
       bounds: { left: cfg.margin, right: cfg.width - cfg.margin, bottom: cfg.bottom, top: cfg.top },
+      labelWidth: cfg.cableLabelWidth,
     };
     page.validation = validateFeederPage(page, cfg);
     pages.push(page);
@@ -176,8 +209,9 @@ export function validateFeederPage(page, cfg = {}) {
     if (route.points.some((point) => point.x < margin || point.x > width - margin || point.y < margin || point.y > height - margin))
       errors.push(`cable ${route.edge.id} route is outside the page margin`);
     const label = route.label;
-    if (label && (label.x < margin || label.x + 38 > width - margin || label.y - 1 < margin || label.y + 8 > height - margin))
+    if (label && (label.x < margin || label.x + (page.labelWidth || 38) > width - margin || label.y - 1 < margin || label.y + 8 > height - margin))
       errors.push(`cable ${route.edge.id} annotation is outside the page margin`);
+    if (route.annotationOverlap) errors.push(`cable ${route.edge.id} annotation overlaps other drawing content`);
   }
   const endpoints = page.nodes.filter(({ node }) => node.kind === "cellular").sort((a, b) => b.y - a.y);
   for (let i = 1; i < endpoints.length; i++) {

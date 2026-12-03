@@ -53,6 +53,9 @@ export function validateAntenna(raw, index = 0) {
     if ("frontToBackDb" in row && !(row.frontToBackDb > 0 && row.frontToBackDb <= 60)) bad("frontToBackDb must be 1 to 60");
     return row;
   });
+  const orderedBands = [...rows].sort((a, b) => a.fromMHz - b.fromMHz);
+  for (let i = 1; i < orderedBands.length; i++) if (orderedBands[i].fromMHz < orderedBands[i - 1].toMHz)
+    errors.push(`${where}: frequency bands overlap (${orderedBands[i - 1].fromMHz}-${orderedBands[i - 1].toMHz} MHz and ${orderedBands[i].fromMHz}-${orderedBands[i].toMHz} MHz)`);
   const entry = {
     id,
     name: String(raw?.name ?? "").trim(),

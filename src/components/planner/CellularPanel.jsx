@@ -22,10 +22,13 @@ import { parseCatalogue, validateAntenna, withPatternFile } from "../../infra/ce
 import { AntennaFeed } from "./DasInspector.jsx";
 import DasOptimizer from "./DasOptimizer.jsx";
 import PredictionWorkspace from "./PredictionWorkspace.jsx";
+import EquipmentLibraryEditor from "./EquipmentLibraryEditor.jsx";
 import { usePredictionPreflight } from "../../hooks/usePredictionPreflight.js";
 import { buildCellularRequest } from "../../infra/cellular/request.js";
 import { cellularContractRequest } from "../../infra/prediction/adapters.js";
 import { api } from "../../services/api.js";
+import { dasPowers } from "../../infra/cellular/das.js";
+import { sourceNetworkLayouts } from "../../infra/cellular/reportNetworkLayout.js";
 import { areaConfig, buildAreas } from "../../infra/prediction/areas.js";
 import { dasParts } from "../../infra/cellular/das.js";
 import {
@@ -42,6 +45,11 @@ import {
 } from "../../infra/cellular/model.js";
 
 const fmt = (v, d = 1) => (Number.isFinite(v) ? v.toFixed(d) : "–");
+
+function HelpPopover({ label, text }) {
+  const [open, setOpen] = useState(false);
+  return <span className="catalogue-help"><button type="button" aria-label={label} aria-expanded={open} onClick={() => setOpen((value) => !value)}><CircleHelp size={14} aria-hidden="true" /></button>{open && <span role="tooltip">{text}</span>}</span>;
+}
 
 // Up to twelve colour-band edges typed as "-105, -95, -85, -75"; applied when the box loses focus.
 function EdgesField({ label, edges, onChange }) {
@@ -94,6 +102,26 @@ export default function CellularPanel({ plan, mutate, cellular, floorId, selecte
       const cur = cellularOf(p);
       return { ...p, cellular: fn(cur) };
     });
+  const compatibleEquipmentPlan = (candidatePlan) => {
+    const sourceNodes = candidatePlan.sources.filter((node) => node.kind === "das" || node.kind === "cellular");
+    const graph = sourceNetworkLayouts(sourceNodes, cellularOf(candidatePlan).cables);
+    const reachable = new Set(graph.layouts.flatMap((layout) => layout.terminals.filter((node) => node.kind === "cellular").map((node) => node.id)));
+    for (const carrier of cellularOf(candidatePlan).carriers) {
+      const evaluated = dasPowers(candidatePlan, carrier);
+      if (evaluated.errors.length) return evaluated.errors[0];
+      const fed = Object.keys(evaluated.antennas).filter((id) => Number.isFinite(evaluated.antennas[id].powerDbm));
+      if (fed.length !== reachable.size) return `${carrier.name || carrier.id}: only ${fed.length} of ${reachable.size} physically reachable antennas have a valid RF feed.`;
+    }
+    return null;
+  };
+  const applyGlobalEquipment = (item) => {
+    const candidatePlan = structuredClone(plan);
+    candidatePlan.cellular = { ...(candidatePlan.cellular || {}), catalogue: { ...(candidatePlan.cellular?.catalogue || {}), [item.category]: { ...(candidatePlan.cellular?.catalogue?.[item.category] || {}), [item.id]: { ...item.spec, libraryId: item.id, libraryRevision: item.revision } } } };
+    const issue = compatibleEquipmentPlan(candidatePlan);
+    if (issue) { setCatalogueNote({ error: `Cannot apply ${item.spec.name}: ${issue}` }); return; }
+    setCellular((current) => ({ ...current, prediction: undefined, catalogue: { ...current.catalogue, [item.category]: { ...current.catalogue[item.category], [item.id]: { ...item.spec, libraryId: item.id, libraryRevision: item.revision } } } }));
+    setCatalogueNote({ ok: `${item.spec.name} revision ${item.revision} copied into this project. Existing projects stay pinned to their own revision.` });
+  };
   const patchCarrier = (id, patch) =>
     setCellular((cur) => ({ ...cur, carriers: cur.carriers.map((x) => (x.id === id ? { ...x, ...patch } : x)) }));
   const patchSettings = (patch) => setCellular((cur) => ({ ...cur, settings: { ...cur.settings, ...patch } }));
@@ -197,12 +225,17 @@ export default function CellularPanel({ plan, mutate, cellular, floorId, selecte
     } } },
   }));
   const saveAntennaToLibrary = async (model) => {
-    const checked = validateAntenna({ ...model, ...antennaEdit.values, bands: antennaEdit.values.bands, id: model.id }, 0);
+    const libraryId = model.libraryRevision ? model.id : model.builtIn ? `custom-ant-${globalThis.crypto?.randomUUID?.() || Date.now().toString(36)}` : model.id;
+    const checked = validateAntenna({ ...model, ...antennaEdit.values, bands: antennaEdit.values.bands, id: libraryId }, 0);
     if (checked.errors.length) { setAntennaEdit((old) => ({ ...old, error: checked.errors.slice(0, 5).join("; ") })); return; }
+    const candidatePlan = structuredClone(plan);
+    candidatePlan.cellular = { ...(candidatePlan.cellular || {}), catalogue: { ...(candidatePlan.cellular?.catalogue || {}), antennas: { ...(candidatePlan.cellular?.catalogue?.antennas || {}), [model.id]: checked.entry } } };
+    const compatibility = compatibleEquipmentPlan(candidatePlan);
+    if (compatibility) { setAntennaEdit((old) => ({ ...old, error: `This revision cannot be applied to the current project: ${compatibility}` })); return; }
     try {
-      const result = await api(`/equipment/${encodeURIComponent(model.id)}`, { method: "PUT", body: JSON.stringify({ category: "antennas", expectedRevision: model.libraryRevision || 0, spec: checked.entry }) });
+      const result = await api(`/equipment/${encodeURIComponent(libraryId)}`, { method: "PUT", body: JSON.stringify({ category: "antennas", expectedRevision: model.libraryRevision || 0, spec: checked.entry }) });
       setEquipmentLibrary((old) => [...old.filter((item) => item.id !== result.id), result]);
-      setCellular((cur) => ({ ...cur, catalogue: { ...cur.catalogue, antennas: { ...cur.catalogue.antennas, [model.id]: { ...checked.entry, imported: true, libraryId: result.id, libraryRevision: result.revision } } } }));
+      setCellular((cur) => ({ ...cur, catalogue: { ...cur.catalogue, antennas: { ...cur.catalogue.antennas, [result.id]: { ...checked.entry, imported: true, libraryId: result.id, libraryRevision: result.revision } } } }));
       setCatalogueNote({ ok: `${result.spec.name} saved to My Equipment Library, revision ${result.revision}.` });
     } catch (error) { setAntennaEdit((old) => ({ ...old, error: error.message })); }
   };
@@ -788,7 +821,7 @@ export default function CellularPanel({ plan, mutate, cellular, floorId, selecte
         </button>
         {catalogueNote?.error && <p className="error">{catalogueNote.error}</p>}
         {catalogueNote?.ok && <p className="hint">{catalogueNote.ok}</p>}
-        {equipmentLibrary.filter((item) => item.category === "antennas").length > 0 && <details className="equipment-library"><summary>My Equipment Library ({equipmentLibrary.filter((item) => item.category === "antennas").length} antenna models)</summary>{equipmentLibrary.filter((item) => item.category === "antennas").map((item) => <div className="button-row" key={item.id}><span>{item.spec.name} · Rev {item.revision}</span><button type="button" onClick={() => setCellular((cur) => ({ ...cur, catalogue: { ...cur.catalogue, antennas: { ...cur.catalogue.antennas, [item.id]: { ...item.spec, imported: true, libraryId: item.id, libraryRevision: item.revision } } } }))}>Use in This Project</button></div>)}</details>}
+        <details className="equipment-library"><summary>My Equipment Library ({equipmentLibrary.length} items)</summary><EquipmentLibraryEditor items={equipmentLibrary} onSaved={(item) => setEquipmentLibrary((old) => [...old.filter((current) => current.id !== item.id), item])} onApply={applyGlobalEquipment} onError={(message) => setCatalogueNote({ error: message })} />{equipmentLibrary.filter((item) => item.category === "antennas").map((item) => <div className="button-row" key={item.id}><span>{item.spec.name} · antenna · Rev {item.revision}</span><button type="button" onClick={() => applyGlobalEquipment(item)}>Use in This Project</button></div>)}</details>}
         {Object.values(models).map((m) => {
           const imported = Boolean(c.catalogue.antennas[m.id]);
           return (
@@ -836,7 +869,7 @@ export default function CellularPanel({ plan, mutate, cellular, floorId, selecte
                     ))}
                   </div>
                   <div className="antenna-band-editor">
-                    <div className="button-row"><strong>Frequency-specific RF values</strong><button type="button" onClick={() => setAntennaEdit((old) => ({ ...old, values: { ...old.values, bands: [...old.values.bands, { fromMHz: "", toMHz: "", gainDbi: "", hBeamwidthDeg: m.type === "omni" ? 360 : "", vBeamwidthDeg: "" }] } }))}><Plus size={14} /> Add Row</button><button type="button" aria-label="Help for antenna band data" title="Use equipment datasheet values. Frequency intervals must be positive, non-overlapping ranges."><CircleHelp size={14} /></button></div>
+                    <div className="button-row"><strong>Frequency-specific RF values</strong><button type="button" onClick={() => setAntennaEdit((old) => ({ ...old, values: { ...old.values, bands: [...old.values.bands, { fromMHz: "", toMHz: "", gainDbi: "", hBeamwidthDeg: m.type === "omni" ? 360 : "", vBeamwidthDeg: "" }] } }))}><Plus size={14} /> Add Row</button><HelpPopover label="Help for antenna band data" text="Use the equipment datasheet values. Frequency intervals must be positive, non-overlapping ranges." /></div>
                     <div className="table-scroll"><table className="mini-table"><thead><tr>{["From MHz", "To MHz", "Gain dBi", "H beam °", "V beam °", "F/B dB", ""].map((title) => <th key={title}>{title}</th>)}</tr></thead><tbody>
                       {antennaEdit.values.bands.map((band, row) => <tr key={row}>{["fromMHz", "toMHz", "gainDbi", "hBeamwidthDeg", "vBeamwidthDeg", "frontToBackDb"].map((field) => <td key={field}><input aria-label={`${field}, band row ${row + 1}`} type="number" step="any" value={band[field] ?? ""} onChange={(event) => setAntennaEdit((old) => ({ ...old, values: { ...old.values, bands: old.values.bands.map((item, index) => index === row ? { ...item, [field]: event.target.value === "" ? "" : Number(event.target.value) } : item) } }))} /></td>)}<td><button type="button" aria-label={`Delete band row ${row + 1}`} onClick={() => setAntennaEdit((old) => ({ ...old, values: { ...old.values, bands: old.values.bands.filter((_, index) => index !== row) } }))}><Trash2 size={14} /></button></td></tr>)}
                     </tbody></table></div>
@@ -845,7 +878,7 @@ export default function CellularPanel({ plan, mutate, cellular, floorId, selecte
                   <div className="pp-edit-actions">
                     <button type="button" onClick={() => saveAntennaEdit(m, "new")}>Save as New Model</button>
                     <button type="button" disabled={!imported} onClick={() => saveAntennaEdit(m, "update")}>Update Custom Model</button>
-                    <button type="button" onClick={() => saveAntennaToLibrary(m)}>Save to My Equipment Library</button>
+                    <button type="button" onClick={() => saveAntennaToLibrary(m)}>{m.libraryRevision ? "Save Revision and Apply Here" : "Save to My Equipment Library"}</button>
                     <button type="button" onClick={() => setAntennaEdit(null)}>Done</button>
                   </div>
                 </div>
