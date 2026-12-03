@@ -1,0 +1,97 @@
+{
+  "project": "ravinder_plan",
+  "updatedAt": "2026-12-03T07:37:52.613Z",
+  "physicalAntennas": 127,
+  "graphReachableAntennas": 127,
+  "orphanedAntennas": [],
+  "invalidEdges": 0,
+  "disconnectedComponents": 0,
+  "carrierChecks": [
+    {
+      "carrier": "09ace857-5d13-4ee2-bbac-658b770cdf4a",
+      "frequencyMHz": 3500,
+      "connectedAndEvaluated": 127,
+      "errors": 0,
+      "warnings": 259
+    },
+    {
+      "carrier": "8f13d96f-ee34-411f-b05f-58449c8bf93b",
+      "frequencyMHz": 780.5,
+      "connectedAndEvaluated": 127,
+      "errors": 0,
+      "warnings": 259
+    },
+    {
+      "carrier": "354addb8-dd88-4c19-9af0-355aa5477adc",
+      "frequencyMHz": 942.5,
+      "connectedAndEvaluated": 127,
+      "errors": 0,
+      "warnings": 259
+    },
+    {
+      "carrier": "5b3cc29c-c6cc-410b-801a-5c2f8c477019",
+      "frequencyMHz": 1842.5,
+      "connectedAndEvaluated": 127,
+      "errors": 0,
+      "warnings": 259
+    },
+    {
+      "carrier": "cfd7ace4-5ecf-4935-9996-66b3e249c32d",
+      "frequencyMHz": 2140,
+      "connectedAndEvaluated": 127,
+      "errors": 0,
+      "warnings": 259
+    },
+    {
+      "carrier": "65a47f7e-cd26-4fb3-a1a6-249f247f70a8",
+      "frequencyMHz": 2350,
+      "connectedAndEvaluated": 127,
+      "errors": 0,
+      "warnings": 259
+    },
+    {
+      "carrier": "a709e70d-a93f-469e-a1a8-077afe4a62b5",
+      "frequencyMHz": 2500,
+      "connectedAndEvaluated": 127,
+      "errors": 0,
+      "warnings": 259
+    }
+  ],
+  "predictionStatus": [
+    {
+      "carrier": "09ace857-5d13-4ee2-bbac-658b770cdf4a",
+      "state": "missing",
+      "status": "Run prediction first"
+    },
+    {
+      "carrier": "8f13d96f-ee34-411f-b05f-58449c8bf93b",
+      "state": "missing",
+      "status": "Run prediction first"
+    },
+    {
+      "carrier": "354addb8-dd88-4c19-9af0-355aa5477adc",
+      "state": "missing",
+      "status": "Run prediction first"
+    },
+    {
+      "carrier": "5b3cc29c-c6cc-410b-801a-5c2f8c477019",
+      "state": "missing",
+      "status": "Run prediction first"
+    },
+    {
+      "carrier": "cfd7ace4-5ecf-4935-9996-66b3e249c32d",
+      "state": "missing",
+      "status": "Run prediction first"
+    },
+    {
+      "carrier": "65a47f7e-cd26-4fb3-a1a6-249f247f70a8",
+      "state": "missing",
+      "status": "Run prediction first"
+    },
+    {
+      "carrier": "a709e70d-a93f-469e-a1a8-077afe4a62b5",
+      "state": "missing",
+      "status": "Run prediction first"
+    }
+  ]
+}

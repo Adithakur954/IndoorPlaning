@@ -231,6 +231,7 @@ export default function CellularReports({ plan, onClose, captureProject, onSaveS
             {field("minEirp", "Minimum report EIRP (dBm)", { type: "number", step: "0.1" })}
             {field("maxEirp", "Maximum report EIRP (dBm)", { type: "number", step: "0.1" })}
             {field("goalPct", "Required floor coverage (%)", { type: "number", min: 0, max: 100, step: "0.1" })}
+            <label className="report-field">RF cable labels<select value={template.cableLabelMode} onChange={(event) => setField("cableLabelMode", event.target.value)}><option value="length">Length only (with jumper length in brackets)</option><option value="detailed">Detailed (cable ID and type)</option></select></label>
             {field("currency", "Rate card currency")}
             {textArea("observations", "Survey observations", { rows: 3 })}
             {textArea("itemCodes", "Item codes (part ID, item code per line)", { rows: 3 })}

@@ -1,0 +1,644 @@
+Trunking diagram | BTS Sector 1
+
+ravinder_plan | RF-S01-001 | antennas 1-10 of 58
+
+ BTS Sector 1
+
+ Source / headend configuration BTS Sector 1
+
+~2.60 m       ~0.00 m                                                                                                                                     ~3.67 m                                                    7F-A1
+                                                                                                                                                                                                                      7th Floor | Omni antenna
+BTS Sector 1 Sector 1 inline Sector 1 4×4                                                                                                       ~12.32 m                                                             7F-A2
+                                                                                                                                                                                                                      7th Floor | Omni antenna
+                                                                                                                                       5F-CP14  5F-CP9             ~1.69 m              ~0.34 m                      7F-A3
+                                                                                                                                                                    ~8.41 m                                           7th Floor | Omni antenna
+                                                                                                                                                                                                  ~4.49 m            6F-A1
+BTS / source  Inline passive (0... Combiner 4x4 (...                                                                                                                                               ~8.03 m            6th Floor | Omni antenna
+                                                                                                                                                                                                                     5F-A1
+                                                                                                                                                          5F-SP11                                                     5th Floor | Omni antenna
+                                                                                                                                                                                                                     5F-A2
+                                                                                                                                       10 dB    5 dB                                                                  5th Floor | Directional antenna
+                                                                                                                                                                                                                     5F-A3
+                       ~39.19 m                                                                                                                            2-WAY                                                      5th Floor | Directional antenna
+                                                                                                                                                                                                                     5F-A4
+                       ~46.37 m                                                                                                                           ~0.03 m                                                     5th Floor | Omni antenna
+                                                                                                                                                                    ~10.43 m                                         5F-A5
+                                                                                   ~0.05 m   ~3.14 m                                                                                                                  5th Floor | Omni antenna
+                                                                                                                                                                              ~6.73 m                                5F-A6
+                                                      ~1.72 m                      ~3.46 m   ~0.05 m            ~0.08 m                                                        ~0.32 m                                5th Floor | Omni antenna
+                                                                                                                                                                              ~7.34 m
+                                                      ~0.07 m                      ~12.59 m  ~18.74 m ~3.87 m            ~0.14 m                                                                            Continue: RF-S01-002
+
+                                                      5F S1 Shaft T · 2 5F-CP36    5F-SP23   5F-SP29                                                                                                                           Page 1 / 14
+
+                                                      7F S1 Shaft L · 1 7F-CP3     6F S1 Shaft L · 1 6F-CP7
+                                                      Floor transition (... 10 dB
+                                                                                   2-WAY     2-WAY                      ~9.72 m
+                                                      Floor transition (... 7 dB   7F-CP5    7F-SP1
+                                                                                                                5F-SP27
+                                                                                   Floor transition (... 15 dB
+                                                                                                                5F-SP25
+                                                                                   7 dB      2-WAY              2-WAY
+                                                                                                                5F S1 Shaft L · 1
+                                                                                                                2-WAY
+
+                                                                                                                Floor transition (...
+
+Feeder trunks at left | horizontal antenna branches at right | cable labels show length in metres
+
+ravinder_plan
+Whole building | Revision 2026-12-03T07:37:52.613Z | Snapshot fresh-local-1796
+Trunking diagram | BTS Sector 1
+
+ravinder_plan | RF-S01-002 | antennas 11-20 of 58
+
+ BTS Sector 1
+
+ Source / headend configuration BTS Sector 1
+
+                       ~39.19 m                                                                                                                                                                                                                           5F-A7
+                                                                                                                                                                                                                                                           5th Floor | Omni antenna
+~2.60 m       ~0.00 m  ~46.37 m                                                                                                                                                               ~4.95 m                                                     5F-A8
+                                                                                                                                                                                                                                                           5th Floor | Omni antenna
+BTS Sector 1 Sector 1 inline Sector 1 4×4  ~0.07 m                                                                                                                 ~0.27 m                    ~12.32 m                                                    5F-A9
+                                                                                                                                                                                                                                                           5th Floor | Omni antenna
+                                                                                                                                                                                                        ~12.80 m            ~0.35 m                       5F-A10
+                                                                                                                                                                                                                                       ~12.03 m            5th Floor | Omni antenna
+                                                               7F S1 Shaft L · 1 7F-CP3                                                                          4F S1 Shaft L · 1 4F-SP22    4F-CP15                                 ~5.65 m             4F-A1
+              Inline passive (0... Combiner 4x4 (...                                                                                                                                                                                                       4th Floor | Omni antenna
+BTS / source                                                                                                                                                                                                                                              4F-A2
+                                                               5F S1 Shaft T · 2 5F-CP36                                                                                                                                                                   4th Floor | Omni antenna
+                                                                                                                                                                                                                   4F-SP17                                4F-A3
+                                                                 Floor transition (... 7 dB                                                                                                                                                                4th Floor | Omni antenna
+                                                                                                                                                                 Floor transition (... 2-WAY  7 dB                                                        4F-A4
+                                                                                                                                                                                                                                                           4th Floor | Omni antenna
+                                           Floor transition (... 10 dB                                                                                                                        ~2.23 m              2-WAY                                  4F-A5
+                                                                                                                                                                                                        ~0.27 m                                            4th Floor | Omni antenna
+                                                     ~1.72 m                                 ~5.92 m  ~3.16 m                 ~10.15 m                                                                   ~12.16 m                                         4F-A6
+                                                                                             ~3.46 m  ~6.31 m                 ~8.05 m                                                                                                                      4th Floor | Omni antenna
+                                                                                                                                        ~6.05 m
+                                                                                                                                                                                                                                                 Continue: RF-S01-003
+                                                                                             ~0.05 m                                    ~0.14 m           ~4.04 m
+                                                                                                                                                        ~0.00 m                                                                                                     Page 2 / 14
+                                                                                                      ~0.05 m                 ~3.87 m
+
+                                                                                             4F S1 Shaft T · 2 4F-CP46        4F-SP40
+
+                                                                                             6F S1 Shaft L · 1 6F-CP7         5F S1 Shaft L · 1         ~0.08 m                                         ~12.53 m
+                                                                                                                                                                                                         ~0.25 m
+                                                                                             Floor transition (... 7 dB       2-WAY
+                                                                                             5F-SP23  5F-CP31                 5F-CP35                                                                   ~10.35 m
+                                                                                                                                                 4F-SP44
+
+                                                                                             Floor transition (... 15 dB      Floor transition (...
+                                                                                                                     5F-SP29  5F-SP27
+
+                                                                                                                                                      4F-SP42
+
+                                                                                             2-WAY    7 dB                    5 dB               2-WAY
+                                                                                                                                                 5F-CP14
+                                                                                             ~3.14 m
+                                                                                                      2-WAY                   2-WAY
+                                                                                                                                                 3-WAY
+
+                                                                                                                                                 10 dB
+
+Feeder trunks at left | horizontal antenna branches at right | cable labels show length in metres
+
+ravinder_plan
+Whole building | Revision 2026-12-03T07:37:52.613Z | Snapshot fresh-local-1796
+Trunking diagram | BTS Sector 1
+
+ravinder_plan | RF-S01-003 | antennas 21-30 of 58
+
+ BTS Sector 1
+
+ Source / headend configuration BTS Sector 1
+
+~2.60 m       ~0.00 m  ~39.19 m ~1.72 m                                           ~5.92 m  ~3.16 m            ~10.15 m                                                                                       4F-A7
+                                                                                                                                                                                                              4th Floor | Omni antenna
+BTS Sector 1 Sector 1 inline Sector 1 4×4 5F S1 Shaft T · 2 5F-CP36               4F S1 Shaft T · 2 4F-CP46                                                            ~2.54 m                               4F-A8
+                                                                                  Floor transition (... 7 dB                                                           ~8.77 m                                4th Floor | Omni antenna
+BTS / source  Inline passive (0... Combiner 4x4 (... Floor transition (... 10 dB                                         ~3.91 m                                      ~11.88 m                               4F-A9
+                                                                                                                       ~6.38 m                                         ~10.73 m                               4th Floor | Omni antenna
+                                                                                                                                                                        ~2.56 m                              4F-A10
+                                                                                                              4F-CP52                                                                                         4th Floor | Omni antenna
+                                                                                                                                                                                ~13.20 m                     4F-A11
+                                                                                                                        4F-SP40   ~0.15 m                                                                     4th Floor | Omni antenna
+                                                                                                                        10 dB                                                    ~6.67 m                     4F-A12
+                                                                                                                                 4F-CP54                                          ~4.78 m                     4th Floor | Omni antenna
+                                                                                                                        2-WAY                                                                                4F-A13
+                                                                                                                                 4F-SP50            ~5.06 m                                ~8.74 m            4th Floor | Omni antenna
+                                                                                                              ~0.00 m            7 dB                                                      ~0.01 m           4F-A14
+                                                                                                               ~6.05 m           4F-SP42                                                                      4th Floor | Omni antenna
+                                                                                                                                 3-WAY                                                                       4F-A15
+                                                                                                                                 4F-SP44   ~11.93 m                                                           4th Floor | Omni antenna
+                                                                                                                                 3-WAY                                                                       4F-A16
+                                                                                                                                           ~7.07 m                                                            4th Floor | Omni antenna
+                                                                                                                                 2-WAY
+                                                                                                                                           4F-SP66          ~11.40 m                                Continue: RF-S01-004
+                                                                                                                                           4F-SP56
+                                                                                                                                           2-WAY    4F-CP60                                                            Page 3 / 14
+                                                                                                                                           3-WAY
+                                                                                                                                                    4F-CP67
+                                                                                                                                                    7 dB
+
+                                                                                                                                                    5 dB
+
+Feeder trunks at left | horizontal antenna branches at right | cable labels show length in metres
+
+ravinder_plan
+Whole building | Revision 2026-12-03T07:37:52.613Z | Snapshot fresh-local-1796
+Trunking diagram | BTS Sector 1
+
+ravinder_plan | RF-S01-004 | antennas 31-40 of 58
+
+ BTS Sector 1
+
+ Source / headend configuration BTS Sector 1
+
+                                                                                                                                                                                                                         ~5.22 m                                 4F-A17
+                                                                                                                                                                                                                         ~0.37 m                                  4th Floor | Omni antenna
+                                                                                                                                                                                                                                                                 4F-A18
+                                                                                                                                                                                                                         ~15.74 m                                 4th Floor | Directional antenna
+                                                                                                                                                                                                                                                                 4F-A19
+~2.60 m       ~0.00 m                                                                                                                                               ~5.06 m                 ~15.99 m                     ~20.46 m                                 4th Floor | Directional antenna
+                                                                                                                                                                                                                                                                 4F-A20
+BTS Sector 1 Sector 1 inline Sector 1 4×4                                                                                                           ~4.04 m         ~0.27 m                 ~4.14 m            ~12.52 m  ~12.88 m             ~12.17 m            4th Floor | Omni antenna
+                                                                                                                                                                                                                                   ~0.35 m                       3F-A1
+                                                                                                                                                                                                                                                                  3rd Floor | Omni antenna
+                                                                                                                                           5F-CP14         4F S1 Shaft L · 1 4F-SP22        3F S1 Shaft L · 1 3F-CP20                                            3F-A2
+                                                                                                                                                                                                                                                                  3rd Floor | Omni antenna
+BTS / source  Inline passive (0... Combiner 4x4 (...                                                                                                                                                                                                             3F-A3
+                                                                                                                                                                                                                                                                  3rd Floor | Omni antenna
+                                                                                                                                           4F-CP54         4F-SP66  4F-CP60                 4F-CP69                      3F-SP37                                 3F-A4
+                                                                                                                                           10 dB                                            Floor transition (... 7 dB                                            3rd Floor | Omni antenna
+                                                                                                                                                           Floor transition (... 2-WAY      4F-SP62                                                              3F-A5
+                                                                                                                                                                                   4F-CP67                                                                        3rd Floor | Omni antenna
+                                                                                                                                                                                                                                                                 3F-A6
+                       ~46.04 m                                                                                                            7 dB            2-WAY    7 dB                                7 dB             2-WAY                                    3rd Floor | Omni antenna
+                                                                                                                                                                                                        2-WAY
+                                                                                                                                                    ~11.93 m        5 dB                                                           ~5.76 m              Continue: RF-S01-005
+                                                                                                                                                                                            ~12.01 m
+                       ~46.37 m                       ~2.69 m                      ~10.78 m  ~5.74 m                                                                ~11.40 m
+                        ~39.19 m                      ~0.07 m                      ~3.46 m   ~0.05 m                                                                                                ~1.82 m
+                                                                                                                                                                                                    ~3.15 m
+                                                      3F S1 Shaft T · 3 3F-CP73    3F-CP70                          ~7.55 m  ~0.14 m
+                                                                                                                             ~3.91 m
+                                                                                                                   ~0.19 m
+                                                                                                                    ~3.87 m
+
+                                                      7F S1 Shaft L · 1 7F-CP3     6F S1 Shaft L · 1                3F-SP76
+
+                                                      Floor transition (... 5 dB   5 dB                             3F-SP92                                                                 ~2.77 m
+                                                      5F S1 Shaft T · 2 5F-CP36    4F S1 Shaft T · 2 3F-CP71        2-WAY
+                                                      Floor transition (... 7 dB                                    3F-SP89                      ~0.56 m
+                                                                                   Floor transition (...
+                                                                                                           3F-SP91
+
+                                                      Floor transition (... 10 dB  Floor transition (... 7 dB       3-WAY                        ~13.55 m
+                                                                                                           6F-CP7   5F S1 Shaft L · 1            ~6.38 m
+                                                                ~1.72 m                                             2-WAY
+                                                                                   ~5.92 m            2-WAY         4F-CP52
+                                                                                    ~3.16 m           4F-CP46       Floor transition (...
+
+                                                                                                      15 dB
+
+                                                                                                      7 dB          10 dB
+
+Feeder trunks at left | horizontal antenna branches at right | cable labels show length in metres
+
+ravinder_plan                                                                                                                                                                                                                                           Page 4 / 14
+Whole building | Revision 2026-12-03T07:37:52.613Z | Snapshot fresh-local-1796
+Trunking diagram | BTS Sector 1
+
+ravinder_plan | RF-S01-005 | antennas 41-50 of 58
+
+ BTS Sector 1
+
+ Source / headend configuration BTS Sector 1
+
+~2.60 m       ~0.00 m  ~46.04 m ~2.69 m                                          ~10.78 m                                                                                         3F-A7
+                                                                                                                                                                                   3rd Floor | Omni antenna
+BTS Sector 1 Sector 1 inline Sector 1 4×4 3F S1 Shaft T · 3 3F-CP73                                                                        ~2.59 m                                3F-A8
+                                                                                                                                            ~12.02 m                               3rd Floor | Omni antenna
+BTS / source  Inline passive (0... Combiner 4x4 (... Floor transition (... 5 dB             ~3.89 m                                                                               3F-A9
+                                                                                          ~6.40 m                                                    ~9.66 m                       3rd Floor | Omni antenna
+                                                                                                                                          ~10.78 m                                3F-A10
+                                                                                 3F-CP83                                                   ~2.61 m                                 3rd Floor | Omni antenna
+                                                                                                                                                                                  3F-A11
+                                                                                           3F-CP70           ~12.19 m                                ~8.94 m                       3rd Floor | Omni antenna
+                                                                                           7 dB                                                                                   3F-A12
+                                                                                                           ~0.19 m                                  ~0.32 m                        3rd Floor | Omni antenna
+                                                                                           5 dB                                                                 ~8.76 m           3F-A13
+                                                                                                                                ~11.28 m                       ~0.01 m             3rd Floor | Omni antenna
+                                                                                 ~0.17 m                                                                                          3F-A14
+                                                                                 ~5.74 m            3F-CP85                                                   ~11.63 m             3rd Floor | Omni antenna
+                                                                                                                                                                                  3F-A15
+                                                                                                    3F-SP81                     ~5.14 m                                            3rd Floor | Omni antenna
+                                                                                                                                                                                  3F-A16
+                                                                                                    7 dB                        ~11.43 m                                           3rd Floor | Omni antenna
+                                                                                                    3F-SP91
+                                                                                                                                                                         Continue: RF-S01-006
+                                                                                                    3-WAY    3F-SP98            3F-CP95
+                                                                                                    3F-CP71                                                                                 Page 5 / 14
+
+                                                                                                    2-WAY    3F-SP86            3F-SP99
+
+                                                                                                    7 dB     2-WAY              7 dB
+                                                                                                             3F-SP92
+
+                                                                                                             2-WAY              2-WAY
+
+                                                                                                                         3-WAY
+
+                                                                                                             ~0.56 m
+
+Feeder trunks at left | horizontal antenna branches at right | cable labels show length in metres
+
+ravinder_plan
+Whole building | Revision 2026-12-03T07:37:52.613Z | Snapshot fresh-local-1796
+Trunking diagram | BTS Sector 1
+
+ravinder_plan | RF-S01-006 | antennas 41-48 of 58
+
+ BTS Sector 1
+
+ Source / headend configuration BTS Sector 1
+
+                                                                                                                        3F-CP95   ~31.95 m                                        3F-A17
+                                                                                                                        7 dB                                                       3rd Floor | Omni antenna
+                                                                                                                                                                                  3F-A18
+                                                                                                                        ~5.14 m                                                    3rd Floor | Omni antenna
+                                                                                                                                                                                  3F-A19
+~2.60 m       ~0.00 m                                                                                         3F-SP92                                           ~2.25 m            3rd Floor | Omni antenna
+                                                                                                                                                                ~4.04 m           3F-A20
+BTS Sector 1 Sector 1 inline Sector 1 4×4                                                                     3F-SP89                                           ~8.28 m            3rd Floor | Omni antenna
+                                                                                                              3-WAY                                                               2F-A19
+                                                                                                              3F-SP76             ~0.15 m                                          2nd Floor | Omni antenna
+                                                                                                                                            ~0.29 m                               2F-A20
+BTS / source  Inline passive (0... Combiner 4x4 (...                                                          2-WAY                                   ~1.15 m                      2nd Floor | Omni antenna
+                                                                                                              3F-SP98                                  ~13.76 m                   2F-A21
+                                                                                                                                                                                   2nd Floor | Omni antenna
+                        ~60.53 m                                                    ~14.09 m         ~0.56 m  2-WAY                                                               2F-A22
+                       ~46.04 m                                                    ~10.78 m         ~0.19 m                                                                        2nd Floor | Omni antenna
+                                                      ~9.53 m                                                 2-WAY
+                                                      ~2.69 m                                                                                                            From: RF-S01-005
+
+                                                      2F S1 Shaft R · 4 2F-CP101                                        ~13.55 m                                                            Page 6 / 14
+
+                                                                                                    ~5.74 m   ~7.55 m
+
+                                                      3F S1 Shaft T · 3 3F-CP73    2F-CP103
+
+                                                      Floor transition (... 10 dB  3F-CP70                    ~12.19 m  ~23.29 m
+                                                      Floor transition (... 5 dB   10 dB
+                                                                                   3F-CP83          2F-CP105
+
+                                                                                                    3F-SP91
+
+                                                                                   5 dB             5 dB
+                                                                                                    3F-CP71
+
+                                                                                              7 dB  2-WAY
+                                                                                                    3F-CP85
+                                                                                   ~6.40 m          7 dB
+
+                                                                                                    7 dB
+
+                                                                                                    ~3.89 m
+
+Feeder trunks at left | horizontal antenna branches at right | cable labels show length in metres
+
+ravinder_plan
+Whole building | Revision 2026-12-03T07:37:52.613Z | Snapshot fresh-local-1796
+Trunking diagram | BTS Sector 2
+
+ravinder_plan | RF-S01-001 | antennas 1-10 of 69
+
+ BTS Sector 2
+
+ Source / headend configuration BTS Sector 2
+
+~2.60 m       ~0.00 m                                                                                                                                                                                                                                                                             2F-A1
+                                                                                                                                                                                                                                                                                                   2nd Floor | Omni antenna
+BTS Sector 2  Sector 2 inline  Sector 2 4×4                                                                                                                                                                                                                                                       2F-A2
+                                                                                                                                                                                                                                                                                                   2nd Floor | Omni antenna
+BTS / source  Inline passive (0... Combiner 4x4 (...                                                                                                                                                                                                    ~4.09 m                                   2F-A3
+                                                                                                                                                                                                                                                                                                   2nd Floor | Omni antenna
+                               ~46.96 m                                                                   ~8.68 m           ~0.09 m                                                                                                2F-SP4                            ~12.63 m                     2F-A4
+                                ~64.84 m                                                                                                                                                                                                                           ~0.36 m                         2nd Floor | Omni antenna
+                                                                                                                                                                                                                                                                   ~6.30 m                        2F-A5
+                                                      ~0.57 m                         ~1.15 m             ~3.09 m           ~9.32 m                                                                                                              2-WAY             ~3.29 m                         2nd Floor | Omni antenna
+                                                                                                                                                                                                                                                                                                  2F-A6
+                                                      2F S2 Shaft T · 1 2F-SP17                2F-CP16             2F-SP15                                                                                                         ~6.69 m                                      ~6.54 m            2nd Floor | Omni antenna
+                                                                                                                                                                                                                                                                     ~24.02 m                     2F-A7
+                                                      2F S2 Shaft L · 2      2F-CP55           2F-CP39             2F-CP48           2F-SP19                                                                                        ~11.06 m                         ~26.50 m                      2nd Floor | Omni antenna
+                                                      Floor transition (...  2-WAY             5 dB                2-WAY                                                                                                           ~2.46 m                         ~7.41 m                        2F-A8
+                                                                                                                   2F-CP37           2F-SP2                                                                                         ~10.23 m                         ~9.26 m                       2nd Floor | Omni antenna
+                                                                                                                   5 dB              3-WAY                                                                                                                                                        2F-A9
+                                                      Floor transition (... 7 dB                    5 dB                             2F-CP46                                                                                                                                                       2nd Floor | Omni antenna
+                                                                                                                   7 dB              2-WAY                                                                                                                                                        2F-A10
+                                                                  ~3.78 m             ~0.73 m                                        2F-CP43                                                                                                                                                       2nd Floor | Omni antenna
+
+                                                                                                          ~8.36 m                    5 dB                                                                                                                                                Continue: RF-S01-002
+                                                                                                                                     2F-CP41
+                                                                                                                                                                                                                                                                                                            Page 7 / 14
+                                                                                                                                     5 dB
+
+                                                                                                                                                                                                                             5 dB
+
+Feeder trunks at left | horizontal antenna branches at right | cable labels show length in metres
+
+ravinder_plan
+Whole building | Revision 2026-12-03T07:37:52.613Z | Snapshot fresh-local-1796
+Trunking diagram | BTS Sector 2
+
+ravinder_plan | RF-S01-002 | antennas 11-20 of 69
+
+ BTS Sector 2
+
+ Source / headend configuration BTS Sector 2
+
+~2.60 m       ~0.00 m          ~46.96 m      ~0.57 m                                                                                                                                                2F-A11
+                                                                                                                                                                                                     2nd Floor | Omni antenna
+BTS Sector 2  Sector 2 inline  Sector 2 4×4  2F S2 Shaft T · 1 2F-SP17                                                                                                                              2F-A12
+                                                                                                                                                                                                     2nd Floor | Omni antenna
+                                                                                                                                                               ~0.03 m                              2F-A13
+                                                                                                                                                                                                     2nd Floor | Omni antenna
+BTS / source  Inline passive (0... Combiner 4x4 (... Floor transition (... 2-WAY                                                                                        ~6.01 m                     2F-A14
+                                                                                                                                                                                                     2nd Floor | Omni antenna
+                                                                                                                                                      ~2.95 m                                       2F-A15
+                                                                                                                                                                                                     2nd Floor | Omni antenna
+                                                                                   ~4.01 m  ~1.39 m               ~3.31 m   ~0.36 m                            ~2.91 m                              2F-A16
+                                                                                  ~1.15 m    ~3.09 m               ~8.06 m   ~0.64 m                             ~10.36 m                            2nd Floor | Omni antenna
+                                                                                            ~14.87 m               ~0.09 m  ~6.69 m                                                                 2F-A17
+                                                                                                                  ~9.32 m                                                  ~5.72 m                   2nd Floor | Omni antenna
+                                                                                                                                                                            ~10.85 m                2F-A18
+                                                                                                                                                                                                     2nd Floor | Omni antenna
+                                                                                                                                      ~7.40 m                  ~5.64 m                              A1
+                                                                                                                                                                                                     1st Floor | Omni antenna
+                                                                                  1F S2 Shaft T · 1 1F-CP31       1F-CP23   1F-SP32            1F-SP21                           ~5.93 m            A2
+                                                                                                                                                                                  ~4.74 m            1st Floor | Omni antenna
+                                                                                  2F-CP16                2F-CP6   2F-SP8    2F-SP11
+                                                                                  Floor transition (...  5 dB     5 dB      2-WAY              2-WAY                                       Continue: RF-S01-003
+                                                                                                         2F-SP15  2F-SP2    2F-SP4
+                                                                                  5 dB                   7 dB     3-WAY     2-WAY                                                                             Page 8 / 14
+                                                                                                                  2F-SP19
+                                                                                                         2-WAY    2-WAY     2-WAY
+
+                                                                                                                  3-WAY
+
+Feeder trunks at left | horizontal antenna branches at right | cable labels show length in metres
+
+ravinder_plan
+Whole building | Revision 2026-12-03T07:37:52.613Z | Snapshot fresh-local-1796
+Trunking diagram | BTS Sector 2
+
+ravinder_plan | RF-S01-003 | antennas 21-30 of 69
+
+ BTS Sector 2
+
+ Source / headend configuration BTS Sector 2
+
+~2.60 m       ~0.00 m          ~46.96 m                                                                                                                                                              ~2.77 m                       A3
+                                                                                                                                                                                                      ~14.87 m                      1st Floor | Omni antenna
+BTS Sector 2  Sector 2 inline  Sector 2 4×4                                                             ~14.20 m                                                                                       ~8.27 m  ~5.18 m            A4
+BTS / source                                                                                                                                                                                                     ~8.16 m            1st Floor | Omni antenna
+                                                      ~2.12 m                         ~7.84 m                                                                                                                                      A5
+                                                                                                                                                                                                                                    1st Floor | Omni antenna
+              Inline passive (0... Combiner 4x4 (...         ~62.64 m                 ~4.01 m           ~1.39 m                                                             ~0.15 m                                                A6
+                                                                                                                                                                                                                                    1st Floor | Omni antenna
+                                                      1F S2 Shaft R · 3      1F-CP82           1F-CP75                         ~23.34 m                                        1F-SP29                                             A7
+                                                      2F S2 Shaft T · 1                                                        ~3.31 m                                                                                              1st Floor | Omni antenna
+                                                      Floor transition (...  2F-SP17           1F S2 Shaft T · 1      1F-CP77                                                        2-WAY                                         A8
+                                                      Floor transition (...  10 dB             10 dB                                        1F-CP23                                                                                 1st Floor | Omni antenna
+                                                                                                                      1F-CP31                                                               ~0.28 m                                A9
+                                                                             2-WAY             Floor transition (...  10 dB                                                                                                         1st Floor | Omni antenna
+                                                                                                                                                                                                                                   A10
+                                                      ~0.57 m                                                         5 dB     1F-CP79                                                               ~1.16 m                        1st Floor | Omni antenna
+                                                                                                                               5 dB                                                                   ~13.92 m                     A11
+                                                                                                                               1F-SP27                                                                                              1st Floor | Omni antenna
+                                                                                                                                                                            ~0.32 m                                                A12
+                                                                                                                                                                                                                                    1st Floor | Omni antenna
+                                                                                                                               5 dB
+                                                                                                                                                                                                                          Continue: RF-S01-004
+                                                                                                                               3-WAY                        ~0.36 m
+                                                                                                                                                                                                                                             Page 9 / 14
+                                                                                                                               ~16.69 m              ~16.08 m
+
+                                                                                                                                                                   1F-SP34                           ~7.63 m
+
+                                                                                                                                                                   1F-SP32
+                                                                                                                                                                    2-WAY
+
+                                                                                                                                                     2-WAY
+
+Feeder trunks at left | horizontal antenna branches at right | cable labels show length in metres
+
+ravinder_plan
+Whole building | Revision 2026-12-03T07:37:52.613Z | Snapshot fresh-local-1796
+Trunking diagram | BTS Sector 2
+
+ravinder_plan | RF-S01-004 | antennas 31-40 of 69
+
+ BTS Sector 2
+
+ Source / headend configuration BTS Sector 2
+
+~2.60 m       ~0.00 m                                                                                                                                                                      ~0.37 m                      A13
+                                                                                                                                                                                            ~21.31 m                     1st Floor | Omni antenna
+BTS Sector 2  Sector 2 inline  Sector 2 4×4                                                                                                                                                                             A14
+                                                                                                                                                                                           ~3.29 m                       1st Floor | Omni antenna
+                                                                                                                                                                                            ~27.02 m                    A15
+                                                                                                                                                                                                                         1st Floor | Omni antenna
+BTS / source  Inline passive (0... Combiner 4x4 (...                                                                                                       ~13.10 m                        ~12.30 m                     A16
+                                                                                                                                                                                                                         1st Floor | Omni antenna
+                                                                                                                                                                        1F-SP53                                         A17
+                                                                                                                                                                                                                         1st Floor | Omni antenna
+                               ~62.64 m                                                                                                          ~16.08 m        1F-CP62                   ~0.35 m                      A18
+                                                                                                                                                                 2-WAY                                ~5.77 m            1st Floor | Omni antenna
+                               ~46.96 m               ~2.12 m                         ~6.69 m  ~8.22 m                                           1F-SP34         1F-CP57                                                A19
+                                ~64.84 m              ~3.78 m                         ~7.18 m  ~4.41 m                                                           5 dB                      ~4.68 m                       1st Floor | Omni antenna
+                                                                                                                                                 1F-CP51                                                                A20
+                                                                                                                               ~15.71 m          2-WAY           5 dB                                                    1st Floor | Omni antenna
+                                                                                                                                                 1F-CP59                                                                GF-A1
+                                                                                                                                                 7 dB                  ~2.08 m                                           Ground Floor | Omni antenna
+                                                                                                                                                                                                                        GF-A2
+                                                                                                                                                 5 dB                   ~11.94 m                                         Ground Floor | Omni antenna
+
+                                                      ~0.57 m                         ~4.01 m  ~1.39 m                         ~3.31 m                 ~11.91 m                                                Continue: RF-S01-005
+                                                                                                                                                        ~8.61 m
+                                                      1F S2 Shaft R · 3 1F-CP82                GF S2 Shaft R ... GF-CP94                                         ~1.95 m                                                          Page 10 / 14
+                                                                                                                                                   ~0.04 m
+                                                      2F S2 Shaft T · 1      2F-SP17           1F S2 Shaft T · 1      1F-CP31           GF-CP96                                   ~3.85 m
+                                                      Floor transition (...  10 dB             Floor transition (...  15 dB
+                                                      2F S2 Shaft L · 2      2F-CP55           1F S2 Shaft L · 2      1F-CP56           1F-CP23
+                                                      Floor transition (...  2-WAY             Floor transition (...  5 dB              10 dB
+                                                                                                                                        1F-SP50
+                                                      Floor transition (... 7 dB               Floor transition (... 5 dB               5 dB
+
+                                                                                                                                        2-WAY
+
+Feeder trunks at left | horizontal antenna branches at right | cable labels show length in metres
+
+ravinder_plan
+Whole building | Revision 2026-12-03T07:37:52.613Z | Snapshot fresh-local-1796
+Trunking diagram | BTS Sector 2
+
+ravinder_plan | RF-S01-005 | antennas 41-50 of 69
+
+ BTS Sector 2
+
+ Source / headend configuration BTS Sector 2
+
+~2.60 m       ~0.00 m                                                                                                                                                                                                                            GF-A3
+                                                                                                                                                                                                                                                 Ground Floor | Omni antenna
+BTS Sector 2  Sector 2 inline       Sector 2 4×4
+BTS / source  Inline passive (0...                                                                                                                                                                                                               GF-A4
+                                                                                                                                                                                                       ~0.03 m                                   Ground Floor | Omni antenna
+
+                                    Combiner 4x4 (...                                                                                                                                                   ~16.09 m                                 GF-A5
+                                                                                                                                                                                                       ~0.08 m                                   Ground Floor | Omni antenna
+
+                                    ~64.84 m                                                                                                                                                           ~16.10 m                                  GF-A6
+                                                                                                                                                                                                                                                 Ground Floor | Omni antenna
+                                    ~62.64 m           ~3.78 m                      ~7.18 m  ~4.41 m                         ~9.14 m         ~4.87 m               ~2.80 m            ~18.18 m
+                                                                                                                                                                                                                                                 GF-A7
+                                                       2F S2 Shaft L · 2 2F-CP55             1F S2 Shaft L · 2 1F-CP56                GF S2 Shaft L ... GF-SP72                      ~0.02 m                                            ~0.62 m  Ground Floor | Directional anten...
+                                                       1F S2 Shaft R · 3 1F-CP82                                                                                                                                                        ~0.69 m
+                                                       Floor transition (... 7 dB                                                                                                                      ~17.05 m             ~0.00 m              GF-A8
+                                                       Floor transition (... 10 dB                                                                                                                                          ~5.91 m              Ground Floor | Directional anten...
+                                                                                             GF S2 Shaft R ...      GF-CP94           GF-CP96                GF-CP104       ~16.54 m
+                                                                                             Floor transition (...  5 dB              Floor transition (...  2-WAY                                                           ~10.24 m            GF-A9
+                                                                                                                                                                                                       ~10.63 m                                  Ground Floor | Omni antenna
+
+                                                                                                                                                                            GF-CP74           GF-CP66                                            GF-A10
+                                                                                                                                                                                                                                                 Ground Floor | Omni antenna
+                                                                                             Floor transition (... 15 dB              10 dB                  5 dB
+                                                                                                                                                                                                                                                 GF-A11
+                                                       ~2.12 m                      ~6.69 m  ~8.22 m                         ~15.71 m        ~8.52 m                        GF-CP86           GF-SP70  GF-SP68              ~4.76 m              Ground Floor | Omni antenna
+                                                                                                                                                 ~0.05 m                    7 dB              7 dB
+                                                                                                                                                  ~13.91 m                  GF-CP101          GF-SP92  GF-CP90                                   GF-A12
+                                                                                                                                                                            7 dB              2-WAY    2-WAY                                     Ground Floor | Omni antenna
+                                                                                                                                                                            GF-CP98                    GF-CP83
+                                                                                                                                                                            5 dB              2-WAY    5 dB
+
+                                                                                                                                                                            5 dB                                      7 dB
+
+                                                                                                                                                                                        ~12.37 m       ~0.15 m
+
+Feeder trunks at left | horizontal antenna branches at right | cable labels show length in metres                                                                                                                                                Continue: RF-S01-006
+
+ravinder_plan                                                                                                                                                                                                                                                       Page 11 / 14
+Whole building | Revision 2026-12-03T07:37:52.613Z | Snapshot fresh-local-1796
+Trunking diagram | BTS Sector 2
+
+ravinder_plan | RF-S01-006 | antennas 51-60 of 69
+
+ BTS Sector 2
+
+ Source / headend configuration BTS Sector 2
+
+                                                                                                                                                                             ~0.09 m                                             GF-A13
+                                                                                                                                                                                                                                 Ground Floor | Omni antenna
+                                                                                                                                                                    GF-CP86           ~0.15 m                          ~12.03 m
+                                                                                                                                                                    GF-CP74                                                      GF-A14
+                                                                                                                                                                    7 dB                     ~12.37 m        ~3.94 m             Ground Floor | Omni antenna
+                                                                                                                                                                    7 dB                                      ~8.02 m
+                                                                                                                                                                                      GF-SP92                                    GF-A15
+                                                                                                                                                             ~18.18 m                                        ~17.05 m            Ground Floor | Omni antenna
+                                                                                                                                                                                      GF-SP88
+~2.60 m       ~0.00 m                                                                                                                                                                 2-WAY            GF-CP83                   GF-A16
+                                                                                                                                                                                      GF-CP66                                    Ground Floor | Omni antenna
+                                                                                                                                                                                      2-WAY                            ~12.78 m
+                                                                                                                                                                                                                                 GF-A17
+BTS Sector 2  Sector 2 inline  Sector 2 4×4                                                                                                                                           7 dB             GF-CP90         ~6.49 m   Ground Floor | Omni antenna
+
+                                                                                                                                                                                                       7 dB                      GF-A18
+                                                                                                                                                                                                       GF-SP68                   Ground Floor | Omni antenna
+
+BTS / source  Inline passive (0... Combiner 4x4 (...                                                                                                         ~16.54 m                                  5 dB                      GF-A19
+                                                                                                                                                                                                                                 Ground Floor | Omni antenna
+                                ~55.74 m                                                                                    ~0.12 m                         ~2.80 m                                 2-WAY
+                               ~64.84 m                                                                                    ~9.30 m                                                                                               GF-A20
+                                                                                                                                     ~5.43 m                                          ~10.63 m                                   Ground Floor | Omni antenna
+                                                                                                                                     ~4.87 m
+                                                      ~0.27 m                         ~2.98 m            ~0.14 m                                                                                                                 GF-A21
+                                                      ~3.78 m                         ~7.18 m            ~4.41 m                                                                                                                 Ground Floor | Omni antenna
+
+                                                      GF S2 Shaft T ... GF-SP115               GF-SP107           GF-SP111                                                   ~5.15 m                                             GF-A22
+                                                                                                                                                                              ~7.86 m                                            Ground Floor | Omni antenna
+                                                      2F S2 Shaft L · 2      2F-CP55           1F S2 Shaft L · 2  1F-CP56                          GF-SP109
+                                                      Floor transition (...  2-WAY             2-WAY              2-WAY                                                                 ~5.40 m
+                                                                                                                                                                                          ~3.05 m
+                                                      Floor transition (... 7 dB               Floor transition (... 5 dB   GF-CP113               GF-SP72
+                                                                                                                                                   2-WAY                     ~6.35 m
+                                                                                                         ~9.14 m            GF-SP105
+                                                                                                                            5 dB                   2-WAY
+                                                                                                                            GF S2 Shaft L ...
+
+                                                                                                                            2-WAY
+
+                                                                                                                            Floor transition (...
+
+Feeder trunks at left | horizontal antenna branches at right | cable labels show length in metres                                                                                                                                Continue: RF-S01-007
+
+ravinder_plan                                                                                                                                                                                                                                       Page 12 / 14
+Whole building | Revision 2026-12-03T07:37:52.613Z | Snapshot fresh-local-1796
+Trunking diagram | BTS Sector 2
+
+ravinder_plan | RF-S01-007 | antennas 55-63 of 69
+
+ BTS Sector 2
+
+ Source / headend configuration BTS Sector 2
+
+~2.60 m       ~0.00 m          ~55.74 m               ~0.27 m                       ~7.99 m                                                                                    ~0.00 m                        GF-A23
+                                                                                                                                                                    ~8.88 m                                    Ground Floor | Omni antenna
+BTS Sector 2  Sector 2 inline  Sector 2 4×4           GF S2 Shaft T ... GF-SP115                                                                                                                              GF-A24
+                                                                                                                                                                                 ~13.79 m                      Ground Floor | Omni antenna
+BTS / source  Inline passive (0... Combiner 4x4 (...  Floor transition (...  2-WAY                  ~4.14 m                                                                                                   GF-A25
+                                                                                                                                                                               ~6.03 m                         Ground Floor | Omni antenna
+                                                                                    ~2.98 m         ~13.13 m              ~0.15 m                                               ~23.64 m                      BF-A1
+                                                                                                                                                                               ~25.77 m                        Basement Floor | Omni antenna
+                                                                                             BF S2 Shaft T · 4 BF-CP130                                                          ~9.69 m                      BF-A2
+                                                                                                                                                                                                               Basement Floor | Directional an...
+                                                                                             GF-SP107               GF-CP119             ~18.83 m                                          ~1.47 m            BF-A3
+                                                                                             Floor transition (...  5 dB                                                                    ~1.68 m            Basement Floor | Directional an...
+                                                                                                                                                                                                              BF-A4
+                                                                                             2-WAY                  5 dB           BF-CP129                                                                    Basement Floor | Directional an...
+                                                                                                                                                                                                              BF-A5
+                                                                                                    ~4.48 m                        BF-SP121               ~17.08 m                                             Basement Floor | Directional an...
+                                                                                                                                   5 dB                                                                       BF-A6
+                                                                                                                                   GF-CP116        BF-SP128                                                    Basement Floor | Directional an...
+                                                                                                                                   3-WAY
+                                                                                                                                                                                                     From: RF-S01-006
+                                                                                                                                   5 dB            2-WAY
+                                                                                                                                                                                                                        Page 13 / 14
+Feeder trunks at left | horizontal antenna branches at right | cable labels show length in metres
+
+ravinder_plan
+Whole building | Revision 2026-12-03T07:37:52.613Z | Snapshot fresh-local-1796
+RF distribution drawing index
+
+ravinder_plan
+
+Drawing reference  Configured source                                            Contents
+RF-S01-001         BTS Sector 1                                                 Antenna paths 1-10
+RF-S01-002         BTS Sector 1                                                 Antenna paths 11-20
+RF-S01-003         BTS Sector 1                                                 Antenna paths 21-30
+RF-S01-004         BTS Sector 1                                                 Antenna paths 31-40
+RF-S01-005         BTS Sector 1                                                 Antenna paths 41-50
+RF-S01-006         BTS Sector 1                                                 Antenna paths 41-48
+RF-S01-001         BTS Sector 2                                                 Antenna paths 1-10
+RF-S01-002         BTS Sector 2                                                 Antenna paths 11-20
+RF-S01-003         BTS Sector 2                                                 Antenna paths 21-30
+RF-S01-004         BTS Sector 2                                                 Antenna paths 31-40
+RF-S01-005         BTS Sector 2                                                 Antenna paths 41-50
+RF-S01-006         BTS Sector 2                                                 Antenna paths 51-60
+RF-S01-007         BTS Sector 2                                                 Antenna paths 55-63
+
+ravinder_plan                                                                                        Page 14 / 14
+Whole building | Revision 2026-12-03T07:37:52.613Z | Snapshot fresh-local-1796
+

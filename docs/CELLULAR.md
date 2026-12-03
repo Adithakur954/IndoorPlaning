@@ -7,6 +7,29 @@ results are not affected by anything in it.
 
 ## Status
 
+### Trunking drawings and equipment library (2026-12-03)
+
+- The RF distribution PDF uses a feeder layout built from the saved DAS graph and
+  cable port assignments. Antennas keep distinct endpoint rows, symbols are
+  compact, and cable callouts default to metres. Large component cards and
+  graph-rank-only pagination are not used in this drawing. The existing
+  floor/elevation trunk overview remains a separate report section.
+- The SQLite project store now migrates from schema version 1 to 2 and stores
+  custom equipment revisions in a global catalogue. Saves use an expected
+  revision; projects keep their own copied specifications and library revision
+  references. Applying a library item is a user action, and current DAS port and
+  per-carrier feed checks run before the project copy is changed.
+- Antenna band rows are edited in a table with add/delete actions and numeric
+  validation. Built-in/project/global equipment sources remain separate, and
+  IDA snapshots continue to carry project-specific catalogue copies.
+- The global passive-equipment editor supports cable loss rows, fixed jumper
+  length, connector family, coupler coupling/tap/through values, splitter ways
+  and total insertion loss, and physical dimensions. Splitter excess loss is
+  derived read-only; physically inconsistent losses and duplicate frequency
+  rows are rejected.
+- Coverage is only reported when a current saved prediction exists; physical
+  DAS reachability and evaluated carrier feed are separate checks.
+
 | Step | What | State |
 |---|---|---|
 | 1 | Wi-Fi and cellular separated (scene export by network, own route, own worker, license gate, Wi-Fi staleness ignores antennas) | done |

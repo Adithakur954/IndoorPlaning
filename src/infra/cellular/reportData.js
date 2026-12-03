@@ -68,6 +68,7 @@ export function reportSettings(raw = {}) {
     businessPartner: raw.businessPartner || "", anchorName: raw.anchorName || "",
     compatibility: raw.compatibility || "", uncoveredReason: raw.uncoveredReason || "", commercial: raw.commercial || "",
     boqOptions: raw.boqOptions || {},
+    cableLabelMode: raw.cableLabelMode === "detailed" ? "detailed" : "length",
     minEirp: raw.minEirp ?? "", maxEirp: raw.maxEirp ?? "",
   };
 }

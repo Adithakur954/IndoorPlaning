@@ -244,8 +244,11 @@ function designFeedStyles(data) {
 }
 
 const portCaption = (cable) => cable.port?.replace(/^out(\d+)$/, "Out $1").replace(/^\w/, (first) => first.toUpperCase());
-const lengthCaption = (cable) =>
-  Number.isFinite(cable.length) ? `${cable.estimated ? "~" : ""}${cable.length.toFixed(2)} m` : "";
+const lengthCaption = (cable, catalogue = null) => {
+  if (!Number.isFinite(cable.length)) return "";
+  const jumper = catalogue?.cables?.[cable.cableId]?.fixedLengthM;
+  return `${cable.estimated ? "~" : ""}${cable.length.toFixed(2)} m${Number.isFinite(jumper) ? ` [${jumper.toFixed(2)} m]` : ""}`;
+};
 const shaftCaption = (node) => (node.name || node.id).replace(/^\S+\s+S\d+\s+(?=Shaft)/i, "");
 const reportNodeLabel = (node, allNodes) => {
   const uuid = /^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/i;
@@ -335,7 +338,7 @@ function trunkingPages(doc, data, styles, scope) {
             // Match component pictograms with the detailed RF sheet.
             symbolAt(page, rfSymbol(cable.toNode, catalogue), lane, end, 5.5);
             doc.text(page, shaftCaption(cable.toNode), lane + 9, end - 2, 7.5, colWidth - 20, true);
-            doc.text(page, lengthCaption(cable), lane + 9, end - (down ? 11 : -9), 7, colWidth - 20);
+            doc.text(page, lengthCaption(cable, catalogue), lane + 9, end - (down ? 11 : -9), 7, colWidth - 20);
           }
           if (!present(from)) doc.text(page, `From ${floorOf(data, cable.fromNode.floorId)}`, lane + 5, start + (down ? -8 : 5), 6.5, colWidth - 16);
           if (!present(to)) doc.text(page, `To ${floorOf(data, cable.toNode.floorId)}`, lane + 5, end + (down ? 5 : -8), 6.5, colWidth - 16);
@@ -373,7 +376,8 @@ function rfDistributionPages(doc, data, styles) {
       .sort((a, b) => (data.floors.find((floor) => floor.id === b.floorId)?.elevation || 0) - (data.floors.find((floor) => floor.id === a.floorId)?.elevation || 0)
         || displayNodeName(a).localeCompare(displayNodeName(b), undefined, { numeric: true }));
     const terminals = antennas.length ? antennas : layout.terminals.length ? layout.terminals : layout.nodes;
-    const drawing = layoutFeederNetwork(layout, data.floors, { width: WIDTH, height: HEIGHT, margin: PAD, top: 436, bottom: 94, antennaRowsPerPage: 17, minAntennaRowGap: 20, sourceX: 74, antennaX: 690 });
+    const detailCableLabels = data.settings?.cableLabelMode === "detailed";
+    const drawing = layoutFeederNetwork(layout, data.floors, { width: WIDTH, height: HEIGHT, margin: PAD, top: 436, bottom: 94, antennaRowsPerPage: 10, minAntennaRowGap: 30, sourceX: 74, antennaX: 690, cableLabelWidth: detailCableLabels ? 102 : 38 });
     const incomingCount = (nodeId) => layout.edges.filter((edge) => edge.to === nodeId).length;
     const parts = (node) => node.partId ? catalogue.splitters?.[node.partId] || catalogue.couplers?.[node.partId] || catalogue.inline?.[node.partId] || catalogue.risers?.[node.partId] : null;
     drawing.pages.forEach((sheet, sheetIndex) => {
@@ -390,8 +394,14 @@ function rfDistributionPages(doc, data, styles) {
       sheet.routes.forEach(({ edge, points, label }) => {
         const lineStyles = styles.forCable(edge.id);
         for (let i = 1; i < points.length; i++) sectorLine(page, points[i - 1], points[i], lineStyles, 1.15);
-        const caption = lengthCaption(edge);
-        if (caption) doc.text(page, caption, label.x, label.y + 2, 6.7, 38);
+        const measured = lengthCaption(edge, catalogue);
+        const caption = data.settings?.cableLabelMode === "detailed"
+          ? [edgeRefs.get(edge.id), catalogue.cables?.[edge.cableId]?.name || edge.cableId, measured].filter(Boolean).join(" | ")
+          : measured;
+        if (caption) {
+          page.drawRectangle({ x: label.x - 1, y: label.y - 1, width: sheet.labelWidth + 1, height: 10, color: white });
+          doc.text(page, caption, label.x, label.y + 2, detailCableLabels ? 5.1 : 6.2, sheet.labelWidth);
+        }
         const a = positions.get(edge.from), b = positions.get(edge.to);
         if (a && b && edge.outputLabel) doc.text(page, edge.outputLabel, Math.min(points[1].x + 2, points[2].x + 2), (a.y + b.y) / 2 + 3, 6, 34);
       });
@@ -406,8 +416,8 @@ function rfDistributionPages(doc, data, styles) {
         } else {
           const name = displayNodeName(node);
           const rating = part?.ways ? `${part.ways}-WAY` : part?.tapLossDb != null ? `${part.tapLossDb} dB` : part?.couplingDb != null ? `${part.couplingDb} dB` : part?.name || symbol.label;
-          doc.text(page, `${name}${incomingCount(node.id) > 1 ? " (combined input)" : ""}`, x + 8, y + 2, 6.6, 73, true);
-          doc.text(page, rating, x + 8, y - 7, 5.9, 78);
+          doc.text(page, name, x - 20, y + 8, 5.1, 40, true);
+          doc.text(page, incomingCount(node.id) > 1 ? "MULTI-IN" : rating, x - 20, y - 14, 4.9, 40);
         }
       }
       const valid = sheet.validation;

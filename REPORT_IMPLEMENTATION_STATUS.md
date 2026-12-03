@@ -1,7 +1,7 @@
 ﻿# Report and export implementation status
 
-**Updated:** 2026-12-01  
-**Current implementation:** based on latest committed report work `008f72e9ec049425aaa1325230e502c31a8d5c94`; BOQ simplification is in the working tree.
+**Updated:** 2026-12-03  
+**Current implementation:** includes the active 2026-12-03 trunking, SQLite catalogue, and report fallback changes below.
 **Working tree:** includes uncommitted prediction work from the prior continuation and the report snapshot milestone documented here. Preserve these edits.
 
 ## RF catalogue and engineering drawings — 2026-12-03
@@ -10,11 +10,11 @@
   nodes, matching PDF consumers. Reports count physical reachability separately
   from evaluated RF feeds per configured carrier, show review warnings, and use
   human-readable antenna labels when project names are UUIDs.
-- 3D overview exports omit isometric fallback images and record a floor-specific
-  warning when a true 3D render is unavailable. A warnings page is retained.
-- The RF distribution drawing now places headend/source stages above downstream
-  components and antenna branches, with orthogonal feeder routes and shared
-  network references. The existing floor/elevation trunking drawing remains.
+- 3D overview exports include a real geometry-based isometric fallback image
+  when WebGL is unavailable. The renderer still reports genuinely missing images.
+- The RF distribution drawing is a separate feeder layout with orthogonal
+  branches, compact equipment symbols, distinct antenna rows and metre-only
+  cable callouts. The existing floor/elevation trunking drawing remains separate.
 - The DAS part picker and antenna datasheet catalogue support editing project
   copies, saving custom models, updating project models (with DAS port checks),
   resetting built-in overrides, and per-frequency cable loss tables. Edits are stored in `plan.cellular.catalogue`
@@ -27,15 +27,15 @@
   evaluation warnings instead of suppressing the physical connectivity count.
 - Added regression checks for terminal record shape, a 127-antenna topology,
   legacy splitter total-loss values, and `.ida` catalogue metadata round trips.
-- The supplied reference PDF was not found in the checkout; available PDFs were
-  generated artifacts. Manual PDF visual inspection is not recorded because no
-  local PDF rasterizer and no computer-use browser bridge were available.
+- The supplied reference PDF is available at `D:\S-tracer\IndoorDocument\Design_Documents_Ravindra_Natya_Mandir_Prabhadevi_5G_SISO.pdf`.
+  Its pages 8-22 have not been raster-inspected in this session: Poppler text
+  tools are present, but no PDF rasterizer is installed, the computer-use bridge
+  is unavailable, and headless Edge/Chrome fail during GPU startup.
 
 ### Validation (2026-12-03)
 
-- `node --experimental-test-module-mocks --test`: **683 tests, 682 passed, 0
-  failed, 1 skipped**.
-- `npm.cmd run build`: passed after the planner, catalogue and report changes.
+- `npm.cmd test`: **685 tests, 684 passed, 0 failed, 1 skipped**.
+- `npm.cmd run build`: passed; standard bundle warnings remain.
 - `node --test` focused RF engine, import and topology suite: passed.
 
 ## Audit summary
@@ -291,3 +291,32 @@ The earlier search above was scoped to the workspace and attachment directory. A
 - A separate synthetic two-band browser export produced sixteen checksummed deliverables plus the manifest and README. Opened PDF and XLSX outputs, compared embedded RSRP and SINR images, verified the model's GLB header and per-carrier equipment data, and exercised the offline HTML from a network-disabled browser context.
 - Production build passed. The repository test suite passed 654/654 with normal filesystem access. The three existing Python DAS backend checks also passed.
 - Further engineering scope includes bend-radius assessment, independently driven feeds on one antenna, active DAS modelling, and validation of sector and operator allocation where infrastructure is shared. These require supported inputs and backend calculations. Commercial tiers currently use configured quantity rules and rate IDs. A dedicated tier editor remains open.
+## Trunking and equipment catalogue follow-up (2026-12-03)
+
+- Replaced the RF distribution card/rank drawing with a feeder-oriented vector
+  layout. It uses the saved port-aware graph, reserves antenna rows, paginates
+  vertically, draws orthogonal branches, emits metre-only cable labels, and
+  checks symbol, label, route, and page bounds. The original floor/elevation
+  overview remains separate.
+- Added SQLite schema v2 global equipment storage, revision history, optimistic
+  update checks, and `/api/equipment`. Projects continue to store their own
+  specifications; applying a library revision is explicit and is checked
+  against current per-carrier DAS evaluation before the local copy changes.
+- Replaced antenna band JSON input with a numeric table and add/delete controls;
+  added antenna power/connector/VSWR/PIM fields and frequency-overlap checks.
+- Restored the actual geometry-based 3D fallback image in the report when the
+  WebGL renderer reports a fallback. A missing image still produces a warning.
+- Saved-project verification (`data/projects.sqlite`, `ravinder_plan`, updated
+  2026-12-03): 127/127 antennas are graph-reachable; all 259 cable edges resolve;
+  all 7 configured carrier feeds evaluate for 127 antennas with zero engine
+  errors. 259 route-height warnings are retained. Prediction runs are missing,
+  so this verification does not claim coverage-map validity.
+- A fresh 14-page RF drawing PDF generated from that SQLite project is at
+  `artifacts/ravinder_plan-trunking-fresh.pdf`; the connectivity details are at
+  `artifacts/ravinder_plan-connectivity-check.json`. Poppler text extraction
+  and generated layout collision checks pass. Visual raster acceptance remains
+  incomplete: no Poppler/PyMuPDF rasterizer is installed, the computer-use bridge
+  is unavailable, and installed headless browsers fail during GPU startup.
+- Added project-store revision/loss-validation coverage and feeder pagination/
+  topology tests. Full suite result is recorded after the final run below.
+

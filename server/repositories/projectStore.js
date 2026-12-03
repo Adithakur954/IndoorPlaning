@@ -254,17 +254,28 @@ export function openProjectStore({ databaseFile, legacyFile }) {
         return row ? { ...row, spec: JSON.parse(row.specJson), specJson: undefined, revisions: equipmentRevisions.all(id).map((item) => ({ ...item, spec: JSON.parse(item.specJson), specJson: undefined })) } : null;
       },
       saveEquipment({ id, category, spec, expectedRevision }) {
+        const hasNumber = (value) => value !== null && value !== undefined && value !== "" && Number.isFinite(Number(value));
         if (!/^[A-Za-z0-9._-]{1,100}$/.test(String(id || "")) || !["antennas", "cables", "couplers", "splitters", "inline", "risers"].includes(category) || !spec || typeof spec !== "object" || Array.isArray(spec) || !String(spec.name || "").trim()) throw new Error("Invalid equipment catalogue record");
+        if (spec.id && String(spec.id) !== String(id)) throw new Error("Equipment record identity does not match its library identity.");
         if (category === "antennas" && (!Array.isArray(spec.bands) || !spec.bands.length || spec.bands.some((band) => !(Number(band.fromMHz) > 0 && Number(band.toMHz) > Number(band.fromMHz) && Number.isFinite(Number(band.gainDbi)) && Number(band.gainDbi) >= -10 && Number(band.gainDbi) <= 30)))) throw new Error("Antenna bands need valid frequency ranges and gain values.");
+        if (category === "cables" && !(spec.lossDbPer100m || []).length) throw new Error("Cable records need at least one frequency-specific loss row.");
+        if (category === "couplers" && ![spec.couplingDb, spec.tapLossDb, spec.throughLossDb].every(hasNumber)) throw new Error("Couplers need coupling, tap insertion loss, and through insertion loss values.");
+        if (["inline", "risers"].includes(category) && !hasNumber(spec.lossDb)) throw new Error(`${category} records need an insertion loss value.`);
         if (category === "splitters") {
           const minimum = 10 * Math.log10(Number(spec.ways));
           const insertion = Number(spec.datasheetInsertionLossDb);
           if (!(Number.isInteger(Number(spec.ways)) && Number(spec.ways) >= 2) || (Number.isFinite(insertion) && insertion < minimum - 0.05) || (Number(spec.excessLossDb) < 0)) throw new Error("Splitter insertion loss cannot be below its theoretical division loss; excess loss must be non-negative.");
+          if (Number.isFinite(insertion) && Number.isFinite(Number(spec.excessLossDb)) && Math.abs(Number(spec.excessLossDb) - (insertion - minimum)) > 0.05) throw new Error("Splitter total insertion loss must equal theoretical division loss plus excess loss.");
         }
         if (category === "couplers" && Number(spec.tapLossDb) + 0.05 < Number(spec.couplingDb)) throw new Error("Coupler tap loss cannot be less than its coupling value.");
         for (const key of ["lossDb", "throughLossDb", "tapLossDb", "excessLossDb", "datasheetInsertionLossDb", "maxPowerW"])
           if (spec[key] != null && (!Number.isFinite(Number(spec[key])) || Number(spec[key]) < 0)) throw new Error(`${key} must be a non-negative number.`);
         for (const row of [...(spec.lossDbPer100m || []), ...(spec.losses || [])]) if (!(Number(row.freqMHz) > 0 && Number(row.lossDb ?? row.loss) >= 0)) throw new Error("Frequency-specific losses require a positive frequency and non-negative loss.");
+        if (spec.fromMHz != null || spec.toMHz != null) if (!(Number(spec.fromMHz) > 0 && Number(spec.toMHz) > Number(spec.fromMHz))) throw new Error("Equipment frequency range must have a positive low and a higher high frequency.");
+        if (spec.fixedLengthM != null && !(Number(spec.fixedLengthM) > 0)) throw new Error("Fixed jumper length must be greater than zero.");
+        for (const key of ["widthMm", "heightMm", "depthMm", "diameterMm"]) if (spec[key] != null && !(Number(spec[key]) > 0)) throw new Error(`${key} must be a positive millimetre value.`);
+        const losses = [...(spec.lossDbPer100m || []), ...(spec.losses || [])].sort((a, b) => Number(a.freqMHz) - Number(b.freqMHz));
+        for (let i = 1; i < losses.length; i++) if (Number(losses[i].freqMHz) === Number(losses[i - 1].freqMHz)) throw new Error("Frequency-specific loss rows must use unique frequencies.");
         return transaction(() => {
           const current = getEquipment.get(id);
           if ((current?.revision || 0) !== Number(expectedRevision || 0)) throw new Error("Equipment changed since it was loaded. Reload it before saving.");
