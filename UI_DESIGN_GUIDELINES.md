@@ -35,6 +35,26 @@ the existing dark-teal/green product palette.
 - Import preview must be based on a validated archive manifest and plan. A
   filename extension is a picker hint, never proof that the file is valid.
 
+## Styling standards
+
+- Tailwind CSS v4 is the default for new application UI. Use the configured
+  `@tailwindcss/vite` plugin and tokens in `src/styles/theme.css`.
+- Reuse shared controls from `src/components/ui/Controls.jsx` and the shared
+  `Field` component before creating another button, field, badge, card, or
+  dialog style.
+- Avoid unnecessary global element selectors and ordinary inline styles.
+  Prefer semantic tokens and explicit Tailwind class maps for state variants;
+  do not build class names dynamically.
+- Keep remaining application rules in `src/styles/legacy.css` and migrate
+  them when their module is edited. Do not remove legacy rules until all
+  consumers have been checked.
+- Keep specialized CAD, SVG, canvas, heatmap, cable, and prediction styling in
+  `src/styles/engineering.css` where values depend on geometry or signal data.
+  Preserve dynamic colors and positions in their existing engineering model.
+- `src/styles/base.css` contains only the small global reset and focus rule.
+  `src/styles/tailwind.css` defines the CSS layer order and scoped source scan.
+- Avoid introducing another styling framework or a parallel component theme.
+
 ## License behavior
 
 - Show only workspaces returned by the active license status endpoint.

@@ -45,9 +45,12 @@ export function DasPartInspector({ plan, part, mutate, cellular }) {
         {input ? ` · fed from ${name(input.from)}` : part.dasType === "source" ? "" : " · not connected yet"}
         {outputs.length ? ` · ${outputs.length} output${outputs.length === 1 ? "" : "s"}: ${outputs.map((o) => name(o.to)).join(", ")}` : ""}
       </p>
-      {part.dasType === "source" &&
-        (c.carriers.length ? (
-          c.carriers.map((x) => (
+      {part.dasType === "source" && (
+        <BtsConfigPanel
+          plan={plan}
+          part={part}
+          onChange={(next) => mutate((p) => ({ ...p, sources: p.sources.map((s) => (s.id === part.id ? next : s)) }))}
+          settingsContent={c.carriers.length ? c.carriers.map((x) => (
             <Field
               key={x.id}
               label={`Output power at ${carrierLabel(x)} (dBm)`}
@@ -55,15 +58,7 @@ export function DasPartInspector({ plan, part, mutate, cellular }) {
               value={part.powerDbm?.[x.id] ?? DEFAULT_SOURCE_POWER_DBM}
               onChange={(v) => patch({ powerDbm: { ...(part.powerDbm || {}), [x.id]: Number(v) } })}
             />
-          ))
-        ) : (
-          <p className="hint">Add a band in Network &amp; RF to set this source's output power.</p>
-        ))}
-      {part.dasType === "source" && (
-        <BtsConfigPanel
-          plan={plan}
-          part={part}
-          onChange={(next) => mutate((p) => ({ ...p, sources: p.sources.map((s) => (s.id === part.id ? next : s)) }))}
+          )) : <p className="hint">Add a band in Network &amp; RF to set this source's output power.</p>}
         />
       )}
       {part.dasType === "splitter" && (

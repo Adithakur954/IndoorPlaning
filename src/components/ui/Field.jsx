@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from "react";
+import { Input, Select } from "./Controls.jsx";
 import {
   areaUnitFor,
   metresToUnit,
@@ -19,10 +20,11 @@ function NumberInput({ value, onChange, step, min, placeholder, allowEmpty }) {
   useEffect(() => {
     // follow outside changes, but never overwrite a half-typed number
     const next = String(value ?? "");
-    if (next === "" || text === "" || Number(text) !== Number(next)) setText(next);
+    if (next === "" || text === "" || Number(text) !== Number(next))
+      setText(next);
   }, [value]); // eslint-disable-line react-hooks/exhaustive-deps
   return (
-    <input
+    <Input
       type="number"
       step={step}
       min={min}
@@ -52,10 +54,13 @@ function Field({
   measurement = null,
   allowEmpty = false,
   placeholder,
+  className = "",
 }) {
   const unit = useMeasurementUnit();
-  const isLength = type === "number" && (measurement === "length" || /\(m\)$/.test(label));
-  const isArea = type === "number" && (measurement === "area" || /\(m²\)$/.test(label));
+  const isLength =
+    type === "number" && (measurement === "length" || /\(m\)$/.test(label));
+  const isArea =
+    type === "number" && (measurement === "area" || /\(m²\)$/.test(label));
   const isDensity = type === "number" && measurement === "density";
   const displayValue = (value) =>
     value === "" || value == null
@@ -66,7 +71,7 @@ function Field({
           ? squareMetresToUnit(value, unit)
           : isDensity
             ? densityPerSquareMetreToUnit(value, unit)
-          : value;
+            : value;
   const displayMin =
     min == null
       ? min
@@ -76,7 +81,7 @@ function Field({
           ? squareMetresToUnit(min, unit)
           : isDensity
             ? densityPerSquareMetreToUnit(min, unit)
-          : min;
+            : min;
   const displayStep =
     step === "any"
       ? step
@@ -86,7 +91,7 @@ function Field({
           ? squareMetresToUnit(step, unit)
           : isDensity
             ? densityPerSquareMetreToUnit(step, unit)
-          : step;
+            : step;
   const displayLabel = isLength
     ? /\(m\)$/.test(label)
       ? label.replace(/\(m\)$/, `(${unit})`)
@@ -103,24 +108,26 @@ function Field({
       allowEmpty && value === ""
         ? ""
         : isLength
-        ? unitToMetres(value, unit)
-        : isArea
-          ? unitToSquareMetres(value, unit)
-          : isDensity
-            ? densityPerUnitToSquareMetre(value, unit)
-          : value,
+          ? unitToMetres(value, unit)
+          : isArea
+            ? unitToSquareMetres(value, unit)
+            : isDensity
+              ? densityPerUnitToSquareMetre(value, unit)
+              : value,
     );
   return (
-    <label className="field">
+    <label
+      className={`field grid gap-1 text-ui-sm font-semibold text-text-secondary ${className}`}
+    >
       <span>{displayLabel}</span>
       {options ? (
-        <select value={value ?? ""} onChange={(e) => onChange(e.target.value)}>
+        <Select value={value ?? ""} onChange={(e) => onChange(e.target.value)}>
           {options.map((o) => (
             <option key={o} value={o}>
               {optionLabels?.[o] ?? o}
             </option>
           ))}
-        </select>
+        </Select>
       ) : type === "number" ? (
         <NumberInput
           value={displayValue(value)}
@@ -131,7 +138,7 @@ function Field({
           allowEmpty={allowEmpty}
         />
       ) : (
-        <input
+        <Input
           type={type}
           step={step}
           min={min}
