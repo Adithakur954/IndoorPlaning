@@ -28,12 +28,16 @@ async function isPlannerApi(port) {
       signal: AbortSignal.timeout(1500),
     });
     const status = await health.json();
-    return (
-      health.ok &&
-      status.ok === true &&
-      status.service === "indoor-planner-api" &&
-      status.licenseRequired === true
-    );
+    if (!(health.ok && status.ok === true && status.service === "indoor-planner-api" && status.licenseRequired === true)) {
+      return false;
+    }
+    // Reusing an API from an older checkout can leave routes added in source
+    // unavailable while Vite serves the newer UI. Require the shared radio
+    // unit options route before treating an existing process as current.
+    const radioOptions = await fetch(`${base}/api/radio-unit-options`, {
+      signal: AbortSignal.timeout(1500),
+    });
+    return radioOptions.ok;
   } catch {
     return false;
   }

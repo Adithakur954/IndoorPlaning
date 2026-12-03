@@ -946,21 +946,21 @@ export default function DasSchematic({ plan, mutate, uid, carrier, budget, onOpe
                     </select>
                   </label>
                 )}
-                {part.dasType === "source" && carrier && (
-                  <label>
-                    Output power ({carrier.name || carrier.band}), dBm
-                    <input
-                      type="number"
-                      value={part.powerDbm?.[carrier.id] ?? part.defaultPowerDbm ?? 43}
-                      onChange={(e) => updatePart(part.id, { powerDbm: { ...(part.powerDbm || {}), [carrier.id]: Number(e.target.value) } })}
-                    />
-                  </label>
-                )}
                 {part.dasType === "source" && (
                   <BtsConfigPanel
                     plan={plan}
                     part={part}
                     onChange={(next) => mutate((p) => ({ ...p, sources: p.sources.map((s) => (s.id === part.id ? next : s)) }))}
+                    settingsContent={carrier ? (
+                      <label>
+                        Output power ({carrier.name || carrier.band}), dBm
+                        <input
+                          type="number"
+                          value={part.powerDbm?.[carrier.id] ?? part.defaultPowerDbm ?? 43}
+                          onChange={(e) => updatePart(part.id, { powerDbm: { ...(part.powerDbm || {}), [carrier.id]: Number(e.target.value) } })}
+                        />
+                      </label>
+                    ) : <p className="hint">Add a band in Network &amp; RF to set this source's output power.</p>}
                   />
                 )}
                 <label>
