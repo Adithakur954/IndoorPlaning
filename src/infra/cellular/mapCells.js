@@ -30,6 +30,26 @@ export function cellularCells(map, areas, skip, { metric = "rsrp", threshold }) 
   return cells;
 }
 
+export function cellularPredictionCells(map, predictionArea, options) {
+  const asAreas = (polygons = []) => polygons.map(({ outer, holes }) => ({ shape: "polygon", polygonPoints: outer, holes }));
+  return cellularCells(map, asAreas(predictionArea.include), asAreas(predictionArea.exclude), options);
+}
+
+// The editor and exports show the cumulative share of the same receiver samples.
+export function receiverLegend(cells, ranges) {
+  const values = cells.map((cell) => cell.dbm).filter(Number.isFinite);
+  return {
+    sampleCount: values.length,
+    sum: values.reduce((sum, value) => sum + value, 0),
+    bands: ranges.toReversed().map(({ min, color, label }) => ({
+      min, color, label,
+      countAtOrAbove: Number.isFinite(min) ? values.filter((value) => value >= min).length : null,
+    })),
+  };
+}
+
+export const receiverShare = (count, total) => total && Number.isFinite(count) ? `${(100 * count / total).toFixed(1)}%` : "";
+
 // The rendered heatmap blends colours across cells. The hover reads the
 // original sample inside its grid square, including on a sparse grid.
 export function cellularCellLookup(cells) {

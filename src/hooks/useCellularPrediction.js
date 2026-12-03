@@ -3,7 +3,6 @@
 // keeps the latest run of each carrier in plan.savedResults.cellular, so
 // switching carriers shows its map without simulating again.
 import { useEffect, useMemo, useRef, useState } from "react";
-import { boundaryAreas } from "../utils/geometry.js";
 import { buildSceneZip } from "../utils/sceneExport.js";
 import { getMap, getSimulation, uploadScene, waitForSimulation } from "../services/simulation.js";
 import { deleteJob } from "../services/maintenance.js";
@@ -11,7 +10,7 @@ import { evaluateDasBudget, licensedFeatures, submitDasDesign } from "../service
 import { cellularStamp, cellularStampMatches, isMissingResult } from "../utils/savedResults.js";
 import { dasBudgetInput, dasDesignInput } from "../infra/cellular/designInput.js";
 import { cellularCoverageThreshold, cellularOf, mapRanges, predictionProblems } from "../infra/cellular/model.js";
-import { cellularCells } from "../infra/cellular/mapCells.js";
+import { cellularPredictionCells } from "../infra/cellular/mapCells.js";
 import { DIFFERENCE_RANGES, cellularDifference, cellularFloorArea, cellularMapStatistics } from "../infra/cellular/mapStatistics.js";
 import { useDasComparison } from "./useDasComparison.js";
 import {
@@ -417,15 +416,11 @@ export function useCellularPrediction({ plan, mutate, showOnMap, floorId }) {
     const d = differenceFor(floorId);
     if (d?.compatible) {
       const base = current.maps[floorId];
-      const areas = [...plan.rooms.filter((r) => r.floorId === floorId), ...boundaryAreas(plan, floorId)];
-      const skip = plan.rooms.filter((r) => r.floorId === floorId && r.receiverGrid === "excluded");
-      return cellularCells({ ...base, bestDbm: d.grid, bestSinrDb: d.grid }, areas, skip, { metric, threshold: 0 }).map((cell) => ({ ...cell, ranges: DIFFERENCE_RANGES }));
+      return cellularPredictionCells({ ...base, bestDbm: d.grid, bestSinrDb: d.grid }, cellularFloorArea(plan, floorId), { metric, threshold: 0 }).map((cell) => ({ ...cell, ranges: DIFFERENCE_RANGES }));
     }
     const map = mapFor(floorId);
     if (!map) return [];
-    const areas = [...plan.rooms.filter((r) => r.floorId === floorId), ...boundaryAreas(plan, floorId)];
-    const skip = plan.rooms.filter((r) => r.floorId === floorId && r.receiverGrid === "excluded");
-    return cellularCells(map, areas, skip, { metric, threshold }).map((cell) => ({ ...cell, ranges }));
+    return cellularPredictionCells(map, cellularFloorArea(plan, floorId), { metric, threshold }).map((cell) => ({ ...cell, ranges }));
   };
   // the same area-weighted statistics as the reports (src/infra/cellular/mapStatistics.js)
   const statsFor = (floorId) => {

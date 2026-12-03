@@ -137,13 +137,17 @@ test("design PDF replaces the saved 3D section with the selected carrier's 2D pr
   const draw = Array.from({ length: contents.size() }, (_, i) =>
     Buffer.from(decodePDFRawStream(pdf.context.lookup(contents.get(i))).decode()).toString()).join("\n");
   const labels = [...draw.matchAll(/<([A-Fa-f0-9]+)> Tj/g)].map(([, hex]) => Buffer.from(hex, "hex").toString());
-  assert.ok(labels.some((label) => label.includes("% of evaluated area")));
-  assert.equal(labels[labels.indexOf("No signal") + 1], "20.0%");
-  const bandShares = labels.filter((label) => /^\d+\.\d%$/.test(label)).slice(0, -1);
-  assert.equal(bandShares.reduce((total, share) => total + parseFloat(share), 0), 80);
+  assert.ok(labels.includes("% of receiver samples"));
+  assert.ok(labels.includes("at or above each threshold"));
   const map = renderFloorImage.mock.calls.at(-1).arguments[0];
   assert.equal(map.cells.length, 5, "the excluded cell is omitted from the prediction map");
   assert.equal(map.predictionArea.exclude[0].id, "excluded");
+  const bands = map.ranges.toReversed();
+  const percentages = labels.filter((label) => /^\d+\.\d%$/.test(label));
+  assert.deepEqual(percentages, bands.filter(({ min }) => Number.isFinite(min)).map(({ min }) =>
+    `${(100 * map.cells.filter((cell) => cell.dbm >= min).length / map.cells.length).toFixed(1)}%`));
+  assert.ok(labels.indexOf(bands[0].label.replace("≥", ">=")) < labels.indexOf(bands.at(-1).label));
+  assert.ok(labels.includes(bands.at(-1).label));
 
   const missing = await buildCellularReportData({ project: { name: "Design map", plan }, settings,
     selection: { reports: ["design"], carrierIds: [carrier.id], metadata: { sections: ["designPredictionMaps"] } },

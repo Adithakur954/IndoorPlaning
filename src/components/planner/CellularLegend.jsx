@@ -3,13 +3,7 @@
 import React, { useState } from "react";
 import { carrierLabel } from "../../infra/cellular/bands.js";
 import { cellularMetricLabel } from "../../infra/cellular/mapStatistics.js";
-
-const label = (band, unit) =>
-  !Number.isFinite(band.min)
-    ? `< ${band.max} ${unit}`
-    : !Number.isFinite(band.max)
-      ? `≥ ${band.min} ${unit}`
-      : `${band.min} to ${band.max} ${unit}`;
+import { receiverLegend, receiverShare } from "../../infra/cellular/mapCells.js";
 
 // Vertical colour bar of the smooth map, highest value on top, with a tick and
 // "> edge (share above it)" at every band edge, as the design tool's legend.
@@ -44,13 +38,15 @@ export default function CellularLegend({ cellular, floorId }) {
   const unit = cellular.metric === "sinr" ? "dB" : "dBm";
   const carrier = cellular.carriers.find((c) => c.id === cellular.carrierId);
   // as the design legend: the share of the floor at or above each band, and the average
-  const values = floorId ? cellular.cellsFor(floorId).map((c) => c.dbm) : [];
-  const share = (min) =>
-    values.length && Number.isFinite(min) ? ` (${((100 * values.filter((v) => v >= min).length) / values.length).toFixed(1)}%)` : "";
+  const { bands, sampleCount, sum } = receiverLegend(floorId ? cellular.cellsFor(floorId) : [], cellular.ranges);
+  const share = (min) => {
+    const percentage = receiverShare(bands.find((band) => band.min === min)?.countAtOrAbove, sampleCount);
+    return percentage ? ` (${percentage})` : "";
+  };
   // Bar (smooth) or Ranges: chosen in Settings
   const smooth = cellular.mapStyle !== "bands";
   // mean of the values in dBm (dB), as the design tool's legend gives it
-  const average = values.length ? values.reduce((a, v) => a + v, 0) / values.length : null;
+  const average = sampleCount ? sum / sampleCount : null;
   return (
     <div className="map-legend" aria-label="Cellular legend">
       <button type="button" className="map-legend-toggle" aria-expanded={open} onClick={() => setOpen(!open)}>
@@ -82,10 +78,10 @@ export default function CellularLegend({ cellular, floorId }) {
             {smooth ? (
               <GradientBar ranges={cellular.ranges} share={share} />
             ) : (
-              [...cellular.ranges].reverse().map((band, i) => (
+              bands.map((band, i) => (
                 <div key={`${band.color}-${i}`} className="map-legend-row">
                   <i style={{ background: band.color }} />
-                  {label(band, unit)}
+                  {band.label}
                   {share(band.min)}
                 </div>
               ))

@@ -12,6 +12,7 @@
 import * as THREE from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
+import { receiverShare } from "../infra/cellular/mapCells.js";
 
 const LAYERS = [
   ["slabs", "Floor slabs"],
@@ -244,7 +245,7 @@ export function startViewer(container = document.getElementById("viewer")) {
         share = areaShare(maps.reduce((sum, map) => sum + (map.legend[i]?.areaM2 || 0), 0));
       } else if (!hasAreaStats && sampleCount && maps.every((map) => Number.isFinite(map.legend?.[i]?.countAtOrAbove))) {
         const count = maps.reduce((sum, map) => sum + map.legend[i].countAtOrAbove, 0);
-        share = ` (${((100 * count) / sampleCount).toFixed(1)}%)`;
+        share = ` (${receiverShare(count, sampleCount)})`;
       }
       legendBox.append(el("div", { class: "legend-row" }, el("span", { class: "swatch", style: `background:${item.color}` }),
         el("span", { text: item.label + share })));

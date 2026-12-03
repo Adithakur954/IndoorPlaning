@@ -12,7 +12,6 @@ import {
   cellularMapsComparable,
   cellularMetricLabel,
   cellularRoomStatistics,
-  evaluatedBandShares,
 } from "../src/infra/cellular/mapStatistics.js";
 import { buildCellularReportData, cellularExportReadiness, reportScope, signalName } from "../src/infra/cellular/reportData.js";
 import { cellularReportManifest, reportHeatmaps } from "../src/infra/cellular/reportExport.js";
@@ -87,7 +86,7 @@ test("NR equal-spread RSRP is never labelled SS-RSRP", () => {
   assert.equal(signalName({ technology: "LTE" }), "RSRP");
 });
 
-test("3D exports the same evaluated band shares as the 2D prediction legend", async () => {
+test("3D exports the editor's cumulative receiver counts, strongest band first", async () => {
   const plan = readyPlan();
   const cache = createExportMapCache({
     getSimulation: async () => doneJob(),
@@ -106,15 +105,10 @@ test("3D exports the same evaluated band shares as the 2D prediction legend", as
     for (const page of item.pages) {
       const heatmap = heatmaps.find((map) => map.key === `c1/${item.metric}` && map.floorId === page.floor.id);
       const values = page.cells.map((cell) => cell.dbm);
-      const { evaluated, noSignal } = page.stats.areaM2;
-      assert.deepEqual(heatmap.legendStats, { evaluatedAreaM2: evaluated, noSignalAreaM2: noSignal,
-        sampleCount: values.length, sum: values.reduce((a, b) => a + b, 0),
+      assert.deepEqual(heatmap.legendStats, { sampleCount: values.length, sum: values.reduce((a, b) => a + b, 0),
         unit: item.unit, target: item.threshold });
-      assert.deepEqual(heatmap.legend.map(({ label }) => label), item.ranges.map(({ label }) => label));
-      const percent = (value) => value.toFixed(1);
-      assert.deepEqual(heatmap.legend.map(({ areaM2 }) => percent(100 * areaM2 / evaluated)),
-        evaluatedBandShares(page.stats, item.ranges).map(percent));
-      assert.ok(Math.abs(heatmap.legend.reduce((sum, band) => sum + band.areaM2, noSignal) - evaluated) < 1e-8);
+      assert.deepEqual(heatmap.legend.map(({ label, countAtOrAbove }) => [label, countAtOrAbove]),
+        item.ranges.toReversed().map(({ label, min }) => [label, Number.isFinite(min) ? values.filter((value) => value >= min).length : null]));
     }
   }
 });
