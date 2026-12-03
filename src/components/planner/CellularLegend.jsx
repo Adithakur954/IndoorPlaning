@@ -97,7 +97,7 @@ export default function CellularLegend({ cellular, floorId }) {
             )}
             <small className="map-legend-note">
               Cellular prediction (Sionna RT). Target: {cellular.threshold} {unit}.
-              {cellular.stale ? " Out of date: run it again." : ""}
+              {cellular.stale ? (cellular.autoPredict && !cellular.run?.error ? " Updating after your change…" : " Out of date: run it again.") : ""}
             </small>
           </section>
         </div>

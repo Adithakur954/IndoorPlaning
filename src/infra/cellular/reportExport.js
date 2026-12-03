@@ -7,7 +7,15 @@ import { documentControlRows, reportDocumentIds } from "../export/reportCentre.j
 
 const XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
 const PPTX = "application/vnd.openxmlformats-officedocument.presentationml.presentation";
-const shortName = (value) => String(value).normalize("NFKC").replace(/[^\p{L}\p{N}._-]+/gu, "-").replace(/^[-.]+|[-.]+$/g, "").slice(0, 80) || "project";
+const safeName = (value) => String(value).normalize("NFKC").replace(/[^\p{L}\p{N}._-]+/gu, "-").replace(/^[-.]+|[-.]+$/g, "") || "project";
+const shortName = (value) => safeName(value).slice(0, 80);
+
+function documentSuffix(value) {
+  const suffix = safeName(value);
+  if (suffix.length <= 160) return suffix;
+  // The end contains the document type, extension and, for coverage, the carrier ID and metric.
+  return `${suffix.slice(0, 79)}-${suffix.slice(-80)}`;
+}
 
 export const FOLDERS = Object.freeze([
   { id: "01_Design_Plans", label: "Design report and floor drawings" },
@@ -18,6 +26,12 @@ export const FOLDERS = Object.freeze([
   { id: "06_Presentation", label: "Presentations" },
   { id: "07_Engineering_Data", label: "Statistics and provenance as data files" },
 ]);
+// local date and time of an export for file names: 20261203-1440
+export const exportStamp = (date) => {
+  const two = (n) => String(n).padStart(2, "0");
+  return `${date.getFullYear()}${two(date.getMonth() + 1)}${two(date.getDate())}-${two(date.getHours())}${two(date.getMinutes())}`;
+};
+
 function folderOf(suffix) {
   if (/design-report\.pdf$/i.test(suffix)) return "01_Design_Plans";
   if (/coverage|comparison|compliance/.test(suffix)) return "02_RF_Predictions";
@@ -265,7 +279,11 @@ export async function exportCellularReports({ project: projectArg, snapshot = nu
   const name = shortName(data.name);
   const profile = selection.profile === "internal" ? "internal" : "customer";
   if (profile === "internal" || selection.engineeringData) files.push(...engineeringDataFiles(data, profile));
-  const baseName = (file) => file.fixedName || `${name}-${shortName(file.suffix)}`;
+  // every export carries its date and time in its file names ("…-20261203-1440-boq.xlsx"),
+  // so a new export never shares a name with an older one still open in Excel
+  const exportedAt = new Date(data.snapshotCapturedAt || Date.now());
+  const stamp = exportStamp(exportedAt);
+  const baseName = (file) => file.fixedName || `${name}-${stamp}-${documentSuffix(file.suffix)}`;
   if (files.length === 1 && !selection.bundle && !data.skipped.length)
     return { blob: new Blob([files[0].bytes], { type: files[0].type }), name: baseName(files[0]) };
   const fileName = (file) => `${file.folder || folderOf(file.suffix)}/${baseName(file)}`;
@@ -274,6 +292,7 @@ export async function exportCellularReports({ project: projectArg, snapshot = nu
   for (const file of files) zip.file(fileName(file), file.bytes);
   zip.file("README.txt", [
     `${data.name} cellular engineering export`,
+    `Exported: ${exportedAt.toLocaleString()}`,
     `Saved project revision: ${data.revision || "not recorded"}`,
     ...(data.meta?.documentRef ? [`Document: ${data.meta.documentRef} revision ${data.meta.revision}`] : []),
     `Snapshot key: ${data.snapshotKey || "not recorded"}`,
@@ -302,6 +321,6 @@ export async function exportCellularReports({ project: projectArg, snapshot = nu
   manifest.profile = profile;
   if (data.model3d) manifest.model3d = data.model3d;
   zip.file("Report_Manifest.json", JSON.stringify(manifest, null, 2));
-  return { blob: await zip.generateAsync({ type: "blob" }), name: `${name}-cellular-reports.zip` };
+  return { blob: await zip.generateAsync({ type: "blob" }), name: `${name}-cellular-reports-${stamp}.zip` };
 }
 

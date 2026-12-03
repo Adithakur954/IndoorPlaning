@@ -2,7 +2,25 @@
 import { cellularOf } from "./model.js";
 import { boqCategoryName, cellularBoqOptions } from "./reportBoq.js";
 
+// Quantity cells: metres with two decimals; counts as whole numbers ("1", not
+// "1." as "#,##0.##" shows in Excel), with decimals only when a count has them.
+// A formula cell follows the numbers of its row.
+const cellNumber = (cell) => (typeof cell.value === "number" ? cell.value : cell.value?.result);
+export function quantityFormat(unit, values) {
+  if (unit === "m") return "#,##0.00";
+  return values.filter(Number.isFinite).every(Number.isInteger) ? "#,##0" : "#,##0.##";
+}
+function setQuantityFormats(row, columns, unit) {
+  const rowValues = columns.map((column) => cellNumber(row.getCell(column)));
+  for (const column of columns) {
+    const own = cellNumber(row.getCell(column));
+    row.getCell(column).numFmt = quantityFormat(unit, Number.isFinite(own) ? [own] : rowValues);
+  }
+}
+
 const excelString = (value) => String(value ?? "");
+// text inside an Excel header/footer: "&" starts a code there
+const excelHeaderText = (value) => String(value ?? "").replace(/&/g, "&&");
 const number = (value) => (Number.isFinite(Number(value)) ? Number(value) : 0);
 const excelQuote = (name) => `'${String(name).replace(/'/g, "''")}'`;
 const formulaCell = (formula, result) => ({ formula: formula.replace(/^=/, ""), result });
@@ -89,7 +107,9 @@ function titleBlock(ws, title, project, metadata = []) {
   ws.getCell(1, 1).alignment = { vertical: "middle" };
   ws.getRow(1).height = 32;
   ws.mergeCells(2, 1, 2, last);
-  ws.getCell(2, 1).value = [project, ...metadata].filter(Boolean).join(" | ");
+  // when this workbook was made: tells a new export from an older one still open
+  const created = ws.workbook?.created;
+  ws.getCell(2, 1).value = [project, ...metadata, created && `Exported ${created.toLocaleString()}`].filter(Boolean).join(" | ");
   ws.getCell(2, 1).font = { size: 10, color: { argb: "FF36504A" } };
   ws.getCell(2, 1).alignment = { wrapText: true };
   ws.getRow(2).height = 24;
@@ -249,10 +269,7 @@ function floorSheet(ws, { floor, model, data, options, projectName, company }) {
     );
     styleDataRow(row);
     rowIndexByKey.set(item.key, r);
-    row.getCell(5).numFmt =
-      row.getCell(6).numFmt =
-      row.getCell(7).numFmt =
-        item.unit === "m" ? "#,##0.00" : "#,##0.##";
+    setQuantityFormats(row, [5, 6, 7], item.unit);
     row.outlineLevel = 1;
   }
   ws.autoFilter = {
@@ -463,8 +480,7 @@ function buildingSheet(
       cell.alignment = { horizontal: column === 3 ? "left" : column >= 5 ? "right" : "center", vertical: "middle", wrapText: true };
     });
     row.getCell(7).font = { bold: true };
-    for (const column of [5, 6, 7])
-      row.getCell(column).numFmt = item.unit === "m" ? "#,##0.00" : "#,##0.##";
+    setQuantityFormats(row, [5, 6, 7], item.unit);
     const range = categoryRanges.get(category);
     categoryRanges.set(category, { start: range?.start ?? r, end: r });
     rowIndexByKey.set(item.key, r);
@@ -472,7 +488,9 @@ function buildingSheet(
   ws.pageSetup.fitToPage = true;
   ws.pageSetup.fitToWidth = 1;
   ws.pageSetup.printArea = `A1:G${ws.rowCount}`;
-  ws.headerFooter.oddFooter = `&LIndoorPlanning | Saved revision ${data.revision || "Not recorded"}&RPage &P of &N`;
+  // the client layout keeps its 7 columns: the export time is in the printed footer
+  const exported = ws.workbook?.created ? ` | Exported ${excelHeaderText(ws.workbook.created.toLocaleString())}` : "";
+  ws.headerFooter.oddFooter = `&LIndoorPlanning | Saved revision ${excelHeaderText(data.revision || "Not recorded")}${exported}&RPage &P of &N`;
   return { ws, rowIndexByKey, categoryRanges };
 }
 

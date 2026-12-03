@@ -9,6 +9,7 @@
 
 import { computeDownlink, edgeLossDb } from "./engine/linkBudget.js";
 import { DEFAULT_CATALOGUE } from "./engine/catalogue.js";
+import { nextEquipmentName } from "./equipmentNames.js";
 import { antennaModels, cellularOf } from "./model.js";
 
 export const DAS_TYPES = {
@@ -45,24 +46,39 @@ export const dasCatalogue = (plan) => {
   };
 };
 
+// Approved models drive placement and part selectors. Keep the assigned model
+// visible when inspecting a legacy part outside the approved list.
+export function dasEquipmentOptions(plan, type, assignedId) {
+  const group = { splitter: "splitters", coupler: "couplers", combiner: "inline", riser: "risers" }[type];
+  if (!group) return [];
+  const parts = dasCatalogue(plan)[group] || {};
+  const { catalogue, optimizationParts } = cellularOf(plan);
+  const approvedIds = group === "inline" ? Object.keys(catalogue.inline) : optimizationParts?.[group];
+  const approved = optimizationParts?.mode === "approved" ? (approvedIds || []).filter((id) => parts[id]) : [];
+  const ids = approved.length ? approved : Object.keys(parts);
+  return [...new Set([...ids, ...(parts[assignedId] ? [assignedId] : [])])].map((id) => parts[id]);
+}
+
+export function dasPlacementModel(plan, type, selectedId) {
+  const options = dasEquipmentOptions(plan, type);
+  const fallback = { splitter: "s2", coupler: "c10", combiner: "cm21", riser: "riser" }[type];
+  return options.find((item) => item.id === (selectedId || fallback))?.id || options[0]?.id;
+}
+
 // A new part placed on the plan.
 // partId: the type chosen in the tool bar (2/3/4-way, coupler dB, combiner), else the usual one
 export function newDasPart(plan, dasType, floorId, { x, z }, id, { partId } = {}) {
-  const n = dasParts(plan).filter((s) => s.dasType === dasType).length + 1;
-  const part = (fallback) => ({ partId: partId || fallback });
+  const model = dasPlacementModel(plan, dasType, partId);
   return {
     id,
     floorId,
     kind: "das",
     dasType,
-    name: `${DAS_TYPES[dasType].short}${n}`,
+    name: nextEquipmentName(plan, { kind: "das", dasType }),
     x,
     z,
     heightM: 3,
-    ...(dasType === "splitter" ? part("s2") : {}),
-    ...(dasType === "coupler" ? part("c10") : {}),
-    ...(dasType === "combiner" ? part("cm21") : {}),
-    ...(dasType === "riser" ? part("riser") : {}),
+    ...(model && { partId: model }),
     ...(dasType === "source" ? { powerDbm: {} } : {}),
   };
 }
@@ -383,20 +399,21 @@ export function changeDasType(plan, id, dasType) {
   const label = DAS_TYPES[dasType].label;
   if (dasType === "source" && fed) return { problem: `${part.name} is fed by a cable: a source (BTS) cannot take a cable in. Delete that cable first.` };
   const catalogue = dasCatalogue(plan);
-  const partId =
-    dasType === "splitter" ? Object.values(catalogue.splitters).find((x) => x.ways >= outs)?.id
-      : dasType === "coupler" ? "c10"
-        : dasType === "combiner" ? "cm21"
-          : dasType === "riser" ? "riser"
-            : undefined;
+  const partId = dasType === "splitter"
+    ? dasEquipmentOptions(plan, dasType).find((item) => item.ways >= outs)?.id
+    : dasPlacementModel(plan, dasType);
   const max = dasType === "source" ? Infinity : dasType === "splitter" ? (catalogue.splitters[partId]?.ways ?? 0) : dasType === "coupler" ? 2 : 1;
   if (outs > max || (dasType === "splitter" && !partId))
     return { problem: `${part.name} feeds ${outs} cables: a ${label.toLowerCase()} has ${max === 1 ? "one output" : `${max} outputs`}. Delete the extra cables first.` };
   const next = { ...part, dasType };
   delete next.partId;
   delete next.powerDbm;
+  delete next.radioUnits;
   if (partId) next.partId = partId;
-  if (dasType === "source") next.powerDbm = part.powerDbm || {};
+  if (dasType === "source") {
+    next.powerDbm = part.powerDbm || {};
+    if (part.radioUnits) next.radioUnits = part.radioUnits;
+  }
   // the outputs are named again for the new kind (Out 1.. / Through, Tap / Out)
   // eslint-disable-next-line no-unused-vars
   const renamed = cables.map((c) => (c.from === id ? (({ port, ...rest }) => rest)(c) : c));

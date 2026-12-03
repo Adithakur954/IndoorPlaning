@@ -18,8 +18,10 @@ import {
   subcarrierSpacingsFor,
 } from "../../infra/cellular/bands.js";
 import { bandEntry, bandProblems, patternFileFor } from "../../infra/cellular/antennaPattern.js";
+import { BUILT_IN_ANTENNAS } from "../../infra/cellular/builtInAntennas.js";
 import { parseCatalogue, validateAntenna, withPatternFile } from "../../infra/cellular/catalogueImport.js";
 import { AntennaFeed } from "./DasInspector.jsx";
+import { BUILDING_EQUIPMENT_NAMES } from "../../infra/cellular/equipmentNames.js";
 import DasOptimizer from "./DasOptimizer.jsx";
 import PredictionWorkspace from "./PredictionWorkspace.jsx";
 import EquipmentLibraryEditor from "./EquipmentLibraryEditor.jsx";
@@ -27,10 +29,9 @@ import { usePredictionPreflight } from "../../hooks/usePredictionPreflight.js";
 import { buildCellularRequest } from "../../infra/cellular/request.js";
 import { cellularContractRequest } from "../../infra/prediction/adapters.js";
 import { api } from "../../services/api.js";
-import { dasPowers } from "../../infra/cellular/das.js";
 import { sourceNetworkLayouts } from "../../infra/cellular/reportNetworkLayout.js";
 import { areaConfig, buildAreas } from "../../infra/prediction/areas.js";
-import { dasParts } from "../../infra/cellular/das.js";
+import { dasParts, dasPowers } from "../../infra/cellular/das.js";
 import {
   antennaModels,
   cellularAntennas,
@@ -76,6 +77,87 @@ function EdgesField({ label, edges, onChange }) {
   );
 }
 
+function approvedAntennaModels(c, models) {
+  return c.optimizationParts?.mode === "approved"
+    ? c.optimizationParts.antennas.map((id) => models[id]).filter(Boolean)
+    : [];
+}
+
+export function CellularAntennaInspector({ plan, antenna: selected, mutate, cellular }) {
+  const c = cellularOf(plan);
+  const models = antennaModels(plan);
+  const selectedModel = models[selected.antennaModelId];
+  const approvedModels = approvedAntennaModels(c, models);
+  const antennaChoices = approvedModels.length
+    ? [...approvedModels, ...(selectedModel && !approvedModels.includes(selectedModel) ? [selectedModel] : [])]
+    : Object.values(models);
+  const carrier = c.carriers.find((item) => item.id === cellular?.carrierId);
+  const dasFeed = cellular?.budget;
+  const patchAntenna = (patch) => mutate((p) => ({
+    ...p,
+    sources: p.sources.map((source) => source.id === selected.id ? { ...source, ...patch } : source),
+  }));
+  return (
+    <div className="inspector-fields">
+      {selectedModel && (
+        <p className="hint">
+          <strong>{selectedModel.model || selectedModel.name}</strong>
+          {(selectedModel.manufacturer || selectedModel.vendor) && ` \u00b7 ${selectedModel.manufacturer || selectedModel.vendor}`}
+        </p>
+      )}
+      {plan.equipmentNaming === BUILDING_EQUIPMENT_NAMES
+        ? <p className="hint">Antenna <strong>{selected.name}</strong></p>
+        : <Field label="Name" value={selected.name} onChange={(v) => patchAntenna({ name: v })} />}
+      <Field
+        label="Antenna model"
+        value={selected.antennaModelId || ""}
+        options={antennaChoices.map((m) => m.id)}
+        optionLabels={Object.fromEntries(antennaChoices.map((m) => [
+          m.id, m.model && !m.name.includes(m.model) ? `${m.name} · ${m.model}` : m.name,
+        ]))}
+        onChange={(v) => patchAntenna({ antennaModelId: v })}
+      />
+      <Field
+        label="Sector"
+        value={selected.sectorId || c.sectors[0].id}
+        options={c.sectors.map((s) => s.id)}
+        optionLabels={Object.fromEntries(c.sectors.map((s) => [s.id, s.name]))}
+        onChange={(v) => patchAntenna({ sectorId: v })}
+      />
+      {dasFeed?.antennas?.[selected.id] ? (
+        <AntennaFeed plan={plan} antenna={selected} carrier={carrier} budget={dasFeed} />
+      ) : (
+        <Field label="Power at the antenna port (dBm)" type="number" value={selected.inputPowerDbm ?? ""}
+          onChange={(v) => patchAntenna({ inputPowerDbm: Number(v) })} />
+      )}
+      <Field label="Mounting height (m)" type="number" value={selected.heightM ?? ""}
+        onChange={(v) => patchAntenna({ heightM: Number(v) })} />
+      {selectedModel?.type !== "omni" && (
+        <Field label="Mounting" value={selected.mount || "wall"} options={["wall", "ceiling"]}
+          optionLabels={{ wall: "Wall (faces the azimuth)", ceiling: "Ceiling (faces down)" }}
+          onChange={(v) => patchAntenna({ mount: v })} />
+      )}
+      {selectedModel?.type !== "omni" && (selected.mount || "wall") === "wall" && (
+        <Field label="Azimuth (deg)" type="number" value={selected.azimuthDeg ?? 0}
+          onChange={(v) => patchAntenna({ azimuthDeg: Number(v) })} />
+      )}
+      <Field label="Downtilt (deg)" type="number" value={selected.downtiltDeg ?? 0}
+        onChange={(v) => patchAntenna({ downtiltDeg: Number(v) })} />
+      {carrier && selectedModel && (
+        <p className={bandProblems(selectedModel, carrier.freqMHz).length ? "warn" : "hint"}>
+          {bandProblems(selectedModel, carrier.freqMHz)[0] ||
+            (patternFileFor(selectedModel, carrier.freqMHz)
+              ? `At ${carrier.freqMHz} MHz: measured pattern ${patternFileFor(selectedModel, carrier.freqMHz).file}.`
+              : `At ${carrier.freqMHz} MHz: ${bandEntry(selectedModel, carrier.freqMHz).gainDbi} dBi from the datasheet; EIRP ${fmt(
+                  (dasFeed?.antennas?.[selected.id]?.powerDbm ?? Number(selected.inputPowerDbm)) +
+                    bandEntry(selectedModel, carrier.freqMHz).gainDbi,
+                )} dBm.`)}
+        </p>
+      )}
+    </div>
+  );
+}
+
 // parts "editor": the prediction and the selected antenna (Editor > Cellular);
 // parts "network": carriers, sectors, antenna models and settings (Network & RF),
 // as Wi-Fi keeps its AP profile in Network & RF and its prediction in the editor.
@@ -94,8 +176,13 @@ export default function CellularPanel({ plan, mutate, cellular, floorId, selecte
   const patternInput = useRef(null);
   const [patternTarget, setPatternTarget] = useState(null);
   useEffect(() => {
-    if (editor) api("/equipment").then(setEquipmentLibrary).catch((error) => setCatalogueNote({ error: `Equipment library unavailable: ${error.message}` }));
-  }, [editor]);
+    if (!network) return;
+    const controller = new AbortController();
+    api("/equipment", { signal: controller.signal }).then(setEquipmentLibrary).catch((error) => {
+      if (!controller.signal.aborted) setCatalogueNote({ error: `Equipment library unavailable: ${error.message}` });
+    });
+    return () => controller.abort();
+  }, [network]);
 
   const setCellular = (fn) =>
     mutate((p) => {
@@ -137,8 +224,6 @@ export default function CellularPanel({ plan, mutate, cellular, floorId, selecte
     };
   }, [plan, carrier, cellular.problems.length]);
   const { caps, report } = usePredictionPreflight(plan, preview.request, preview.notes);
-  const patchAntenna = (patch) =>
-    mutate((p) => ({ ...p, sources: p.sources.map((s) => (s.id === selectedSource.id ? { ...s, ...patch } : s)) }));
 
   if (cellular.licensed === false)
     return (
@@ -152,7 +237,7 @@ export default function CellularPanel({ plan, mutate, cellular, floorId, selecte
   const antennasHere = cellularAntennas(plan, floorId);
   const allAntennas = cellularAntennas(plan);
   const selected = selectedSource?.kind === "cellular" ? selectedSource : null;
-  const selectedModel = selected ? models[selected.antennaModelId] : null;
+  const approvedModels = approvedAntennaModels(c, models);
   const stats = cellular.hasResult ? cellular.statsFor(floorId) : null;
   const unit = cellular.metric === "sinr" ? "dB" : "dBm";
   const receiver = cellular.result?.receiver;
@@ -211,6 +296,7 @@ export default function CellularPanel({ plan, mutate, cellular, floorId, selecte
     const next = {
       ...checked.entry,
       ...(model.patternFiles?.length ? { patternFiles: model.patternFiles } : {}),
+      ...(mode === "update" && current?.libraryId && { libraryId: current.libraryId, libraryRevision: current.libraryRevision }),
       imported: true,
       revision: mode === "update" ? Number(current?.revision || 0) + 1 : 1,
       updatedAt: new Date().toISOString(),
@@ -225,7 +311,8 @@ export default function CellularPanel({ plan, mutate, cellular, floorId, selecte
     } } },
   }));
   const saveAntennaToLibrary = async (model) => {
-    const libraryId = model.libraryRevision ? model.id : model.builtIn ? `custom-ant-${globalThis.crypto?.randomUUID?.() || Date.now().toString(36)}` : model.id;
+    const builtIn = Object.hasOwn(BUILT_IN_ANTENNAS, model.id);
+    const libraryId = model.libraryId || (builtIn ? `custom-ant-${globalThis.crypto?.randomUUID?.() || Date.now().toString(36)}` : model.id);
     const checked = validateAntenna({ ...model, ...antennaEdit.values, bands: antennaEdit.values.bands, id: libraryId }, 0);
     if (checked.errors.length) { setAntennaEdit((old) => ({ ...old, error: checked.errors.slice(0, 5).join("; ") })); return; }
     const candidatePlan = structuredClone(plan);
@@ -235,9 +322,13 @@ export default function CellularPanel({ plan, mutate, cellular, floorId, selecte
     try {
       const result = await api(`/equipment/${encodeURIComponent(libraryId)}`, { method: "PUT", body: JSON.stringify({ category: "antennas", expectedRevision: model.libraryRevision || 0, spec: checked.entry }) });
       setEquipmentLibrary((old) => [...old.filter((item) => item.id !== result.id), result]);
-      setCellular((cur) => ({ ...cur, catalogue: { ...cur.catalogue, antennas: { ...cur.catalogue.antennas, [result.id]: { ...checked.entry, imported: true, libraryId: result.id, libraryRevision: result.revision } } } }));
+      setCellular((cur) => ({ ...cur, prediction: undefined, catalogue: { ...cur.catalogue, antennas: { ...cur.catalogue.antennas, [result.id]: {
+        ...checked.entry,
+        ...(model.patternFiles?.length && { patternFiles: model.patternFiles }),
+        imported: true, libraryId: result.id, libraryRevision: result.revision,
+      } } } }));
       setCatalogueNote({ ok: `${result.spec.name} saved to My Equipment Library, revision ${result.revision}.` });
-    } catch (error) { setAntennaEdit((old) => ({ ...old, error: error.message })); }
+    } catch (error) { setAntennaEdit((old) => old?.id === model.id ? { ...old, error: error.message } : old); }
   };
   const resetAntennaOverride = (id) => setCellular((cur) => {
     const { [id]: _removed, ...antennas } = cur.catalogue.antennas; // eslint-disable-line no-unused-vars
@@ -271,6 +362,10 @@ export default function CellularPanel({ plan, mutate, cellular, floorId, selecte
             ))}
           </ul>
         )}
+        <label className="check" title="After you move an antenna, change a cable, a wall or a floor, the prediction of every band already run is calculated again">
+          <input type="checkbox" checked={cellular.autoPredict} onChange={(e) => cellular.setAutoPredict(e.target.checked)} />
+          Update the prediction automatically
+        </label>
         <label className="check">
           <input type="checkbox" checked={cellular.fresh} onChange={(e) => cellular.setFresh(e.target.checked)} />
           Run again even if a saved result exists
@@ -278,7 +373,7 @@ export default function CellularPanel({ plan, mutate, cellular, floorId, selecte
         <button
           className="primary"
           type="button"
-          onClick={cellular.runPrediction}
+          onClick={() => cellular.runPrediction()}
           disabled={cellular.busy || !carrier || cellular.problems.length > 0 || Boolean(report?.blocking)}
           title={report?.blocking ? "Fix the errors in the checks first" : undefined}
         >
@@ -303,7 +398,11 @@ export default function CellularPanel({ plan, mutate, cellular, floorId, selecte
               </button>}
             </div>
             {cellular.stale && (
-              <p className="warn">The plan or prediction inputs changed since this run. Run the prediction again.</p>
+              <p className="warn">
+                {cellular.autoPredict && !cellular.run?.error
+                  ? "The design changed: the prediction is being updated."
+                  : "The plan or prediction inputs changed since this run. Run the prediction again."}
+              </p>
             )}
             <p className="hint">
               {carrier ? carrierLabel(carrier) : ""} {cellular.comparisonView
@@ -444,79 +543,10 @@ export default function CellularPanel({ plan, mutate, cellular, floorId, selecte
 
       <DasOptimizer plan={plan} floorId={floorId} cellular={cellular} setCellular={setCellular} />
 
-      {/* ---------- the selected antenna ---------- */}
       <section className="inspector-section">
-        {selected ? (
-          <div className="inspector-fields">
-            <Field label="Name" value={selected.name} onChange={(v) => patchAntenna({ name: v })} />
-            <Field
-              label="Antenna model"
-              value={selected.antennaModelId || ""}
-              options={Object.keys(models)}
-              optionLabels={Object.fromEntries(Object.values(models).map((m) => [m.id, m.name]))}
-              onChange={(v) => patchAntenna({ antennaModelId: v })}
-            />
-            <Field
-              label="Sector"
-              value={selected.sectorId || c.sectors[0].id}
-              options={c.sectors.map((s) => s.id)}
-              optionLabels={Object.fromEntries(c.sectors.map((s) => [s.id, s.name]))}
-              onChange={(v) => patchAntenna({ sectorId: v })}
-            />
-            {dasFeed?.antennas[selected.id] ? (
-              <AntennaFeed plan={plan} antenna={selected} carrier={carrier} budget={dasFeed} />
-            ) : (
-              <Field
-                label="Power at the antenna port (dBm)"
-                type="number"
-                value={selected.inputPowerDbm ?? ""}
-                onChange={(v) => patchAntenna({ inputPowerDbm: Number(v) })}
-              />
-            )}
-            <Field
-              label="Mounting height (m)"
-              type="number"
-              value={selected.heightM ?? ""}
-              onChange={(v) => patchAntenna({ heightM: Number(v) })}
-            />
-            {selectedModel?.type !== "omni" && (
-              <Field
-                label="Mounting"
-                value={selected.mount || "wall"}
-                options={["wall", "ceiling"]}
-                optionLabels={{ wall: "Wall (faces the azimuth)", ceiling: "Ceiling (faces down)" }}
-                onChange={(v) => patchAntenna({ mount: v })}
-              />
-            )}
-            {selectedModel?.type !== "omni" && (selected.mount || "wall") === "wall" && (
-              <Field
-                label="Azimuth (deg)"
-                type="number"
-                value={selected.azimuthDeg ?? 0}
-                onChange={(v) => patchAntenna({ azimuthDeg: Number(v) })}
-              />
-            )}
-            <Field
-              label="Downtilt (deg)"
-              type="number"
-              value={selected.downtiltDeg ?? 0}
-              onChange={(v) => patchAntenna({ downtiltDeg: Number(v) })}
-            />
-            {carrier && selectedModel && (
-              <p className={bandProblems(selectedModel, carrier.freqMHz).length ? "warn" : "hint"}>
-                {bandProblems(selectedModel, carrier.freqMHz)[0] ||
-                  (patternFileFor(selectedModel, carrier.freqMHz)
-                    ? `At ${carrier.freqMHz} MHz: measured pattern ${patternFileFor(selectedModel, carrier.freqMHz).file}.`
-                    : `At ${carrier.freqMHz} MHz: ${bandEntry(selectedModel, carrier.freqMHz).gainDbi} dBi from the datasheet; EIRP ${fmt(
-                        (dasFeed?.antennas[selected.id]?.powerDbm ?? Number(selected.inputPowerDbm)) +
-                          bandEntry(selectedModel, carrier.freqMHz).gainDbi,
-                      )} dBm.`)}
-              </p>
-            )}
-          </div>
-        ) : (
-          <p className="hint">Select an antenna on the plan to edit it.</p>
-        )}
+        {selected
+          ? <CellularAntennaInspector plan={plan} antenna={selected} mutate={mutate} cellular={cellular} />
+          : <p className="hint">Select an antenna on the plan to edit it.</p>}
       </section>
       <p className="hint">Bands, antenna type and prediction settings: {toNetwork || "Network & RF"}.</p>
       </>)}
@@ -652,13 +682,16 @@ export default function CellularPanel({ plan, mutate, cellular, floorId, selecte
             ["omni", "Ceiling (omni)"],
             ["panel", "Wall (panel)"],
           ].map(([type, label]) => {
-            const m = Object.values(models).find((x) => x.builtIn && x.type === type);
+            const m = approvedModels.length
+              ? approvedModels.find((x) => x.type === type)
+              : Object.values(models).find((x) => Object.hasOwn(BUILT_IN_ANTENNAS, x.id) && x.type === type);
             if (!m) return null;
             return (
               <button
                 key={type}
                 type="button"
                 className={defaultModel?.id === m.id ? "active" : ""}
+                title={m.model || m.name}
                 onClick={() => patchSettings({ defaultAntennaModelId: m.id })}
               >
                 {label}
@@ -670,7 +703,7 @@ export default function CellularPanel({ plan, mutate, cellular, floorId, selecte
           <p className="hint">
             <strong>{defaultModel.name}</strong>
             {defaultModel.vendor ? ` · ${defaultModel.vendor}` : ""}
-            {defaultModel.model ? ` ${defaultModel.model}` : ""}
+            {defaultModel.model && !defaultModel.name.includes(defaultModel.model) ? ` ${defaultModel.model}` : ""}
             <br />
             {(() => {
               if (carrier) {
@@ -824,10 +857,11 @@ export default function CellularPanel({ plan, mutate, cellular, floorId, selecte
         <details className="equipment-library"><summary>My Equipment Library ({equipmentLibrary.length} items)</summary><EquipmentLibraryEditor items={equipmentLibrary} onSaved={(item) => setEquipmentLibrary((old) => [...old.filter((current) => current.id !== item.id), item])} onApply={applyGlobalEquipment} onError={(message) => setCatalogueNote({ error: message })} />{equipmentLibrary.filter((item) => item.category === "antennas").map((item) => <div className="button-row" key={item.id}><span>{item.spec.name} · antenna · Rev {item.revision}</span><button type="button" onClick={() => applyGlobalEquipment(item)}>Use in This Project</button></div>)}</details>
         {Object.values(models).map((m) => {
           const imported = Boolean(c.catalogue.antennas[m.id]);
+          const builtIn = Object.hasOwn(BUILT_IN_ANTENNAS, m.id);
           return (
             <details key={m.id}>
               <summary>
-                {m.name} {imported ? "(imported)" : m.builtIn ? "" : "(generic placeholder)"}
+                {m.name} {imported ? "(imported)" : builtIn ? "" : "(generic placeholder)"}
               </summary>
               <p className="hint">
                 {m.type}
@@ -888,8 +922,8 @@ export default function CellularPanel({ plan, mutate, cellular, floorId, selecte
               )}
               <div className="button-row">
                 <button type="button" onClick={() => openAntennaEdit(m)}><Pencil size={14} aria-hidden="true" /> Edit Values</button>
-                {m.builtIn && !imported && <button type="button" onClick={() => useAntennaForProject(m)}>Use for This Project</button>}
-                {m.builtIn && imported && <button type="button" onClick={() => resetAntennaOverride(m.id)}>Reset to Defaults</button>}
+                {builtIn && !imported && <button type="button" onClick={() => useAntennaForProject(m)}>Use for This Project</button>}
+                {builtIn && imported && <button type="button" onClick={() => resetAntennaOverride(m.id)}>Reset to Defaults</button>}
                 <button
                   type="button"
                   onClick={() => {
@@ -899,7 +933,7 @@ export default function CellularPanel({ plan, mutate, cellular, floorId, selecte
                 >
                   Attach pattern file…
                 </button>
-                {imported && (
+                {imported && !builtIn && (
                   <button
                     type="button"
                     className="danger"

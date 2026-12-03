@@ -151,6 +151,7 @@ export function buildCustomerModel(plan, { name = "Building", snapshotKey = null
       const meta = { kind: "room", name: room.name || room.id, roomId: room.id, material: room.material || null };
       group.add(slab(pts, y, meta));
       summary.slabs++;
+      if (room.outdoorSlab) continue;
       const height = Number(room.height) || 3;
       pts.forEach((a, i) => {
         const w = wallBox(a, pts[(i + 1) % pts.length], y, height, WALL_T, COLORS.wall, { kind: "wall", room: room.name || room.id, material: room.material || null });

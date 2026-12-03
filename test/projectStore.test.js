@@ -223,3 +223,36 @@ test("a save based on an older version is refused, so a stale window cannot over
   assert.equal(stale.conflict.updatedAt, "v3");
   assert.equal(store.get("p").plan.floors.length, 2);
 });
+
+test("radio unit choices added by users are saved for every project and survive a restart", (t) => {
+  const f = fixture(t);
+  const store = openProjectStore({ databaseFile: f.databaseFile, legacyFile: f.legacyFile });
+  assert.deepEqual(store.listRadioUnitOptions(), { operator: [], technology: [], band: [], frequency: [] });
+  store.addRadioUnitOption("operator", "  BSNL ");
+  store.addRadioUnitOption("operator", "BSNL");
+  store.addRadioUnitOption("frequency", "2350.0");
+  store.addRadioUnitOption("band", "n258");
+  assert.throws(() => store.addRadioUnitOption("frequency", "abc"), /MHz/);
+  assert.throws(() => store.addRadioUnitOption("vendor", "X"), /Unknown/);
+  assert.throws(() => store.addRadioUnitOption("operator", " "), /1 to 80/);
+  store.close();
+  const again = f.open();
+  assert.deepEqual(again.listRadioUnitOptions(), { operator: ["BSNL"], technology: [], band: ["n258"], frequency: ["2350"] });
+  assert.equal(again.deleteRadioUnitOption("band", "n258"), true);
+  assert.deepEqual(again.listRadioUnitOptions().band, []);
+});
+
+test("a version 2 database gains the radio unit choices table and keeps its projects", (t) => {
+  const f = fixture(t);
+  const first = openProjectStore({ databaseFile: f.databaseFile, legacyFile: f.legacyFile });
+  first.create({ id: "p", name: "P", createdAt: "a", updatedAt: "b", plan: { floors: [], rooms: [] } });
+  const raw = new DatabaseSync(f.databaseFile);
+  raw.exec("DROP TABLE radio_unit_options; PRAGMA user_version = 2;");
+  raw.close();
+  first.close();
+  const store = f.open();
+  assert.equal(f.inspect().prepare("PRAGMA user_version").get().user_version, 3);
+  assert.equal(store.get("p").name, "P");
+  store.addRadioUnitOption("technology", "5G NSA");
+  assert.deepEqual(store.listRadioUnitOptions().technology, ["5G NSA"]);
+});

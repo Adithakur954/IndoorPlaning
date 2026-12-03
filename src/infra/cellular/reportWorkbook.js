@@ -1,6 +1,7 @@
 import { carrierHeading, signalName } from "./reportData.js";
 import { documentControlRows } from "../export/reportCentre.js";
 import { boqEngineeringSheets, cableEngineeringSheets, engineeringSheet, linkEngineeringSheets } from "./reportEngineeringWorkbook.js";
+import { quantityFormat } from "./reportBoqWorkbook.js";
 
 export async function cellularWorkbook(data, kind) {
   const module = await import("exceljs/dist/exceljs.min.js");
@@ -40,7 +41,11 @@ export async function cellularWorkbook(data, kind) {
       const linked = (column, result) => ({ formula: `'Detailed supply'!${column}${n}`, result });
       return [i + 1, row.code, row.description, row.unit, linked("W", row.qty), linked("Z", row.buffer), linked("AB", row.total)];
     }));
-    for (const i of [5, 6, 7]) supplySheet.getColumn(i).numFmt = "0.##";
+    // whole counts without a trailing "." (metres keep two decimals)
+    supply.forEach((row, i) => {
+      const cells = supplySheet.getRow(i + 2);
+      for (const column of [5, 6, 7]) cells.getCell(column).numFmt = quantityFormat(row.unit, [row.qty, row.buffer, row.total].map(Number));
+    });
     sheet("Service", [["S. No.", 8], ["Item Code", 23], ["Item Description", 60], ["Item Category", 20], ["Units", 13], ["Quantity", 15]],
       data.services.map((row, i) => [i + 1, row.code, row.name, "DAS services", row.unit, row.total]));
     if (data.boqByFloor?.length)

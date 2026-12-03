@@ -101,17 +101,35 @@ export function reportScope(floors, floorIds) {
  * Static checks only; a result deleted on the service is found when the
  * export pins the saved results.
  */
+const COVERAGE_DOCUMENTS = ["coverage", "coverageBook", "comparison", "compliance"];
+// No carrier ticked: the design report, the link budget and the 3D model take
+// every carrier of the project (coverage documents still need ticked carriers).
+const allCarriersByDefault = (reports) =>
+  reports.includes("design") ||
+  (reports.some((key) => key === "model3d" || key === "link") && !reports.some((key) => COVERAGE_DOCUMENTS.includes(key)));
+
 export function cellularExportReadiness(plan, rawSelection, settings = reportSettings(plan.cellularReport)) {
   const floors = plan.floors || [];
   const reports = reportDocumentIds(rawSelection.reports);
   const metrics = rawSelection.metrics === undefined ? ["rsrp"] : [...new Set(rawSelection.metrics)];
   const options = reportCarrierOptions(plan);
   const chosen = options.filter((o) => (rawSelection.carrierIds || []).includes(o.carrier.id));
+  // the carriers whose predictions the 3D model shows (all when none is ticked)
+  const byDefault = !chosen.length && allCarriersByDefault(reports);
+  // the carriers the link budget uses (all when none is ticked)
+  const linkCarriers = byDefault ? options : chosen;
+  // the 3D model: the ticked carriers, else every carrier that has been run
+  const modelCarriers = byDefault ? options.filter((o) => o.run?.jobId) : chosen;
   const items = [];
   const add = (document, status, reasons = [], extra = {}) => items.push({ document, label: CELLULAR_REPORT_DOCUMENTS[document] || document, status, reasons, ...extra });
   const unsupportedMetrics = metrics.filter((m) => !CELLULAR_REPORT_METRICS.includes(m));
   for (const document of reports) {
-    if (["design", "boq", "cableSchedule", "model3d"].includes(document)) {
+    if (document === "model3d" && floors.length) {
+      // the building always exports; say which predictions are not shown on it
+      const left = modelCarriers.filter((o) => !o.ready).map((o) => `${carrierHeading(o.carrier)}: ${o.status}, its prediction is not shown in the 3D model.`);
+      // a ticked carrier without a current prediction: the model exports only as a partial export
+      add(document, chosen.length && left.length ? "partial" : "ready", modelCarriers.length ? left : ["No prediction has been run: the 3D model has no prediction heatmap."]);
+    } else if (["design", "boq", "cableSchedule", "model3d"].includes(document)) {
       add(document, floors.length ? "ready" : "unavailable", floors.length ? [] : ["Add a floor first."]);
     } else if (document === "feasibility") {
       const ok = Boolean(settings.address.trim() && (settings.observations.trim() || settings.photos.length));
@@ -120,7 +138,7 @@ export function cellularExportReadiness(plan, rawSelection, settings = reportSet
       const ok = Boolean(settings.currency.trim() && settings.rates.trim());
       add(document, ok ? "ready" : "unavailable", ok ? [] : ["Add a currency and rate card."]);
     } else if (document === "link") {
-      add(document, chosen.length ? "ready" : "unavailable", chosen.length ? [] : ["Select a carrier."]);
+      add(document, linkCarriers.length ? "ready" : "unavailable", linkCarriers.length ? [] : ["Add a carrier in Network & RF."]);
     } else {
       if (unsupportedMetrics.length) {
         add(document, "unsupported", unsupportedMetrics.map((m) => `${m} is not computed by the cellular worker.`));
@@ -166,12 +184,15 @@ function floorData(plan) {
   return [...plan.floors].sort((a, b) => (+b.elevation || 0) - (+a.elevation || 0)).map((floor) => {
     const rooms = plan.rooms.filter((room) => room.floorId === floor.id);
     const bounds = boundaryAreas(plan, floor.id);
-    const footprint = (bounds.length ? bounds : rooms).filter((room, i, all) =>
+    // Outdoor slabs supplement the enclosed footprint and have no enclosing wall.
+    const outdoorArea = rooms.reduce((sum, room) => sum + (room.outdoorSlab ? areaOf(room) : 0), 0);
+    const footprint = (bounds.length ? bounds : rooms.filter((room) => !room.outdoorSlab)).filter((room, i, all) =>
       !all.some((other, j) => j !== i && (areaOf(other) > areaOf(room) || (i > j && areaOf(other) === areaOf(room))) &&
         isNestedIn(room, other)));
     return { ...floor, rooms, areas: [...rooms, ...bounds], excluded: rooms.filter((room) => room.receiverGrid === "excluded"),
       predictionArea: cellularFloorArea(plan, floor.id),
-      area: footprint.reduce((sum, room) => sum + areaOf(room), 0),
+      area: footprint.reduce((sum, room) => sum + areaOf(room), outdoorArea),
+      outdoorArea,
       areaBasis: bounds.length ? "Building boundary" : "Room outlines" };
   });
 }
@@ -279,7 +300,9 @@ export async function buildCellularReportData({ project, settings, selection, pr
   }
 
   const carrierOptions = reportCarrierOptions(plan);
-  const chosen = selection.reports.includes("design") && !selection.carrierIds.length
+  // no carrier ticked: the design report and the 3D model take every carrier
+  // (the 3D model then shows each one whose saved prediction is current)
+  const chosen = !selection.carrierIds.length && allCarriersByDefault(selection.reports)
     ? carrierOptions
     : carrierOptions.filter(({ carrier }) => selection.carrierIds.includes(carrier.id));
   const requiresBudget = selection.reports.includes("link") || (selection.reports.includes("cableSchedule") && chosen.length > 0);
@@ -318,6 +341,15 @@ export async function buildCellularReportData({ project, settings, selection, pr
   const coverageReports = selection.reports.some((key) => ["coverage", "coverageBook", "comparison", "compliance"].includes(key));
   // the 3D model shows the selected carriers' saved maps as heatmaps when carriers are chosen
   const predictionCarriers = coverageReports ? chosen : chosen.filter((option) => option.ready);
+  // never drop a prediction from the 3D model silently: say which and why
+  if (selection.reports.includes("model3d") && !coverageReports)
+    for (const option of chosen.filter((o) => !o.ready && (selection.carrierIds.length || o.run?.jobId))) {
+      const entry = { carrierId: option.carrier.id, document: "model3d",
+        reason: `${carrierHeading(option.carrier)}: ${option.status}. Its prediction is not shown in the 3D model; run the prediction again.`, status: option.state };
+      // a ticked carrier must be shown (stop unless partial export is allowed); otherwise it is a note
+      if (selection.carrierIds.length) skip(entry);
+      else skipped.push(entry);
+    }
   if (coverageReports || (selection.reports.includes("model3d") && predictionCarriers.length)) {
     if (coverageReports && (!chosen.length || (selection.reports.includes("comparison") && chosen.length < 2)))
       throw Error("Select the carriers needed for the coverage reports.");

@@ -237,3 +237,60 @@ test("history difference: newer minus older, area-weighted change classes, incom
   assert.match(other.reasons.join(), /receiver heights/);
   assert.match(cellularDifference(older, { ...newer, carrier: { id: "x" } }, area).reasons.join(), /different carriers/);
 });
+
+test("3D export with no carrier ticked shows every current prediction", async () => {
+  const plan = readyPlan();
+  const cache = createExportMapCache({ getSimulation: async () => doneJob(), getMap: async (_jobId, file) => gridMap({ floorId: file === "f0.json" ? "f0" : "f1" }) });
+  const data = await buildCellularReportData({ project: { name: "P", plan }, settings: settings(),
+    selection: { reports: ["model3d"], carrierIds: [] }, maps: cache });
+  const heatmaps = await reportHeatmaps(data);
+  assert.ok(heatmaps.length > 0, "the saved prediction is in the 3D model");
+  assert.ok(heatmaps.every((map) => map.key === "c1/rsrp"));
+  const readiness = cellularExportReadiness(plan, { reports: ["model3d"], carrierIds: [] });
+  assert.equal(readiness.items[0].status, "ready");
+  assert.deepEqual(readiness.items[0].reasons, []);
+});
+
+test("radio units on a BTS do not make a saved prediction out of date", () => {
+  const plan = readyPlan();
+  const withBts = { ...plan, sources: [...plan.sources, { id: "bts", kind: "das", dasType: "source", floorId: "f0", name: "BTS1", x: 1, z: 1, heightM: 3, powerDbm: {} }] };
+  const stamped = { ...withBts, savedResults: { cellular: { runs: { c1: { ...plan.savedResults.cellular.runs.c1, stamp: cellularStamp(withBts, dasDesignInput(withBts, "c1", null)) } } } } };
+  const edited = { ...stamped, sources: stamped.sources.map((s) => s.id === "bts" ? { ...s, radioUnits: [{ id: "u", name: "RU1", operator: "JIO", technology: "NR", band: "n78", freqMHz: 3500 }] } : s) };
+  const readiness = cellularExportReadiness(edited, { reports: ["model3d"], carrierIds: [] });
+  assert.deepEqual(readiness.items[0].reasons, []);
+  const moved = { ...stamped, sources: stamped.sources.map((s) => s.id === "bts" ? { ...s, x: 5 } : s) };
+  assert.match(cellularExportReadiness(moved, { reports: ["model3d"], carrierIds: [] }).items[0].reasons.join(), /out of date, its prediction is not shown/);
+});
+
+test("an out-of-date prediction is never dropped from the 3D model silently", async () => {
+  const plan = readyPlan();
+  const moved = { ...plan, rooms: plan.rooms.map((r, i) => i ? r : { ...r, width: (r.width || 20) + 1 }) };
+  const cache = createExportMapCache({ getSimulation: async () => doneJob(), getMap: async () => gridMap() });
+  const build = (selection) => buildCellularReportData({ project: { name: "P", plan: moved }, settings: settings(), selection: { reports: ["model3d"], metrics: ["rsrp"], ...selection }, maps: cache });
+  // ticked: the export stops and says why, unless the user allows a partial export
+  await assert.rejects(build({ carrierIds: ["c1"] }), /out of date.*not shown in the 3D model/);
+  const partial = await build({ carrierIds: ["c1"], allowPartial: true });
+  assert.equal((await reportHeatmaps(partial)).length, 0);
+  assert.match(partial.skipped[0].reason, /run the prediction again/);
+  assert.equal(cellularExportReadiness(moved, { reports: ["model3d"], carrierIds: ["c1"] }).items[0].status, "partial");
+  // not ticked: the model exports and lists the left-out prediction
+  const note = await build({ carrierIds: [] });
+  assert.match(note.skipped.map((s) => s.reason).join(), /not shown in the 3D model/);
+});
+
+test("catalogue parts and antenna models the design does not use do not make a prediction out of date", () => {
+  const plan = readyPlan();
+  const more = { ...plan, cellular: { ...plan.cellular, catalogue: { ...(plan.cellular.catalogue || {}),
+    splitters: { "x-4w": { id: "x-4w", name: "X 4-way", ways: 4, lossDb: 6.5 } },
+    inline: { "x-cm": { id: "x-cm", name: "X combiner", lossDb: 0.5, inputs: 2, outputs: 1 } } } } };
+  assert.deepEqual(cellularExportReadiness(more, { reports: ["model3d"], carrierIds: ["c1"] }).items[0].reasons, []);
+});
+
+test("with no carrier ticked the link budget uses every carrier and the 3D notes skip bands never run", () => {
+  const plan = readyPlan([{ ...nrCarrier, id: "never-run" }]);
+  const r = cellularExportReadiness(plan, { reports: ["design", "boq", "link", "model3d"], carrierIds: [] });
+  assert.deepEqual(r.items.map((i) => [i.document, i.status]), [["design", "ready"], ["boq", "ready"], ["link", "ready"], ["model3d", "ready"]]);
+  assert.deepEqual(r.items.find((i) => i.document === "model3d").reasons, [], "a band never run is not listed");
+  // coverage documents still need ticked carriers
+  assert.equal(cellularExportReadiness(plan, { reports: ["link", "coverage"], carrierIds: [] }).items[0].status, "unavailable");
+});

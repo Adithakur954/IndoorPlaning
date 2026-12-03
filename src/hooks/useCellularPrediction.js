@@ -26,6 +26,7 @@ import {
 } from "../infra/prediction/jobs.js";
 import { cellularContractRequest } from "../infra/prediction/adapters.js";
 import { buildCellularRequest } from "../infra/cellular/request.js";
+import { nextAutoPrediction } from "../infra/cellular/autoPrediction.js";
 
 // What a carrier's result depends on: the building and the cellular job inputs.
 export { cellularStamp } from "../utils/savedResults.js";
@@ -74,11 +75,6 @@ export function useCellularPrediction({ plan, mutate, showOnMap, floorId }) {
   const request = useMemo(() => activeId && !problems.length ? dasDesignInput(plan, activeId, null) : null,
     [plan, activeId, problems]);
   const stamp = useMemo(() => cellularStamp(plan, request), [plan, request]);
-  const cacheKey = useMemo(() => {
-    if (!activeId || problems.length) return null;
-    const built = buildCellularRequest(plan, activeId);
-    return built.request ? predictionCacheKey(cellularContractRequest(plan, built.request), plan, null) : null;
-  }, [plan, activeId, problems]);
   const savedRun = activeId ? saved?.runs?.[activeId] : null;
   const current = activeId && savedRun && loaded[activeId]?.jobId === savedRun.jobId ? loaded[activeId] : null;
   const snapshot = historySnapshot?.carrierId === activeId ? historySnapshot : null;
@@ -191,29 +187,38 @@ export function useCellularPrediction({ plan, mutate, showOnMap, floorId }) {
     return () => { disposed = true; controller.abort(); };
   }, [activeId]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const runPrediction = async () => {
-    if (busy || !activeId) return;
-    showOnMap?.();
-    comparison.setView(null);
-    setHistorySnapshot(null);
-    if (!request) {
-      setRun({ error: problems.join(" ") });
+  // carrierId: the carrier to run (the one shown when not given); auto: started by
+  // the automatic update after an edit (no map switching, no error for problems)
+  const runPrediction = async ({ auto = false, carrierId: target = activeId } = {}) => {
+    if (busy || active.current || !target) return;
+    const planNow = latestPlan.current;
+    if (!auto) {
+      showOnMap?.();
+      comparison.setView(null);
+      setHistorySnapshot(null);
+    }
+    const targetProblems = predictionProblems(planNow, target);
+    if (targetProblems.length) {
+      if (!auto) setRun({ error: targetProblems.join(" ") });
       return;
     }
-    const notes = [];
-    const stampAtStart = cellularStamp(plan, request);
-    const carrierAtStart = activeId;
+    const request = dasDesignInput(planNow, target, null);
+    const built = buildCellularRequest(planNow, target);
+    const cacheKey = built.request ? predictionCacheKey(cellularContractRequest(planNow, built.request), planNow, null) : null;
+    const notes = auto ? ["Updated automatically after the design changed."] : [];
+    const stampAtStart = cellularStamp(planNow, request);
+    const carrierAtStart = target;
     const token = guard.current.begin();
     const abort = new AbortController();
     active.current = { jobId: null, abort };
     try {
       setRun({ phase: "Building scene", notes });
-      const { blob, warnings } = await buildSceneZip(plan, { sources: "none" });
+      const { blob, warnings } = await buildSceneZip(planNow, { sources: "none" });
       if (!guard.current.isCurrent(token)) return;
       setRun({ phase: "Uploading scene", notes, warnings });
       const { sceneId } = await uploadScene(blob);
       if (!guard.current.isCurrent(token)) return;
-      const job = await submitDasDesign("predict", request, sceneId, fresh);
+      const job = await submitDasDesign("predict", request, sceneId, auto ? false : fresh);
       if (!guard.current.isCurrent(token)) {
         await cancelJob(job.id, { statusUrl: (id) => `/api/simulations/${id}` });
         return;
@@ -256,7 +261,9 @@ export function useCellularPrediction({ plan, mutate, showOnMap, floorId }) {
         const next = withHistoryEntry(withPrevious, entry);
         const before = p.predictionHistory || [];
         evicted = before.filter((item) => item.network === "cellular" && !next.predictionHistory.some((keep) => keep.id === item.id));
-        return { ...next, savedResults: { ...(p.savedResults || {}), cellular: { carrierId: carrierAtStart, jobId: job.id, runs } } };
+        // an automatic run of another carrier does not change the carrier shown
+        const shown = auto && old.carrierId && old.carrierId !== carrierAtStart ? { carrierId: old.carrierId, jobId: old.jobId } : { carrierId: carrierAtStart, jobId: job.id };
+        return { ...next, savedResults: { ...(p.savedResults || {}), cellular: { ...shown, runs } } };
       });
       // Historical maps remain available while referenced by predictionHistory.
       // Remove only entries evicted by the shared bounded history.
@@ -276,6 +283,29 @@ export function useCellularPrediction({ plan, mutate, showOnMap, floorId }) {
       if (active.current?.abort === abort) active.current = null;
     }
   };
+
+  // Automatic update (default on, like Wi-Fi): a moment after the last edit,
+  // every carrier whose saved prediction is out of date is run again, the one
+  // shown first, one at a time. It only follows runs that exist and tries once
+  // per design state, so a stopped simulation service cannot cause a retry loop.
+  const autoPredict = c.settings.autoPredict !== false;
+  const setAutoPredict = (on) =>
+    mutate((p) => {
+      const cur = p.cellular || {};
+      return { ...p, cellular: { ...cur, settings: { ...(cur.settings || {}), autoPredict: Boolean(on) } } };
+    });
+  const autoTried = useRef(new Map()); // carrierId -> design stamp already tried
+  useEffect(() => {
+    if (!autoPredict || licensed !== true || busy || !saved?.runs) return undefined;
+    const timer = setTimeout(() => {
+      if (active.current) return;
+      const next = nextAutoPrediction(latestPlan.current, activeId, autoTried.current);
+      if (!next) return;
+      autoTried.current.set(next.carrierId, next.stamp);
+      runPrediction({ auto: true, carrierId: next.carrierId });
+    }, 1500);
+    return () => clearTimeout(timer);
+  }, [plan, autoPredict, licensed, busy]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const cancelPrediction = async () => {
     const current = active.current;
@@ -435,6 +465,8 @@ export function useCellularPrediction({ plan, mutate, showOnMap, floorId }) {
     statsFor,
     runPrediction,
     cancelPrediction,
+    autoPredict,
+    setAutoPredict,
     history: (plan.predictionHistory || []).filter((item) => item.network === "cellular"),
     loadHistorySnapshot,
     compareHistorySnapshot,

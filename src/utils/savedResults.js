@@ -39,18 +39,29 @@ export const buildingStamp = (plan) =>
 export const cellularStamp = (plan, request) => JSON.stringify([buildingStamp(plan), request || null]);
 
 function comparableCellularInput(input) {
-  const omitCatalogueLabels = ({ name, model, vendor, manufacturer, source, ...fields }) => fields;
+  // labels and a combiner's input count (the cables already say what is connected) do not change the signal
+  const omitCatalogueLabels = ({ name, model, vendor, manufacturer, source, inputs, ...fields }) => fields;
   const antennify = (items, convert = (value) => value) => {
     const entries = Object.entries(items || {}).map(([id, value]) => [genericAntennaModelId(id), convert(value)]);
     if (new Set(entries.map(([id]) => id)).size !== entries.length) throw Error("Ambiguous antenna IDs");
     return Object.fromEntries(entries);
   };
-  const { antennas, connector, ...groups } = input.catalogue;
+  // Only what the design uses changes a prediction: a part or antenna model
+  // added to the catalogue (or to the optimiser's allowed list) does not.
+  const usedParts = new Set([
+    ...input.network.sources.flatMap((node) => [node.partId, node.antennaModelId]),
+    ...(input.network.cables || []).map((cable) => cable.cableId),
+    input.defaultModel,
+  ].filter(Boolean));
+  const used = (items) => Object.fromEntries(Object.entries(items || {}).filter(([id]) => usedParts.has(id)));
+  const { antennas: allAntennas, connector, ...groups } = input.catalogue;
+  const antennas = used(allAntennas);
+  const { policy, ...rest } = input;
   return {
-    ...input,
+    ...rest,
     catalogue: {
       ...Object.fromEntries(Object.entries(groups).map(([group, parts]) =>
-        [group, Object.fromEntries(Object.entries(parts).map(([id, part]) => [id, omitCatalogueLabels(part)]))])),
+        [group, Object.fromEntries(Object.entries(used(parts)).map(([id, part]) => [id, omitCatalogueLabels(part)]))])),
       antennas: antennify(antennas, (part) => {
         const fields = { ...omitCatalogueLabels(part), id: genericAntennaModelId(part.id) };
         // The current RT request uses a vertical array for these built-ins;
@@ -61,14 +72,14 @@ function comparableCellularInput(input) {
       connector: connector && omitCatalogueLabels(connector),
     },
     defaultModel: genericAntennaModelId(input.defaultModel),
-    gains: Object.fromEntries(Object.entries(input.gains).map(([carrier, values]) => [carrier, antennify(values)])),
+    gains: Object.fromEntries(Object.entries(input.gains).map(([carrier, values]) => [carrier, antennify(used(values))])),
     network: {
       ...input.network,
-      sources: input.network.sources.map((node) => Object.hasOwn(node, "antennaModelId")
+      // radio units of a BTS are a record of what it carries, not an RF input
+      sources: input.network.sources.map(({ name, originalName, radioUnits, ...node }) => Object.hasOwn(node, "antennaModelId")
         ? { ...node, antennaModelId: genericAntennaModelId(node.antennaModelId) } : node),
     },
-    policy: Array.isArray(input.policy?.antennas) ? { ...input.policy, antennas: input.policy.antennas.map(genericAntennaModelId) } : input.policy,
-    profile: { ...input.profile, patterns: antennify(input.profile.patterns, ({ model, ...pattern }) => pattern) },
+    profile: { ...input.profile, patterns: antennify(used(input.profile.patterns), ({ model, ...pattern }) => pattern) },
   };
 }
 

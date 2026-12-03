@@ -127,12 +127,14 @@ import {
 import { DEFAULT_LEGEND_SECTIONS } from "../components/planner/MapLegend.jsx";
 import { useCellularPrediction } from "../hooks/useCellularPrediction.js";
 import { cellularOf, newAntennaFields } from "../infra/cellular/model.js";
+import { BUILDING_EQUIPMENT_NAMES, nextEquipmentName, syncEquipmentNames } from "../infra/cellular/equipmentNames.js";
 import {
   DAS_TYPES,
   cableLengthEstimated,
   cableLengthM,
   cableProblem,
   cableRoute,
+  dasPlacementModel,
   newCable,
   newDasPart,
   connectorOf,
@@ -244,7 +246,13 @@ export default function PlannerPage() {
   const [cablePick, setCablePick] = useState(null);
   const [cableStartPort, setCableStartPort] = useState(null); // { id, port, dir: "in" | "out" }
   // types chosen in the DAS tool bar for the next part or cable placed
-  const [dasOptions, setDasOptions] = useState({ splitter: "s2", coupler: "c10", combiner: "cm21", riser: "riser", cable: "auto", cableConnectors: 2, cableExtraM: 0 });
+  const [chosenDasOptions, setDasOptions] = useState({ cable: "auto", cableConnectors: 2, cableExtraM: 0 });
+  const dasOptions = useMemo(() => ({
+    ...chosenDasOptions,
+    ...Object.fromEntries(["splitter", "coupler", "combiner", "riser"].map((type) =>
+      [type, dasPlacementModel(plan, type, chosenDasOptions[type])],
+    )),
+  }), [plan, chosenDasOptions]);
   const [projectName, setProjectName] = useState(""),
     [view, setView] = useState("2d"),
     [tool, setTool] = useState("select"),
@@ -319,7 +327,7 @@ export default function PlannerPage() {
       const next = typeof fn === "function" ? fn(old) : fn;
       // rooms found from walls always follow their walls, whatever moved them;
       // groups keep the pieces of a split wall and drop deleted members
-      return followGroupEdits(old, syncWallBoundRooms(next, old));
+      return syncEquipmentNames(old, followGroupEdits(old, syncWallBoundRooms(next, old)));
     });
     setSaveState("Unsaved");
   }, []);
@@ -329,7 +337,12 @@ export default function PlannerPage() {
     const target = stepEdit(history.current, from, current);
     if (!target) return;
     syncHistory();
-    setPlan({ ...target, preferences: current.preferences });
+    setPlan({
+      ...target, preferences: current.preferences,
+      ...(target.equipmentNaming === BUILDING_EQUIPMENT_NAMES && current.equipmentSequence && {
+        equipmentSequence: current.equipmentSequence,
+      }),
+    });
     setSaveState("Unsaved");
     // drop a selection the restored plan no longer has
     setSelected((sel) => {
@@ -1614,7 +1627,7 @@ export default function PlannerPage() {
     if (kind === "cellular" || kind === "wifi") {
       const s = {
         ...defaultSource(kind, p, floorId, plan.rf),
-        ...(kind === "cellular" ? newAntennaFields(plan) : {}),
+        ...(kind === "cellular" ? { ...newAntennaFields(plan), name: nextEquipmentName(plan, { kind }) } : {}),
       };
       mutate((old) => ({ ...old, sources: [...old.sources, s] }));
       selectEntity({ type: "source", id: s.id });
@@ -3516,7 +3529,7 @@ Cancel: ${what} of the optimised design instead.`,
               compareBusy={compareBusy}
             />
           )}
-          {!(tab === "settings" || tab === "network" || cellularReportsOpen || catalogueDialogOpen) && <div className="floor-tabs" role="tablist" aria-label="Floors">
+          {!(tab === "settings" || tab === "network" || cellularReportsOpen || (tab === "design" && !showPlan && catalogueDialogOpen)) && <div className="floor-tabs" role="tablist" aria-label="Floors">
             <div className="floor-tabs-scroll" ref={floorTabsRef}>
               {workspace === "cellular" && (
                 <button

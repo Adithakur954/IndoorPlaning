@@ -3,6 +3,7 @@
 import test, { mock } from "node:test";
 import assert from "node:assert/strict";
 import { PDFDocument } from "pdf-lib";
+import JSZip from "jszip";
 
 mock.module("../src/utils/reportImages.js", {
   exports: {
@@ -18,7 +19,10 @@ const { buildCellularReportData } = await import("../src/infra/cellular/reportDa
 const { designPdf } = await import("../src/infra/cellular/reportPdf.js");
 const { cellularWorkbook } = await import("../src/infra/cellular/reportWorkbook.js");
 const { exportCellularReports } = await import("../src/infra/cellular/reportExport.js");
-const { dasPlan } = await import("./fixtures/predictionPlans.js");
+const { cellPlan, cellularWorkerMap, dasPlan } = await import("./fixtures/predictionPlans.js");
+const { dasDesignInput } = await import("../src/infra/cellular/designInput.js");
+const { cellularStamp } = await import("../src/utils/savedResults.js");
+const { createExportMapCache } = await import("../src/infra/export/mapCache.js");
 
 test("metadata defaults, legacy fallbacks and validation", () => {
   const m = documentMetadata({}, { company: "Legacy Co", designer: "L. Designer", address: "Site 1" }, "Tower");
@@ -91,10 +95,34 @@ test("legacy schematic selections download the same single design report", async
   const result = await exportCellularReports({
     project, settings, selection: { reports: ["design", "schematic"] }, progress: () => {},
   });
-  assert.equal(result.name, "DAS-design-report.pdf");
+  assert.match(result.name, /^DAS-\d{8}-\d{4}-design-report\.pdf$/, "the export time is in the file name");
   assert.equal(result.blob.type, "application/pdf");
   const pdf = await PDFDocument.load(await result.blob.arrayBuffer());
   assert.ok(pdf.getPageCount() > 4 + project.plan.floors.length, "the selected design PDF includes the connected RF distribution section");
+});
+
+test("per-frequency exports preserve the PDF extension and distinguish metrics for long carrier names", async () => {
+  const carrierId = "09ace857-5d13-4ee2-bbac-658b770cdf4a";
+  const plan = cellPlan({ ...cellPlan().cellular.carriers[0], id: carrierId, operator: "Long carrier name ".repeat(12) });
+  plan.savedResults = { cellular: { runs: { [carrierId]: {
+    jobId: "fixture", stamp: cellularStamp(plan, dasDesignInput(plan, carrierId, null)),
+  } } } };
+  const map = cellularWorkerMap();
+  const maps = createExportMapCache({
+    getSimulation: async () => ({ status: "done", result: { carrier: { id: carrierId }, floors: [{ floorId: "f0", file: "f0.json" }] } }),
+    getMap: async () => ({ ...map, bestSinrDb: [[8, 5, 0], [4, 2, -2]] }),
+  });
+  const selection = { reports: ["coverage"], carrierIds: [carrierId], floorIds: ["f0"], bundle: false, metrics: ["rsrp"] };
+  const options = { project: { name: "DAS", plan }, settings, maps, progress: () => {} };
+  const direct = await exportCellularReports({ ...options, selection });
+  assert.ok(direct.name.endsWith(`${carrierId}-rsrp-coverage.pdf`));
+  assert.equal(direct.blob.type, "application/pdf");
+  const bundled = await exportCellularReports({ ...options, selection: { ...selection, metrics: ["rsrp", "sinr"] } });
+  const zip = await JSZip.loadAsync(await bundled.blob.arrayBuffer());
+  const pdfs = Object.keys(zip.files).filter((name) => name.endsWith(".pdf"));
+  assert.equal(pdfs.length, 2);
+  assert.ok(pdfs.includes(`02_RF_Predictions/${direct.name}`));
+  assert.ok(pdfs.some((name) => name.endsWith(`${carrierId}-sinr-coverage.pdf`)));
 });
 
 test("BOQ lines carry category, manufacturer and model; unpriced items are warnings, not silently costed", async () => {

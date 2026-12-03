@@ -1,4 +1,5 @@
 import React, { useDeferredValue, useEffect, useId, useMemo, useRef, useState } from "react";
+import EquipmentSymbol from "./EquipmentSymbol.jsx";
 import {
   areaOf,
   bbox,
@@ -26,8 +27,9 @@ import {
   getMetricRanges,
 } from "../../utils/logOverlay.js";
 
-import { floorSourceLabels } from "../../infra/cellular/floorLabels.js";
+import { floorAntennaMarkers } from "../../infra/cellular/floorAntennaMarkers.js";
 import { floorCableDisplay } from "../../infra/cellular/floorCableDisplay.js";
+import { dasCatalogue } from "../../infra/cellular/das.js";
 
 const AP_FONT = 0.4;
 
@@ -210,78 +212,10 @@ function Connector({ x, z, size, free, label, side, font, stroke, chosen, onPick
   );
 }
 
-// Plan symbols. Wi-Fi AP: a filled dot. Cellular antenna: a circle with an X
-// (a wall panel also shows where it points). DAS parts: a source box, a
-// splitter (one in, several out), a coupler (through and tap) and a riser.
-function SourceSymbol({ s, r, stroke, selected }) {
-  const ring = selected ? "#e8790a" : null;
-  if (s.kind === "wifi" || (s.kind !== "cellular" && s.kind !== "das"))
-    return <circle cx={s.x} cy={s.z} r={r} fill="#7c3aed" stroke={ring || "white"} strokeWidth={stroke} />;
-  const x = +s.x;
-  const z = +s.z;
-  const k = r * 0.62;
-  const ink = "#111827";
-  if (s.kind === "cellular") {
-    const az = ((Number(s.azimuthDeg) || 0) * Math.PI) / 180;
-    return (
-      <g>
-        <circle cx={x} cy={z} r={r} fill="white" stroke={ring || ink} strokeWidth={stroke} />
-        <path d={`M${x - k} ${z - k}L${x + k} ${z + k}M${x + k} ${z - k}L${x - k} ${z + k}`} stroke={ink} strokeWidth={stroke * 0.9} />
-        {s.mount === "wall" && (
-          <line x1={x} y1={z} x2={x + Math.cos(az) * r * 1.9} y2={z + Math.sin(az) * r * 1.9} stroke={ink} strokeWidth={stroke} />
-        )}
-      </g>
-    );
-  }
-  const box = (fill) => (
-    <rect x={x - r} y={z - r} width={r * 2} height={r * 2} rx={r * 0.25} fill={fill} stroke={ring || "white"} strokeWidth={stroke} />
-  );
-  if (s.dasType === "source")
-    return (
-      <g>
-        {box("#1e3a8a")}
-        <text x={x} y={z} fontSize={r * 1.05} fontWeight={700} fill="white" textAnchor="middle" dominantBaseline="central" pointerEvents="none">
-          BTS
-        </text>
-      </g>
-    );
-  if (s.dasType === "riser")
-    return (
-      <g>
-        {box(ink)}
-        <path d={`M${x} ${z + k}L${x} ${z - k}M${x - k * 0.6} ${z - k * 0.3}L${x} ${z - k}L${x + k * 0.6} ${z - k * 0.3}`} stroke="white" strokeWidth={stroke} fill="none" />
-      </g>
-    );
-  if (s.dasType === "combiner")
-    return (
-      <g>
-        {box("#374151")}
-        <text x={x} y={z} fontSize={r * 0.75} fontWeight={700} fill="white" textAnchor="middle" dominantBaseline="central" pointerEvents="none">
-          {{ cm21: "2x1", cm22: "2x2", cm44: "4x4", "cm0642-44": "4x4" }[s.partId] || "CB"}
-        </text>
-      </g>
-    );
-  if (s.dasType === "coupler")
-    return (
-      <g>
-        <rect x={x - r} y={z - r * 0.7} width={r * 2} height={r * 1.4} rx={r * 0.2} fill={ink} stroke={ring || "white"} strokeWidth={stroke} />
-        <text x={x} y={z} fontSize={r * 0.95} fontWeight={700} fill="white" textAnchor="middle" dominantBaseline="central" pointerEvents="none">
-          {String(s.partId || "").replace(/^(cp0642-|c)/, "")}
-        </text>
-      </g>
-    );
-  // splitter: one input on the left, as many outputs fanning to the right as it has ways
-  const ways = { s2: 2, s3: 3, s4: 4, "sp0642-3w": 3 }[s.partId] || 2;
-  const fan = Array.from({ length: ways }, (_, i) => {
-    const t = ways === 1 ? 0 : (i / (ways - 1)) * 2 - 1;
-    return `M${x - k * 0.1} ${z}L${x + k} ${z + t * k * 0.8}`;
-  }).join("");
-  return (
-    <g>
-      <circle cx={x} cy={z} r={r} fill={ink} stroke={ring || "white"} strokeWidth={stroke} />
-      <path d={`M${x - k} ${z}L${x - k * 0.1} ${z}${fan}`} stroke="white" strokeWidth={stroke * 0.9} fill="none" />
-    </g>
-  );
+// Plan symbols: the shared editor symbols (infra/cellular/editorSymbols.js), so
+// the design plan and every export draw the same pictogram.
+function SourceSymbol({ s, part, r, stroke, selected }) {
+  return <EquipmentSymbol item={s} part={part} x={+s.x} z={+s.z} r={r} stroke={stroke} ring={selected ? "#e8790a" : null} />;
 }
 
 export default function Plan2D({
@@ -379,7 +313,10 @@ export default function Plan2D({
     splitTarget = splitWallId ? walls.find((w) => w.id === splitWallId) : null,
     sources = plan.sources.filter((s) => s.floorId === floorId),
     furniture = plan.furniture.filter((f) => f.floorId === floorId);
-  const sourceLabels = floorSourceLabels(sources);
+  const sourceLabels = new Map(sources.map((source) => [
+    source.id, source.kind === "wifi" ? String(source.name ?? "").replace(/^AP-detected-(\d+)$/, "AP$1") : source.name,
+  ]));
+  const equipment = useMemo(() => dasCatalogue(plan), [plan]);
   const cableLabelText = (c) => [`${c.isTap ? "tap " : ""}${formatLength(c.lengthM, unit)}`, c.floorLink].filter(Boolean).join(" · ");
   useEffect(() => {
     // a different floor starts framed on its own content
@@ -470,6 +407,7 @@ export default function Plan2D({
   }, []);
   const mPerPx = Math.max(viewWidth / Math.max(svgPx.w, 1), viewHeight / Math.max(svgPx.h, 1));
   const apR = Math.max(0.38, 7 * mPerPx);
+  const antennaMarkers = floorAntennaMarkers(sources, apR);
   const apFont = Math.max(AP_FONT, 12 * mPerPx);
   const apStroke = Math.max(0.12, 2 * mPerPx);
   const displayCables = useMemo(() => floorCableDisplay(dasCables, apStroke * 4), [dasCables, apStroke]);
@@ -1077,7 +1015,8 @@ export default function Plan2D({
           anchor: rect,
         });
     }
-    for (const s of visibleSources) {
+    for (const source of visibleSources) {
+      const s = antennaMarkers.get(source.id) || source;
       const rect = {
         x0: +s.x - AP_R,
         y0: +s.z - AP_R,
@@ -1110,7 +1049,7 @@ export default function Plan2D({
       }
     }
     return layoutLabels(items, obstacles);
-  }, [furniture, sources, hiddenLayers, showFurnitureNames, showWifiNames, showDasNames, showDasCableLengths, displayCables, unit, apR, apFont, apStroke]);
+  }, [furniture, sources, antennaMarkers, hiddenLayers, showFurnitureNames, showWifiNames, showDasNames, showDasCableLengths, displayCables, unit, apR, apFont, apStroke]);
   const ranges = getMetricRanges(plan, metric);
   const color = (value) => getMetricColor(value, ranges);
   const cells = logGrid
@@ -1802,7 +1741,9 @@ export default function Plan2D({
             ))}
           </g>
         )}
-        {(shown("sources") ? sources : []).map((s) => {
+        {(shown("sources") ? sources : []).map((source) => {
+          const s = antennaMarkers.get(source.id) || source;
+          const part = ({ splitter: equipment.splitters, coupler: equipment.couplers, combiner: equipment.inline })[s.dasType]?.[s.partId];
           const ports = tool === "dascable" ? dasPorts[s.id] : null;
           // the item under the pointer and the cable's start pop out while drawing a cable
           const picking = Boolean(ports) && cablePick === s.id;
@@ -1837,11 +1778,16 @@ export default function Plan2D({
           return (
           <g
             key={s.id}
+            data-source-id={s.id}
             onPointerDown={(e) => down(e, "source", s.id)}
             onPointerEnter={ports ? () => setHoverId(s.id) : undefined}
             onPointerLeave={ports ? () => setHoverId((h) => (h === s.id ? null : h)) : undefined}
             className={ports ? "das-connectable" : "draggable"}
           >
+            {s !== source && (
+              <line x1={source.x} y1={source.z} x2={s.x} y2={s.z}
+                stroke="#526777" strokeWidth={apStroke * 0.75} pointerEvents="none" />
+            )}
             {cableFrom === s.id && (
               <circle cx={s.x} cy={s.z} r={apR * 1.8} fill="none" stroke="#e8790a" strokeWidth={apStroke * 1.5} strokeDasharray={`${apR / 2} ${apR / 3}`} />
             )}
@@ -1885,7 +1831,7 @@ export default function Plan2D({
               <>
                 {big && <circle cx={s.x} cy={s.z} r={apR * 2.1} fill="#e8790a" fillOpacity="0.14" stroke="#e8790a" strokeWidth={apStroke} />}
                 <g transform={big ? `translate(${s.x} ${s.z}) scale(${k}) translate(${-s.x} ${-s.z})` : undefined}>
-                  <SourceSymbol s={s} r={apR} stroke={apStroke} selected={selected?.type === "source" && selected.id === s.id} />
+                  <SourceSymbol s={s} part={part} r={apR} stroke={apStroke} selected={selected?.type === "source" && selected.id === s.id} />
                 </g>
               </>
             )}

@@ -16,13 +16,20 @@ import {
   cableProblem,
   changeDasType,
   dasCatalogue,
+  dasEquipmentOptions,
+  dasPlacementModel,
   newCable,
   newDasPart,
   orientCable,
   withoutLooseCables,
 } from "../../infra/cellular/das.js";
 import { cellularOf } from "../../infra/cellular/model.js";
+import { radioUnitsOf } from "../../infra/cellular/radioUnits.js";
+import RadioUnitsEditor from "./RadioUnitsEditor.jsx";
+import EquipmentSymbol from "./EquipmentSymbol.jsx";
+import { symbolPart } from "../../infra/cellular/editorSymbols.js";
 import { exportDesignPlan } from "../../infra/cellular/designPlanExport.js";
+import { BUILDING_EQUIPMENT_NAMES } from "../../infra/cellular/equipmentNames.js";
 import {
   SHAFT_LANE_SPACING,
   SHAFT_LANE_START,
@@ -32,7 +39,7 @@ import {
 } from "../../infra/cellular/schematicWires.js";
 
 const COL_W = 210;
-const NODE_W = 118;
+const NODE_W = 140;
 const NODE_H = 46;
 const ROW_H = 76;
 const BAND_PAD = 18;
@@ -398,12 +405,15 @@ export function ImportDialog({ plan, shown, shownCables, catalogue, budget, star
 
 export default function DasSchematic({ plan, mutate, uid, carrier, budget, onOpenFloor, setMessage, onExportReports, projectName = "Indoor Planner" }) {
   const [addFloorId, setAddFloorId] = useState(plan.selectedFloorId || plan.floors[0]?.id);
-  const [options, setOptions] = useState({ splitter: "s2", coupler: "c10", combiner: "cm21" });
+  const [chosenOptions, setOptions] = useState({});
   const [connect, setConnect] = useState(false);
   const [first, setFirst] = useState(null);
   const [selected, setSelected] = useState(null); // { type: "part" | "cable", id }
   const [focusedFeedId, setFocusedFeedId] = useState(null);
   const catalogue = useMemo(() => dasCatalogue(plan), [plan]);
+  const options = Object.fromEntries(["splitter", "coupler", "combiner"].map((type) =>
+    [type, dasPlacementModel(plan, type, chosenOptions[type])],
+  ));
   const shown = useMemo(() => designPlanIds(plan), [plan]);
   const shownCables = useMemo(() => designPlanCableIds(plan, shown), [plan, shown]);
   const { items, pos, bands, edges, height } = useMemo(() => layout(plan, shown, shownCables), [plan, shown, shownCables]);
@@ -654,9 +664,9 @@ export default function DasSchematic({ plan, mutate, uid, carrier, budget, onOpe
             <i style={{ background: TYPE_COLOR.coupler }} /> Coupler
           </button>
           <select value={options.coupler} onChange={(e) => setOptions((o) => ({ ...o, coupler: e.target.value }))} aria-label="Coupler type">
-            {Object.values(catalogue.couplers).map((c) => (
+            {dasEquipmentOptions(plan, "coupler").map((c) => (
               <option key={c.id} value={c.id}>
-                {c.name}
+                {c.model || c.name}
               </option>
             ))}
           </select>
@@ -666,9 +676,9 @@ export default function DasSchematic({ plan, mutate, uid, carrier, budget, onOpe
             <i style={{ background: TYPE_COLOR.splitter }} /> Splitter
           </button>
           <select value={options.splitter} onChange={(e) => setOptions((o) => ({ ...o, splitter: e.target.value }))} aria-label="Splitter type">
-            {Object.values(catalogue.splitters).map((c) => (
+            {dasEquipmentOptions(plan, "splitter").map((c) => (
               <option key={c.id} value={c.id}>
-                {c.name}
+                {c.model || c.name}
               </option>
             ))}
           </select>
@@ -678,9 +688,9 @@ export default function DasSchematic({ plan, mutate, uid, carrier, budget, onOpe
             <i style={{ background: TYPE_COLOR.combiner }} /> Combiner
           </button>
           <select value={options.combiner} onChange={(e) => setOptions((o) => ({ ...o, combiner: e.target.value }))} aria-label="Combiner type">
-            {Object.values(catalogue.inline).map((c) => (
+            {dasEquipmentOptions(plan, "combiner").map((c) => (
               <option key={c.id} value={c.id}>
-                {c.name}
+                {c.model || c.name}
               </option>
             ))}
           </select>
@@ -825,7 +835,12 @@ export default function DasSchematic({ plan, mutate, uid, carrier, budget, onOpe
               const fedBy = nodeFeeds.get(s.id);
               const feed = singleFeed(fedBy);
               const dim = activeFeed ? !fedBy?.has(activeFeed) : trace && !trace.nodeIds.has(s.id);
-              const sub = s.kind === "cellular" ? "Antenna" : partChoices(s.dasType)?.[s.partId]?.name || DAS_TYPES[s.dasType]?.label;
+              const rus = s.dasType === "source" ? radioUnitsOf(s).length : 0;
+              const sub = s.kind === "cellular"
+                ? "Antenna"
+                : rus
+                  ? `${rus} radio unit${rus === 1 ? "" : "s"}`
+                  : partChoices(s.dasType)?.[s.partId]?.name || DAS_TYPES[s.dasType]?.label;
               const on = (selected?.type === "part" && selected.id === s.id) || first === s.id;
               const pw = powerAt(s);
               return (
@@ -851,11 +866,13 @@ export default function DasSchematic({ plan, mutate, uid, carrier, budget, onOpe
                   )}
                   <rect className="das-node-box" width={NODE_W} height={NODE_H} rx={7} fill="#fff" stroke={on ? "#ea580c" : color} strokeWidth={on ? 2.5 : 1.4} />
                   <rect width={6} height={NODE_H} rx={3} fill={color} />
-                  <text x={14} y={18} className="das-node-name">
-                    {s.name}
+                  {/* the same symbol as on the floor plan editor and in the reports */}
+                  <EquipmentSymbol item={s} part={symbolPart(s, catalogue)} x={24} z={NODE_H / 2} r={10} stroke={1.6} />
+                  <text x={40} y={18} className="das-node-name">
+                    {String(s.name || "").slice(0, 15)}
                   </text>
-                  <text x={14} y={33} className="das-node-sub">
-                    {String(sub || "").slice(0, 18)}
+                  <text x={40} y={33} className="das-node-sub">
+                    {String(sub || "").slice(0, 16)}
                   </text>
                   {pw != null && (
                     <text x={NODE_W / 2} y={NODE_H + 13} textAnchor="middle" className="das-node-power">
@@ -882,7 +899,8 @@ export default function DasSchematic({ plan, mutate, uid, carrier, budget, onOpe
                 <h4>{typeName(part)}</h4>
                 <label>
                   Name
-                  <input value={part.name || ""} onChange={(e) => updatePart(part.id, { name: e.target.value })} />
+                  <input value={part.name || ""} readOnly={plan.equipmentNaming === BUILDING_EQUIPMENT_NAMES}
+                    onChange={(e) => updatePart(part.id, { name: e.target.value })} />
                 </label>
                 {part.kind === "das" && (
                   <label>
@@ -900,9 +918,9 @@ export default function DasSchematic({ plan, mutate, uid, carrier, budget, onOpe
                   <label>
                     Type
                     <select value={part.partId || ""} onChange={(e) => updatePart(part.id, { partId: e.target.value })}>
-                      {Object.values(partChoices(part.dasType)).map((c) => (
+                      {dasEquipmentOptions(plan, part.dasType, part.partId).map((c) => (
                         <option key={c.id} value={c.id}>
-                          {c.name}
+                          {c.model || c.name}
                         </option>
                       ))}
                     </select>
@@ -917,6 +935,12 @@ export default function DasSchematic({ plan, mutate, uid, carrier, budget, onOpe
                       onChange={(e) => updatePart(part.id, { powerDbm: { ...(part.powerDbm || {}), [carrier.id]: Number(e.target.value) } })}
                     />
                   </label>
+                )}
+                {part.dasType === "source" && (
+                  <RadioUnitsEditor
+                    part={part}
+                    onChange={(next) => mutate((p) => ({ ...p, sources: p.sources.map((s) => (s.id === part.id ? next : s)) }))}
+                  />
                 )}
                 <label>
                   Floor
