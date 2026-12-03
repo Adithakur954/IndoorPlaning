@@ -1,0 +1,111 @@
+/* Coordinate-driven SVG labels, nodes, edges and cable handles stay in CSS. */
+.plan-label {
+  paint-order: stroke;
+  stroke: rgba(255, 255, 255, 0.9);
+  stroke-width: 0.12px;
+  stroke-linejoin: round;
+}
+.plan2d svg {
+  width: 100%;
+  flex: 1;
+  min-height: 0;
+  touch-action: none;
+}
+.prediction-tooltip {
+  position: absolute;
+  z-index: 4;
+  pointer-events: none;
+  white-space: nowrap;
+  padding: 5px 8px;
+  border: 1px solid #dce7e2;
+  border-radius: 6px;
+  background: #fff;
+  box-shadow: 0 3px 10px #173d3729;
+  color: #183f37;
+  font-size: 12px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.plan-label.measure {
+  fill: #0b4f45;
+  font-weight: 600;
+}
+.plan-label.measure.boundary {
+  fill: #9a4a05;
+}
+.cable-bends .cable-mid,
+.cable-bends .cable-bend {
+  cursor: grab;
+}
+.cable-bends .cable-mid:hover circle:nth-of-type(2) {
+  fill: #fff3e0;
+}
+.das-shaft-feed {
+  font-size: 10px;
+  font-weight: 600;
+  paint-order: stroke;
+  stroke: #fff;
+  stroke-width: 3px;
+}
+.das-band-name {
+  font-size: 13px;
+  font-weight: 600;
+  fill: #1f3a33;
+}
+.das-band-sub {
+  font-size: 11px;
+  fill: #718b82;
+}
+.das-node {
+  cursor: pointer;
+}
+.das-node:hover .das-node-box {
+  fill: #f7faf9;
+}
+.das-node-name {
+  font-size: 12.5px;
+  font-weight: 600;
+  fill: #1f3a33;
+}
+.das-node-sub {
+  font-size: 10.5px;
+  fill: #6b8079;
+}
+.das-node-power {
+  font-size: 10.5px;
+  font-weight: 600;
+  fill: #0b7660;
+}
+.das-edge {
+  cursor: pointer;
+}
+.das-edge-port,
+.das-edge-len {
+  font-size: 10px;
+  fill: #6b8079;
+  paint-order: stroke;
+  stroke: #fff;
+  stroke-width: 3px;
+}
+.das-edge-port {
+  fill: #9a3412;
+  font-weight: 600;
+}
+.das-node {
+  cursor: grab;
+  touch-action: none;
+}
+.das-node.is-dragging .das-node-box {
+  filter: drop-shadow(0 4px 8px #0b2a2233);
+}
+.das-node-ru {
+  font-size: 9px;
+  fill: #334155;
+}
+.das-node-ru.is-off {
+  fill: #9ca3af;
+  text-decoration: line-through;
+}
+.das-node-ru-rule {
+  stroke: #e2e8f0;
+}

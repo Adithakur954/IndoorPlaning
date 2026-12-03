@@ -1,0 +1,43 @@
+@theme {
+  --font-sans: "Inter Variable", "Segoe UI", system-ui, sans-serif;
+
+  --color-primary: #0d7662;
+  --color-primary-hover: #095f50;
+  --color-secondary: #26514b;
+  --color-app: #f2f6f4;
+  --color-panel: #ffffff;
+  --color-border: #cbdad5;
+  --color-border-soft: #dce7e2;
+  --color-text: #203b38;
+  --color-text-secondary: #58716b;
+  --color-muted: #82968c;
+  --color-success: #087f68;
+  --color-success-soft: #eaf6f0;
+  --color-warning: #a66112;
+  --color-warning-strong: #92400e;
+  --color-warning-soft: #fff5e6;
+  --color-error: #b34b46;
+  --color-error-strong: #991b1b;
+  --color-error-soft: #fee2e2;
+  --color-disabled: #e5e7eb;
+  --color-focus: #17674f;
+  --color-overlay: #152c2a66;
+
+  --text-ui-xs: 0.6875rem;
+  --text-ui-sm: 0.75rem;
+  --text-ui-base: 0.8125rem;
+  --text-ui-lg: 1.0625rem;
+
+  --radius-control: 0.5rem;
+  --radius-card: 0.5rem;
+  --radius-dialog: 0.75rem;
+
+  --shadow-popover: 0 8px 24px rgb(15 23 42 / 14%);
+  --shadow-dialog: 0 20px 60px rgb(11 42 34 / 27%);
+
+  --spacing-ui-1: 0.25rem;
+  --spacing-ui-2: 0.5rem;
+  --spacing-ui-3: 0.75rem;
+  --spacing-ui-4: 1rem;
+  --spacing-ui-5: 1.25rem;
+}

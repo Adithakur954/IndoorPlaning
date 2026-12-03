@@ -1,15 +1,3 @@
-:root {
-  font-family: "Inter Variable", "Segoe UI", system-ui, sans-serif;
-  color: #203b38;
-  background: #f2f6f4;
-  font-synthesis: none;
-}
-* {
-  box-sizing: border-box;
-}
-body {
-  margin: 0;
-}
 .app {
   height: 100vh;
   height: 100dvh;
@@ -923,12 +911,6 @@ small {
   position: relative;
 }
 /* a white halo keeps names readable over walls and the heatmap */
-.plan-label {
-  paint-order: stroke;
-  stroke: rgba(255, 255, 255, 0.9);
-  stroke-width: 0.12px;
-  stroke-linejoin: round;
-}
 .panel-resizer {
   position: absolute;
   top: 0;
@@ -1112,27 +1094,6 @@ body.resizing-panel {
 .plan-scrollbar input:focus-visible {
   outline: 2px solid #0d7662;
   outline-offset: 2px;
-}
-.plan2d svg {
-  width: 100%;
-  flex: 1;
-  min-height: 0;
-  touch-action: none;
-}
-.prediction-tooltip {
-  position: absolute;
-  z-index: 4;
-  pointer-events: none;
-  white-space: nowrap;
-  padding: 5px 8px;
-  border: 1px solid #dce7e2;
-  border-radius: 6px;
-  background: #fff;
-  box-shadow: 0 3px 10px #173d3729;
-  color: #183f37;
-  font-size: 12px;
-  font-weight: 600;
-  font-variant-numeric: tabular-nums;
 }
 .plan3d {
   position: relative;
@@ -3187,13 +3148,6 @@ p.warn {
 }
 
 /* edge lengths (footer: Show measurements) */
-.plan-label.measure {
-  fill: #0b4f45;
-  font-weight: 600;
-}
-.plan-label.measure.boundary {
-  fill: #9a4a05;
-}
 .measure-3d {
   white-space: nowrap;
   font-size: 11px;
@@ -4184,14 +4138,6 @@ p.warn {
 .equipment-library-draft { display: grid; gap: 8px; padding: 10px; border: 1px solid #d6e0dc; border-radius: 6px; background: #f9fbfa; }
 .equipment-library-draft h4 { margin: 0; }
 
-.cable-bends .cable-mid,
-.cable-bends .cable-bend {
-  cursor: grab;
-}
-.cable-bends .cable-mid:hover circle:nth-of-type(2) {
-  fill: #fff3e0;
-}
-
 /* ---- Floor tabs under the ribbon (sheet tabs): Design plan, then each floor ---- */
 .floor-tabs {
   flex: none;
@@ -4464,13 +4410,6 @@ p.warn {
 .das-wire-key .cross-floor {
   border-top-style: dashed;
 }
-.das-shaft-feed {
-  font-size: 10px;
-  font-weight: 600;
-  paint-order: stroke;
-  stroke: #fff;
-  stroke-width: 3px;
-}
 .das-schematic-body {
   flex: 1;
   min-width: 0;
@@ -4489,50 +4428,6 @@ p.warn {
 .das-schematic-canvas svg {
   display: block;
   min-width: 100%;
-}
-.das-band-name {
-  font-size: 13px;
-  font-weight: 600;
-  fill: #1f3a33;
-}
-.das-band-sub {
-  font-size: 11px;
-  fill: #718b82;
-}
-.das-node {
-  cursor: pointer;
-}
-.das-node:hover .das-node-box {
-  fill: #f7faf9;
-}
-.das-node-name {
-  font-size: 12.5px;
-  font-weight: 600;
-  fill: #1f3a33;
-}
-.das-node-sub {
-  font-size: 10.5px;
-  fill: #6b8079;
-}
-.das-node-power {
-  font-size: 10.5px;
-  font-weight: 600;
-  fill: #0b7660;
-}
-.das-edge {
-  cursor: pointer;
-}
-.das-edge-port,
-.das-edge-len {
-  font-size: 10px;
-  fill: #6b8079;
-  paint-order: stroke;
-  stroke: #fff;
-  stroke-width: 3px;
-}
-.das-edge-port {
-  fill: #9a3412;
-  font-weight: 600;
 }
 .das-schematic-empty {
   position: absolute;
@@ -4582,88 +4477,6 @@ p.warn {
   color: #46605a;
 }
 /* radio units of a BTS (design plan and floor plan inspectors) */
-.radio-units {
-  display: grid;
-  gap: 6px;
-  padding: 8px 0;
-  border-top: 1px solid #e6eeeb;
-  border-bottom: 1px solid #e6eeeb;
-}
-.radio-units-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 6px;
-  color: #1f3a33;
-}
-.radio-units-head button {
-  height: 26px;
-  padding: 0 8px;
-  font-size: 12px;
-}
-.radio-units .hint {
-  margin: 0;
-}
-.radio-unit {
-  border: 1px solid #dce7e2;
-  border-radius: 6px;
-  background: #fbfdfc;
-}
-.radio-unit > summary {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  padding: 6px 8px;
-  cursor: pointer;
-  color: #1f3a33;
-  font-weight: 600;
-  font-size: 12px;
-}
-.radio-unit > summary span {
-  flex: 1;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.radio-unit > summary em {
-  font-style: normal;
-  font-weight: 500;
-  font-size: 11px;
-  color: #b45309;
-}
-.radio-unit-fields {
-  display: grid;
-  gap: 8px;
-  padding: 4px 8px 10px;
-}
-.radio-unit-fields label {
-  display: grid;
-  gap: 4px;
-  color: #5b746d;
-  font-size: 12px;
-}
-.radio-unit-fields .ru-add {
-  display: flex;
-  gap: 4px;
-}
-.radio-unit-fields .ru-add input {
-  flex: 1;
-  min-width: 0;
-}
-.radio-unit-fields .ru-add button {
-  height: 30px;
-  padding: 0 8px;
-  font-size: 12px;
-}
-.radio-unit-fields input,
-.radio-unit-fields select {
-  box-sizing: border-box;
-  width: 100%;
-  height: 30px;
-  padding: 0 8px;
-  font-size: 12.5px;
-}
 .das-inspector-actions {
   display: flex;
   gap: 6px;
@@ -4933,17 +4746,10 @@ p.warn {
   color: #8aa099;
   font-size: 12px;
 }
-.das-node {
-  cursor: grab;
-  touch-action: none;
-}
 .das-schematic-canvas svg.dragging,
 .das-schematic-canvas svg.dragging .das-node {
   cursor: grabbing;
   user-select: none;
-}
-.das-node.is-dragging .das-node-box {
-  filter: drop-shadow(0 4px 8px #0b2a2233);
 }
 .das-schematic-toolbar button:disabled {
   opacity: 0.5;
@@ -5063,330 +4869,3 @@ p.warn {
 }
 
 /* ---------- BTS and radio unit configuration (BtsConfigPanel, RadioUnitsEditor, OptionPicker) */
-.bts-config {
-  display: grid;
-  gap: 8px;
-}
-.bts-summary {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  padding: 8px 10px;
-  border: 1px solid #dce7e2;
-  border-radius: 8px;
-  background: #f8fbfa;
-}
-.bts-summary-copy {
-  display: grid;
-  min-width: 0;
-  gap: 2px;
-  color: #1f3a33;
-}
-.bts-summary-copy > span {
-  overflow: hidden;
-  color: #5b746d;
-  font-size: 12px;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.bts-summary-copy .bts-status {
-  color: #087f68;
-  font-weight: 600;
-}
-.bts-settings-button {
-  flex: none;
-}
-.bts-settings-dialog {
-  width: min(720px, calc(100vw - 32px));
-  max-width: none;
-  max-height: min(88vh, 900px);
-  padding: 0;
-  overflow: hidden;
-  border: 1px solid #d5e1dc;
-  border-radius: 12px;
-  color: #183e3a;
-  box-shadow: 0 20px 60px #0b2a2244;
-}
-.bts-settings-dialog::backdrop {
-  background: #102a2477;
-}
-.bts-settings-head,
-.bts-settings-foot {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  padding: 14px 18px;
-  background: #f8fbfa;
-}
-.bts-settings-head {
-  border-bottom: 1px solid #e1eae6;
-}
-.bts-settings-head h2 {
-  margin: 0;
-  font-size: 17px;
-}
-.bts-settings-head p {
-  margin: 3px 0 0;
-  color: #667d76;
-  font-size: 12px;
-}
-.bts-settings-close {
-  width: 32px;
-  height: 32px;
-  padding: 0;
-  font-size: 20px;
-}
-.bts-settings-body {
-  display: grid;
-  gap: 14px;
-  max-height: calc(88vh - 124px);
-  padding: 16px 18px;
-  overflow: auto;
-}
-.bts-settings-body > .field,
-.bts-settings-body > label {
-  max-width: 360px;
-}
-.bts-settings-foot {
-  justify-content: flex-end;
-  border-top: 1px solid #e1eae6;
-}
-.bts-details > summary {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  padding: 4px 0;
-  cursor: pointer;
-  color: #1f3a33;
-}
-.bts-dimensions,
-.ru-power {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 6px;
-  align-items: end;
-}
-.ru-power > .hint {
-  grid-column: 1 / -1;
-  margin: 0;
-}
-.radio-unit.is-off {
-  background: #f4f5f5;
-}
-.radio-unit.is-off .ru-label {
-  color: #8a9a95;
-}
-.radio-unit-head {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  padding: 4px 6px;
-}
-.radio-unit-head .ru-toggle {
-  display: flex;
-  flex: 1;
-  min-width: 0;
-  align-items: center;
-  gap: 6px;
-  height: 26px;
-  padding: 0 4px;
-  border: 0;
-  background: none;
-  color: #1f3a33;
-  font-weight: 600;
-  text-align: left;
-}
-.ru-toggle .ru-label {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.ru-actions {
-  display: flex;
-  flex: none;
-  gap: 2px;
-}
-.ru-actions button {
-  height: 24px;
-  min-width: 24px;
-  padding: 0 5px;
-  font-size: 11px;
-}
-.ru-chip {
-  flex: none;
-  padding: 1px 6px;
-  border-radius: 9px;
-  font-size: 10.5px;
-  font-style: normal;
-  font-weight: 600;
-}
-.ru-chip.draft,
-.ru-chip.warning {
-  background: #fef3c7;
-  color: #92400e;
-}
-.ru-chip.error {
-  background: #fee2e2;
-  color: #991b1b;
-}
-.ru-chip.off {
-  background: #e5e7eb;
-  color: #4b5563;
-}
-.radio-unit-fields fieldset {
-  display: grid;
-  gap: 8px;
-  margin: 0;
-  padding: 8px;
-  border: 1px solid #e3ece8;
-  border-radius: 6px;
-}
-.radio-unit-fields legend {
-  padding: 0 4px;
-  color: #1f3a33;
-  font-size: 11.5px;
-  font-weight: 700;
-}
-.radio-unit-fields textarea {
-  box-sizing: border-box;
-  width: 100%;
-  padding: 6px 8px;
-  font: inherit;
-  font-size: 12.5px;
-  resize: vertical;
-}
-.ru-issues {
-  display: grid;
-  gap: 2px;
-  margin: 0;
-  padding: 0 10px 10px 24px;
-  font-size: 11.5px;
-}
-.ru-issues .draft,
-.ru-issues .warning {
-  color: #92400e;
-}
-.ru-issues .error {
-  color: #991b1b;
-}
-.ru-power.invalid input,
-.option-picker.invalid .option-picker-value {
-  border-color: #dc2626;
-}
-.option-picker {
-  position: relative;
-  display: grid;
-  gap: 4px;
-  color: #5b746d;
-  font-size: 12px;
-}
-.option-picker-value {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 6px;
-  height: 30px;
-  padding: 0 8px;
-  background: #fff;
-  color: #1f2937;
-  font-size: 12.5px;
-  font-weight: 400;
-  text-align: left;
-}
-.option-picker-value .placeholder {
-  color: #8a9a95;
-}
-.option-picker-menu {
-  position: absolute;
-  z-index: 30;
-  top: 100%;
-  right: 0;
-  left: 0;
-  display: grid;
-  gap: 4px;
-  margin-top: 2px;
-  padding: 6px;
-  border: 1px solid #cfdcd7;
-  border-radius: 6px;
-  background: #fff;
-  box-shadow: 0 8px 24px rgb(15 23 42 / 14%);
-}
-.option-picker-menu ul {
-  display: grid;
-  max-height: 220px;
-  margin: 0;
-  padding: 0;
-  overflow-y: auto;
-  list-style: none;
-}
-.option-picker-menu li {
-  display: flex;
-  align-items: center;
-  gap: 2px;
-}
-.option-picker-menu li.selected .option-choice {
-  background: #e8f5f0;
-  font-weight: 600;
-}
-.option-picker-menu button {
-  height: 26px;
-  border: 0;
-  background: none;
-  font-size: 12px;
-}
-.option-picker-menu .option-choice,
-.option-picker-menu .option-add,
-.option-picker-menu .option-clear {
-  flex: 1;
-  padding: 0 6px;
-  border-radius: 4px;
-  color: #1f2937;
-  text-align: left;
-}
-.option-picker-menu .option-choice:hover,
-.option-picker-menu .option-add:hover {
-  background: #f1f7f5;
-}
-.option-picker-menu .option-add {
-  color: #0b7660;
-  font-weight: 600;
-}
-.option-picker-menu .option-clear {
-  color: #6b8079;
-}
-.option-picker-menu .option-tool {
-  flex: none;
-  padding: 0 5px;
-  color: #49615a;
-  font-size: 11px;
-}
-.option-picker-menu .option-edit {
-  display: flex;
-  flex: 1;
-  gap: 4px;
-}
-.option-picker-menu .option-edit input {
-  flex: 1;
-  min-width: 0;
-  height: 26px;
-}
-.option-picker-menu small {
-  color: #6b8079;
-}
-.option-empty {
-  padding: 4px 6px;
-  color: #6b8079;
-}
-.das-node-ru {
-  font-size: 9px;
-  fill: #334155;
-}
-.das-node-ru.is-off {
-  fill: #9ca3af;
-  text-decoration: line-through;
-}
-.das-node-ru-rule {
-  stroke: #e2e8f0;
-}
