@@ -45,7 +45,9 @@ export default function OptionPicker({ label, kind, value, choices, onChange, la
       await action();
       return true;
     } catch (e) {
-      setError(e.message || "Could not save it.");
+      setError(e.status === 404 && e.body?.error === "API route not found"
+        ? "The running planner API is out of date. Restart the planner, then try again."
+        : e.message || "Could not save it.");
       return false;
     } finally {
       setBusy(false);

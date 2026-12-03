@@ -5067,6 +5067,92 @@ p.warn {
   display: grid;
   gap: 8px;
 }
+.bts-summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 10px;
+  border: 1px solid #dce7e2;
+  border-radius: 8px;
+  background: #f8fbfa;
+}
+.bts-summary-copy {
+  display: grid;
+  min-width: 0;
+  gap: 2px;
+  color: #1f3a33;
+}
+.bts-summary-copy > span {
+  overflow: hidden;
+  color: #5b746d;
+  font-size: 12px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.bts-summary-copy .bts-status {
+  color: #087f68;
+  font-weight: 600;
+}
+.bts-settings-button {
+  flex: none;
+}
+.bts-settings-dialog {
+  width: min(720px, calc(100vw - 32px));
+  max-width: none;
+  max-height: min(88vh, 900px);
+  padding: 0;
+  overflow: hidden;
+  border: 1px solid #d5e1dc;
+  border-radius: 12px;
+  color: #183e3a;
+  box-shadow: 0 20px 60px #0b2a2244;
+}
+.bts-settings-dialog::backdrop {
+  background: #102a2477;
+}
+.bts-settings-head,
+.bts-settings-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 14px 18px;
+  background: #f8fbfa;
+}
+.bts-settings-head {
+  border-bottom: 1px solid #e1eae6;
+}
+.bts-settings-head h2 {
+  margin: 0;
+  font-size: 17px;
+}
+.bts-settings-head p {
+  margin: 3px 0 0;
+  color: #667d76;
+  font-size: 12px;
+}
+.bts-settings-close {
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  font-size: 20px;
+}
+.bts-settings-body {
+  display: grid;
+  gap: 14px;
+  max-height: calc(88vh - 124px);
+  padding: 16px 18px;
+  overflow: auto;
+}
+.bts-settings-body > .field,
+.bts-settings-body > label {
+  max-width: 360px;
+}
+.bts-settings-foot {
+  justify-content: flex-end;
+  border-top: 1px solid #e1eae6;
+}
 .bts-details > summary {
   display: flex;
   align-items: center;
