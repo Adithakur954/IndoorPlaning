@@ -26,6 +26,7 @@ import {
 import { cellularOf } from "../../infra/cellular/model.js";
 import { btsNodeLines, radioUnitsOf } from "../../infra/cellular/radioUnits.js";
 import BtsConfigPanel from "./BtsConfigPanel.jsx";
+import Field from "../ui/Field.jsx";
 import EquipmentSymbol from "./EquipmentSymbol.jsx";
 import { symbolPart } from "../../infra/cellular/editorSymbols.js";
 import { exportDesignPlan } from "../../infra/cellular/designPlanExport.js";
@@ -951,16 +952,10 @@ export default function DasSchematic({ plan, mutate, uid, carrier, budget, onOpe
                     plan={plan}
                     part={part}
                     onChange={(next) => mutate((p) => ({ ...p, sources: p.sources.map((s) => (s.id === part.id ? next : s)) }))}
-                    settingsContent={carrier ? (
-                      <label>
-                        Output power ({carrier.name || carrier.band}), dBm
-                        <input
-                          type="number"
-                          value={part.powerDbm?.[carrier.id] ?? part.defaultPowerDbm ?? 43}
-                          onChange={(e) => updatePart(part.id, { powerDbm: { ...(part.powerDbm || {}), [carrier.id]: Number(e.target.value) } })}
-                        />
-                      </label>
-                    ) : <p className="hint">Add a band in Network &amp; RF to set this source's output power.</p>}
+                    settingsContent={carrier ? <Field label={`Output power (${carrier.name || carrier.band}), dBm`}
+                      type="number" value={part.powerDbm?.[carrier.id] ?? part.defaultPowerDbm ?? 43}
+                      onChange={(v) => updatePart(part.id, { powerDbm: { ...(part.powerDbm || {}), [carrier.id]: Number(v) } })} />
+                      : <p className="m-0 text-ui-sm text-muted">Add a band in Network &amp; RF to set this source's output power.</p>}
                   />
                 )}
                 <label>
