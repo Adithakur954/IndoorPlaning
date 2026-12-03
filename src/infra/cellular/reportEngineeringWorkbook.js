@@ -1,5 +1,5 @@
 ﻿import { carrierHeading } from "./reportData.js";
-import { lossSection, lossSections } from "./reportEngineering.js";
+import { clientLinkBudgetSheets } from "./reportLinkBudgetSheet.js";
 
 const num = "0.00";
 const whole = "0";
@@ -58,13 +58,7 @@ const identityFull = [
 ];
 const full = ({ row, carrier }) => [row.pathId, row.node.id, carrier.operator || carrier.name, carrier.technology, carrier.band,
   carrier.bandwidthMHz, row.source, row.sourceId, row.sourcePort];
-const clientPower = [
-  ["Sys Out Pwr (dBm)", 13, num], ["Total DAS Gain/Loss (dB)", 15, num], ["Antenna Gain (dBi)", 12, num],
-  ["Antenna EIRP (dBm)", 13, num], ["Total Passive Gain/Loss (dB)", 16, num],
-];
 const signedLoss = (loss) => Number.isFinite(loss) ? -loss : undefined;
-const clientPowerValues = ({ row }) => [row.sourcePower, signedLoss(row.loss), row.gain, row.eirp,
-  Number.isFinite(row.eirp) && Number.isFinite(row.sourcePower) ? row.eirp - row.sourcePower : undefined];
 const powerColumns = [
   ["Source (dBm)", 14, num], ["Passive loss (dB)", 15, num], ["Active gain (dB)", 15, num], ["Total DAS Gain/Loss (dB)", 17, num],
   ["Antenna input (dBm)", 16, num], ["Peak gain (dBi)", 15, num], ["Peak EIRP (dBm)", 15, num],
@@ -87,51 +81,10 @@ export function linkEngineeringSheets(book, data) {
     [...rows].sort((a, b) => (floorOrder.get(a.node.floorId) ?? Infinity) - (floorOrder.get(b.node.floorId) ?? Infinity)
       || String(a.node.name).localeCompare(String(b.node.name), undefined, { numeric: true }))
       .map((row) => ({ carrier, row, floor: floorName(data, row.node.floorId) })));
-  const sections = new Map(lossSections.map(([key]) => [key, new Map()]));
-  const modelsByPath = paths.map(({ row }) => {
-    const models = new Map();
-    for (const step of row.steps) {
-      const key = lossSection(step);
-      const id = JSON.stringify([key, step.partId || step.model || step.kind]);
-      if (!sections.get(key).has(id))
-        sections.get(key).set(id, step.model || step.partNumber || step.partId || step.kind);
-      if (!models.has(id)) models.set(id, []);
-      models.get(id).push(step);
-    }
-    return models;
-  });
-  const modelValue = (steps, key) => !steps?.length ? undefined
-    : key === "cable" ? steps.every((s) => Number.isFinite(s.lengthM)) ? steps.reduce((sum, s) => sum + s.lengthM, 0) : undefined
-      : steps.reduce((sum, s) => sum + s.quantity, 0);
-  const clientIdentity = [["Antenna ID", 21], ["Operator", 14], ["System ID", 32]];
-  const clientValues = ({ floor, row, carrier }) => {
-    const name = row.node.name;
-    const level = /^([0-9]+)(?:st|nd|rd|th) Floor$/i.exec(floor)?.[1];
-    const antennaId = /^A\d+$/i.test(name) && floor
-      ? `${level ? `${level}F` : floor === "Ground Floor" ? "GF" : floor === "Basement Floor" ? "BF" : floor}-${name}`
-      : name;
-    const frequency = carrier.freqMHz >= 1000 ? `${carrier.freqMHz / 1000} GHz` : `${carrier.freqMHz} MHz`;
-    return [antennaId, carrier.operator || carrier.name, [frequency, carrier.technology === "NR" ? "5G NR" : carrier.technology, row.sector].filter(Boolean).join(" - ")];
-  };
-  const subtotal = (title) => [`${title} subtotal (dB)`, 15, num];
-  const groupNames = { through: "Coupler - Through", tap: "Coupler - Tap", splitter: "Splitter", cable: "Cable", other: "Other components" };
-  const groups = [["Antenna and system", clientIdentity], ...lossSections.map(([key, title]) => [groupNames[key], [
-    ...[...sections.get(key).values()].map((name) => [`${name}\n${key === "cable" ? "Length (m)" : "Qty"}`, 19, key === "cable" ? num : whole]),
-    subtotal(title),
-  ]]), ["Summary", clientPower]];
-  const ws = engineeringSheet(book, data, "Horizontal link budget", groups, paths.map((p, index) => [
-    ...clientValues(p),
-    ...lossSections.flatMap(([key]) => [...[...sections.get(key).keys()].map((id) => modelValue(modelsByPath[index].get(id), key)), signedLoss(p.row.totals[key])]),
-    ...clientPowerValues(p),
-  ]), {
-    freeze: clientIdentity.length,
-    title: "Downlink Link Budget Report",
-    note: data.budgets.some(({ errors, warnings, rows }) => errors?.length || warnings?.length || rows.some((row) => row.warnings?.length))
-      ? "See Budget notes for route estimates and warnings" : undefined,
-  });
-  ws.pageSetup.fitToWidth = 0;
-  ws.pageSetup.printTitlesColumn = "A:C";
-  ws.getRow(4).height = 43;
+  // the client sheets: one per carrier, in the supplied report's layout
+  clientLinkBudgetSheets(book, data, data.budgets.map(({ carrier, rows }) => ({ carrier, rows })));
+  if (!data.budgets.length)
+    book.addWorksheet("Link budget").addRow(["No carrier was evaluated. See Budget notes."]);
   const schedule = engineeringSheet(book, data, "Antenna schedule", [["Antenna and carrier", [...identityColumns, ...identityFull]],
     ["Installation", [["Model", 24], ["Type", 14], ["Mount height (m)", 15, num], ["Azimuth (°)", 14, num], ["Tilt (°)", 13, num], ["Mount", 14]]],
     ["Cable and passive losses", [["Cable loss (dB)", 14, num], ["Remaining passive loss (dB)", 17, num]]],
@@ -147,10 +100,14 @@ export function linkEngineeringSheets(book, data) {
     const first = schedule.getCell(5, marginColumn).address;
     schedule.addConditionalFormatting({
       ref: `${first}:${schedule.getCell(paths.length + 4, marginColumn).address}`,
-      rules: [{
-        type: "expression", formulae: [`AND(ISNUMBER(${first}),${first}<-0.000001)`],
-        style: { font: { bold: true, color: { argb: "FF8E1B1B" } }, fill: { type: "pattern", pattern: "solid", bgColor: { argb: "FFFCE6E5" } } },
-      }],
+      // Two rules, one style each: exceljs writes a combined style with the fill
+      // before the font, which Excel rejects (it has to repair the workbook).
+      rules: [
+        { type: "expression", priority: 1, formulae: [`AND(ISNUMBER(${first}),${first}<-0.000001)`],
+          style: { font: { bold: true, color: { argb: "FF8E1B1B" } } } },
+        { type: "expression", priority: 2, formulae: [`AND(ISNUMBER(${first}),${first}<-0.000001)`],
+          style: { fill: { type: "pattern", pattern: "solid", bgColor: { argb: "FFFCE6E5" } } } },
+      ],
     });
   }
   schedule.state = "hidden";

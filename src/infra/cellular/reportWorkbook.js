@@ -62,17 +62,35 @@ export async function cellularWorkbook(data, kind) {
     cableEngineeringSheets(book, data);
   }
   if (kind === "link") {
-    const issues = data.budgets.flatMap((item) => [
-      ...(item.errors || []).map((error) => [carrierHeading(item.carrier), "Error", error]),
-      ...[...new Set(item.warnings || [])].map((warning) => [carrierHeading(item.carrier), "Warning", warning]),
-      ...item.rows.flatMap((row) => (row.warnings || []).map((warning) => [carrierHeading(item.carrier), "Antenna", `${row.node.name}: ${warning}`])),
-    ]);
+    const groupedNotes = new Map();
+    const addNote = (carrier, level, note) => {
+      const key = JSON.stringify([level, note]);
+      if (!groupedNotes.has(key)) groupedNotes.set(key, { level, note, carriers: new Set() });
+      groupedNotes.get(key).carriers.add(carrier);
+    };
+    const routeNote = "Some cable lengths and losses use estimated route heights. See Length basis in Detailed path steps for the affected runs.";
+    for (const item of data.budgets) {
+      const carrier = carrierHeading(item.carrier);
+      for (const error of item.errors || []) addNote(carrier, "Error", error);
+      for (const warning of item.warnings || []) {
+        const estimate = /: (estimated cable route height|cable length and calculated loss use an estimated 3D route height\.)$/.test(warning);
+        addNote(carrier, "Warning", estimate ? routeNote : warning);
+      }
+      for (const row of item.rows) {
+        for (const warning of row.warnings || []) {
+          if (warning === "Estimated route lengths") addNote(carrier, "Warning", routeNote);
+          else addNote(carrier, "Antenna", `${row.node.name}: ${warning}`);
+        }
+      }
+    }
+    const issues = [...groupedNotes.values()].map(({ level, note, carriers }) => [[...carriers].join("\n"), level, note]);
     const notes = sheet("Budget notes", [["Carrier", 39], ["Level", 15], ["Note", 100]], [["All", "Convention", "Loss and gain are positive magnitudes. Antenna input = source output − passive loss + active gain. Peak EIRP = antenna input + peak antenna gain."],
       ["All", "Client summary", "The horizontal sheet displays losses as negative dB. Total DAS Gain/Loss = antenna input minus system output. Total Passive Gain/Loss follows the supplied workbook heading and equals antenna EIRP minus system output."],
       ["All", "Scope", "The worker evaluates one feed per antenna per selected carrier. Unsupported multiple feeds and loops are reported as errors."],
       ["All", "Blank cells", "A blank value is unavailable, inapplicable or unrecorded. A reported zero is a calculated quantity."],
       ...issues,
     ]);
+    notes.getColumn(1).alignment = { wrapText: true, vertical: "top" };
     if (!issues.length) notes.state = "hidden";
   }
   if (kind === "cableSchedule") cableEngineeringSheets(book, data);
