@@ -9,7 +9,7 @@ import { deleteJob } from "../services/maintenance.js";
 import { evaluateDasBudget, licensedFeatures, submitDasDesign } from "../services/cellular.js";
 import { cellularStamp, cellularStampMatches, isMissingResult } from "../utils/savedResults.js";
 import { dasBudgetInput, dasDesignInput } from "../infra/cellular/designInput.js";
-import { cellularCoverageThreshold, cellularOf, mapRanges, predictionProblems } from "../infra/cellular/model.js";
+import { cellularCoverageThreshold, cellularOf, mapRanges } from "../infra/cellular/model.js";
 import { cellularPredictionCells } from "../infra/cellular/mapCells.js";
 import { DIFFERENCE_RANGES, cellularDifference, cellularFloorArea, cellularMapStatistics } from "../infra/cellular/mapStatistics.js";
 import { useDasComparison } from "./useDasComparison.js";
@@ -26,6 +26,8 @@ import {
 import { cellularContractRequest } from "../infra/prediction/adapters.js";
 import { buildCellularRequest } from "../infra/cellular/request.js";
 import { nextAutoPrediction } from "../infra/cellular/autoPrediction.js";
+import { cellularRunProblems, rfReadiness } from "../infra/cellular/physicalPorts.js";
+import { unavailableBudget } from "../infra/cellular/das.js";
 
 // What a carrier's result depends on: the building and the cellular job inputs.
 export { cellularStamp } from "../utils/savedResults.js";
@@ -70,7 +72,7 @@ export function useCellularPrediction({ plan, mutate, showOnMap, floorId }) {
     showOnMap?.();
   }, floorId);
   const comparisonMap = comparison.run?.floorId === floorId ? comparison.run?.[comparison.view] : null;
-  const problems = useMemo(() => activeId ? predictionProblems(plan, activeId) : [], [plan, activeId]);
+  const problems = useMemo(() => activeId ? cellularRunProblems(plan, activeId) : [], [plan, activeId]);
   const request = useMemo(() => activeId && !problems.length ? dasDesignInput(plan, activeId, null) : null,
     [plan, activeId, problems]);
   const stamp = useMemo(() => cellularStamp(plan, request), [plan, request]);
@@ -79,12 +81,17 @@ export function useCellularPrediction({ plan, mutate, showOnMap, floorId }) {
   const snapshot = historySnapshot?.carrierId === activeId ? historySnapshot : null;
   const stale = Boolean(current && !cellularStampMatches(savedRun.stamp, stamp));
   const busy = Boolean(run?.phase);
+  // a network the RF engine cannot evaluate is never sent: lengths and reasons only
+  const unsupportedBudget = useMemo(() => {
+    if (licensed !== true || !plan.sources.some((item) => item.kind === "das") || rfReadiness(plan).ready) return null;
+    return unavailableBudget(plan, cellularOf(plan).carriers.find((item) => item.id === activeId));
+  }, [plan, activeId, licensed]);
   const budgetInput = useMemo(() => {
     const carrier = cellularOf(plan).carriers.find((item) => item.id === activeId);
-    if (licensed !== true || !plan.sources.some((item) => item.kind === "das")) return null;
+    if (licensed !== true || !plan.sources.some((item) => item.kind === "das") || unsupportedBudget) return null;
     return JSON.stringify(dasBudgetInput(plan, carrier));
-  }, [plan, activeId, licensed]);
-  const budget = budgetInput && budgetResult?.input === budgetInput ? budgetResult.value : null;
+  }, [plan, activeId, licensed, unsupportedBudget]);
+  const budget = unsupportedBudget || (budgetInput && budgetResult?.input === budgetInput ? budgetResult.value : null);
   const budgetError = budgetInput && budgetResult?.input === budgetInput ? budgetResult.error : null;
   useEffect(() => {
     if (!budgetInput) return undefined;
@@ -196,7 +203,7 @@ export function useCellularPrediction({ plan, mutate, showOnMap, floorId }) {
       comparison.setView(null);
       setHistorySnapshot(null);
     }
-    const targetProblems = predictionProblems(planNow, target);
+    const targetProblems = cellularRunProblems(planNow, target);
     if (targetProblems.length) {
       if (!auto) setRun({ error: targetProblems.join(" ") });
       return;

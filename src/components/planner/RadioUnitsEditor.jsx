@@ -5,8 +5,11 @@ import {
   Badge,
   Button,
   Card,
+  Checkbox,
   EmptyState,
   IconButton,
+  Input,
+  Select,
   Textarea,
   Tooltip,
 } from "../ui/Controls.jsx";
@@ -30,12 +33,17 @@ import {
   radioUnitLabel,
   radioUnitPower,
   radioUnitsOf,
+  RU_CONNECTORS,
+  patchRadioUnitPort,
+  portsRemovedBy,
+  radioUnitPortIssues,
   removeRadioUnit,
   setPortCount,
   setRadioUnitEnabled,
   technologyLabel,
 } from "../../infra/cellular/radioUnits.js";
 import { bandInfo } from "../../infra/cellular/bands.js";
+import { cablesOfRadioUnit, cablesOnPorts, componentPorts, withoutCables } from "../../infra/cellular/physicalPorts.js";
 
 const newId = () =>
   globalThis.crypto?.randomUUID
@@ -71,41 +79,135 @@ function Issues({ issues }) {
   );
 }
 
-function PortsField({ unit, part, onChange }) {
+// The RF output ports of one radio unit: how many (applied on Enter or when the
+// box is left, never per keystroke), and each port's name, connector, on/off
+// and what it is connected to. Removing a connected port needs a decision.
+function PortsField({ plan, unit, part, onChange, mutate }) {
   const [text, setText] = useState(null);
   const [error, setError] = useState("");
-  return (
-    <label className={fieldLabel}>
-      RF output ports
-      <input
-        type="number"
-        min={1}
-        step={1}
-        value={text ?? unit.ports.length}
-        className="h-[30px] w-full rounded-control border border-border bg-panel px-2 text-ui-base font-normal text-text focus-visible:outline-2 focus-visible:outline-focus"
-        onChange={(e) => {
-          setText(e.target.value);
-          try {
-            onChange(setPortCount(part, unit.id, e.target.value));
-            setError("");
-          } catch (err) {
-            setError(err.message);
-          }
-        }}
-        onBlur={() => {
+  const [details, setDetails] = useState(null);
+  const states = plan ? componentPorts(plan, part.id).filter((p) => p.radioUnitId === unit.id) : [];
+  const stateOf = (id) => states.find((p) => p.id === id);
+  const commit = () => {
+    if (text == null) return;
+    try {
+      const next = setPortCount(part, unit.id, text);
+      const removed = portsRemovedBy(part, unit.id, Number(text));
+      const cables = plan ? cablesOnPorts(plan, part.id, removed.map((p) => p.id)) : [];
+      if (cables.length) {
+        const names = removed.filter((p) => stateOf(p.id)?.cableIds.length).map((p) => p.name).join(", ");
+        if (!mutate) throw new Error(`${names} ${cables.length === 1 ? "is" : "are"} connected: disconnect first.`);
+        if (!window.confirm(`${unit.name || "This radio unit"} ${names} ${cables.length === 1 ? "is" : "are"} connected. Remove ${cables.length === 1 ? "that port" : "those ports"} and delete ${cables.length === 1 ? "its cable" : `their ${cables.length} cables`}?`)) {
           setText(null);
-          setError("");
-        }}
-      />
+          return;
+        }
+        const count = text;
+        mutate((p) => {
+          const cur = p.sources.find((x) => x.id === part.id);
+          if (!cur) return p;
+          const cleared = withoutCables(p, cables);
+          return { ...cleared, sources: cleared.sources.map((x) => (x.id === part.id ? setPortCount(cur, unit.id, count) : x)) };
+        });
+      } else onChange(next);
+      setText(null);
+      setError("");
+    } catch (err) {
+      setError(err.message);
+    }
+  };
+  const setPort = (portId, fields) => onChange(patchRadioUnitPort(part, unit.id, portId, fields));
+  return (
+    <div className="grid gap-1.5">
+      <label className={fieldLabel}>
+        RF output ports
+        <Input
+          type="number"
+          min={1}
+          max={64}
+          step={1}
+          value={text ?? unit.ports.length}
+          onChange={(e) => setText(e.target.value)}
+          onBlur={commit}
+          onKeyDown={(e) => {
+            if (e.key === "Enter") {
+              e.preventDefault();
+              commit();
+            }
+            if (e.key === "Escape") setText(null);
+          }}
+        />
+      </label>
       {error && <small className="text-ui-xs text-error-strong">{error}</small>}
-      <small className="text-ui-xs text-muted">
-        {unit.ports.map((p) => p.name).join(", ")}
-      </small>
-    </label>
+      <ul className="m-0 grid list-none gap-1 p-0" aria-label={`Ports of ${unit.name || "radio unit"}`}>
+        {unit.ports.map((port) => {
+          const state = stateOf(port.id);
+          const off = port.enabled === false;
+          const open = details === port.id;
+          return (
+            <li key={port.id} className="grid gap-1 rounded-control border border-border-soft p-1.5">
+              <div className="grid grid-cols-[minmax(0,1fr)_minmax(0,1.2fr)_auto] items-center gap-1.5">
+                <Input aria-label="Port name" value={port.name} onChange={(e) => setPort(port.id, { name: e.target.value })} />
+                <Select aria-label="Port connector" value={port.connector || ""} onChange={(e) => setPort(port.id, { connector: e.target.value })}>
+                  <option value="">{unit.connector ? `Unit: ${unit.connector}` : "Connector not set"}</option>
+                  {[...new Set([...RU_CONNECTORS, ...(port.connector ? [port.connector] : [])])].map((c) => (
+                    <option key={c} value={c}>
+                      {c}
+                    </option>
+                  ))}
+                </Select>
+                <label className="flex items-center gap-1 text-ui-sm text-text">
+                  <Checkbox checked={!off} onChange={(e) => setPort(port.id, { enabled: e.target.checked })} />
+                  On
+                </label>
+              </div>
+              <div className="flex flex-wrap items-center gap-1.5 text-ui-sm">
+                {state?.connected ? (
+                  <span className="text-text-secondary">
+                    To {state.connected.componentName}
+                    {state.connected.portName ? ` ${state.connected.portName}` : ""}
+                  </span>
+                ) : (
+                  <Badge variant={off ? "warning" : "success"}>{off ? "Disabled" : "Unused"}</Badge>
+                )}
+                {state?.connected && off && <Badge variant="warning">Disabled: cable kept, no new connections</Badge>}
+                <Button size="sm" variant="ghost" aria-expanded={open} onClick={() => setDetails(open ? null : port.id)}>
+                  {open ? "Less" : "Details"}
+                </Button>
+              </div>
+              {open && (
+                <div className="grid grid-cols-3 gap-1.5">
+                  <label className={fieldLabel}>
+                    Max power (W)
+                    <Input type="number" min={0} step="any" value={port.maxPowerW ?? ""} onChange={(e) => setPort(port.id, { maxPowerW: e.target.value })} />
+                  </label>
+                  <label className={fieldLabel}>
+                    From (MHz)
+                    <Input type="number" min={0} step="any" value={port.fromMHz ?? ""} placeholder={state?.fromMHz ?? "Band"} onChange={(e) => setPort(port.id, { fromMHz: e.target.value })} />
+                  </label>
+                  <label className={fieldLabel}>
+                    To (MHz)
+                    <Input type="number" min={0} step="any" value={port.toMHz ?? ""} placeholder={state?.toMHz ?? "Band"} onChange={(e) => setPort(port.id, { toMHz: e.target.value })} />
+                  </label>
+                  <label className={`${fieldLabel} col-span-3`}>
+                    Description
+                    <Input value={port.description || ""} onChange={(e) => setPort(port.id, { description: e.target.value })} />
+                  </label>
+                  {radioUnitPortIssues(port).map((i) => (
+                    <small key={i.field} className="col-span-3 text-ui-xs text-error-strong">
+                      {i.text}.
+                    </small>
+                  ))}
+                </div>
+              )}
+            </li>
+          );
+        })}
+      </ul>
+    </div>
   );
 }
 
-function UnitBody({ unit, part, onChange, saved, sectors, issues }) {
+function UnitBody({ plan, mutate, unit, part, onChange, saved, sectors, issues }) {
   const set = (fields) => onChange(patchRadioUnit(part, unit.id, fields));
   const bad = (field) =>
     issues.some((i) => i.field === field && i.level === "error");
@@ -237,7 +339,7 @@ function UnitBody({ unit, part, onChange, saved, sectors, issues }) {
         <legend className="px-1 text-ui-sm font-bold text-text">
           Physical
         </legend>
-        <PortsField unit={unit} part={part} onChange={onChange} />
+        <PortsField plan={plan} unit={unit} part={part} onChange={onChange} mutate={mutate} />
         {picker("connector", "Connector type", "connector")}
         <label className={fieldLabel}>
           Installation notes
@@ -252,7 +354,7 @@ function UnitBody({ unit, part, onChange, saved, sectors, issues }) {
   );
 }
 
-export default function RadioUnitsEditor({ plan, part, onChange }) {
+export default function RadioUnitsEditor({ plan, part, onChange, mutate }) {
   const saved = useRadioUnitOptions();
   const units = radioUnitsOf(part).map(normalizeRadioUnit);
   const sectors = plan ? cellularOf(plan).sectors : [];
@@ -286,9 +388,23 @@ export default function RadioUnitsEditor({ plan, part, onChange }) {
     onChange(duplicateRadioUnit(part, unitId, id));
     toggle(id, true);
   };
+  // a unit whose ports carry cables is deleted with them only when the user says so
   const remove = (unit) => {
-    if (window.confirm(`Delete radio unit ${unit.name || ""}?`))
-      onChange(removeRadioUnit(part, unit.id));
+    const cables = plan ? cablesOfRadioUnit(plan, part.id, unit.id) : [];
+    if (!cables.length) {
+      if (window.confirm(`Delete radio unit ${unit.name || ""}?`)) onChange(removeRadioUnit(part, unit.id));
+      return;
+    }
+    if (!mutate) {
+      window.alert(`${unit.name || "This radio unit"} has ${cables.length} connected cable(s). Disconnect them first.`);
+      return;
+    }
+    if (!window.confirm(`Delete radio unit ${unit.name || ""} and its ${cables.length} connected cable${cables.length === 1 ? "" : "s"}?`)) return;
+    const ids = cables.map((c) => c.id);
+    mutate((p) => {
+      const cleared = withoutCables(p, ids);
+      return { ...cleared, sources: cleared.sources.map((x) => (x.id === part.id ? removeRadioUnit(x, unit.id) : x)) };
+    });
   };
 
   return (
@@ -398,6 +514,8 @@ export default function RadioUnitsEditor({ plan, part, onChange }) {
             {expanded && (
               <>
                 <UnitBody
+                  plan={plan}
+                  mutate={mutate}
                   unit={unit}
                   part={part}
                   onChange={onChange}

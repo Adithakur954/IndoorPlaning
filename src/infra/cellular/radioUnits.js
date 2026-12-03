@@ -222,6 +222,76 @@ export function setPortCount(part, unitId, count) {
   return patchRadioUnit(part, unitId, portsFor(unitId, n, unit.ports, unit.portSeq));
 }
 
+/** The ports that setPortCount(part, unitId, count) would remove (the last ones). */
+export function portsRemovedBy(part, unitId, count) {
+  const unit = radioUnitsOf(part).find((u) => u.id === unitId);
+  if (!unit) return [];
+  return normalizeRadioUnit(unit).ports.slice(Math.max(0, Number(count) || 0));
+}
+
+// Fields a single RF port can carry (units: MHz, W). Empty values are dropped.
+export const PORT_FIELDS = ["name", "connector", "enabled", "description", "maxPowerW", "fromMHz", "toMHz"];
+
+/** Change one port of a radio unit (rename, connector, on/off, notes, rating, band). Its id never changes. */
+export function patchRadioUnitPort(part, unitId, portId, fields) {
+  const unit = radioUnitsOf(part).find((u) => u.id === unitId);
+  if (!unit) return part;
+  const full = normalizeRadioUnit(unit);
+  const ports = full.ports.map((p) => {
+    if (p.id !== portId) return p;
+    const next = { ...p };
+    for (const [k, v] of Object.entries(fields)) {
+      if (!PORT_FIELDS.includes(k)) continue;
+      if (v === "" || v == null || (k === "enabled" && v === true)) delete next[k];
+      else next[k] = k === "enabled" ? Boolean(v) : ["maxPowerW", "fromMHz", "toMHz"].includes(k) ? Number(v) : v;
+    }
+    next.id = p.id;
+    next.name = text(next.name) || p.name;
+    return next;
+  });
+  return patchRadioUnit(part, unitId, { ports, portSeq: full.portSeq });
+}
+
+/** Problems with one port's optional specifications, as { field, text } (errors only). */
+export function radioUnitPortIssues(port) {
+  const out = [];
+  for (const [field, label] of [["maxPowerW", "Maximum power (W)"], ["fromMHz", "Lowest frequency (MHz)"], ["toMHz", "Highest frequency (MHz)"]])
+    if (filled(port[field]) && !positive(port[field])) out.push({ field, text: `${label} must be a number above 0` });
+  if (positive(port.fromMHz) && positive(port.toMHz) && num(port.toMHz) < num(port.fromMHz))
+    out.push({ field: "toMHz", text: "the highest frequency is below the lowest" });
+  return out;
+}
+
+/**
+ * A copy of a BTS part with new radio unit ids and port ids (for copy/paste and
+ * floor duplication). Returns { part, unitIds, portIds } with old -> new maps.
+ */
+export function withFreshRadioUnitIds(part, makeId) {
+  const unitIds = new Map();
+  const portIds = new Map();
+  if (!radioUnitsOf(part).length) return { part, unitIds, portIds };
+  const radioUnits = radioUnitsOf(part).map((u) => {
+    const id = makeId();
+    unitIds.set(u.id, id);
+    const full = normalizeRadioUnit(u);
+    const ports = full.ports.map((p) => {
+      const pid = `${id}-p${portNumber(p) || 1}`;
+      portIds.set(p.id, pid);
+      return { ...p, id: pid };
+    });
+    return { ...structuredClone(u), id, ports, portSeq: full.portSeq };
+  });
+  return { part: { ...part, radioUnits }, unitIds, portIds };
+}
+
+/** A cable copied with its parts: its ends, radio unit and source port point to the copies. */
+export function remapCopiedCable(cable, ids, unitIds = new Map(), portIds = new Map()) {
+  const next = { ...cable, from: ids.get(cable.from) ?? cable.from, to: ids.get(cable.to) ?? cable.to };
+  if (cable.fromUnitId && unitIds.has(cable.fromUnitId)) next.fromUnitId = unitIds.get(cable.fromUnitId);
+  if (cable.port && portIds.has(cable.port)) next.port = portIds.get(cable.port);
+  return next;
+}
+
 export const patchBts = (part, fields) => ({ ...part, bts: { ...(part.bts || {}), ...fields } });
 
 // ---------- validation

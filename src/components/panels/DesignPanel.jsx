@@ -30,6 +30,7 @@ import { cellularOf } from "../../infra/cellular/model.js";
 import PredictionPanel from "../planner/PredictionPanel.jsx";
 import OptimizationPanel from "../planner/OptimizationPanel.jsx";
 import { uid } from "../../models/plan.js";
+import { AntennaPortCount, PortManager } from "../planner/PortControls.jsx";
 import { areaOf, pointsOf, resizePolygonPoints } from "../../utils/geometry.js";
 import { num } from "../../utils/number.js";
 import { ownThickness, wallThicknessOf } from "../../utils/wallSolids.js";
@@ -145,6 +146,8 @@ export default function DesignPanel({
   cablePick = null,
   cableStartPort = null,
   chooseCableEnd,
+  startCableAt,
+  locateEquipment,
   onCatalogueDialogChange,
 }) {
   const unit = useMeasurementUnit();
@@ -576,7 +579,13 @@ export default function DesignPanel({
             ) : obj ? (
               <>
                 {selected.type === "source" && obj.kind === "cellular" && (
-                  <CellularAntennaInspector plan={plan} antenna={obj} mutate={mutate} cellular={cellular} />
+                  <>
+                    <CellularAntennaInspector plan={plan} antenna={obj} mutate={mutate} cellular={cellular} />
+                    <div className="inspector-fields">
+                      <AntennaPortCount plan={plan} antenna={obj} mutate={mutate} />
+                      <PortManager plan={plan} componentId={obj.id} mutate={mutate} onConnect={startCableAt} onLocate={locateEquipment} />
+                    </div>
+                  </>
                 )}
                 {selected.type === "wall" && obj && !obj.curve && (
                   <div className="inspector-fields wall-constraint-controls">
@@ -937,14 +946,14 @@ export default function DesignPanel({
                 {selected.type === "source" && obj.kind === "das" && (
                   <>
                     {plan.equipmentNaming === BUILDING_EQUIPMENT_NAMES && <p className="hint"><strong>{obj.name}</strong></p>}
-                    <DasPartInspector plan={plan} part={obj} mutate={mutate} cellular={cellular} />
+                    <DasPartInspector plan={plan} part={obj} mutate={mutate} cellular={cellular} onConnectPort={startCableAt} onLocate={locateEquipment} />
                     <button type="button" className="danger-text" onClick={deleteObj}>
                       Delete {obj.name} and its cables (Delete key)
                     </button>
                   </>
                 )}
                 {selected.type === "dascable" && (
-                  <DasCableInspector plan={plan} cable={obj} mutate={mutate} cellular={cellular} onDelete={deleteObj} />
+                  <DasCableInspector plan={plan} cable={obj} mutate={mutate} cellular={cellular} onDelete={deleteObj} onLocate={locateEquipment} />
                 )}
                 {selected.type === "source" && workspace === "wifi" && (
                   <div className="sectors">

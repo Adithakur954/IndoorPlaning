@@ -130,12 +130,12 @@ import { cellularOf, newAntennaFields } from "../infra/cellular/model.js";
 import { BUILDING_EQUIPMENT_NAMES, nextEquipmentName, syncEquipmentNames } from "../infra/cellular/equipmentNames.js";
 import {
   DAS_TYPES,
+  DEFAULT_CABLE_ID,
+  RISER_CABLE_ID,
   cableLengthEstimated,
   cableLengthM,
-  cableProblem,
   cableRoute,
   dasPlacementModel,
-  newCable,
   newDasPart,
   connectorOf,
   outputPorts,
@@ -143,6 +143,7 @@ import {
   portsOf,
   withoutLooseCables,
 } from "../infra/cellular/das.js";
+import { buildConnection, componentPorts, findPort, withCable } from "../infra/cellular/physicalPorts.js";
 import { WORKSPACES, useWorkspace, workspaceOf } from "../workspace.js";
 import Ribbon from "../components/planner/Ribbon.jsx";
 import WorkspaceFooter from "../components/planner/WorkspaceFooter.jsx";
@@ -1450,44 +1451,67 @@ export default function PlannerPage() {
   };
   // one end of a cable chosen (Cable tool): the first is its start, the second
   // finishes it. An output joins an input; the signal runs output -> input.
-  const chooseCableEnd = ({ id, port, dir }) => {
+  // Both are physical ports (physicalPorts.js): a radio unit port carries its unit.
+  const chooseCableEnd = ({ id, port, dir, radioUnitId }) => {
     const item = plan.sources.find((s) => s.id === id);
-    const end = item && portsOf(plan, item).find((x) => x.id === port);
+    const end = item && findPort(plan, id, port);
     if (!end) return;
-    if (end.other) {
-      setMessage(`${item.name} ${end.label} is already used (${end.dir === "in" ? "from" : "to"} ${end.other}). Choose a free (orange) end.`);
+    const label = `${item.name} ${end.unitName ? `${end.unitName} ` : ""}${end.name}`;
+    if (!end.enabled) {
+      setMessage(`${label} is ${end.unitEnabled === false ? "on a switched-off radio unit" : "disabled"}: enable it to connect a cable.`);
+      return;
+    }
+    if (end.cableIds.length >= end.maxCables) {
+      setMessage(`${label} is already used (${end.direction === "in" ? "from" : "to"} ${end.connected?.componentName || "another part"}). Choose a free end.`);
       return;
     }
     setCablePick(null);
+    const picked = { id, port, dir: end.direction === "in" ? "in" : "out", radioUnitId: end.radioUnitId || radioUnitId || null };
     if (!cableStartPort) {
       setCableFrom(id);
-      setCableStartPort({ id, port, dir });
+      setCableStartPort(picked);
       setCablePoints([]);
-      setMessage(`From ${item.name} ${end.label}: click corners along the route, then the other antenna or part and its end.`);
+      setMessage(`From ${label}: click corners along the route, then the other antenna or part and its end.`);
       return;
     }
     if (cableStartPort.id === id) {
       setMessage("Choose an end on another antenna or part.");
       return;
     }
-    if (cableStartPort.dir === dir) {
+    if (cableStartPort.dir === picked.dir) {
       setMessage(
-        dir === "out"
+        picked.dir === "out"
           ? "Both ends are outputs: an output joins an input (In or Ant)."
           : "Both ends are inputs: an input (In or Ant) is fed from an output (Out, Through, Tap).",
       );
       return;
     }
     const startIsOut = cableStartPort.dir === "out";
-    const from = startIsOut ? cableStartPort : { id, port, dir };
-    const to = startIsOut ? { id, port, dir } : cableStartPort;
-    const problem = cableProblem(plan, from.id, to.id);
-    if (problem) {
-      setMessage(problem);
-      return;
-    }
-    addCable(from.id, to.id, startIsOut ? cablePoints : [...cablePoints].reverse(), from.port);
-    setCableStartPort(null);
+    const from = startIsOut ? cableStartPort : picked;
+    const to = startIsOut ? picked : cableStartPort;
+    addCable(
+      { componentId: from.id, radioUnitId: from.radioUnitId, portId: from.port },
+      { componentId: to.id, portId: to.port },
+      startIsOut ? cablePoints : [...cablePoints].reverse(),
+    );
+  };
+  // a cable started at a port from the port list (Connect)
+  const startCableAt = (port) => {
+    if (tool !== "dascable") setTool("dascable");
+    setCablePick(null);
+    setCableFrom(port.componentId);
+    setCableStartPort({ id: port.componentId, port: port.id, dir: port.direction === "in" ? "in" : "out", radioUnitId: port.radioUnitId || null });
+    setCablePoints([]);
+    const item = plan.sources.find((s) => s.id === port.componentId);
+    setMessage(`From ${item?.name || "part"} ${port.unitName ? `${port.unitName} ` : ""}${port.name}: click corners along the route, then the other antenna or part and its end.`);
+  };
+  // the equipment at the other end of a port or cable, on its own floor
+  const locateEquipment = (componentId) => {
+    const item = plan.sources.find((s) => s.id === componentId);
+    if (!item) return;
+    if (item.floorId !== floorId) mutate((p) => ({ ...p, selectedFloorId: item.floorId }));
+    setPlanView(false);
+    selectEntity({ type: "source", id: componentId });
   };
   // reshape a drawn cable: add a bend in the middle of a piece, move a bend, or take one out
   const bendCable = (cableId, action, index, at) =>
@@ -1509,21 +1533,28 @@ export default function PlannerPage() {
         },
       };
     });
-  // adds the cable being drawn (port: the chosen output of its start part)
-  const addCable = (from, to, points, port) => {
-    const name = (id) => plan.sources.find((s) => s.id === id)?.name || "part";
-    const c = {
-      ...newCable(plan, from, to, uid(), { cableId: dasOptions.cable, points, port }),
+  // adds the cable being drawn between two chosen ports
+  const addCable = (from, to, points) => {
+    const built = buildConnection(plan, from, to, uid(), {
+      cableId: dasOptions.cable,
+      points,
       // chosen in the Cable pop-up
       connectors: dasOptions.cableConnectors ?? 2,
       extraM: dasOptions.cableExtraM ?? 0,
-    };
-    mutate((old) => {
-      const cur = cellularOf(old);
-      return { ...old, cellular: { ...(old.cellular || {}), ...cur, cables: [...cur.cables, c] } };
+      defaultCableId: DEFAULT_CABLE_ID,
+      riserCableId: RISER_CABLE_ID,
     });
-    const portName = c.port ? ` (${{ through: "Through", tap: "Tap" }[c.port] || c.port.replace(/^out(\d+)$/, "Out $1")})` : "";
-    setMessage(`Cable ${name(from)}${portName} → ${name(to)} added. Click the next end, or Cursor to stop.`);
+    if (built.problem) {
+      setMessage(built.problem);
+      return;
+    }
+    const c = built.cable;
+    mutate((old) => withCable(old, c));
+    const ends = { from: findPort(plan, from.componentId, c.port), to: findPort(plan, to.componentId, c.toPort) };
+    const name = (id) => plan.sources.find((s) => s.id === id)?.name || "part";
+    const label = (id, port) => `${name(id)} ${port?.unitName ? `${port.unitName} ` : ""}${port?.name || ""}`.trim();
+    const notes = [...built.check.warnings].slice(0, 2);
+    setMessage(`Cable ${label(c.from, ends.from)} → ${label(c.to, ends.to)} added.${notes.length ? ` Check: ${notes.join(" ")}` : ""} Click the next end, or Cursor to stop.`);
     setCableFrom(null);
     setCablePoints([]);
     setCablePick(null);
@@ -3019,7 +3050,6 @@ Cancel: ${what} of the optimised design instead.`,
   }, [cellular.budget]);
   // connectors of each DAS part and antenna on this floor: its input (used or free) and its outputs
   const dasPorts = useMemo(() => {
-    const cables = plan.cellular?.cables || [];
     return Object.fromEntries(
       plan.sources
         .filter((s) => (s.kind === "das" || s.kind === "cellular") && s.floorId === floorId)
@@ -3029,10 +3059,13 @@ Cancel: ${what} of the optimised design instead.`,
             s.id,
             {
               ...outs,
-              input:
-                s.dasType === "source"
-                  ? null
-                  : { id: s.kind === "cellular" ? "ant" : "in", label: s.kind === "cellular" ? "Ant" : "In", used: cables.some((c) => c.to === s.id) },
+              // the input square on the plan: the first free input (a part with
+              // several inputs lists them all in the port picker below the ribbon)
+              input: (() => {
+                const ins = componentPorts(plan, s).filter((p) => p.direction !== "out");
+                const first = ins.find((p) => p.enabled && !p.cableIds.length) || ins[0];
+                return first ? { id: first.id, label: first.name, used: !ins.some((p) => p.enabled && !p.cableIds.length) } : null;
+              })(),
             },
           ];
         }),
@@ -3094,6 +3127,8 @@ Cancel: ${what} of the optimised design instead.`,
     cablePick,
     cableStartPort,
     chooseCableEnd,
+    startCableAt,
+    locateEquipment,
     undoCableBend: () => setCablePoints((pts) => pts.slice(0, -1)),
     tool,
     setTool,

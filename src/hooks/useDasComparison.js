@@ -4,6 +4,7 @@ import { getMap, uploadScene, waitForSimulation } from "../services/simulation.j
 import { buildingStamp } from "../utils/savedResults.js";
 import { buildSceneZip } from "../utils/sceneExport.js";
 import { applyDasDesign, dasDesignInput } from "../infra/cellular/designInput.js";
+import { rfReadiness } from "../infra/cellular/physicalPorts.js";
 
 export const dasComparisonStamp = (plan) => JSON.stringify([
   buildingStamp(plan), plan.sources, plan.furniture, plan.rf?.newCellHeightM,
@@ -34,6 +35,9 @@ export function useDasComparison(plan, carrierId, onDisplay, floorId) {
     const meta = { stamp, carrierId, floorId, seed, action };
     const phase = (label) => { if (!signal.aborted) setRun({ ...meta, phase: label }); };
     try {
+      // the optimiser evaluates the network with the same tree engine
+      const readiness = rfReadiness(plan);
+      if (!readiness.ready) throw Error(`Optimisation unavailable: ${readiness.problems.join(" ")}`);
       phase(action === "preview" ? "Calculating DAS preview" : "Preparing comparison");
       let sceneId;
       if (action === "compare") {

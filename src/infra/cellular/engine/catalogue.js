@@ -125,14 +125,17 @@ export const DEFAULT_CATALOGUE = {
       ]),
     ),
   },
+  // inline parts: one input unless `inputs` says otherwise (physical ports only:
+  // the RF engine evaluates one feed per part). `outputs` defaults to one.
   inline: {
-    cm21: { id: "cm21", name: "Combiner 2x1", lossDb: 3.8, maxPowerW: 100, model: "Combiner 2x1", source: BUILT_IN },
-    cm22: { id: "cm22", name: "Combiner 2x2", lossDb: 3.9, maxPowerW: 100, model: "Combiner 2x2", source: BUILT_IN },
-    cm44: { id: "cm44", name: "Combiner 4x4", lossDb: 7.0, maxPowerW: 100, model: "Combiner 4x4", source: BUILT_IN },
+    cm21: { id: "cm21", name: "Combiner 2x1", inputs: 2, lossDb: 3.8, maxPowerW: 100, model: "Combiner 2x1", source: BUILT_IN },
+    cm22: { id: "cm22", name: "Combiner 2x2", inputs: 2, lossDb: 3.9, maxPowerW: 100, model: "Combiner 2x2", source: BUILT_IN },
+    cm44: { id: "cm44", name: "Combiner 4x4", inputs: 4, lossDb: 7.0, maxPowerW: 100, model: "Combiner 4x4", source: BUILT_IN },
     combiner: { id: "combiner", name: "combiner (series loss)", lossDb: 0.5, maxPowerW: 200, source: ILLUSTRATIVE },
     "cm0642-44": {
       id: "cm0642-44",
       name: "Combiner 4x4 (profile B)",
+      inputs: 4,
       outputs: 4,
       lossDb: 6.2,
       maxPowerW: 100,
