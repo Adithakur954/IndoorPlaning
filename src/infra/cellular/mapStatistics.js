@@ -120,6 +120,13 @@ const summarise = (stats) => ({
   noSignal: stats.cells.noSignal,
 });
 
+/** Share of evaluated floor area in each colour range, excluding no-signal samples. */
+export function evaluatedBandShares(stats, ranges) {
+  if (!stats?.areaM2?.evaluated) return null;
+  const below = (edge) => stats.cdf.findLast((point) => point.value < edge)?.pct ?? 0;
+  return ranges.map(({ min, max }) => (below(max) - below(min)) * stats.validPct / 100);
+}
+
 const roomRing = (room) => pointsOf(room).map((p) => ({ x: Number(p.x), z: Number(p.z) }));
 
 /**

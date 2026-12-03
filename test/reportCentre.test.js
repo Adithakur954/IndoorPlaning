@@ -2,12 +2,17 @@
 // and the unified selection, applied to cellular PDFs, workbooks and decks.
 import test, { mock } from "node:test";
 import assert from "node:assert/strict";
-import { PDFDocument } from "pdf-lib";
+import { decodePDFRawStream, PDFDocument, PDFName } from "pdf-lib";
 import JSZip from "jszip";
 
+const renderFloorImage = mock.fn(async ({ cells }) => cells?.length ? {
+  bytes: Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a+0cAAAAASUVORK5CYII=", "base64"),
+  width: 1,
+  height: 1,
+} : null);
 mock.module("../src/utils/reportImages.js", {
   exports: {
-    renderFloorImage: async () => null,
+    renderFloorImage,
     bandLabel: (r) => `${r.min} to ${r.max}`,
   },
 });
@@ -99,6 +104,54 @@ test("legacy schematic selections download the same single design report", async
   assert.equal(result.blob.type, "application/pdf");
   const pdf = await PDFDocument.load(await result.blob.arrayBuffer());
   assert.ok(pdf.getPageCount() > 4 + project.plan.floors.length, "the selected design PDF includes the connected RF distribution section");
+});
+
+test("design PDF replaces the saved 3D section with the selected carrier's 2D prediction map", async () => {
+  const plan = cellPlan();
+  const carrier = plan.cellular.carriers[0];
+  const other = { ...carrier, id: "other", freqMHz: 3500 };
+  plan.cellular.carriers.push(other);
+  plan.rf.predictionArea = { excludePolygons: [{ id: "excluded", floorId: "f0", points: [
+    { x: 0, z: 0 }, { x: 1, z: 0 }, { x: 1, z: 1 }, { x: 0, z: 1 },
+  ] }] };
+  plan.savedResults = { cellular: { runs: Object.fromEntries([carrier, other].map(({ id }) => [id, {
+    jobId: id, stamp: cellularStamp(plan, dasDesignInput(plan, id, null)),
+  }])) } };
+  const jobs = [];
+  const maps = createExportMapCache({
+    getSimulation: async (id) => {
+      jobs.push(id);
+      return { status: "done", result: { carrier: { id }, floors: [{ floorId: "f0", file: "f0.json" }] } };
+    },
+    getMap: async () => cellularWorkerMap(),
+  });
+  const result = await exportCellularReports({
+    project: { name: "Design map", plan }, settings, maps,
+    selection: { reports: ["design"], carrierIds: [carrier.id], floorIds: ["f0"], metadata: { sections: ["threeDOverview"] } },
+  });
+  assert.deepEqual(jobs, [carrier.id]);
+  const pdf = await PDFDocument.load(await result.blob.arrayBuffer());
+  assert.equal(pdf.getPageCount(), 1);
+  assert.ok(pdf.getPage(0).node.Resources().has(PDFName.of("XObject")));
+  const contents = pdf.getPage(0).node.Contents();
+  const draw = Array.from({ length: contents.size() }, (_, i) =>
+    Buffer.from(decodePDFRawStream(pdf.context.lookup(contents.get(i))).decode()).toString()).join("\n");
+  const labels = [...draw.matchAll(/<([A-Fa-f0-9]+)> Tj/g)].map(([, hex]) => Buffer.from(hex, "hex").toString());
+  assert.ok(labels.some((label) => label.includes("% of evaluated area")));
+  assert.equal(labels[labels.indexOf("No signal") + 1], "20.0%");
+  const bandShares = labels.filter((label) => /^\d+\.\d%$/.test(label)).slice(0, -1);
+  assert.equal(bandShares.reduce((total, share) => total + parseFloat(share), 0), 80);
+  const map = renderFloorImage.mock.calls.at(-1).arguments[0];
+  assert.equal(map.cells.length, 5, "the excluded cell is omitted from the prediction map");
+  assert.equal(map.predictionArea.exclude[0].id, "excluded");
+
+  const missing = await buildCellularReportData({ project: { name: "Design map", plan }, settings,
+    selection: { reports: ["design"], carrierIds: [carrier.id], metadata: { sections: ["designPredictionMaps"] } },
+    maps: createExportMapCache({ getSimulation: async () => null, getMap: async () => null }),
+  });
+  assert.deepEqual(missing.coverage, []);
+  assert.match(missing.designPredictionWarnings.join(), /saved result.*unavailable/);
+  assert.equal((await PDFDocument.load(await designPdf(missing))).getPageCount(), 1);
 });
 
 test("per-frequency exports preserve the PDF extension and distinguish metrics for long carrier names", async () => {

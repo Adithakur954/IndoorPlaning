@@ -27,7 +27,7 @@ export const REPORT_SECTIONS = Object.freeze([
   { id: "floorPlans", label: "Floor plans and equipment" },
   { id: "schematics", label: "Trunking diagram" },
   { id: "rfDistribution", label: "BTS to antenna RF distribution schematic" },
-  { id: "threeDOverview", label: "3D building and RF distribution views" },
+  { id: "designPredictionMaps", label: "2D prediction maps in design report" },
   { id: "coverageMaps", label: "Coverage maps per floor" },
   { id: "roomStatistics", label: "Room statistics" },
   { id: "buildingSummary", label: "Building summary, histogram and CDF" },
@@ -61,7 +61,8 @@ const LOGO = /^data:image\/(png|jpeg);base64,[A-Za-z0-9+/=]+$/;
 export function documentMetadata(raw = {}, legacy = {}, projectName = "") {
   const m = raw || {};
   const confidentiality = Object.hasOwn(CONFIDENTIALITY, m.confidentiality) || m.confidentiality === "custom" ? m.confidentiality : "none";
-  const sections = Array.isArray(m.sections) ? SECTION_IDS.filter((id) => m.sections.includes(id)) : [...SECTION_IDS];
+  const selected = Array.isArray(m.sections) ? m.sections.map((id) => id === "threeDOverview" ? "designPredictionMaps" : id) : SECTION_IDS;
+  const sections = SECTION_IDS.filter((id) => selected.includes(id));
   return {
     projectName: text(m.projectName) || text(projectName),
     projectRef: text(m.projectRef),
