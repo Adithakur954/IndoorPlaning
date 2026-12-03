@@ -7,8 +7,9 @@
 import { inside } from "../../utils/geometry.js";
 import { rsrpOffsetDb, resourceBlocksFor, carrierLabel } from "./bands.js";
 import { patternFor } from "./antennaPattern.js";
-import { antennaModels, cellularAntennas, cellularOf, predictionProblems } from "./model.js";
+import { antennaModels, cellularAntennas, cellularOf } from "./model.js";
 import { dasPowers } from "./das.js";
+import { cellularRunProblems } from "./physicalPorts.js";
 
 // plan (x, y-up, z) -> Sionna scene (x, -z, y), as in sceneExport.js
 const toScene = (x, y, z) => [x, -z, y];
@@ -35,7 +36,7 @@ function mountingHeight(plan, antenna) {
 }
 
 export function buildCellularRequest(plan, carrierId, { floorIds } = {}) {
-  const problems = predictionProblems(plan, carrierId);
+  const problems = cellularRunProblems(plan, carrierId);
   if (problems.length) return { problems };
   const c = cellularOf(plan);
   const s = c.settings;

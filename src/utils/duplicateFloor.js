@@ -1,3 +1,5 @@
+import { remapCopiedCable, withFreshRadioUnitIds } from "../infra/cellular/radioUnits.js";
+
 // A new floor copied from an existing one: its rooms, walls, doors, windows,
 // furniture and building outline, its antennas / access points and DAS parts
 // (with the cables between them) and its floor picture, as chosen. Every copy
@@ -30,7 +32,20 @@ export function duplicateFloor(plan, sourceFloorId, { id, name, elevation, build
   };
 
   if (building) for (const key of BUILDING_KEYS) if (Array.isArray(plan[key])) next[key] = copyList(key);
-  if (components) next.sources = copyList("sources");
+  // a copied BTS gets new radio unit and port ids; the copied cables follow them
+  const unitIds = new Map();
+  const portIds = new Map();
+  if (components) {
+    const sources = copyList("sources");
+    const copied = new Set(ids.values());
+    next.sources = sources.map((s) => {
+      if (!copied.has(s.id) || s.floorId !== id) return s;
+      const fresh_ = withFreshRadioUnitIds(s, newId);
+      fresh_.unitIds.forEach((v, k) => unitIds.set(k, v));
+      fresh_.portIds.forEach((v, k) => portIds.set(k, v));
+      return fresh_.part;
+    });
+  }
 
   // the links of the copies point to the copies
   const relink = (x) => {
@@ -63,10 +78,8 @@ export function duplicateFloor(plan, sourceFloorId, { id, name, elevation, build
     const copies = cables
       .filter((c) => ids.has(c.from) && ids.has(c.to))
       .map((c) => ({
-        ...c,
+        ...remapCopiedCable(c, ids, unitIds, portIds),
         id: newId(),
-        from: ids.get(c.from),
-        to: ids.get(c.to),
         ...(c.points ? { points: c.points.map((p) => (p.floorId === sourceFloorId ? { ...p, floorId: id } : p)) } : {}),
       }));
     if (copies.length) next.cellular = { ...plan.cellular, cables: [...cables, ...copies] };

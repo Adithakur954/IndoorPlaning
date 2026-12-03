@@ -5,8 +5,10 @@ mounted in it. This document covers how that works and what it does not do yet.
 
 The configuration is an equipment record. It does **not** change the link
 budget or the prediction. Those still use the bands in *Network & RF* and the
-BTS output power per band. Connecting radio unit ports to the RF calculation is
-a later task (see [Future physical port integration](#future-physical-port-integration)).
+BTS output power per band. Radio unit ports are physical ports that cables can
+connect to (see [PHYSICAL_RF_PORT_MANAGEMENT.md](PHYSICAL_RF_PORT_MANAGEMENT.md)),
+but a network that uses them is blocked from the RF calculation until the
+propagation engine models radio unit power.
 
 ## Architecture
 
@@ -198,7 +200,9 @@ it is, and a mismatch is reported as a warning.
 ## Known limitations
 
 * Radio units do not drive the RF calculation. Output power per band is still
-  entered on the BTS, and carriers are still defined in Network & RF.
+  entered on the BTS, and carriers are still defined in Network & RF. A cable
+  on a radio unit port makes the network not RF-ready: prediction, link
+  budget, optimisation and reports say so, and nothing is calculated.
 * No browser was available for an interactive click-through. The UI was
   checked by server rendering and the API by the live test server.
 * Reports (BOQ, design PDF) do not list radio units yet.
@@ -208,22 +212,19 @@ it is, and a mismatch is reported as a warning.
 * Uplink frequency ranges are not in the band table, so only the TDD/FDD
   consistency of uplink and downlink is checked.
 
-## Future physical port integration
+## Physical port integration
 
-The model is ready for cables to individual ports:
+Radio unit ports are now connection endpoints. A cable records
+`{ from: btsId, fromUnitId, port: radioUnitPortId }`. The port editor sets the
+name, connector, on/off state, power rating, frequency range and description.
+Removing a port or a unit that has cables asks first. Existing cables on the
+BTS stay on its legacy outputs and are never moved to a radio unit.
 
-* Each port has a stable, never-reused ID (`ports[].id`, `portSeq`). A cable
-  can later record `{ from: btsId, fromUnitId, fromPortId }` instead of only
-  the BTS.
-* The RF task will need to:
-  1. Let a DAS cable start at a radio unit port (`das.js` `outputPorts`,
-     `newCable`), validate one cable per port, and handle units switched off.
-  2. Derive the power entering each cable from the unit's power and basis
-     (total, per carrier or per port, which needs the carrier count and port
-     split) and map units to carriers (operator, band, frequency) in place of,
-     or checked against, the BTS `powerDbm` per carrier.
-  3. Add the port to the RF worker network input and the prediction stamp. At
-     that point `rfNetworkSources` must stop removing those fields.
-  4. Show units and ports in the BOQ, design PDF and link budget.
-* Until then, existing cables connect to the BTS itself and nothing here
-  implies otherwise.
+Step 1 of the old plan (cables to ports, one cable per port, units switched
+off) is done. The remaining RF steps are listed in
+[PHYSICAL_RF_PORT_MANAGEMENT.md](PHYSICAL_RF_PORT_MANAGEMENT.md#requirements-for-the-future-propagation-engine):
+
+1. Derive the power entering each cable from the unit's power and basis, and
+   map units to carriers.
+2. Add the port fields to the RF worker input and the prediction stamp.
+3. Show units and ports in the BOQ, design PDF and link budget.

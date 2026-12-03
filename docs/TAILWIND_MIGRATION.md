@@ -68,6 +68,14 @@ The now-unused BTS/radio-unit/option-picker CSS was removed after checking
 component and source usage: 68 exclusive CSS rules. Existing shared `.field`,
 `.hint`, and other selectors remain for components outside this migration.
 
+### Physical RF port controls
+
+`src/components/planner/PortControls.jsx` (port picker, port manager, cable
+endpoints, antenna port count) and the radio unit port rows in
+`RadioUnitsEditor.jsx` were written in Tailwind from the start, using the
+existing tokens and the shared `Button`, `Input`, `Select`, `Checkbox` and
+`Badge` controls. They add no legacy CSS.
+
 ## Baseline audit
 
 Before changes, `src/style.css` contained 5,393 lines and the built production

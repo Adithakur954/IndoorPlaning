@@ -3,6 +3,7 @@
 import React from "react";
 import Field from "../ui/Field.jsx";
 import BtsConfigPanel from "./BtsConfigPanel.jsx";
+import { CableEndpoints, PortManager, PortPicker } from "./PortControls.jsx";
 import { formatLength, useMeasurementUnit } from "../../utils/measurementUnits.jsx";
 import { carrierLabel } from "../../infra/cellular/bands.js";
 import { DEFAULT_CATALOGUE } from "../../infra/cellular/engine/catalogue.js";
@@ -16,9 +17,9 @@ import {
   connectorOf,
   dasCatalogue,
   dasEquipmentOptions,
-  outputPorts,
   portsOf,
 } from "../../infra/cellular/das.js";
+import { componentPorts, withPartModel } from "../../infra/cellular/physicalPorts.js";
 
 const fmt = (v, d = 1) => (Number.isFinite(v) ? v.toFixed(d) : "–");
 // where the loss values come from (engine/catalogue.js)
@@ -26,11 +27,20 @@ const sourceNote = (entry) => (entry?.source ? <p className="hint">Values: {entr
 
 const activeCarrier = (plan, cellular) => cellularOf(plan).carriers.find((x) => x.id === cellular?.carrierId) || null;
 
-export function DasPartInspector({ plan, part, mutate, cellular }) {
+export function DasPartInspector({ plan, part, mutate, cellular, onConnectPort, onLocate }) {
   const c = cellularOf(plan);
   const carrier = activeCarrier(plan, cellular);
+  const [modelProblem, setModelProblem] = React.useState("");
   const patch = (fields) =>
     mutate((p) => ({ ...p, sources: p.sources.map((s) => (s.id === part.id ? { ...s, ...fields } : s)) }));
+  // a model change keeps every connected port (or is refused)
+  const setModel = (partId) => {
+    const r = withPartModel(plan, part.id, partId);
+    setModelProblem(r.problem || "");
+    if (!r.problem) mutate((p) => withPartModel(p, part.id, partId).plan || p);
+  };
+  // models that still have every port this part has connected
+  const fits = (modelId) => modelId === part.partId || !withPartModel(plan, part.id, modelId).problem;
   const outputs = c.cables.filter((x) => x.from === part.id);
   const input = c.cables.find((x) => x.to === part.id);
   const name = (id) => plan.sources.find((s) => s.id === id)?.name || "?";
@@ -49,6 +59,7 @@ export function DasPartInspector({ plan, part, mutate, cellular }) {
         <BtsConfigPanel
           plan={plan}
           part={part}
+          mutate={mutate}
           onChange={(next) => mutate((p) => ({ ...p, sources: p.sources.map((s) => (s.id === part.id ? next : s)) }))}
           settingsContent={c.carriers.length ? c.carriers.map((x) => (
             <Field
@@ -63,11 +74,11 @@ export function DasPartInspector({ plan, part, mutate, cellular }) {
       )}
       {part.dasType === "splitter" && (
         <Field label="Splitter model" value={part.partId || "s2"}
-          options={choices.filter((sp) => sp.id === part.partId || outputs.length <= sp.ways).map((sp) => sp.id)}
+          options={choices.filter((sp) => fits(sp.id)).map((sp) => sp.id)}
           optionLabels={Object.fromEntries(choices.map((sp) => [
             sp.id, `${sp.model || sp.name} · ${sp.ways}-way · ${fmt(splitterLossDb(sp))} dB per output`,
           ]))}
-          onChange={(v) => patch({ partId: v })}
+          onChange={setModel}
         />
       )}
       {part.dasType === "coupler" && (
@@ -82,7 +93,7 @@ export function DasPartInspector({ plan, part, mutate, cellular }) {
                 `${cp.model || cp.name} · tap ${fmt(couplerTapLossDb(cp))} dB, through ${fmt(couplerThroughLossDb(cp))} dB`,
               ]),
             )}
-            onChange={(v) => patch({ partId: v })}
+            onChange={setModel}
           />
           <p className="hint">The first cable drawn from a coupler is its through output, the second its tap (each cable can be switched).</p>
         </>
@@ -91,11 +102,11 @@ export function DasPartInspector({ plan, part, mutate, cellular }) {
         <Field
           label="Combiner model"
           value={part.partId || "cm21"}
-          options={choices.filter((x) => x.model || x.imported).map((x) => x.id)}
+          options={choices.filter((x) => (x.model || x.imported) && fits(x.id)).map((x) => x.id)}
           optionLabels={Object.fromEntries(
-            choices.map((x) => [x.id, `${x.model || x.name} · ${fmt(x.lossDb)} dB loss`]),
+            choices.map((x) => [x.id, `${x.model || x.name} · ${x.inputs > 1 ? `${x.inputs} inputs · ` : ""}${fmt(x.lossDb)} dB loss`]),
           )}
-          onChange={(v) => patch({ partId: v })}
+          onChange={setModel}
         />
       )}
       {part.dasType === "riser" && Object.keys(dasCatalogue(plan).risers).length > 1 && (
@@ -106,9 +117,10 @@ export function DasPartInspector({ plan, part, mutate, cellular }) {
           optionLabels={Object.fromEntries(
             Object.values(dasCatalogue(plan).risers).map((x) => [x.id, `${x.model || x.name}: −${fmt(x.lossDb)} dB`]),
           )}
-          onChange={(v) => patch({ partId: v })}
+          onChange={setModel}
         />
       )}
+      {modelProblem && <p className="warn">{modelProblem}</p>}
       {part.dasType === "riser" && (
         <p className="hint">
           The shaft, where the feeder changes floor. It is not a source: it takes a cable from the BTS (or any part) and
@@ -127,14 +139,14 @@ export function DasPartInspector({ plan, part, mutate, cellular }) {
         </p>
       ))}
       {sourceNote(model)}
+      <PortManager plan={plan} componentId={part.id} mutate={mutate} onConnect={onConnectPort} onLocate={onLocate} />
     </div>
   );
 }
 
-export function DasCableInspector({ plan, cable, mutate, cellular, onDelete }) {
+export function DasCableInspector({ plan, cable, mutate, cellular, onDelete, onLocate }) {
   const unit = useMeasurementUnit();
   const carrier = activeCarrier(plan, cellular);
-  const name = (id) => plan.sources.find((s) => s.id === id)?.name || "?";
   const from = plan.sources.find((s) => s.id === cable.from);
   const to = plan.sources.find((s) => s.id === cable.to);
   const floorName = (id) => plan.floors.find((f) => f.id === id)?.name || "";
@@ -150,15 +162,14 @@ export function DasCableInspector({ plan, cable, mutate, cellular, onDelete }) {
   const routeIssues = cableRoute3D(plan, cable).issues || [];
   const hasSpecifiedLength = Number.isFinite(cable.specifiedLengthM) && cable.specifiedLengthM >= 0;
   const autoLengthM = hasSpecifiedLength ? null : cableLengthM(plan, cable);
-  const ports = from ? outputPorts(plan, from) : [];
   return (
     <div className="inspector-fields">
-      <p className="hint">
-        <strong>
-          {name(cable.from)} {ports.find((p) => p.cableId === cable.id)?.label || ""} → {name(cable.to)} {to?.kind === "cellular" ? "Ant" : "In"}
-        </strong>
-        {from && to && from.floorId !== to.floorId ? ` · ${floorName(from.floorId)} → ${floorName(to.floorId)}` : ""}
-      </p>
+      <CableEndpoints plan={plan} cable={cable} mutate={mutate} onLocate={onLocate} />
+      {from && to && from.floorId !== to.floorId && (
+        <p className="hint">
+          {floorName(from.floorId)} → {floorName(to.floorId)}
+        </p>
+      )}
       {!hasSpecifiedLength &&
         routeIssues.map((text) => (
           <p className="hint warn" key={text}>
@@ -185,18 +196,8 @@ export function DasCableInspector({ plan, cable, mutate, cellular, onDelete }) {
         <Field label="Extra length (m)" type="number" value={cable.extraM ?? 0} onChange={(v) => patch({ extraM: Number(v) || 0 })} />
       )}
       <Field label="Connectors" type="number" value={cable.connectors ?? 2} onChange={(v) => patch({ connectors: Math.max(0, Math.round(Number(v) || 0)) })} />
-      {ports.length > 1 && (
-        // the output this cable leaves from: its own or a free one
-        <Field
-          label={`Output of ${name(cable.from)}`}
-          value={ports.find((p) => p.cableId === cable.id)?.id || ""}
-          options={ports.filter((p) => !p.cableId || p.cableId === cable.id).map((p) => p.id)}
-          optionLabels={Object.fromEntries(ports.map((p) => [p.id, p.label]))}
-          onChange={(v) => patch({ port: v })}
-        />
-      )}
       <p className="hint">
-        Connectors: {connectorOf(from)} → {connectorOf(to)}.
+        Connectors: {endConnector(plan, cable, "from")} → {endConnector(plan, cable, "to")}.
       </p>
       <p className="hint">
         Length {lengthEstimated ? "≈" : ""}{fmt(lengthM)} m {lengthEstimated
@@ -217,6 +218,14 @@ export function DasCableInspector({ plan, cable, mutate, cellular, onDelete }) {
     </div>
   );
 }
+
+// The connector recorded on a cable's port at one end, if any.
+const endConnector = (plan, cable, side) => {
+  const id = side === "from" ? cable.from : cable.to;
+  const end = componentPorts(plan, id).find((p) => p.cableIds.includes(cable.id));
+  if (end) return end.connector || "not recorded";
+  return connectorOf(plan.sources.find((s) => s.id === id));
+};
 
 // The loss chain of one antenna from its source, for the antenna's panel.
 export function AntennaFeed({ plan, antenna, carrier, budget }) {
@@ -278,24 +287,18 @@ export function DasToolBar({
       <div className="das-toolbar" role="toolbar" aria-label="Choose the end">
         <strong>{pickItem.name}</strong>
         <small>{cableStartPort ? "Connect to which end?" : "Start the cable at which end?"}</small>
-        <div className="segmented" role="group">
-          {portsOf(plan, pickItem).map((o) => {
-            const cp = pickItem.dasType === "coupler" ? dasCatalogue(plan).couplers[pickItem.partId] : null;
-            const loss = cp ? (o.id === "tap" ? couplerTapLossDb(cp) : o.id === "through" ? couplerThroughLossDb(cp) : null) : null;
-            return (
-              <button
-                key={o.id}
-                type="button"
-                disabled={Boolean(o.other)}
-                title={o.other ? `used: ${o.dir === "in" ? "from" : "to"} ${o.other}` : "free"}
-                onClick={() => chooseCableEnd({ id: pickItem.id, port: o.id, dir: o.dir })}
-              >
-                {o.label}
-                {Number.isFinite(loss) ? ` (−${fmt(loss)} dB)` : ""}
-                {o.other ? " · used" : ""}
-              </button>
-            );
-          })}
+        <div className="max-h-72 min-w-64 overflow-y-auto">
+          <PortPicker
+            plan={plan}
+            componentId={pickItem.id}
+            direction={cableStartPort ? (cableStartPort.dir === "out" ? "in" : "out") : null}
+            onPick={(p) => chooseCableEnd({ id: pickItem.id, port: p.id, dir: p.direction === "in" ? "in" : "out", radioUnitId: p.radioUnitId })}
+            note={(p) => {
+              const cp = pickItem.dasType === "coupler" ? dasCatalogue(plan).couplers[pickItem.partId] : null;
+              const loss = cp ? (p.id === "tap" ? couplerTapLossDb(cp) : p.id === "through" ? couplerThroughLossDb(cp) : null) : null;
+              return Number.isFinite(loss) ? ` (−${fmt(loss)} dB)` : "";
+            }}
+          />
         </div>
         <button type="button" onClick={cancelCable}>
           Cancel

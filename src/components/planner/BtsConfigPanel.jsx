@@ -19,6 +19,7 @@ export default function BtsConfigPanel({
   plan,
   part,
   onChange,
+  mutate,
   settingsContent = null,
 }) {
   const [open, setOpen] = useState(false);
@@ -165,7 +166,7 @@ export default function BtsConfigPanel({
               ))}
             </div>
           </details>
-          <RadioUnitsEditor plan={plan} part={part} onChange={onChange} />
+          <RadioUnitsEditor plan={plan} part={part} onChange={onChange} mutate={mutate} />
         </div>
       </Dialog>
     </div>

@@ -4,6 +4,7 @@ import { bandProblems, patternFor } from "./antennaPattern.js";
 import { bandEntry, patternFileFor } from "./antennaPattern.js";
 import { carrierLabel, resourceBlocksFor, rsrpOffsetDb } from "./bands.js";
 import { dasCatalogue } from "./das.js";
+import { rfCables } from "./physicalPorts.js";
 import { syncEquipmentNames } from "./equipmentNames.js";
 import { cellularOf, defaultAntennaModel } from "./model.js";
 
@@ -26,13 +27,17 @@ const obstructed = (room) => room.installationAccess === "forbidden" ||
 // The client serializes the existing plan geometry and catalogue. Route
 // finding, RF budgets, candidate search and coverage scoring run in the worker.
 // The DAS parts and antennas the RF worker evaluates. A BTS's equipment
-// record and radio units (radioUnits.js) are documentation only: they are left
-// out, so editing them never changes a prediction or link budget.
+// record and radio units (radioUnits.js) are documentation only, and so are a
+// part's port names, connectors and notes (portSettings) and an antenna's port
+// count (rfPorts): they are left out, so editing them never changes a
+// prediction or link budget. Which port a cable uses is in the cables
+// (rfCables); a network the engine cannot evaluate is stopped before a
+// request is built (physicalPorts.js rfReadiness).
 export const rfNetworkSources = (plan) =>
   plan.sources
     .filter((item) => ["cellular", "das"].includes(item.kind))
     // eslint-disable-next-line no-unused-vars
-    .map(({ bts, radioUnits, ...item }) => item);
+    .map(({ bts, radioUnits, portSettings, rfPorts, ...item }) => item);
 
 export function dasDesignInput(plan, carrierId, floorId, options = {}) {
   const config = cellularOf(plan);
@@ -56,7 +61,7 @@ export function dasDesignInput(plan, carrierId, floorId, options = {}) {
   const s = config.settings;
   return {
     ...options, floorId, catalogue, gains, carriers: bands, policy: config.optimizationParts,
-    network: { sources: rfNetworkSources(plan), cables: config.cables },
+    network: { sources: rfNetworkSources(plan), cables: rfCables(plan) },
     floors: plan.floors.map(({ id, elevation }) => ({ id, elevation })), sectors: config.sectors,
     equipmentRooms: plan.infrastructure?.equipmentRooms || [], defaultModel: defaultAntennaModel(plan)?.id,
     newCellHeightM: Number(plan.rf?.newCellHeightM) || 3, carrierSectors: carrier.sectorIds,
@@ -120,7 +125,7 @@ export function dasBudgetInput(plan, carrier) {
     carrier: carrier ? { id: carrier.id, freqMHz: Number(carrier.freqMHz) } : null,
     network: {
       sources: rfNetworkSources(plan),
-      cables: cellularOf(plan).cables,
+      cables: rfCables(plan),
     },
     floors: plan.floors.map(({ id, elevation }) => ({ id, elevation })),
     catalogue: dasCatalogue(plan),

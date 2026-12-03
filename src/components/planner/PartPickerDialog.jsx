@@ -22,6 +22,7 @@ import {
   partsFromRows,
 } from "../../infra/cellular/partImport.js";
 import { downloadBlob } from "../../utils/sceneExport.js";
+import { catalogueChangeProblem } from "../../infra/cellular/physicalPorts.js";
 
 const fmt = (v, d = 1) => (Number.isFinite(v) ? v.toFixed(d) : "–");
 const manufacturerOf = (part) => {
@@ -245,16 +246,10 @@ export default function PartPickerDialog({ tool, value, extras, plan, mutate, ca
   };
   const connectedPortIssue = (next) => {
     if (type !== "splitter" && type !== "combiner") return "";
-    const outputCount = type === "splitter" ? next.ways : next.outputs ?? 1;
-    const cables = cellularOf(plan).cables;
-    for (const node of plan.sources || []) {
-      if (node.kind !== "das" || node.dasType !== type || node.partId !== part.id) continue;
-      const outgoing = cables.filter((cable) => cable.from === node.id);
-      if (outgoing.length > outputCount || outgoing.some((cable) => Number(/^out(\d+)$/i.exec(cable.port || "")?.[1]) > outputCount)) {
-        return `${node.name} uses outputs that this model would no longer have. Save as a new model or repair its connections first.`;
-      }
-    }
-    return "";
+    const numeric = (v) => (v === "" || v == null ? v : Number(v));
+    return catalogueChangeProblem(plan, type === "splitter" ? "splitters" : "inline", {
+      ...next, id: part.id, ways: numeric(next.ways), inputs: numeric(next.inputs), outputs: numeric(next.outputs),
+    });
   };
   const saveEdited = (mode) => {
     if (mode === "update" && !canUpdate) return;

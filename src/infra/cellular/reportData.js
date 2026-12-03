@@ -2,7 +2,7 @@
 import { cellularStamp, cellularStampMatches } from "../../utils/savedResults.js";
 import { evaluateDasBudget } from "../../services/cellular.js";
 import { getMap, getSimulation } from "../../services/simulation.js";
-import { cableLengthEstimated, cableLengthM, cableRoute, cableRoute3D, dasCatalogue } from "./das.js";
+import { cableLengthEstimated, cableLengthM, cableRoute, cableRoute3D, dasCatalogue, unavailableBudget } from "./das.js";
 import { cableReportGeometry, engineeringPath } from "./reportEngineering.js";
 import { commercialReportLines, reportCommercialSettings, supplySpecifications } from "./reportCommercial.js";
 import { dasBudgetInput, dasDesignInput } from "./designInput.js";
@@ -15,10 +15,11 @@ import {
   cellularMetricLabel,
   cellularRoomStatistics,
 } from "./mapStatistics.js";
-import { cellularCoverageThreshold, cellularOf, mapRanges, predictionProblems } from "./model.js";
+import { cellularCoverageThreshold, cellularOf, mapRanges } from "./model.js";
 import { buildCellularBoqModel, procurementFloorBoq } from "./reportBoq.js";
 import { createExportMapCache } from "../export/mapCache.js";
 import { documentMetadata, metadataProblems, reportDocumentIds, sectionOn } from "../export/reportCentre.js";
+import { cellularRunProblems, rfReadiness } from "./physicalPorts.js";
 
 export function carrierHeading(carrier) {
   const operator = carrier.operator || carrier.name;
@@ -48,7 +49,7 @@ export const CELLULAR_REPORT_DOCUMENTS = Object.freeze({
 export function reportCarrierOptions(plan) {
   return cellularOf(plan).carriers.map((carrier) => {
     const run = plan.savedResults?.cellular?.runs?.[carrier.id];
-    const problems = predictionProblems(plan, carrier.id);
+    const problems = cellularRunProblems(plan, carrier.id);
     const current = Boolean(run?.jobId && cellularStampMatches(run.stamp, cellularStamp(plan, dasDesignInput(plan, carrier.id, null))));
     const ready = Boolean(run?.jobId && !problems.length && current);
     const state = !run?.jobId ? "missing" : !current ? "stale" : problems.length ? "unavailable" : "ready";
@@ -327,8 +328,17 @@ export async function buildCellularReportData({ project, settings, selection, pr
     for (const { carrier } of chosen) {
       progress(`Calculating link budget for ${carrierHeading(carrier)}`);
       let budget = { antennas: {}, errors: [], warnings: [] };
-      if (cables.length || [...nodes.values()].some((node) => node.dasType === "source")) {
-        try { budget = await evaluateDasBudget(JSON.stringify(dasBudgetInput(plan, carrier))); }
+      const readiness = rfReadiness(plan);
+      if (!readiness.ready) {
+        // a network the RF engine cannot evaluate gives no values, not estimated ones:
+        // the link budget is refused, other documents get lengths and the reasons
+        if (selection.reports.includes("link")) throw Error(`Link budget unavailable: ${readiness.problems.join(" ")}`);
+        budget = unavailableBudget(plan, carrier);
+        if (viewerBudget) data.viewerBudgetUnavailable = true;
+      } else if (cables.length || [...nodes.values()].some((node) => node.dasType === "source")) {
+        try {
+          budget = await evaluateDasBudget(JSON.stringify(dasBudgetInput(plan, carrier)));
+        }
         catch (error) {
           if (requiresBudget) throw error;
           budget = { antennas: {}, errors: [error.message], warnings: ["RF feed could not be evaluated"] };

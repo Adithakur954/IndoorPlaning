@@ -10,6 +10,7 @@
 
 import { addWalls, interiorPoint, isWallBound } from "./geometryTopology.js";
 import { inside, pointsOf } from "./geometry.js";
+import { remapCopiedCable, withFreshRadioUnitIds } from "../infra/cellular/radioUnits.js";
 
 const num = (v) => Number(v) || 0;
 const clone = (x) => JSON.parse(JSON.stringify(x));
@@ -139,12 +140,18 @@ export function pasteClipboard(plan, clip, { floorId, dx = 0, dz = 0, makeId }) 
     }),
   );
   const furniture = clip.furniture.map((f) => ({ ...clone(f), id: fresh(f.id), floorId, x: num(f.x) + dx, z: num(f.z) + dz }));
-  const sources = clip.sources.map((s) => ({ ...clone(s), id: fresh(s.id), floorId, x: num(s.x) + dx, z: num(s.z) + dz }));
+  // a copied BTS gets new radio unit and port ids; its copied cables follow them
+  const unitIds = new Map();
+  const portIds = new Map();
+  const sources = clip.sources.map((s) => {
+    const fresh_ = withFreshRadioUnitIds({ ...clone(s), id: fresh(s.id), floorId, x: num(s.x) + dx, z: num(s.z) + dz }, makeId);
+    fresh_.unitIds.forEach((v, k) => unitIds.set(k, v));
+    fresh_.portIds.forEach((v, k) => portIds.set(k, v));
+    return fresh_.part;
+  });
   const cables = clip.cables.map((c) => ({
-    ...clone(c),
+    ...remapCopiedCable(clone(c), ids, unitIds, portIds),
     id: fresh(c.id),
-    from: ids.get(c.from),
-    to: ids.get(c.to),
     ...(c.points ? { points: c.points.map((p) => ({ ...at(p), floorId: p.floorId === clip.floorId ? floorId : p.floorId })) } : {}),
   }));
   let next = {

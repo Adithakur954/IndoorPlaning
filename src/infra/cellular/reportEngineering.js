@@ -55,7 +55,7 @@ export function engineeringPath({ node, carrier, budget, catalogue, cablesById, 
       fromFloorId: cable?.fromNode?.floorId ?? component?.floorId, toFloorId: cable?.toNode?.floorId ?? component?.floorId,
       lengthBasis: step.kind === "cable" ? budget.cables?.[cable?.id]?.estimated ? "Estimated route" : cable?.lengthBasis : undefined,
       port: step.port || cable?.port, inputPort: step.inputPort || (step.kind === "cable" ? step.port || cable?.port : undefined),
-      destinationPort: step.kind === "cable" ? cable?.toNode?.kind === "cellular" ? "ant" : "in" : undefined,
+      destinationPort: step.kind === "cable" ? cable?.toPort || (cable?.toNode?.kind === "cellular" ? "ant" : "in") : undefined,
       lossDb, gainDb,
       inputPower: Number.isFinite(net) && Number.isFinite(step.powerAfterDbm) ? step.powerAfterDbm + net : undefined,
       cumulativeLoss: Number.isFinite(sourcePower) && Number.isFinite(step.powerAfterDbm) ? sourcePower - step.powerAfterDbm : undefined };

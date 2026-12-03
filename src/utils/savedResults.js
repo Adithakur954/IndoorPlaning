@@ -75,9 +75,9 @@ function comparableCellularInput(input) {
     gains: Object.fromEntries(Object.entries(input.gains).map(([carrier, values]) => [carrier, antennify(used(values))])),
     network: {
       ...input.network,
-      // a BTS's equipment record and radio units are documentation, not RF inputs
+      // a BTS's equipment record and radio units, and port names/notes, are documentation, not RF inputs
       // eslint-disable-next-line no-unused-vars
-      sources: input.network.sources.map(({ name, originalName, radioUnits, bts, ...node }) => Object.hasOwn(node, "antennaModelId")
+      sources: input.network.sources.map(({ name, originalName, radioUnits, bts, portSettings, rfPorts, ...node }) => Object.hasOwn(node, "antennaModelId")
         ? { ...node, antennaModelId: genericAntennaModelId(node.antennaModelId) } : node),
     },
     profile: { ...input.profile, patterns: antennify(used(input.profile.patterns), ({ model, ...pattern }) => pattern) },

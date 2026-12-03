@@ -102,3 +102,30 @@ test("IDA export and import keep every BTS configuration and radio unit, with th
   // and it is stored, not only returned
   assert.deepEqual(projectStore().get(imported.project.id).plan.sources, plan.sources);
 });
+
+test("IDA export and import keep physical port endpoints, port settings and radio unit ports", async () => {
+  const plan = {
+    schemaVersion: 2, projectType: "cellular", floors: [{ id: "f", name: "Ground", elevation: 0 }], rooms: [],
+    sources: [
+      { id: "bts", kind: "das", dasType: "source", name: "BTS-01", floorId: "f", x: 0, z: 0, powerDbm: {},
+        radioUnits: [{ id: "ru1", name: "RU-01", ports: [{ id: "ru1-p1", name: "P1", connector: "N female", enabled: false }, { id: "ru1-p3", name: "Sector B", maxPowerW: 40 }], portSeq: 3 }] },
+      { id: "com", kind: "das", dasType: "combiner", partId: "cm21", name: "COM-01", floorId: "f", x: 5, z: 0,
+        portSettings: { in2: { name: "From 3500", connector: "4.3-10 female" } } },
+      { id: "a1", kind: "cellular", name: "A1", floorId: "f", x: 9, z: 0, antennaModelId: "builtin-omni-siso", rfPorts: 2 },
+    ],
+    cellular: {
+      carriers: [], sectors: [{ id: "sector-1", name: "Sector 1" }],
+      cables: [
+        { id: "k1", from: "bts", fromUnitId: "ru1", port: "ru1-p3", to: "com", toPort: "in2", cableId: "1/2", extraM: 1, connectors: 2, points: [{ floorId: "f", x: 2, z: 1 }] },
+        { id: "k2", from: "com", port: "out", to: "a1", toPort: "ant2", cableId: "jumper", extraM: 0, connectors: 2 },
+      ],
+    },
+    savedResults: {},
+  };
+  projectStore().create({ id: "port-project", name: "Ports", plan, createdAt: "2026-01-01T00:00:00.000Z", updatedAt: "2026-01-02T00:00:00.000Z" });
+  const archive = await exportPortableProject("port-project", { mode: "design-only" });
+  const imported = await importPortableProject(archive.bytes, { conflict: "new" });
+  const stored = projectStore().get(imported.project.id).plan;
+  assert.deepEqual(stored.sources, plan.sources);
+  assert.deepEqual(stored.cellular.cables, plan.cellular.cables);
+});

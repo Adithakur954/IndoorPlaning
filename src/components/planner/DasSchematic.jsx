@@ -12,17 +12,17 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   DAS_TYPES,
+  cableEndsLabel,
   cablePortLabel,
-  cableProblem,
   changeDasType,
   dasCatalogue,
   dasEquipmentOptions,
   dasPlacementModel,
-  newCable,
   newDasPart,
-  orientCable,
   withoutLooseCables,
 } from "../../infra/cellular/das.js";
+import { buildConnection, componentPorts, withCable, withPartModel } from "../../infra/cellular/physicalPorts.js";
+import { CableEndpoints, PortManager, PortPicker } from "./PortControls.jsx";
 import { cellularOf } from "../../infra/cellular/model.js";
 import { btsNodeLines, radioUnitsOf } from "../../infra/cellular/radioUnits.js";
 import BtsConfigPanel from "./BtsConfigPanel.jsx";
@@ -418,7 +418,9 @@ export default function DasSchematic({ plan, mutate, uid, carrier, budget, onOpe
   const [addFloorId, setAddFloorId] = useState(plan.selectedFloorId || plan.floors[0]?.id);
   const [chosenOptions, setOptions] = useState({});
   const [connect, setConnect] = useState(false);
+  // connecting: the first end ({ componentId, port }) and the component whose port is being chosen
   const [first, setFirst] = useState(null);
+  const [pick, setPick] = useState(null); // { componentId, direction }
   const [selected, setSelected] = useState(null); // { type: "part" | "cable", id }
   const [focusedFeedId, setFocusedFeedId] = useState(null);
   const catalogue = useMemo(() => dasCatalogue(plan), [plan]);
@@ -531,34 +533,58 @@ export default function DasSchematic({ plan, mutate, uid, carrier, budget, onOpe
     setMessage?.(`${part.name} added to ${floorName(addTo)}. Move it to its place on the floor plan when ready.`);
   };
 
+  const usablePorts = (id, direction) =>
+    componentPorts(plan, id).filter((p) => p.enabled && !p.cableIds.length && (!direction || p.direction === direction || p.direction === "bidirectional"));
+  const opposite = (port) => (port.direction === "in" ? "out" : "in");
+  // both ends chosen: the cable runs from the output to the input
+  const connectPorts = (a, b) => {
+    const [from, to] = a.port.direction === "in" ? [b, a] : [a, b];
+    const built = buildConnection(
+      plan,
+      { componentId: from.componentId, radioUnitId: from.port.radioUnitId, portId: from.port.id },
+      { componentId: to.componentId, portId: to.port.id },
+      uid(),
+    );
+    setFirst(null);
+    setPick(null);
+    if (built.problem) {
+      setMessage?.(built.problem);
+      return;
+    }
+    const c = built.cable;
+    mutate((p) => withDesignPlan(withCable(p, c), { addCables: [c.id] }));
+    setSelected({ type: "cable", id: c.id });
+    if (built.check.warnings.length) setMessage?.(`Cable added. Check: ${built.check.warnings.slice(0, 2).join(" ")}`);
+  };
+  // a port chosen in the picker (or the only possible one)
+  const choosePort = (componentId, port) => {
+    if (!first) {
+      setFirst({ componentId, port });
+      setPick(null);
+      return;
+    }
+    connectPorts(first, { componentId, port });
+  };
   const clickNode = (id) => {
     if (!connect) {
       setFocusedFeedId(null);
       setSelected({ type: "part", id });
       return;
     }
-    if (!first) {
-      setFirst(id);
-      return;
-    }
-    if (first === id) {
+    if (first?.componentId === id) {
       setFirst(null);
+      setPick(null);
       return;
     }
-    const dir = orientCable(plan, first, id);
-    const problem = dir.problem || cableProblem(plan, dir.from, dir.to);
-    if (problem) {
-      setMessage?.(problem);
-      setFirst(null);
+    const direction = first ? opposite(first.port) : null;
+    const choices = usablePorts(id, direction);
+    if (!choices.length) {
+      setMessage?.(`${nameOf(id)} has no free ${direction === "in" ? "input" : direction === "out" ? "output" : "port"}.`);
       return;
     }
-    const c = newCable(plan, dir.from, dir.to, uid());
-    mutate((p) => {
-      const cur = cellularOf(p);
-      return withDesignPlan({ ...p, cellular: { ...(p.cellular || {}), ...cur, cables: [...cur.cables, c] } }, { addCables: [c.id] });
-    });
-    setFirst(null);
-    setSelected({ type: "cable", id: c.id });
+    // one possible port: no question; several: the port picker beside the plan
+    if (choices.length === 1) choosePort(id, choices[0]);
+    else setPick({ componentId: id, direction });
   };
 
   // a part turned into another kind (e.g. a BTS that should be a shaft); its cables stay
@@ -574,6 +600,15 @@ export default function DasSchematic({ plan, mutate, uid, carrier, budget, onOpe
     });
   };
   const updatePart = (id, patch) => mutate((p) => ({ ...p, sources: p.sources.map((s) => (s.id === id ? { ...s, ...patch } : s)) }));
+  // another model keeps every connected port, or is refused
+  const setModel = (id, modelId) => {
+    const r = withPartModel(plan, id, modelId);
+    if (r.problem) {
+      setMessage?.(r.problem);
+      return;
+    }
+    mutate((p) => withPartModel(p, id, modelId).plan || p);
+  };
   const updateCable = (id, patch) =>
     mutate((p) => {
       const cur = cellularOf(p);
@@ -719,10 +754,15 @@ export default function DasSchematic({ plan, mutate, uid, carrier, budget, onOpe
           onClick={() => {
             setConnect((v) => !v);
             setFirst(null);
+            setPick(null);
           }}
-          title="Join two parts or a part and an antenna with a cable"
+          title="Join two ports with a cable: click a part, choose its port, then the other part and its port"
         >
-          ⌇ {connect ? (first ? `From ${nameOf(first)}: click the other end` : "Click the first end") : "Connect"}
+          ⌇ {connect
+            ? first
+              ? `From ${nameOf(first.componentId)} ${first.port.unitName ? `${first.port.unitName} ` : ""}${first.port.name}: click the other end`
+              : "Click the first end"
+            : "Connect"}
         </button>
         <button type="button" onClick={autoArrange} disabled={!hasDragged} title="Put every part back in its floor band (the floor plans are not changed)">
           ▦ Auto arrange
@@ -824,7 +864,7 @@ export default function DasSchematic({ plan, mutate, uid, carrier, budget, onOpe
                     setSelected({ type: "cable", id: c.id });
                   }}
                 >
-                  <title>{`${feedName(fedBy)} · ${nameOf(c.from)}${label ? ` (${label})` : ""} → ${nameOf(c.to)} · ${length}`}</title>
+                  <title>{`${feedName(fedBy)} · ${cableEndsLabel(plan, c)} · ${length}`}</title>
                   <path d={d} fill="none" stroke="transparent" strokeWidth={10} />
                   <path d={d} fill="none" stroke="#fff" strokeWidth={strokeWidth + 3} pointerEvents="none" />
                   <path d={d} fill="none" stroke={color} strokeWidth={strokeWidth} strokeDasharray={lane.cross ? "7 4" : undefined} pointerEvents="none" />
@@ -852,7 +892,7 @@ export default function DasSchematic({ plan, mutate, uid, carrier, budget, onOpe
                 : rus
                   ? `${rus} radio unit${rus === 1 ? "" : "s"}`
                   : partChoices(s.dasType)?.[s.partId]?.name || DAS_TYPES[s.dasType]?.label;
-              const on = (selected?.type === "part" && selected.id === s.id) || first === s.id;
+              const on = (selected?.type === "part" && selected.id === s.id) || first?.componentId === s.id || pick?.componentId === s.id;
               const pw = powerAt(s);
               const lines = nodeLines(s);
               const h = nodeHeight(s);
@@ -913,7 +953,23 @@ export default function DasSchematic({ plan, mutate, uid, carrier, budget, onOpe
           )}
         </div>
 
-        {(part || cable) && (
+        {connect && pick && (
+          <aside className="das-schematic-inspector" aria-label="Choose a port">
+            <h4>{nameOf(pick.componentId)}</h4>
+            <p className="das-inspector-note">
+              {first
+                ? `Connect ${nameOf(first.componentId)} ${first.port.unitName ? `${first.port.unitName} ` : ""}${first.port.name} to which ${pick.direction === "in" ? "input" : "output"}?`
+                : "Start the cable at which port?"}
+            </p>
+            <PortPicker plan={plan} componentId={pick.componentId} direction={pick.direction} onPick={(port) => choosePort(pick.componentId, port)} />
+            <div className="das-inspector-actions">
+              <button type="button" onClick={() => { setPick(null); if (!first) setFirst(null); }}>
+                Cancel
+              </button>
+            </div>
+          </aside>
+        )}
+        {!(connect && pick) && (part || cable) && (
           <aside className="das-schematic-inspector">
             {part && (
               <>
@@ -938,9 +994,9 @@ export default function DasSchematic({ plan, mutate, uid, carrier, budget, onOpe
                 {part.kind === "das" && partChoices(part.dasType) && (
                   <label>
                     Type
-                    <select value={part.partId || ""} onChange={(e) => updatePart(part.id, { partId: e.target.value })}>
+                    <select value={part.partId || ""} onChange={(e) => setModel(part.id, e.target.value)}>
                       {dasEquipmentOptions(plan, part.dasType, part.partId).map((c) => (
-                        <option key={c.id} value={c.id}>
+                        <option key={c.id} value={c.id} disabled={c.id !== part.partId && Boolean(withPartModel(plan, part.id, c.id).problem)}>
                           {c.model || c.name}
                         </option>
                       ))}
@@ -951,6 +1007,7 @@ export default function DasSchematic({ plan, mutate, uid, carrier, budget, onOpe
                   <BtsConfigPanel
                     plan={plan}
                     part={part}
+                    mutate={mutate}
                     onChange={(next) => mutate((p) => ({ ...p, sources: p.sources.map((s) => (s.id === part.id ? next : s)) }))}
                     settingsContent={carrier ? <Field label={`Output power (${carrier.name || carrier.band}), dBm`}
                       type="number" value={part.powerDbm?.[carrier.id] ?? part.defaultPowerDbm ?? 43}
@@ -969,6 +1026,18 @@ export default function DasSchematic({ plan, mutate, uid, carrier, budget, onOpe
                   </select>
                 </label>
                 {powerAt(part) != null && <p className="das-inspector-note">{part.kind === "cellular" ? "Port power" : "Input"}: {fmt(powerAt(part))}</p>}
+                <PortManager
+                  plan={plan}
+                  componentId={part.id}
+                  mutate={mutate}
+                  onConnect={(port) => {
+                    setConnect(true);
+                    setPick(null);
+                    setFirst({ componentId: part.id, port });
+                    setMessage?.(`From ${part.name} ${port.unitName ? `${port.unitName} ` : ""}${port.name}: click the other end.`);
+                  }}
+                  onLocate={(id) => setSelected({ type: "part", id })}
+                />
                 <div className="das-inspector-actions">
                   <button type="button" onClick={() => onOpenFloor?.(part.floorId, part.id)}>
                     Show on floor
@@ -985,9 +1054,7 @@ export default function DasSchematic({ plan, mutate, uid, carrier, budget, onOpe
             {cable && (
               <>
                 <h4>Cable</h4>
-                <p className="das-inspector-note">
-                  {nameOf(cable.from)} {cablePortLabel(plan, cable) && `(${cablePortLabel(plan, cable)})`} → {nameOf(cable.to)}
-                </p>
+                <CableEndpoints plan={plan} cable={cable} mutate={mutate} onLocate={(id) => setSelected({ type: "part", id })} />
                 <p className="das-inspector-note">Feed · {feedName(cableFeeds.get(cable.id))}</p>
                 <label>
                   Cable
