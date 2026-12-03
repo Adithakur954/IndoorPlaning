@@ -79,7 +79,7 @@ export default function SettingsPanel({
       </section>
       <section className="panel">
         <h2>Materials</h2>
-        <MaterialsEditor plan={plan} mutate={mutate} />
+          <MaterialsEditor plan={plan} mutate={mutate} workspace={workspace} />
       </section>
       {workspace === "cellular" && cellular && (
         <section className="panel">

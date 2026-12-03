@@ -12,6 +12,9 @@ test("source graph retains configured branches, ports and shared physical nodes"
   assert.deepEqual(result.layouts[0].nodes.map((n) => n.id), ["bts", "comb", "split", "a1", "a2"]);
   assert.equal(result.layouts[0].edges.find((e) => e.id === "c4").outputLabel, "Out 2");
   assert.equal(result.layouts[0].terminals.length, 2);
+  assert.deepEqual(result.layouts[0].terminals.map((antenna) => antenna.id), ["a1", "a2"]);
+  assert.equal(result.layouts[0].terminals.every((antenna) => typeof antenna === "object"), true);
+  assert.deepEqual(result.networks[0].terminals.map((antenna) => antenna.id), ["a1", "a2"]);
   assert.deepEqual(result.disconnected, []);
 });
 
@@ -40,4 +43,13 @@ test("cycle nodes and unresolved endpoint cables remain visible to report diagno
   const result = sourceNetworkLayouts(nodes, [cable("a", "bts", "p1"), cable("b", "p1", "p2"), cable("c", "p2", "p1"), cable("bad", "ghost", "p2")]);
   assert.deepEqual(result.layouts[0].cyclic, ["p1", "p2"]);
   assert.deepEqual(result.invalidEdges.map((e) => e.id), ["bad"]);
+});
+
+test("large antenna inventories count reached antenna records instead of terminal IDs", () => {
+  const antennas = Array.from({ length: 127 }, (_, i) => node(`antenna-${i + 1}`, null, "cellular"));
+  const parts = [node("bts", "source"), node("splitter", "splitter"), ...antennas];
+  const cables = [cable("head", "bts", "splitter"), ...antennas.map((antenna, i) => cable(`branch-${i + 1}`, "splitter", antenna.id, `out${i + 1}`))];
+  const graph = sourceNetworkLayouts(parts, cables);
+  assert.equal(graph.layouts[0].terminals.length, 127);
+  assert.equal(graph.layouts[0].terminals.every((antenna) => antenna.kind === "cellular"), true);
 });

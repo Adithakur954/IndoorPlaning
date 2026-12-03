@@ -27,3 +27,16 @@
   the installer and double-click flow still need validation on Windows.
 - The computer-use bridge was unavailable during this pass, so no manual
   screenshot review at multiple window sizes was completed.
+
+## Cellular project-wide navigation — 2026-12-03
+
+- Floor navigation is hidden on project-wide Settings, Network & RF, while the
+  report dialog is open, and while the DAS part catalogue is open. The selected
+  floor remains stored in the project plan.
+- The design editor, DAS schematic, data panel, and their local state remain
+  mounted while switching planner tabs; hidden views do not discard camera or
+  editor selection state.
+- Cellular wall-material defaults now offer the project's configured carrier
+  frequencies. Wi-Fi retains its existing 2.4, 5 and 6 GHz reference choices.
+- Production build passed. Computer-use visual inspection could not run because
+  the Windows computer-use native pipe and browser host are unavailable here.

@@ -7,6 +7,7 @@
 // the parts table (all part types, sorted by its `type` column) or the cable
 // table. The file's header says which, so any window can import either.
 import React, { useEffect, useRef, useState } from "react";
+import { Pencil } from "lucide-react";
 import { DEFAULT_CATALOGUE } from "../../infra/cellular/engine/catalogue.js";
 import { couplerTapLossDb, couplerThroughLossDb, lossAtFrequency, splitterLossDb } from "../../infra/cellular/engine/passive.js";
 import { connectorOf, dasCatalogue } from "../../infra/cellular/das.js";
@@ -79,7 +80,14 @@ function propertiesOf(type, part, carrierMHz) {
     rf.push(["Outputs", `${part.ways}`]);
     rf.push(["Loss per output", `${fmt(splitterLossDb(part))} dB`]);
     rf.push(["  of which the even split", `${fmt(10 * Math.log10(part.ways))} dB`]);
-    rf.push(["  of which the part's own loss", `${fmt(part.excessLossDb)} dB`]);
+    const ownLoss = Number.isFinite(part.excessLossDb)
+      ? part.excessLossDb
+      : Number.isFinite(part.datasheetInsertionLossDb)
+        ? part.datasheetInsertionLossDb - 10 * Math.log10(part.ways)
+        : Number.isFinite(part.insertionLossDb)
+          ? part.insertionLossDb - 10 * Math.log10(part.ways)
+          : 0;
+    rf.push(["  of which the part's own loss", `${fmt(ownLoss)} dB`]);
   }
   if (type === "coupler") {
     rf.push(["Coupling (tap output)", `${fmt(couplerTapLossDb(part))} dB`]);
@@ -202,6 +210,8 @@ export default function PartPickerDialog({ tool, value, extras, plan, mutate, ca
   const [chosen, setChosen] = useState(parts.some((p) => p.id === value) ? value : parts[0]?.id);
   const [connectors, setConnectors] = useState(extras?.connectors ?? 2);
   const [extraM, setExtraM] = useState(extras?.extraM ?? 0);
+  const [editValues, setEditValues] = useState(null);
+  const [editError, setEditError] = useState("");
   const makers = [...new Set(parts.filter((p) => !p.auto).map(manufacturerOf))];
   const shown = parts.filter(
     (p) =>
@@ -210,6 +220,83 @@ export default function PartPickerDialog({ tool, value, extras, plan, mutate, ca
   );
   const part = parts.find((p) => p.id === chosen);
   const builtIn = (id) => Boolean(DEFAULT_CATALOGUE[group]?.[id]);
+  const projectPart = Boolean(cellularOf(plan).catalogue[group]?.[part?.id]);
+  const editableFields = type === "splitter"
+    ? ["model", "name", "manufacturer", "source", "freqMinMHz", "freqMaxMHz", "maxPowerW", "ways", "datasheetInsertionLossDb"]
+    : type === "coupler"
+      ? ["model", "name", "manufacturer", "source", "freqMinMHz", "freqMaxMHz", "maxPowerW", "couplingDb", "tapLossDb", "throughLossDb"]
+      : type === "combiner"
+        ? ["model", "name", "manufacturer", "source", "freqMinMHz", "freqMaxMHz", "maxPowerW", "inputs", "outputs", "lossDb"]
+        : type === "riser"
+          ? ["model", "name", "manufacturer", "source", "freqMinMHz", "freqMaxMHz", "maxPowerW", "lossDb"]
+          : ["model", "name", "manufacturer", "source", "maxPowerW", "fixedLengthM", "lossDbPer100m"];
+  const openEdit = () => {
+    setEditValues(Object.fromEntries(editableFields.map((key) => [key,
+      key === "lossDbPer100m" ? (part.lossDbPer100m || []).map(({ freqMHz, loss }) => `${freqMHz}: ${loss}`).join("\n") : part[key] ?? ""]
+    )));
+    setEditError("");
+  };
+  const saveEdited = (mode) => {
+    const next = { ...part, ...editValues };
+    for (const key of editableFields) {
+      if (["model", "name", "manufacturer", "source", "lossDbPer100m"].includes(key)) continue;
+      if (editValues[key] === "") { delete next[key]; continue; }
+      const value = Number(editValues[key]);
+      if (!Number.isFinite(value) || value < 0) return setEditError(`${key} must be zero or greater.`);
+      next[key] = value;
+    }
+    for (const key of ["model", "name", "source"])
+      if (!String(editValues[key] || "").trim()) return setEditError(`${key} is required.`);
+    for (const key of ["maxPowerW", "freqMinMHz", "freqMaxMHz", "fixedLengthM"])
+      if (next[key] != null && !(next[key] > 0)) return setEditError(`${key} must be above zero.`);
+    if (next.freqMinMHz != null && next.freqMaxMHz != null && next.freqMinMHz >= next.freqMaxMHz)
+      return setEditError("Minimum frequency must be below maximum frequency.");
+    if (type === "splitter") {
+      const ideal = 10 * Math.log10(next.ways);
+      if (!Number.isInteger(next.ways) || next.ways < 2 || next.ways > 16) return setEditError("Splitter outputs must be a whole number from 2 to 16.");
+      if (!Number.isFinite(next.datasheetInsertionLossDb) || next.datasheetInsertionLossDb < ideal - 0.05) return setEditError(`Total insertion loss must be at least ${ideal.toFixed(1)} dB, including the even split.`);
+      next.excessLossDb = Math.max(0, next.datasheetInsertionLossDb - ideal);
+    }
+    if (type === "coupler" && !(next.couplingDb > 0 && next.couplingDb <= 40 && next.tapLossDb >= 0 && next.throughLossDb >= 0)) return setEditError("Enter valid, independent tap and through losses and a coupling value from 0 to 40 dB.");
+    if (type === "combiner" && (![next.inputs, next.outputs].every((n) => Number.isInteger(n) && n >= 1 && n <= 8))) return setEditError("Combiner port counts must be whole numbers from 1 to 8.");
+    if (type === "cable") {
+      const rows = String(editValues.lossDbPer100m || "").split(/\r?\n/).map((line) => line.trim()).filter(Boolean).map((line) => line.split(/[:,\s]+/).filter(Boolean).map(Number));
+      if (rows.length < 2 || rows.some(([f, loss]) => !(f > 0 && loss >= 0) || !Number.isFinite(f + loss))) return setEditError("Enter at least two frequency:loss rows, one per line, using dB per 100 m.");
+      next.lossDbPer100m = rows.map(([freqMHz, loss]) => ({ freqMHz, loss })).sort((a, b) => a.freqMHz - b.freqMHz);
+      if (next.lossDbPer100m.some((row, i, all) => i && row.freqMHz <= all[i - 1].freqMHz)) return setEditError("Cable frequencies must be unique.");
+    }
+    if (mode === "update") {
+      const nodes = (plan.sources || []).filter((node) => node.kind === "das" && node.partId === part.id);
+      const cableIssues = cellularOf(plan).cables.flatMap((cable) => {
+        if (!nodes.some((node) => node.id === cable.from)) return [];
+        const port = String(cable.port || "out1").toLowerCase();
+        const match = /^out(\d+)$/.exec(port);
+        const invalid = type === "splitter" ? Boolean(match && Number(match[1]) > next.ways)
+          : type === "combiner" ? Boolean(match && Number(match[1]) > next.outputs)
+            : type === "coupler" ? !["through", "tap"].includes(port) : false;
+        return invalid ? [`${cable.id} uses ${cable.port || "an output"}`] : [];
+      });
+      if (cableIssues.length) return setEditError(`This update would invalidate connected ports: ${cableIssues.slice(0, 4).join(", ")}. Save as a new model or repair these connections first.`);
+    }
+    const now = new Date().toISOString();
+    if (mode === "new") next.id = `custom-${globalThis.crypto?.randomUUID?.() || `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`}`;
+    next.revision = mode === "update" ? Number(part.revision || 0) + 1 : 1;
+    next.updatedAt = now;
+    next.source = String(editValues.source || "").trim();
+    next.imported = true;
+    mutate((p) => {
+      const c = cellularOf(p);
+      return { ...p, cellular: { ...c, prediction: undefined,
+        catalogue: { ...c.catalogue, [group]: { ...c.catalogue[group], [next.id]: next } } } };
+    });
+    setChosen(next.id);
+    setEditValues(null);
+    setEditError("");
+  };
+  const useForProject = () => {
+    const copy = { ...part, imported: true, source: part.source || "Built-in equipment profile", revision: 1, updatedAt: new Date().toISOString() };
+    mutate((p) => { const c = cellularOf(p); return { ...p, cellular: { ...c, prediction: undefined, catalogue: { ...c.catalogue, [group]: { ...c.catalogue[group], [part.id]: copy } } } }; });
+  };
   const inUse = (id) =>
     type === "cable"
       ? cellularOf(plan).cables.some((c) => c.cableId === id)
@@ -227,7 +314,7 @@ export default function PartPickerDialog({ tool, value, extras, plan, mutate, ca
       const rows = /\.xlsx$/i.test(file.name) ? await excelRows(await file.arrayBuffer()) : parseCsv(await file.text());
       const result = partsFromRows(rows, file.name, catalogue);
       if (result.count) {
-        mutate((p) => ({ ...p, cellular: addImportedParts(cellularOf(p), result.parts) }));
+        mutate((p) => ({ ...p, cellular: { ...addImportedParts(cellularOf(p), result.parts), prediction: undefined } }));
         const mine = Object.values(result.parts[group] || {});
         if (mine.length) setChosen(mine[0].id);
       }
@@ -244,7 +331,7 @@ export default function PartPickerDialog({ tool, value, extras, plan, mutate, ca
     mutate((p) => {
       const c = cellularOf(p);
       const { [id]: _gone, ...rest } = c.catalogue[group] || {}; // eslint-disable-line no-unused-vars
-      return { ...p, cellular: { ...c, catalogue: { ...c.catalogue, [group]: rest } } };
+      return { ...p, cellular: { ...c, prediction: undefined, catalogue: { ...c.catalogue, [group]: rest } } };
     });
   const pick = (id) => onPick(id, type === "cable" ? { connectors, extraM } : undefined);
   const ok = (e) => {
@@ -369,6 +456,31 @@ export default function PartPickerDialog({ tool, value, extras, plan, mutate, ca
           <section className="part-picker-right" aria-label="Properties">
             {part ? (
               <>
+                {editValues ? (
+                  <div className="pp-edit-values" aria-label="Edit equipment values">
+                    <strong>Edit values · {part.model || part.name}</strong>
+                    <div className="pp-edit-fields">
+                      {editableFields.map((key) => (
+                        <label key={key}>
+                          <span>{key === "datasheetInsertionLossDb" ? "Total insertion loss per output (dB)" : key === "lossDbPer100m" ? "Loss table (MHz: dB per 100 m)" : key.replace(/([A-Z])/g, " $1").replace(/^./, (c) => c.toUpperCase())}</span>
+                          {key === "lossDbPer100m" ? (
+                            <textarea rows={7} value={editValues[key]} onChange={(e) => setEditValues((old) => ({ ...old, [key]: e.target.value }))} />
+                          ) : (
+                            <input type={/[A-Z]Db$|MHz$|PowerW$|LengthM$|ways$|inputs$|outputs$|lossDb$/.test(key) ? "number" : "text"}
+                              step="any" value={editValues[key]} onChange={(e) => setEditValues((old) => ({ ...old, [key]: e.target.value }))} />
+                          )}
+                        </label>
+                      ))}
+                    </div>
+                    {editError && <p className="pp-report has-errors" role="alert">{editError}</p>}
+                    <div className="pp-edit-actions">
+                      <button type="button" onClick={() => saveEdited("new")}>Save as New Model</button>
+                      <button type="button" disabled={!projectPart} onClick={() => saveEdited("update")}>Update Custom Model</button>
+                      <button type="button" onClick={() => setEditValues(null)}>Done</button>
+                    </div>
+                  </div>
+                ) : (
+                  <>
                 <div className="pp-title">
                   <strong>{part.model || part.name}</strong>
                   <span>{part.auto ? "" : manufacturerOf(part)}</span>
@@ -395,6 +507,11 @@ export default function PartPickerDialog({ tool, value, extras, plan, mutate, ca
                     </button>
                   </div>
                 )}
+                <div className="pp-edit-actions">
+                  <button type="button" disabled={part.auto} onClick={openEdit}><Pencil size={14} aria-hidden="true" /> Edit Values</button>
+                  {builtIn(part.id) && !projectPart && <button type="button" onClick={useForProject}>Use for This Project</button>}
+                  {builtIn(part.id) && projectPart && <button type="button" onClick={() => removeImported(part.id)}>Reset to Defaults</button>}
+                </div>
                 <table className="pp-props">
                   {propertiesOf(type, part, carrierMHz).map(([section, rows]) => (
                     <tbody key={section}>
@@ -443,6 +560,8 @@ export default function PartPickerDialog({ tool, value, extras, plan, mutate, ca
                     </tbody>
                   )}
                 </table>
+                  </>
+                )}
               </>
             ) : (
               <p className="hint">Choose a model on the left.</p>

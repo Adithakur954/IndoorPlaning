@@ -6,6 +6,20 @@
 **Checkout:** `0be480f89d3eb9a7fd1733aae890467fe3a811cc`; its parent is `2a877820c0049cdebc847b2409402ccbf4336c6c`.
 **Working tree:** continuation includes the DAS route work from the prior checkpoint and the curved-wall control milestone recorded below.
 
+## Cellular engineering drawing continuity — 2026-12-03
+
+- The report's physical network traversal now carries full endpoint records into
+  drawing and allocation consumers, and the detailed RF schematic is oriented
+  vertically from source/headend toward downstream devices and antennas. Cable
+  routes, port labels, shared-node references, and configured topology remain
+  based on the project graph.
+- The separate floor/elevation trunking diagram continues to show configured
+  inter-floor feeder runs and their lengths.
+- Source changes and broad JavaScript regression/build checks are recorded in
+  `REPORT_IMPLEMENTATION_STATUS.md`. Visual PDF review remains pending: the
+  supplied sample was not present and local screenshot/rasterization tools were
+  unavailable during this pass.
+
 ## Completed milestone: implementation recovery and validation
 
 - Reconciled the older roadmap with current source and tests. Existing topology, edit history, CAD wall tools, multi-floor helpers, floor slabs/ceilings, DAS view and cable route behavior are documented in `CAD_GEOMETRY_ROADMAP.md`.

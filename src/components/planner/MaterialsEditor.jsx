@@ -6,6 +6,7 @@ import {
   defaultLossDb,
   ituProperties,
 } from "../../utils/materialModel.js";
+import { cellularOf } from "../../infra/cellular/model.js";
 
 const REFERENCE = { "2.4 GHz": 2437, "5 GHz": 5180, "6 GHz": 6175 };
 
@@ -32,10 +33,21 @@ function NumberInput({ value, onCommit, min, step = "0.01" }) {
 }
 
 // Manual wall-material settings. Empty fields keep the ITU-R P.2040 defaults.
-export default function MaterialsEditor({ plan, mutate }) {
+export default function MaterialsEditor({ plan, mutate, workspace = "wifi" }) {
   const [reference, setReference] = useState("5 GHz");
   const unit = useMeasurementUnit();
-  const freq = REFERENCE[reference];
+  const cellularCarriers = workspace === "cellular"
+    ? cellularOf(plan).carriers.filter((carrier) => Number.isFinite(Number(carrier.freqMHz)) && Number(carrier.freqMHz) > 0)
+    : [];
+  const options = cellularCarriers.length
+    ? cellularCarriers.map((carrier, index) => ({
+        id: carrier.id || `${carrier.operator || carrier.name || "carrier"}-${index}`,
+        label: `${carrier.operator || carrier.operatorName || carrier.name || "Carrier"} · ${carrier.freqMHz} MHz`,
+        freq: Number(carrier.freqMHz),
+      }))
+    : Object.entries(REFERENCE).map(([label, freq]) => ({ id: label, label, freq }));
+  const activeOption = options.find((option) => option.id === reference) || options[0];
+  const freq = activeOption.freq;
   const wallT = Number(plan.wallThickness) || 0.2;
   const overrides = plan.materialOverrides || {};
 
@@ -62,11 +74,11 @@ export default function MaterialsEditor({ plan, mutate }) {
       <label className="field">
         <span>Show defaults for</span>
         <select
-          value={reference}
+          value={activeOption.id}
           onChange={(e) => setReference(e.target.value)}
         >
-          {Object.keys(REFERENCE).map((r) => (
-            <option key={r}>{r}</option>
+          {options.map((option) => (
+            <option key={option.id} value={option.id}>{option.label}</option>
           ))}
         </select>
       </label>

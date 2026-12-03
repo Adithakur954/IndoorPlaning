@@ -2649,6 +2649,7 @@ export default function PlannerPage() {
   };
   const [imageBusy, setImageBusy] = useState(false);
   const [cellularReportsOpen, setCellularReportsOpen] = useState(false);
+  const [catalogueDialogOpen, setCatalogueDialogOpen] = useState(false);
   const captureReportProject = async () => {
     clearTimeout(saveTimer.current);
     const v = ++version.current;
@@ -3515,7 +3516,7 @@ Cancel: ${what} of the optimised design instead.`,
               compareBusy={compareBusy}
             />
           )}
-          <div className="floor-tabs" role="tablist" aria-label="Floors">
+          {!(tab === "settings" || tab === "network" || cellularReportsOpen || catalogueDialogOpen) && <div className="floor-tabs" role="tablist" aria-label="Floors">
             <div className="floor-tabs-scroll" ref={floorTabsRef}>
               {workspace === "cellular" && (
                 <button
@@ -3562,7 +3563,7 @@ Cancel: ${what} of the optimised design instead.`,
                 ›
               </button>
             </div>
-          </div>
+          </div>}
           <main className={`main ${tab === "design" ? "main-editor" : ""}`}>
             {message && (
               <div className="notice" role="status">
@@ -3575,8 +3576,10 @@ Cancel: ${what} of the optimised design instead.`,
                 Processing floor plan or session…
               </div>
             )}
-            {tab === "design" && !showPlan && <DesignPanel {...panelProps} />}
-            {showPlan && (
+            <div hidden={tab !== "design" || showPlan}>
+              <DesignPanel {...panelProps} onCatalogueDialogChange={setCatalogueDialogOpen} />
+            </div>
+            <div hidden={!showPlan}>
               <DasSchematic
                 plan={plan}
                 mutate={mutate}
@@ -3590,7 +3593,7 @@ Cancel: ${what} of the optimised design instead.`,
                   if (sourceId) selectEntity({ type: "source", id: sourceId });
                 }}
               />
-            )}
+            </div>
             {tab === "network" && <NetworkPanel {...panelProps} />}
             {/* kept mounted while hidden: a floor-plan reading carries on when another tab is opened */}
             <div hidden={tab !== "data"}>

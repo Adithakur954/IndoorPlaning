@@ -144,6 +144,7 @@ export default function DesignPanel({
   cablePick = null,
   cableStartPort = null,
   chooseCableEnd,
+  onCatalogueDialogChange,
 }) {
   const unit = useMeasurementUnit();
   // the Splitter, Coupler, Combiner, Riser and Cable tools open the "Select part" window
@@ -151,6 +152,10 @@ export default function DesignPanel({
   useEffect(() => {
     setPartDialog(Boolean(PART_TYPES[tool]));
   }, [tool]);
+  useEffect(() => {
+    onCatalogueDialogChange?.(partDialog);
+    return () => onCatalogueDialogChange?.(false);
+  }, [partDialog, onCatalogueDialogChange]);
   // the wall waiting for a click on the 2D plan that says where to split it
   const [splitPick, setSplitPick] = useState(null);
   // walls lit on the plan while the pointer is on a button that uses them

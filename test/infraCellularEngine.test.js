@@ -120,6 +120,8 @@ test("coupler and splitter losses follow the power split", () => {
   near(couplerIdealThroughLossDb(15), 0.1396, 0.0005, "15 dB");
   near(splitterLossDb({ ways: 2 }), 3.0103, 0.0005);
   near(splitterLossDb({ ways: 3, excessLossDb: 0.3 }), 4.7712 + 0.3, 0.0005);
+  near(splitterLossDb({ ways: 2, insertionLossDb: 3.4 }), 3.4, 1e-9, "legacy insertion loss is total per output");
+  near(splitterLossDb({ ways: 2, datasheetInsertionLossDb: 3.4, excessLossDb: 0.3897 }), 3.4, 1e-9, "datasheet total takes precedence over a rounded excess field");
   assert.throws(() => couplerIdealThroughLossDb(0), /above 0 dB/);
 });
 

@@ -4145,6 +4145,27 @@ p.warn {
   padding: 4px 8px;
   font-size: 13px;
 }
+.pp-edit-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 8px 0;
+}
+.pp-edit-actions button {
+  padding: 5px 8px;
+  border: 1px solid #d6e0dc;
+  border-radius: 5px;
+  background: #fff;
+  color: #255f5b;
+  font-size: 12px;
+}
+.pp-edit-actions button:disabled { opacity: .45; cursor: not-allowed; }
+.pp-edit-values { display: grid; gap: 8px; }
+.pp-edit-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 7px 10px; max-height: 420px; overflow: auto; }
+.pp-edit-fields label { display: grid; gap: 3px; min-width: 0; color: #53645f; font-size: 12px; }
+.pp-edit-fields label:has(textarea) { grid-column: 1 / -1; }
+.pp-edit-fields input, .pp-edit-fields textarea { box-sizing: border-box; width: 100%; min-width: 0; padding: 5px 7px; border: 1px solid #d6e0dc; border-radius: 4px; font-size: 13px; font-family: inherit; }
+.pp-edit-fields textarea { resize: vertical; font-family: ui-monospace, monospace; }
 
 .cable-bends .cable-mid,
 .cable-bends .cable-bend {

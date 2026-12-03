@@ -62,5 +62,12 @@ export const couplerThroughLossDb = (coupler) =>
     : couplerIdealThroughLossDb(coupler.couplingDb) + excess(coupler);
 
 // Equal splitter with n outputs: each output gets 1/n of the power.
-export const splitterLossDb = (splitter) =>
-  10 * Math.log10(splitter.ways) + excess(splitter);
+export const splitterLossDb = (splitter) => {
+  const evenSplitDb = 10 * Math.log10(splitter.ways);
+  // Imported insertion_loss_db and legacy insertionLossDb fields describe the
+  // total loss per output. New catalogue entries store the excess separately.
+  if (Number.isFinite(splitter.datasheetInsertionLossDb)) return splitter.datasheetInsertionLossDb;
+  if (Number.isFinite(splitter.insertionLossDb) && !Number.isFinite(splitter.excessLossDb))
+    return splitter.insertionLossDb;
+  return evenSplitDb + Number(splitter.excessLossDb || 0);
+};

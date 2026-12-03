@@ -3,6 +3,7 @@
 // plan.cellular and the cellular antennas only; Wi-Fi APs, the Wi-Fi prediction
 // and the optimiser are never touched.
 import React, { useRef, useState } from "react";
+import { Pencil } from "lucide-react";
 import Field from "../ui/Field.jsx";
 import { timeLabel } from "../../utils/savedResults.js";
 import {
@@ -17,7 +18,7 @@ import {
   subcarrierSpacingsFor,
 } from "../../infra/cellular/bands.js";
 import { bandEntry, bandProblems, patternFileFor } from "../../infra/cellular/antennaPattern.js";
-import { parseCatalogue, withPatternFile } from "../../infra/cellular/catalogueImport.js";
+import { parseCatalogue, validateAntenna, withPatternFile } from "../../infra/cellular/catalogueImport.js";
 import { AntennaFeed } from "./DasInspector.jsx";
 import DasOptimizer from "./DasOptimizer.jsx";
 import PredictionWorkspace from "./PredictionWorkspace.jsx";
@@ -78,6 +79,7 @@ export default function CellularPanel({ plan, mutate, cellular, floorId, selecte
   const reportLegend = reportRsrpLegend(carrier);
   const rsrpLegend = rsrpLegendFor(plan, carrier?.id);
   const [catalogueNote, setCatalogueNote] = useState(null);
+  const [antennaEdit, setAntennaEdit] = useState(null);
   const catalogueInput = useRef(null);
   const patternInput = useRef(null);
   const [patternTarget, setPatternTarget] = useState(null);
@@ -156,6 +158,44 @@ export default function CellularPanel({ plan, mutate, cellular, floorId, selecte
       setCatalogueNote({ error: e.message });
     }
   };
+  const openAntennaEdit = (model) => setAntennaEdit({
+    id: model.id,
+    values: {
+      name: model.name || "", vendor: model.vendor || "", model: model.model || "",
+      type: model.type || "other", polarization: model.polarization || "",
+      maxPowerW: model.maxPowerW ?? "", source: model.source || "",
+      bands: JSON.stringify(model.bands || [], null, 2),
+    },
+    error: "",
+  });
+  const saveAntennaEdit = (model, mode) => {
+    let bands;
+    try { bands = JSON.parse(antennaEdit.values.bands); }
+    catch (error) { setAntennaEdit((old) => ({ ...old, error: `Band rows must be valid JSON: ${error.message}` })); return; }
+    const id = mode === "new" ? `custom-ant-${globalThis.crypto?.randomUUID?.() || Date.now().toString(36)}` : model.id;
+    const checked = validateAntenna({ ...model, ...antennaEdit.values, bands, id }, 0);
+    if (checked.errors.length) { setAntennaEdit((old) => ({ ...old, error: checked.errors.slice(0, 5).join("; ") })); return; }
+    const current = c.catalogue.antennas[model.id];
+    const next = {
+      ...checked.entry,
+      ...(model.patternFiles?.length ? { patternFiles: model.patternFiles } : {}),
+      imported: true,
+      revision: mode === "update" ? Number(current?.revision || 0) + 1 : 1,
+      updatedAt: new Date().toISOString(),
+    };
+    setCellular((cur) => ({ ...cur, prediction: undefined, catalogue: { ...cur.catalogue, antennas: { ...cur.catalogue.antennas, [id]: next } } }));
+    setAntennaEdit(null);
+  };
+  const useAntennaForProject = (model) => setCellular((cur) => ({
+    ...cur, prediction: undefined,
+    catalogue: { ...cur.catalogue, antennas: { ...cur.catalogue.antennas, [model.id]: {
+      ...model, imported: true, revision: 1, updatedAt: new Date().toISOString(),
+    } } },
+  }));
+  const resetAntennaOverride = (id) => setCellular((cur) => {
+    const { [id]: _removed, ...antennas } = cur.catalogue.antennas; // eslint-disable-line no-unused-vars
+    return { ...cur, prediction: undefined, catalogue: { ...cur.catalogue, antennas } };
+  });
 
   return (
     <div className="cellular-panel">
@@ -770,10 +810,35 @@ export default function CellularPanel({ plan, mutate, cellular, floorId, selecte
                   ))}
                 </tbody>
               </table>
+              {antennaEdit?.id === m.id && (
+                <div className="pp-edit-values" aria-label={`Edit ${m.name} antenna model`}>
+                  <div className="pp-edit-fields">
+                    {[["name", "Name"], ["vendor", "Manufacturer"], ["model", "Model"], ["type", "Type (omni, panel or other)"], ["polarization", "Polarization"], ["maxPowerW", "Maximum power (W)"], ["source", "Values from"], ["bands", "Datasheet band rows (JSON, including gain and beamwidths)"]].map(([key, label]) => (
+                      <label key={key}>
+                        <span>{label}</span>
+                        {key === "bands" ? (
+                          <textarea rows={9} value={antennaEdit.values[key]} onChange={(e) => setAntennaEdit((old) => ({ ...old, values: { ...old.values, [key]: e.target.value } }))} />
+                        ) : (
+                          <input type={key === "maxPowerW" ? "number" : "text"} step="any" value={antennaEdit.values[key]} onChange={(e) => setAntennaEdit((old) => ({ ...old, values: { ...old.values, [key]: e.target.value } }))} />
+                        )}
+                      </label>
+                    ))}
+                  </div>
+                  {antennaEdit.error && <p className="pp-report has-errors" role="alert">{antennaEdit.error}</p>}
+                  <div className="pp-edit-actions">
+                    <button type="button" onClick={() => saveAntennaEdit(m, "new")}>Save as New Model</button>
+                    <button type="button" disabled={!imported} onClick={() => saveAntennaEdit(m, "update")}>Update Custom Model</button>
+                    <button type="button" onClick={() => setAntennaEdit(null)}>Done</button>
+                  </div>
+                </div>
+              )}
               {(m.patternFiles || []).length > 0 && (
                 <p className="hint">Pattern files: {m.patternFiles.map((p) => `${p.file} (${p.freqMHz} MHz)`).join(", ")}</p>
               )}
               <div className="button-row">
+                <button type="button" onClick={() => openAntennaEdit(m)}><Pencil size={14} aria-hidden="true" /> Edit Values</button>
+                {m.builtIn && !imported && <button type="button" onClick={() => useAntennaForProject(m)}>Use for This Project</button>}
+                {m.builtIn && imported && <button type="button" onClick={() => resetAntennaOverride(m.id)}>Reset to Defaults</button>}
                 <button
                   type="button"
                   onClick={() => {
@@ -792,7 +857,7 @@ export default function CellularPanel({ plan, mutate, cellular, floorId, selecte
                     onClick={() =>
                       setCellular((cur) => {
                         const { [m.id]: _gone, ...rest } = cur.catalogue.antennas; // eslint-disable-line no-unused-vars
-                        return { ...cur, catalogue: { ...cur.catalogue, antennas: rest } };
+                        return { ...cur, prediction: undefined, catalogue: { ...cur.catalogue, antennas: rest } };
                       })
                     }
                   >
