@@ -53,8 +53,13 @@ test("horizontal and detailed traces reconcile the reference calculation and a s
     if (i) steps.push(step("active", "amplifier", -3, {}));
     const budget = { antennas: { [node.id]: { sourceId: root.id, sourcePort: "out1", sourcePowerDbm: 43,
       powerDbm, pathLossDb: 43 - powerDbm, steps } } };
-    return { carrier, rows: [engineeringPath({ node, carrier, budget, cablesById: new Map([[cable.id, cable]]),
-      cablesByEndpoints: new Map(), nodes, catalogue, incoming: true, sectors: [{ id: "s1", name: "Sector 1" }] })] };
+    const row = engineeringPath({ node, carrier, budget, cablesById: new Map([[cable.id, cable]]),
+      cablesByEndpoints: new Map(), nodes, catalogue, incoming: true, sectors: [{ id: "s1", name: "Sector 1" }] });
+    row.warnings.push("Estimated route lengths");
+    return { carrier, rows: [row],
+      warnings: ["Cable A: estimated cable route height", "Cable B to C: cable length and calculated loss use an estimated 3D route height."],
+      errors: ["A separate feed failed validation"],
+    };
   });
   const expected = data.budgets[0].rows[0];
   near(expected.passiveLoss, 36.09);
@@ -62,24 +67,48 @@ test("horizontal and detailed traces reconcile the reference calculation and a s
   near(expected.eirp, 10.91);
   near(data.budgets[1].rows[0].activeGain, 3);
   const book = await open(data, "link");
-  const horizontal = book.getWorksheet("Horizontal link budget");
-  assert.equal(book.worksheets[0], horizontal);
-  assert.deepEqual(horizontal.getRow(4).values.slice(1, 4), ["Antenna ID", "Operator", "System ID"]);
-  const value = (ws, title, row) => ws.getRow(row).getCell(ws.getRow(4).values.indexOf(title)).value;
-  assert.ok(horizontal.model.merges.length >= 7);
-  assert.equal(horizontal.views[0].ySplit, 4);
-  assert.equal(horizontal.pageSetup.printTitlesRow, "1:4");
-  near(value(horizontal, "Antenna EIRP (dBm)", 5), 10.91);
-  near(value(horizontal, "Total DAS Gain/Loss (dB)", 5), -36.09);
-  near(value(horizontal, "Total Passive Gain/Loss (dB)", 5), -32.09);
-  near(value(horizontal, "RF cable attenuation subtotal (dB)", 6), -16);
-  assert.equal(horizontal.getRow(4).values.includes("Path loss (dB)"), false);
+  // one client-layout sheet per carrier, first in the workbook
+  const [first, second] = book.worksheets;
+  assert.deepEqual([first.name, second.name], ["Test 2.3 GHz NR", "Test 3.5 GHz NR"]);
+  const top = Number(first.pageSetup.printTitlesRow.split(":")[0]);
+  assert.equal(first.pageSetup.printTitlesRow, `${top}:${top + 5}`);
+  assert.equal(first.views[0].ySplit, top + 5);
+  assert.deepEqual([1, 2, 3].map((c) => first.getCell(top, c).value), ["Antenna ID", "Operator", "System ID"]);
+  // header rows: section, loss type, manufacturer, model, loss per unit, Qty / Subtotal
+  const headerColumn = (ws, row, text) => ws.getRow(row).values.indexOf(text);
+  const cableColumn = headerColumn(first, top, "Cable");
+  assert.ok(cableColumn > 0);
+  assert.equal(first.getCell(top + 3, cableColumn).value, "Fixture feeder");
+  assert.equal(first.getCell(top + 5, cableColumn).value, "Length (m)");
+  const splitter = headerColumn(first, top, "Splitter");
+  assert.equal(first.getCell(top + 4, splitter).value, "-10.50 dB");
+  // a floor band row, then the antenna
+  assert.equal(first.getCell(top + 6, 1).value, "Ground  ·  1 antenna");
+  const row = top + 7;
+  assert.equal(first.getCell(row, 1).value, "Fixture antenna");
+  assert.equal(first.getCell(row, 3).value, "2.3 GHz - 5G NR - Sector 1");
+  const summary = (ws, label, r) => ws.getCell(r, headerColumn(ws, top + 1, label)).value;
+  near(summary(first, "Antenna EIRP", row), 10.91);
+  near(summary(first, "Total DAS Gain/Loss", row), -36.09);
+  near(summary(first, "Total Passive Gain/Loss", row), -32.09);
+  near(summary(first, "Antenna Gain *", row), 4);
+  // the cable subtotal of the 3.5 GHz carrier, and the amplifier counted as a gain in "Other"
+  const cableSubtotal = second.getRow(top + 5).values.indexOf("Subtotal (dB)", headerColumn(second, top, "Cable"));
+  near(second.getCell(row, cableSubtotal).value, -16);
+  near(summary(second, "Total DAS Gain/Loss", row), -36.09 - 16 + 14.69 + 3);
+  const value = (ws, title, r) => ws.getRow(r).getCell(ws.getRow(4).values.indexOf(title)).value;
   const detail = book.getWorksheet("Detailed path steps");
   assert.equal(detail.state, "hidden");
   assert.equal(value(detail, "From floor", 7), "First");
   assert.equal(value(detail, "Length basis", 7), "Specified length");
   near(value(detail, "Output (dBm)", 8), 6.91);
   near(value(detail, "Gain (dB)", 13), 3);
+  const notes = book.getWorksheet("Budget notes");
+  const estimates = notes.getColumn(3).values.filter((v) => typeof v === "string" && /estimated route height/i.test(v));
+  assert.equal(estimates.length, 1);
+  const estimateRow = notes.getColumn(3).values.indexOf(estimates[0]);
+  assert.match(notes.getCell(estimateRow, 1).value, /2300 MHz.*\n.*3500 MHz/);
+  assert.equal(notes.getColumn(3).values.filter((v) => v === "A separate feed failed validation").length, 1);
 });
 
 test("the design report can export trunking alone as a single normal drawing sheet", async () => {
