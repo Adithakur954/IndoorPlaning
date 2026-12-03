@@ -355,10 +355,9 @@ function rfSymbol(node, catalogue) {
 function rfDistributionPages(doc, data, styles) {
   const nodes = [...data.nodes.values()], graph = sourceNetworkLayouts(nodes, data.cables);
   const catalogue = dasCatalogue(data.plan), index = [];
-  const branchRowsPerPage = 4;
+  const antennasPerSheet = 4;
+  const ranksPerSheet = 7;
   const sourceLayouts = graph.networks.filter((item) => item.edges.length);
-  const sharedOwners = new Map();
-  const edgeOwners = new Map();
   const edgeRefs = new Map(data.cables.map((edge, i) => [edge.id, `RF-C${String(i + 1).padStart(3, "0")}`]));
   const displayNodeName = (node) => {
     if (node.name && !/^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/i.test(node.name)) return node.name;
@@ -369,89 +368,120 @@ function rfDistributionPages(doc, data, styles) {
     const page = doc.page("RF distribution | configured sources", data.name);
     doc.text(page, "No connected BTS-to-end-antenna network is configured in this project scope.", PAD, 450, 11, WIDTH - 2 * PAD, true);
   }
-  sourceLayouts.forEach((layout, sourceIndex) => layout.columns.forEach((column, rank) => column.forEach((node, row) => {
-    const ref = `RF-S${String(sourceIndex + 1).padStart(2, "0")}-${String(Math.floor(row / branchRowsPerPage) + 1).padStart(3, "0")}`;
-    if (!sharedOwners.has(node.id)) sharedOwners.set(node.id, ref);
-  })));
   sourceLayouts.forEach((layout, sourceIndex) => {
-    const rowBand = new Map(layout.columns.flatMap((column) => column.map((node, row) => [node.id, Math.floor(row / branchRowsPerPage)])));
-    for (const edge of layout.edges) if (!edgeOwners.has(edge.id)) {
-      const band = rowBand.get(edge.fromNode.id) || 0;
-      edgeOwners.set(edge.id, { sourceIndex, pageRef: `RF-S${String(sourceIndex + 1).padStart(2, "0")}-${String(band + 1).padStart(3, "0")}` });
-    }
-  });
-  sourceLayouts.forEach((layout, sourceIndex) => {
-    const maxRows = Math.max(1, ...layout.columns.map((column) => column.length));
-    const pageCount = Math.ceil(maxRows / branchRowsPerPage);
     const sourceLabel = (layout.sources || [layout.source]).map(displayNodeName).join(" + ");
-    for (let band = 0; band < pageCount; band++) {
-      const pageRef = `RF-S${String(sourceIndex + 1).padStart(2, "0")}-${String(band + 1).padStart(3, "0")}`;
-      index.push([pageRef, sourceLabel, `Branch rows ${band * branchRowsPerPage + 1}-${Math.min(maxRows, band * branchRowsPerPage + branchRowsPerPage)}`]);
-      const page = doc.page(`RF distribution | ${sourceLabel}`, `${data.name} | ${pageRef} | vertical source-to-antenna path`);
-      const columns = layout.columns.map((column) => column.slice(band * branchRowsPerPage, band * branchRowsPerPage + branchRowsPerPage));
-      const depth = Math.max(1, columns.length - 1);
-      // Keep the BTS at the top and let every equipment stage flow downward.
-      // Four branch rows per sheet leave enough room for component symbols and
-      // readable names while continuation references preserve long paths.
-      const xAt = (i, count) => PAD + 80 + (i + 0.5) * (WIDTH - 2 * PAD - 160) / Math.max(1, count);
-      const yAt = (rank) => 444 - rank * (344 / depth);
+    const antennas = layout.terminals.filter((node) => node.kind === "cellular")
+      .sort((a, b) => (data.floors.find((floor) => floor.id === b.floorId)?.elevation || 0) - (data.floors.find((floor) => floor.id === a.floorId)?.elevation || 0)
+        || displayNodeName(a).localeCompare(displayNodeName(b), undefined, { numeric: true }));
+    const terminals = antennas.length ? antennas : layout.terminals.length ? layout.terminals : layout.nodes;
+    const incoming = new Map(), outgoing = new Map();
+    for (const edge of layout.edges) {
+      if (!incoming.has(edge.to)) incoming.set(edge.to, []);
+      if (!outgoing.has(edge.from)) outgoing.set(edge.from, []);
+      incoming.get(edge.to).push(edge);
+      outgoing.get(edge.from).push(edge);
+    }
+    const rankById = new Map(layout.columns.flatMap((column, rank) => column.map((node) => [node.id, rank])));
+    const ordered = [...layout.nodes].sort((a, b) => (rankById.get(b.id) || 0) - (rankById.get(a.id) || 0));
+    const minX = PAD + 110, maxX = WIDTH - PAD - 110;
+    for (let batchStart = 0; batchStart < terminals.length; batchStart += antennasPerSheet) {
+      const batch = terminals.slice(batchStart, batchStart + antennasPerSheet);
+      const slots = new Map(batch.map((node, i) => [node.id, i]));
+      const included = new Set(), queue = batch.map((node) => node.id);
+      while (queue.length) {
+        const id = queue.pop();
+        if (included.has(id)) continue;
+        included.add(id);
+        for (const edge of incoming.get(id) || []) queue.push(edge.from);
+      }
+      const descendants = new Map();
+      for (const node of ordered) {
+        if (!included.has(node.id)) continue;
+        const leafSlots = new Set(slots.has(node.id) ? [slots.get(node.id)] : []);
+        for (const edge of outgoing.get(node.id) || []) {
+          for (const slot of descendants.get(edge.to) || []) leafSlots.add(slot);
+        }
+        descendants.set(node.id, [...leafSlots]);
+      }
       const positions = new Map();
-      columns.forEach((column, rank) => column.forEach((node, i) => positions.set(node.id, { x: xAt(i, column.length), y: yAt(rank), rank, i })));
-      layout.edges.forEach((edge) => {
-        const a = positions.get(edge.from), b = positions.get(edge.to), ref = edgeRefs.get(edge.id), owner = edgeOwners.get(edge.id);
-        if (a && b) {
-          if (owner?.sourceIndex !== sourceIndex) {
-            const midX = (a.x + b.x) / 2;
-            const midY = (a.y + b.y) / 2;
-            page.drawLine({ start: { x: a.x, y: a.y - 22 }, end: { x: a.x, y: midY }, thickness: 0.8, color: ACCENT, dashArray: [3, 2] });
-            page.drawLine({ start: { x: a.x, y: midY }, end: { x: b.x, y: midY }, thickness: 0.8, color: ACCENT, dashArray: [3, 2] });
-            page.drawLine({ start: { x: b.x, y: midY }, end: { x: b.x, y: b.y + 22 }, thickness: 0.8, color: ACCENT, dashArray: [3, 2] });
-            doc.text(page, `Shared ${ref} | see ${owner?.pageRef}`, (a.x + b.x) / 2 - 25, midY + 4, 7, 95);
-            return;
+      for (const node of included) {
+        const leafSlots = descendants.get(node) || [];
+        const x = leafSlots.length
+          ? minX + leafSlots.reduce((sum, slot) => sum + (batch.length === 1 ? (maxX - minX) / 2 : slot * (maxX - minX) / (batch.length - 1)), 0) / leafSlots.length
+          : (minX + maxX) / 2;
+        positions.set(node, { x, rank: rankById.get(node) || 0 });
+      }
+      const byRank = new Map();
+      for (const id of included) {
+        const rank = positions.get(id).rank;
+        if (!byRank.has(rank)) byRank.set(rank, []);
+        byRank.get(rank).push(id);
+      }
+      for (const ids of byRank.values()) {
+        ids.sort((a, b) => positions.get(a).x - positions.get(b).x || displayNodeName(layout.nodes.find((node) => node.id === a)).localeCompare(displayNodeName(layout.nodes.find((node) => node.id === b))));
+        const minGap = 124;
+        for (let i = 1; i < ids.length; i++) {
+          const prev = positions.get(ids[i - 1]), current = positions.get(ids[i]);
+          if (current.x - prev.x < minGap) current.x = prev.x + minGap;
+        }
+        const overflow = positions.get(ids.at(-1)).x - maxX;
+        if (overflow > 0) for (const id of ids) positions.get(id).x -= overflow;
+      }
+      const maxRank = Math.max(0, ...[...included].map((id) => positions.get(id).rank));
+      const groupRef = `RF-S${String(sourceIndex + 1).padStart(2, "0")}-${String(batchStart / antennasPerSheet + 1).padStart(3, "0")}`;
+      const rankStep = ranksPerSheet - 1;
+      for (let firstRank = 0; firstRank <= maxRank; firstRank += rankStep) {
+        const lastRank = Math.min(maxRank, firstRank + ranksPerSheet - 1);
+        const segment = Math.floor(firstRank / rankStep) + 1;
+        const pageRef = segment === 1 ? groupRef : `${groupRef}-${segment}`;
+        const siblingNote = batchStart + batch.length < terminals.length ? " | additional antenna paths on separate sheets" : "";
+        const page = doc.page(`RF distribution | ${sourceLabel}`, `${data.name} | ${pageRef} | antennas ${batchStart + 1}-${batchStart + batch.length} of ${terminals.length}${siblingNote}`);
+        const rankGap = lastRank === firstRank ? 52 : Math.min(58, 340 / (lastRank - firstRank));
+        const yAt = (rank) => 444 - (rank - firstRank) * rankGap;
+        const visible = new Set([...included].filter((id) => {
+          const rank = positions.get(id).rank;
+          return rank >= firstRank && rank <= lastRank;
+        }));
+        for (const edge of layout.edges) {
+          const a = positions.get(edge.from), b = positions.get(edge.to);
+          const fromVisible = visible.has(edge.from), toVisible = visible.has(edge.to);
+          if (fromVisible && toVisible) {
+            const fromY = yAt(a.rank), toY = yAt(b.rank), midY = (fromY + toY) / 2;
+            const feedStyles = styles.forCable(edge.id);
+            sectorLine(page, { x: a.x, y: fromY - 22 }, { x: a.x, y: midY }, feedStyles, 1.2);
+            sectorLine(page, { x: a.x, y: midY }, { x: b.x, y: midY }, feedStyles, 1.2);
+            sectorLine(page, { x: b.x, y: midY }, { x: b.x, y: toY + 22 }, feedStyles, 1.2);
+            const port = edge.outputLabel ? `${edge.outputLabel} ` : "";
+            const cableCaption = `${port}${edgeRefs.get(edge.id)} ${lengthCaption(edge)}`.trim();
+            const labelX = Math.max(PAD + 2, Math.min(WIDTH - PAD - 118, (a.x + b.x) / 2 - 56));
+            const siblings = outgoing.get(edge.from) || [];
+            const labelShift = (siblings.indexOf(edge) - (siblings.length - 1) / 2) * 7;
+            doc.text(page, cableCaption, labelX, midY + 3 + labelShift, 6.6, 116);
+          } else if (fromVisible || toVisible) {
+            const current = fromVisible ? edge.from : edge.to;
+            const p = positions.get(current), y = yAt(p.rank);
+            const direction = fromVisible ? "down" : "up";
+            const sign = direction === "down" ? -1 : 1;
+            page.drawLine({ start: { x: p.x, y: y + sign * 22 }, end: { x: p.x, y: y + sign * 34 }, thickness: 0.9, color: ACCENT, dashArray: [3, 2] });
           }
-          const midY = (a.y + b.y) / 2;
-          const feedStyles = styles.forCable(edge.id);
-          sectorLine(page, { x: a.x, y: a.y - 23 }, { x: a.x, y: midY }, feedStyles, 1.15);
-          sectorLine(page, { x: a.x, y: midY }, { x: b.x, y: midY }, feedStyles, 1.15);
-          sectorLine(page, { x: b.x, y: midY }, { x: b.x, y: b.y + 23 }, feedStyles, 1.15);
-          const cableKind = edge.part?.fixedLengthM ? "jumper" : "feeder";
-          const suppliedLabel = edge.label && !/^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/i.test(edge.label) ? edge.label : null;
-          const cableName = suppliedLabel || catalogue.cables?.[edge.cableId]?.name || cableKind;
-          const caption = `${ref} | ${cableName} | ${lengthCaption(edge)}${edge.estimated ? " estimated" : ""}`;
-          doc.text(page, caption, (a.x + b.x) / 2 - 58, midY + 4, 7.2, 116);
-          doc.text(page, edge.outputLabel, a.x + 46, a.y - 9, 7, 44);
-          if (edge.toNode.dasType) doc.text(page, edge.inputLabel, b.x + 46, b.y - 9, 7, 42);
-        } else {
-          const present = a || b;
-          if (!present) return;
-          const outgoing = Boolean(a), stubX = outgoing ? WIDTH - PAD - 10 : PAD + 5;
-          page.drawLine({ start: { x: present.x + (outgoing ? 56 : -56), y: present.y }, end: { x: stubX, y: present.y }, thickness: 0.8, color: ACCENT, dashArray: [3, 2] });
-          const sameSource = owner?.sourceIndex === sourceIndex;
-          const direction = outgoing ? "To" : "From";
-          const destination = outgoing ? sharedOwners.get(edge.to) : owner?.pageRef;
-          doc.text(page, `${ref} ${sameSource ? `${direction} ${destination || "connected sheet"}` : `Shared | see ${owner?.pageRef}`}`, outgoing ? stubX - 105 : stubX, present.y + 4, 7, 100);
         }
-      });
-      columns.forEach((column) => column.forEach((node) => {
-        const p = positions.get(node.id), symbol = rfSymbol(node, catalogue), part = node.partId ? catalogue.splitters?.[node.partId] || catalogue.couplers?.[node.partId] || catalogue.inline?.[node.partId] || catalogue.risers?.[node.partId] : null;
-        const sharedRef = sharedOwners.get(node.id);
-        if (sharedRef && sharedRef !== pageRef) {
-          page.drawRectangle({ x: p.x - 56, y: p.y - 21, width: 112, height: 42, color: white, borderColor: ACCENT, borderWidth: 0.8, borderDashArray: [3, 2] });
-          symbolAt(page, symbol, p.x - 39, p.y, 8);
-          doc.text(page, `Shared | ${displayNodeName(node)}`, p.x - 27, p.y + 4, 7, 80, true);
-          doc.text(page, `See ${sharedRef}`, p.x - 27, p.y - 8, 7, 80);
-          return;
+        for (const id of visible) {
+          const node = layout.nodes.find((item) => item.id === id), p = positions.get(id), y = yAt(p.rank);
+          const symbol = rfSymbol(node, catalogue);
+          const part = node.partId ? catalogue.splitters?.[node.partId] || catalogue.couplers?.[node.partId] || catalogue.inline?.[node.partId] || catalogue.risers?.[node.partId] : null;
+          page.drawRectangle({ x: p.x - 56, y: y - 21, width: 112, height: 42, color: white, borderColor: pdfColor(symbol.color), borderWidth: 1.2 });
+          symbolAt(page, symbol, p.x - 39, y, 8);
+          doc.text(page, displayNodeName(node), p.x - 27, y + 5, 7.3, 80, true);
+          doc.text(page, `${symbol.label} | ${floorOf(data, node.floorId)}`, p.x - 27, y - 5, 6.5, 80);
+          if (part?.name) doc.text(page, part.name, p.x - 27, y - 15, 6.2, 80);
         }
-        page.drawRectangle({ x: p.x - 56, y: p.y - 21, width: 112, height: 42, color: white, borderColor: pdfColor(symbol.color), borderWidth: 1.25 });
-        symbolAt(page, symbol, p.x - 39, p.y, 8);
-        doc.text(page, displayNodeName(node), p.x - 27, p.y + 5, 7.5, 80, true);
-        const floor = floorOf(data, node.floorId);
-        doc.text(page, `${symbol.label} | ${floor}`, p.x - 27, p.y - 5, 6.7, 80);
-        if (part?.name) doc.text(page, part.name, p.x - 27, p.y - 15, 6.5, 80);
-      }));
-      const warnings = [layout.cyclic.length ? `Cycle/ambiguous path: ${layout.cyclic.join(", ")}` : "", layout.multiInput.length ? `Multiple inputs: ${layout.multiInput.join(", ")}` : ""].filter(Boolean);
-      if (warnings.length) doc.text(page, warnings.join(" | "), PAD, 59, 7.3, WIDTH - 2 * PAD);
-      else doc.text(page, "Solid line: configured cable | dashed reference: same cable continues on another sheet | lengths use the project DAS route data", PAD, 59, 7.3, WIDTH - 2 * PAD);
+        const offPageBranches = [...visible].filter((id) => (outgoing.get(id) || []).some((edge) => included.has(edge.to) && !visible.has(edge.to)));
+        if (offPageBranches.length) doc.text(page, "Dashed vertical ends continue on the next drawing sheet.", PAD, 71, 7.2, WIDTH - 2 * PAD);
+        const warnings = [layout.cyclic.length ? `Cycle/ambiguous path: ${layout.cyclic.join(", ")}` : "", layout.multiInput.length ? `Multiple inputs: ${layout.multiInput.length} multi-input component(s)` : ""].filter(Boolean);
+        if (warnings.length) doc.text(page, warnings.join(" | "), PAD, 59, 7.2, WIDTH - 2 * PAD);
+        else doc.text(page, "Vertical flow: BTS to RF components to antennas | cable labels show port, reference and length", PAD, 59, 7.2, WIDTH - 2 * PAD);
+        index.push([pageRef, sourceLabel, `Antenna paths ${batchStart + 1}-${batchStart + batch.length}; segment ${segment}`]);
+      }
     }
   });
   if (index.length) rowsPage(doc, "RF distribution drawing index", data.name, [["Drawing reference", 180], ["Configured source", 250], ["Contents", 340]], index);
