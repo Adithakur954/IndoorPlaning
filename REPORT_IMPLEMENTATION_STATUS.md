@@ -309,14 +309,19 @@ The earlier search above was scoped to the workspace and attachment directory. A
 - Saved-project verification (`data/projects.sqlite`, `ravinder_plan`, updated
   2026-12-03): 127/127 antennas are graph-reachable; all 259 cable edges resolve;
   all 7 configured carrier feeds evaluate for 127 antennas with zero engine
-  errors. 259 route-height warnings are retained. Prediction runs are missing,
+  errors. The report builder calculated all 7 carrier budgets (1,813 route-height
+  warnings total; 259 per carrier). Prediction runs are missing,
   so this verification does not claim coverage-map validity.
 - A fresh 14-page RF drawing PDF generated from that SQLite project is at
-  `artifacts/ravinder_plan-trunking-fresh.pdf`; the connectivity details are at
+  `artifacts/ravinder_plan-trunking-fresh.pdf` (13 feeder sheets plus index),
+  built through `buildCellularReportData` using the saved project and local DAS
+  budget engine. The connectivity details are at
   `artifacts/ravinder_plan-connectivity-check.json`. Poppler text extraction
   and generated layout collision checks pass. Visual raster acceptance remains
   incomplete: no Poppler/PyMuPDF rasterizer is installed, the computer-use bridge
   is unavailable, and installed headless browsers fail during GPU startup.
 - Added project-store revision/loss-validation coverage and feeder pagination/
-  topology tests. Full suite result is recorded after the final run below.
+  topology tests. Final `npm.cmd test`: **685 tests, 684 passed, 1 skipped**.
+- Final `npm.cmd run build` passes. The existing dependency directive, eval,
+  mixed-import and large-chunk warnings remain.
 
