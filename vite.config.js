@@ -1,8 +1,9 @@
 import { defineConfig } from "vite";
+import tailwindcss from "@tailwindcss/vite";
 import customerViewerPlugin from "./scripts/customer-viewer-plugin.mjs";
 export default defineConfig({
   // the standalone customer 3D viewer script (virtual:customer-viewer), inlined into exported HTML
-  plugins: [customerViewerPlugin()],
+  plugins: [customerViewerPlugin(), tailwindcss()],
   // only the app's own page: build folders (src-tauri/target, build/) hold other HTML files
   optimizeDeps: { entries: ["index.html"] },
   server: {

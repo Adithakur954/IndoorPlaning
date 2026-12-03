@@ -1,0 +1,15 @@
+@layer theme, base, legacy, engineering, utilities;
+
+@import "tailwindcss/theme.css" layer(theme);
+@import "./theme.css" layer(theme);
+@import "./base.css" layer(base);
+@import "./legacy.css" layer(legacy);
+@import "../components/planner/CellularReports.css" layer(legacy);
+@import "./engineering.css" layer(engineering);
+@import "tailwindcss/utilities.css" layer(utilities) source(none);
+
+/* Scan application source only. Datasets, worker outputs, Rust artifacts and
+   desktop build folders stay outside Tailwind's source set. */
+@source "../components";
+@source "../routes";
+@source "../App.jsx";

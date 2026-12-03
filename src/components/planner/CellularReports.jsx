@@ -5,7 +5,6 @@ import { Box, Cable, Calculator, CheckSquare, CircleHelp, ClipboardList, FileTex
 import { downloadBlob } from "../../utils/sceneExport.js";
 import ReportDocumentControl from "./ReportDocumentControl.jsx";
 import { documentMetadata, metadataProblems } from "../../infra/export/reportCentre.js";
-import "./CellularReports.css";
 
 const reportGroups = [
   { title: "Design & Prediction", reports: [
