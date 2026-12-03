@@ -16,6 +16,8 @@ describes Tauri packaging and the installed application's data directory.
 | `project_plans` | One JSON plan per project, with a plan schema version. `project_id` references `projects.id` with cascading deletion. |
 | `simulation_runs` | Current saved job references by project and result slot, including every optimization band. Composite primary key `(project_id, slot, job_id)` and an index on job ID. `project_id` references `projects.id` with cascading deletion. This is a reference registry, not job execution history. |
 | `storage_metadata` | One-time legacy import marker. SQLite `user_version` tracks the database schema. |
+| `equipment_catalogue`, `equipment_catalogue_revisions` | Global equipment parts and their immutable revisions (version 2). |
+| `radio_unit_options` | Values users added to the BTS radio unit drop-downs, shared by every project: `(kind, value)` primary key, `value` compared without case. Kinds: operator, manufacturer, model, technology, band, frequency, bandwidth, connector, mimo (version 4; version 3 had the first four). Projects store their own values, so editing or deleting an option never changes a saved project. See [BTS_RADIO_UNIT_MANAGEMENT.md](BTS_RADIO_UNIT_MANAGEMENT.md). |
 
 Floors, rooms, walls, APs, preferences, images, logs, and other existing plan
 fields remain in `plan_json`. Foreign keys protect table relationships, not IDs

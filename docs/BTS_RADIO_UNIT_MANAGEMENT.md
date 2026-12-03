@@ -1,0 +1,229 @@
+# BTS and radio unit management
+
+Each BTS on a cellular design records its equipment details and the radio units
+mounted in it. This document covers how that works and what it does not do yet.
+
+The configuration is an equipment record. It does **not** change the link
+budget or the prediction. Those still use the bands in *Network & RF* and the
+BTS output power per band. Connecting radio unit ports to the RF calculation is
+a later task (see [Future physical port integration](#future-physical-port-integration)).
+
+## Architecture
+
+| Layer | File | Role |
+| --- | --- | --- |
+| Data and rules | `src/infra/cellular/radioUnits.js` | Pure functions: the record shapes, operations (add, edit, duplicate, reorder, switch on/off, delete, port count), validation, watts/dBm conversion, drop-down choices and the lines drawn on the design plan. No React. |
+| BTS panel | `src/components/planner/BtsConfigPanel.jsx` | Equipment details and the radio units of one BTS. Both inspectors use it: the design plan (`DasSchematic.jsx`) and the floor plan (`DasInspector.jsx`). |
+| Radio unit list | `src/components/planner/RadioUnitsEditor.jsx` | One row per unit (expand, reorder, copy, on/off, delete) and its General, RF configuration and Physical fields. |
+| Drop-down | `src/components/planner/OptionPicker.jsx` | Searchable list. Users can add a value, and rename or delete values that users added. |
+| Saved choices (client) | `src/services/radioUnitOptions.js` | Loads and changes the saved lists. Every open form shares one cache. |
+| Saved choices (server) | `server/routes/radioUnitOptions.js`, `server/repositories/projectStore.js` | `GET/POST/PUT/DELETE /api/radio-unit-options/:kind` on the `radio_unit_options` table. |
+| Design plan | `src/components/planner/DasSchematic.jsx` | Draws the BTS box, which grows to list its radio units. The layout keeps the rows under a tall BTS free. |
+| RF isolation | `src/infra/cellular/designInput.js`, `src/utils/savedResults.js` | `rfNetworkSources` removes `bts` and `radioUnits` from every RF worker request. The prediction stamp comparison ignores them. `applyDasDesign` keeps them when an optimized design is applied. |
+
+`PlannerPage.jsx` is unchanged. The BTS record lives on the plan, so the
+planner's existing save, undo and autosave handle it.
+
+## Data model
+
+Both records are stored on the BTS part, a plan source with `kind: "das"` and
+`dasType: "source"`. The BTS name (`name`), installation floor (`floorId`),
+position and output power per band (`powerDbm`) are the part's existing fields.
+
+```js
+bts: {
+  equipmentId, manufacturer, model, description,
+  location,                                  // installation location (text)
+  dimensions: { widthMm, heightMm, depthMm },
+  status,                                    // "", Planned, Installed, In service, Out of service, Decommissioned
+  notes,
+}
+radioUnits: [{
+  id,                                        // stable: unchanged by rename or reorder
+  name, equipmentId, manufacturer, model, description, enabled,
+  operator, technology, band,
+  freqMHz,                                   // downlink frequency (the field earlier versions used)
+  ulFreqMHz, bandwidthMHz,
+  duplex,                                    // "FDD" | "TDD" | "" (not set)
+  mimo, sectorId,                            // sectorId refers to plan.cellular.sectors
+  power: { value, unit: "dBm" | "W", basis: "total" | "carrier" | "port" },
+  connector,
+  ports: [{ id, name }],                     // one per RF output port; id = `${unitId}-p${n}`
+  portSeq,                                   // highest port number issued; port ids are never reused
+  installNotes,
+}]
+```
+
+A BTS is never given an operator. A new radio unit starts with no operator,
+technology LTE and the next free name (RU1, RU2, …).
+
+`normalizeRadioUnit` fills in missing fields when a unit is displayed or
+validated. It never changes a value that is already there. A unit saved by an
+earlier version (`id, name, operator, technology, band, freqMHz`) shows its
+values unchanged, gets one port, and is only rewritten when the user edits it.
+
+### Power
+
+The power `basis` records what the value means: total radio output, per
+carrier or per RF port. These are never converted into each other, because
+that needs the carrier and port split, which the app does not assume.
+Switching the unit between dBm and W converts the value
+(`dBm = 10·log10(W) + 30`). The panel shows both units.
+
+## Supported properties
+
+* **BTS:** name, equipment ID, manufacturer, model, description, installation
+  floor, installation location, width/height/depth (mm), operational status,
+  notes. Each BTS has its own record and its own radio units. A project can
+  have any number of BTS.
+* **Radio unit, general:** name, equipment ID, manufacturer, model,
+  description, on/off.
+* **Radio unit, RF:** operator, technology, frequency band, downlink and
+  uplink frequency (MHz), channel bandwidth (MHz), output power (dBm or W;
+  total, per carrier or per port), sector, MIMO, duplex mode.
+* **Radio unit, physical:** number of RF output ports (1–64), connector type,
+  installation notes.
+
+There is no limit on the number of radio units.
+
+### Drop-down values
+
+| List | Built-in values | Users can add |
+| --- | --- | --- |
+| Operator | Airtel, VI, JIO (suggestions the user asked for, none preselected) | yes |
+| Manufacturer, Model | none | yes |
+| Technology | GSM, UMTS, LTE, NR | yes |
+| Band | the 3GPP bands of the technology (`bands.js`) | yes |
+| Frequency | for a known band, the middle of its downlink range; otherwise the usual band frequencies | yes (number of MHz > 0) |
+| Bandwidth | the standard LTE and NR channel bandwidths | yes (number of MHz > 0) |
+| Connector type | N female, 4.3-10 female, 7/16 DIN female | yes |
+| MIMO | SISO, 2x2, 4x4, 8x8 MIMO | yes |
+
+Values users add are saved for every project and survive a restart. Users can
+rename or delete them from the drop-down (*Edit*, *Delete*). Built-in values
+cannot be edited. A unit stores the value itself, so renaming or deleting a
+saved value never changes a saved project; the unit's value stays listed as
+"in use". Duplicates are ignored without regard to case. Numbers are stored in
+a normal form ("2350.0" becomes "2350").
+
+## Validation rules
+
+`radioUnitIssues(unit, { sectors, duplicateIds })` returns issues with a level:
+
+| Level | Meaning | Rules |
+| --- | --- | --- |
+| `missing` | Draft: saved, marked **Draft** | name, operator, technology, band, downlink frequency |
+| `error` | The value cannot be right | frequency or bandwidth not a number above 0; duplex not FDD/TDD; duplex different from the band's (e.g. n78 is TDD); bandwidth wider than the band; power not a number, ≤ 0 W, or outside −30…70 dBm; power basis missing; no RF port; sector deleted; equipment ID used twice in the project |
+| `warning` | Cannot be checked or unusual, marked **Check** | technology without a prediction band table (GSM, UMTS, custom): "recorded only"; band not in the built-in table; downlink frequency outside the band's downlink range; TDD with different uplink and downlink; FDD with equal uplink and downlink; non-standard LTE/NR bandwidth |
+
+Equipment IDs are compared without case or surrounding spaces, across every
+BTS and radio unit of the project (`duplicateEquipmentIds`). A BTS dimension
+must be a number of mm above 0. A port count must be a whole number from 1 to
+64; another value is refused and the count is left as it was.
+
+Nothing is corrected automatically. Changing the technology leaves the band as
+it is, and a mismatch is reported as a warning.
+
+## Database persistence
+
+* **Configurations** are part of the plan JSON in `project_plans`. Saving,
+  autosave, undo, restore on reopen and IDA export/import work as for any plan
+  field. No new project storage was added.
+* **IDA archives** carry `project/plan.json` unchanged. Radio unit IDs, port
+  IDs and the BTS record come back the same after import (tested).
+* **Saved drop-down values** are in `radio_unit_options`. Schema version 4
+  widens the list kinds and makes values case-insensitive. SQLite cannot change
+  a `CHECK` constraint, so the migration copies the table. It runs inside the
+  opening transaction: if any step fails, the database stays at version 3 with
+  its data (tested). Version 3 duplicates that differ only in case are merged.
+  A database newer than version 4 is refused unchanged, as before.
+
+## User workflow
+
+1. In the design plan (or on a floor), select a BTS. The inspector shows its
+   name, type, output power per band, installation floor, **Equipment
+   details** and **Radio units**.
+2. Fill in the equipment details as needed. Errors are counted on the
+   *Equipment details* heading.
+3. **+ Add radio unit** adds a unit and opens it. Each row has ↑ ↓ (reorder),
+   **Copy** (duplicate after it, with a new ID and an empty equipment ID),
+   **On/Off** and **Delete** (asks first). Click the row to open or close it.
+4. In a drop-down, type to search. Press Enter or click **+ Add "…"** to save
+   a new value and select it.
+5. Units that are incomplete show **Draft**, problems show an error count or
+   **Check**. Units with an error open when the panel opens.
+6. On the design plan the BTS box lists up to five units (name · operator ·
+   band). With more, the fifth line shows "+N more", and the full list is in
+   the tooltip. Units that are off are grey and struck through.
+
+## Backward compatibility
+
+* Projects without radio units, and units saved by earlier versions, load
+  unchanged.
+* RF results are identical. The worker requests leave the new fields out, so
+  saved predictions stay current. An older stamp that still included
+  `radioUnits` matches as well.
+* Changing a BTS into another kind of part drops its radio units, as before.
+* Version 3 databases migrate to version 4 on first start. An application
+  built before this change refuses a version 4 database (its version check),
+  so desktop builds must be updated together.
+
+## Tests performed
+
+* `test/radioUnits.test.js`: several independent BTS; add, edit, switch off,
+  delete and reorder by stable ID; duplicate with new unit and port IDs; port
+  IDs never reused; earlier units load unchanged; watts/dBm conversion and
+  basis kept; every validation rule; project-wide duplicate equipment IDs;
+  drop-down choices and value cleaning; design plan lines; RF isolation (DAS
+  port power, budget request and prediction stamp unchanged by BTS edits); an
+  optimized design keeps BTS records.
+* `test/projectStore.test.js`: option persistence across restart; version 2
+  → 4 and version 3 → 4 migrations keep data and merge case duplicates; a
+  failed migration rolls back; rename, delete and duplicate rules; projects
+  unchanged by option edits.
+* `test/radioUnitOptionsApi.test.js`: HTTP add, rename, delete and errors.
+* `test/portableProject.test.js`: IDA design-only export and import keep two
+  BTS with all fields, radio units and port IDs.
+* Full suite: `npm test` (Node 24), 726 tests passing. `npm run build` succeeds.
+* UI: the BTS panel and the floor plan inspector were server-rendered with the
+  real ravinder_plan project, and every field, chip and validation message
+  appeared. The design plan was rendered with 7 and 2 radio units on its two
+  BTS: the boxes list their units, and none of the 261 parts overlap, with
+  automatic and with saved positions.
+* Live API: a separate server ran on a copy of the real database. It migrated
+  the copy to version 4 (7 projects kept), saved BTS records and radio units
+  through `PUT /api/projects/:id`, and after a restart returned them unchanged,
+  with the same unit IDs, order, port counts and saved options.
+
+## Known limitations
+
+* Radio units do not drive the RF calculation. Output power per band is still
+  entered on the BTS, and carriers are still defined in Network & RF.
+* No browser was available for an interactive click-through. The UI was
+  checked by server rendering and the API by the live test server.
+* Reports (BOQ, design PDF) do not list radio units yet.
+* Operators, manufacturers and models are free text plus saved values. There
+  is no vendor catalogue with radio unit datasheets, so power and band support
+  of a model are not checked.
+* Uplink frequency ranges are not in the band table, so only the TDD/FDD
+  consistency of uplink and downlink is checked.
+
+## Future physical port integration
+
+The model is ready for cables to individual ports:
+
+* Each port has a stable, never-reused ID (`ports[].id`, `portSeq`). A cable
+  can later record `{ from: btsId, fromUnitId, fromPortId }` instead of only
+  the BTS.
+* The RF task will need to:
+  1. Let a DAS cable start at a radio unit port (`das.js` `outputPorts`,
+     `newCable`), validate one cable per port, and handle units switched off.
+  2. Derive the power entering each cable from the unit's power and basis
+     (total, per carrier or per port, which needs the carrier count and port
+     split) and map units to carriers (operator, band, frequency) in place of,
+     or checked against, the BTS `powerDbm` per carrier.
+  3. Add the port to the RF worker network input and the prediction stamp. At
+     that point `rfNetworkSources` must stop removing those fields.
+  4. Show units and ports in the BOQ, design PDF and link budget.
+* Until then, existing cables connect to the BTS itself and nothing here
+  implies otherwise.
