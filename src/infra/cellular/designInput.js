@@ -25,6 +25,15 @@ const obstructed = (room) => room.installationAccess === "forbidden" ||
 
 // The client serializes the existing plan geometry and catalogue. Route
 // finding, RF budgets, candidate search and coverage scoring run in the worker.
+// The DAS parts and antennas the RF worker evaluates. A BTS's equipment
+// record and radio units (radioUnits.js) are documentation only: they are left
+// out, so editing them never changes a prediction or link budget.
+export const rfNetworkSources = (plan) =>
+  plan.sources
+    .filter((item) => ["cellular", "das"].includes(item.kind))
+    // eslint-disable-next-line no-unused-vars
+    .map(({ bts, radioUnits, ...item }) => item);
+
 export function dasDesignInput(plan, carrierId, floorId, options = {}) {
   const config = cellularOf(plan);
   const carrier = config.carriers.find((item) => item.id === carrierId);
@@ -47,7 +56,7 @@ export function dasDesignInput(plan, carrierId, floorId, options = {}) {
   const s = config.settings;
   return {
     ...options, floorId, catalogue, gains, carriers: bands, policy: config.optimizationParts,
-    network: { sources: plan.sources.filter((item) => ["cellular", "das"].includes(item.kind)), cables: config.cables },
+    network: { sources: rfNetworkSources(plan), cables: config.cables },
     floors: plan.floors.map(({ id, elevation }) => ({ id, elevation })), sectors: config.sectors,
     equipmentRooms: plan.infrastructure?.equipmentRooms || [], defaultModel: defaultAntennaModel(plan)?.id,
     newCellHeightM: Number(plan.rf?.newCellHeightM) || 3, carrierSectors: carrier.sectorIds,
@@ -91,9 +100,17 @@ export function dasDesignInput(plan, carrierId, floorId, options = {}) {
 }
 
 export function applyDasDesign(plan, design) {
+  // the worker's design does not carry a BTS's equipment record or radio
+  // units: keep them from the plan, by part id
+  const kept = new Map(plan.sources.filter((s) => s.bts || s.radioUnits).map((s) => [s.id, s]));
+  const sources = design.sources.map((item) => {
+    const old = kept.get(item.id);
+    if (!old || item.kind !== "das" || item.dasType !== "source") return item;
+    return { ...item, ...(old.bts ? { bts: old.bts } : {}), ...(old.radioUnits ? { radioUnits: old.radioUnits } : {}) };
+  });
   return syncEquipmentNames(plan, {
     ...plan,
-    sources: [...plan.sources.filter((item) => !["cellular", "das"].includes(item.kind)), ...design.sources],
+    sources: [...plan.sources.filter((item) => !["cellular", "das"].includes(item.kind)), ...sources],
     cellular: { ...plan.cellular, cables: design.cables },
   });
 }
@@ -102,7 +119,7 @@ export function dasBudgetInput(plan, carrier) {
   return {
     carrier: carrier ? { id: carrier.id, freqMHz: Number(carrier.freqMHz) } : null,
     network: {
-      sources: plan.sources.filter((item) => ["cellular", "das"].includes(item.kind)),
+      sources: rfNetworkSources(plan),
       cables: cellularOf(plan).cables,
     },
     floors: plan.floors.map(({ id, elevation }) => ({ id, elevation })),

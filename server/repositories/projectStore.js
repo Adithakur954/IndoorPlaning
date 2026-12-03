@@ -11,7 +11,21 @@ export const validPlan = (plan) =>
     Array.isArray(plan.rooms),
   );
 
-export const RADIO_UNIT_OPTION_KINDS = ["operator", "technology", "band", "frequency"];
+// the drop-down lists of the BTS radio unit form whose values users add
+// (src/infra/cellular/radioUnits.js RU_OPTION_KINDS)
+export const RADIO_UNIT_OPTION_KINDS = ["operator", "manufacturer", "model", "technology", "band", "frequency", "bandwidth", "connector", "mimo"];
+const NUMERIC_OPTION_KINDS = ["frequency", "bandwidth"];
+
+function cleanOption(kind, value) {
+  const text = String(value ?? "").trim();
+  if (!RADIO_UNIT_OPTION_KINDS.includes(kind)) throw new Error("Unknown radio unit option list.");
+  if (!text || text.length > 80) throw new Error("Enter a value of 1 to 80 characters.");
+  if (!NUMERIC_OPTION_KINDS.includes(kind)) return text;
+  const number = Number(text);
+  if (!Number.isFinite(number) || number <= 0 || number > 100000)
+    throw new Error(kind === "frequency" ? "A frequency is a number of MHz above 0." : "A bandwidth is a number of MHz above 0.");
+  return String(number);
+}
 
 // Portable schema: the future Tauri backend can open this same database.
 export function openProjectStore({ databaseFile, legacyFile }) {
@@ -34,7 +48,7 @@ export function openProjectStore({ databaseFile, legacyFile }) {
     );
     transaction(() => {
       const version = db.prepare("PRAGMA user_version").get().user_version;
-      if (version > 3)
+      if (version > 4)
         throw new Error(`Unsupported project database version: ${version}`);
       if (version === 0)
         db.exec(`
@@ -93,6 +107,25 @@ export function openProjectStore({ databaseFile, legacyFile }) {
             PRIMARY KEY(kind, value)
           ) STRICT;
           PRAGMA user_version = 3;
+        `);
+      }
+      // more option lists (manufacturer, model, bandwidth, connector, MIMO) and
+      // case-insensitive values, so "jio" and "JIO" are one choice. SQLite
+      // cannot change a CHECK, so the table is copied; this runs inside the
+      // migration transaction, so a failure leaves version 3 untouched.
+      if ((db.prepare("PRAGMA user_version").get().user_version) === 3) {
+        db.exec(`
+          CREATE TABLE radio_unit_options_v4 (
+            kind TEXT NOT NULL CHECK(kind IN (${RADIO_UNIT_OPTION_KINDS.map((k) => `'${k}'`).join(",")})),
+            value TEXT NOT NULL COLLATE NOCASE CHECK(length(trim(value)) > 0 AND length(value) <= 80),
+            created_at TEXT NOT NULL,
+            PRIMARY KEY(kind, value)
+          ) STRICT;
+          INSERT OR IGNORE INTO radio_unit_options_v4(kind, value, created_at)
+            SELECT kind, value, created_at FROM radio_unit_options ORDER BY created_at;
+          DROP TABLE radio_unit_options;
+          ALTER TABLE radio_unit_options_v4 RENAME TO radio_unit_options;
+          PRAGMA user_version = 4;
         `);
       }
     });
@@ -308,21 +341,34 @@ export function openProjectStore({ databaseFile, legacyFile }) {
           return Boolean(db.prepare("DELETE FROM equipment_catalogue WHERE id = ?").run(id).changes);
         });
       },
+      // Values users added to the radio unit drop-downs, shared by every project.
+      // Projects store the value itself, so renaming or deleting an option here
+      // never changes a saved project.
       listRadioUnitOptions() {
-        const out = { operator: [], technology: [], band: [], frequency: [] };
-        for (const row of db.prepare("SELECT kind, value FROM radio_unit_options ORDER BY kind, created_at, value").all()) out[row.kind].push(row.value);
+        const out = Object.fromEntries(RADIO_UNIT_OPTION_KINDS.map((kind) => [kind, []]));
+        for (const row of db.prepare("SELECT kind, value FROM radio_unit_options ORDER BY kind, created_at, value").all()) out[row.kind]?.push(row.value);
         return out;
       },
       addRadioUnitOption(kind, value) {
-        const text = String(value ?? "").trim();
-        if (!RADIO_UNIT_OPTION_KINDS.includes(kind)) throw new Error("Unknown radio unit option list.");
-        if (!text || text.length > 80) throw new Error("Enter a value of 1 to 80 characters.");
-        if (kind === "frequency" && !(Number(text) > 0)) throw new Error("A frequency is a number of MHz above 0.");
+        const clean = cleanOption(kind, value);
         db.prepare("INSERT INTO radio_unit_options(kind, value, created_at) VALUES (?, ?, ?) ON CONFLICT(kind, value) DO NOTHING")
-          .run(kind, kind === "frequency" ? String(Number(text)) : text, new Date().toISOString());
+          .run(kind, clean, new Date().toISOString());
         return this.listRadioUnitOptions();
       },
+      renameRadioUnitOption(kind, from, to) {
+        const clean = cleanOption(kind, to);
+        return transaction(() => {
+          const old = String(from ?? "");
+          if (!db.prepare("SELECT 1 FROM radio_unit_options WHERE kind = ? AND value = ?").get(kind, old))
+            throw new Error("That option is not in the saved list.");
+          const clash = db.prepare("SELECT value FROM radio_unit_options WHERE kind = ? AND value = ?").get(kind, clean);
+          if (clash && clash.value.toLowerCase() !== old.toLowerCase()) throw new Error(`${clean} is already in the list.`);
+          db.prepare("UPDATE radio_unit_options SET value = ? WHERE kind = ? AND value = ?").run(clean, kind, old);
+          return this.listRadioUnitOptions();
+        });
+      },
       deleteRadioUnitOption(kind, value) {
+        if (!RADIO_UNIT_OPTION_KINDS.includes(kind)) return false;
         return Boolean(db.prepare("DELETE FROM radio_unit_options WHERE kind = ? AND value = ?").run(kind, String(value ?? "")).changes);
       },
       close: () => db.close(),

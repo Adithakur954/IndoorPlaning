@@ -2,7 +2,7 @@
 // with what the network gives at the band chosen in Prediction.
 import React from "react";
 import Field from "../ui/Field.jsx";
-import RadioUnitsEditor from "./RadioUnitsEditor.jsx";
+import BtsConfigPanel from "./BtsConfigPanel.jsx";
 import { formatLength, useMeasurementUnit } from "../../utils/measurementUnits.jsx";
 import { carrierLabel } from "../../infra/cellular/bands.js";
 import { DEFAULT_CATALOGUE } from "../../infra/cellular/engine/catalogue.js";
@@ -60,7 +60,8 @@ export function DasPartInspector({ plan, part, mutate, cellular }) {
           <p className="hint">Add a band in Network &amp; RF to set this source's output power.</p>
         ))}
       {part.dasType === "source" && (
-        <RadioUnitsEditor
+        <BtsConfigPanel
+          plan={plan}
           part={part}
           onChange={(next) => mutate((p) => ({ ...p, sources: p.sources.map((s) => (s.id === part.id ? next : s)) }))}
         />

@@ -24,8 +24,8 @@ import {
   withoutLooseCables,
 } from "../../infra/cellular/das.js";
 import { cellularOf } from "../../infra/cellular/model.js";
-import { radioUnitsOf } from "../../infra/cellular/radioUnits.js";
-import RadioUnitsEditor from "./RadioUnitsEditor.jsx";
+import { btsNodeLines, radioUnitsOf } from "../../infra/cellular/radioUnits.js";
+import BtsConfigPanel from "./BtsConfigPanel.jsx";
 import EquipmentSymbol from "./EquipmentSymbol.jsx";
 import { symbolPart } from "../../infra/cellular/editorSymbols.js";
 import { exportDesignPlan } from "../../infra/cellular/designPlanExport.js";
@@ -45,6 +45,13 @@ const ROW_H = 76;
 const BAND_PAD = 18;
 const LABEL_W = 132;
 const GRID = 4; // a dragged part lands on this grid (px)
+// A BTS box grows to list its radio units (at most five lines, then "+N more").
+const RU_LINE_H = 13;
+const nodeLines = (s) => (s.kind === "das" && s.dasType === "source" ? btsNodeLines(s) : []);
+const nodeHeight = (s) => {
+  const lines = nodeLines(s).length;
+  return lines ? NODE_H + 4 + lines * RU_LINE_H : NODE_H;
+};
 const validFeedColor = (color) => /^#[0-9a-f]{6}$/i.test(color);
 
 const TYPE_COLOR = {
@@ -189,6 +196,9 @@ function layout(plan, shown, shownCables) {
       nextRow.set(s.floorId, r + 1);
       row.set(id, r);
     }
+    // a tall BTS (radio unit lines) keeps the rows under it free
+    const span = Math.ceil((nodeHeight(s) + (ROW_H - NODE_H)) / ROW_H);
+    if (span > 1) nextRow.set(s.floorId, Math.max(nextRow.get(s.floorId) ?? 0, row.get(id) + span));
   };
   for (const id of order) place(id);
 
@@ -637,7 +647,7 @@ export default function DasSchematic({ plan, mutate, uid, carrier, budget, onOpe
   for (const s of items) {
     const p = positions.get(s.id);
     width = Math.max(width, p.x + NODE_W + 80);
-    fullHeight = Math.max(fullHeight, p.y + NODE_H + 40);
+    fullHeight = Math.max(fullHeight, p.y + nodeHeight(s) + 40);
   }
   for (const { path } of drawings) width = Math.max(width, path.right + 26);
   const hasDragged = Object.keys(plan.designPlan?.pos || {}).some((id) => shown.has(id));
@@ -843,6 +853,8 @@ export default function DasSchematic({ plan, mutate, uid, carrier, budget, onOpe
                   : partChoices(s.dasType)?.[s.partId]?.name || DAS_TYPES[s.dasType]?.label;
               const on = (selected?.type === "part" && selected.id === s.id) || first === s.id;
               const pw = powerAt(s);
+              const lines = nodeLines(s);
+              const h = nodeHeight(s);
               return (
                 <g
                   key={s.id}
@@ -864,8 +876,8 @@ export default function DasSchematic({ plan, mutate, uid, carrier, budget, onOpe
                   {s.dasType === "riser" && feed && (
                     <text x={0} y={-5} className="das-shaft-feed" fill={feed.color}>{feed.label}</text>
                   )}
-                  <rect className="das-node-box" width={NODE_W} height={NODE_H} rx={7} fill="#fff" stroke={on ? "#ea580c" : color} strokeWidth={on ? 2.5 : 1.4} />
-                  <rect width={6} height={NODE_H} rx={3} fill={color} />
+                  <rect className="das-node-box" width={NODE_W} height={h} rx={7} fill="#fff" stroke={on ? "#ea580c" : color} strokeWidth={on ? 2.5 : 1.4} />
+                  <rect width={6} height={h} rx={3} fill={color} />
                   {/* the same symbol as on the floor plan editor and in the reports */}
                   <EquipmentSymbol item={s} part={symbolPart(s, catalogue)} x={24} z={NODE_H / 2} r={10} stroke={1.6} />
                   <text x={40} y={18} className="das-node-name">
@@ -874,8 +886,16 @@ export default function DasSchematic({ plan, mutate, uid, carrier, budget, onOpe
                   <text x={40} y={33} className="das-node-sub">
                     {String(sub || "").slice(0, 16)}
                   </text>
+                  {lines.length > 0 && <line x1={10} x2={NODE_W - 6} y1={NODE_H} y2={NODE_H} className="das-node-ru-rule" />}
+                  {lines.map((line, i) => (
+                    <text key={line.id} x={12} y={NODE_H + 2 + (i + 1) * RU_LINE_H - 3}
+                      className={`das-node-ru${line.enabled ? "" : " is-off"}`}>
+                      <title>{line.title}</title>
+                      {line.text.length > 24 ? `${line.text.slice(0, 23)}…` : line.text}
+                    </text>
+                  ))}
                   {pw != null && (
-                    <text x={NODE_W / 2} y={NODE_H + 13} textAnchor="middle" className="das-node-power">
+                    <text x={NODE_W / 2} y={h + 13} textAnchor="middle" className="das-node-power">
                       {fmt(pw)}
                     </text>
                   )}
@@ -937,13 +957,14 @@ export default function DasSchematic({ plan, mutate, uid, carrier, budget, onOpe
                   </label>
                 )}
                 {part.dasType === "source" && (
-                  <RadioUnitsEditor
+                  <BtsConfigPanel
+                    plan={plan}
                     part={part}
                     onChange={(next) => mutate((p) => ({ ...p, sources: p.sources.map((s) => (s.id === part.id ? next : s)) }))}
                   />
                 )}
                 <label>
-                  Floor
+                  {part.dasType === "source" ? "Installation floor" : "Floor"}
                   <select value={part.floorId} onChange={(e) => updatePart(part.id, { floorId: e.target.value })}>
                     {plan.floors.map((f) => (
                       <option key={f.id} value={f.id}>

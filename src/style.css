@@ -5061,3 +5061,246 @@ p.warn {
   padding: 0 8px;
   line-height: normal;
 }
+
+/* ---------- BTS and radio unit configuration (BtsConfigPanel, RadioUnitsEditor, OptionPicker) */
+.bts-config {
+  display: grid;
+  gap: 8px;
+}
+.bts-details > summary {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 0;
+  cursor: pointer;
+  color: #1f3a33;
+}
+.bts-dimensions,
+.ru-power {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+  align-items: end;
+}
+.ru-power > .hint {
+  grid-column: 1 / -1;
+  margin: 0;
+}
+.radio-unit.is-off {
+  background: #f4f5f5;
+}
+.radio-unit.is-off .ru-label {
+  color: #8a9a95;
+}
+.radio-unit-head {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 6px;
+}
+.radio-unit-head .ru-toggle {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  align-items: center;
+  gap: 6px;
+  height: 26px;
+  padding: 0 4px;
+  border: 0;
+  background: none;
+  color: #1f3a33;
+  font-weight: 600;
+  text-align: left;
+}
+.ru-toggle .ru-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ru-actions {
+  display: flex;
+  flex: none;
+  gap: 2px;
+}
+.ru-actions button {
+  height: 24px;
+  min-width: 24px;
+  padding: 0 5px;
+  font-size: 11px;
+}
+.ru-chip {
+  flex: none;
+  padding: 1px 6px;
+  border-radius: 9px;
+  font-size: 10.5px;
+  font-style: normal;
+  font-weight: 600;
+}
+.ru-chip.draft,
+.ru-chip.warning {
+  background: #fef3c7;
+  color: #92400e;
+}
+.ru-chip.error {
+  background: #fee2e2;
+  color: #991b1b;
+}
+.ru-chip.off {
+  background: #e5e7eb;
+  color: #4b5563;
+}
+.radio-unit-fields fieldset {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding: 8px;
+  border: 1px solid #e3ece8;
+  border-radius: 6px;
+}
+.radio-unit-fields legend {
+  padding: 0 4px;
+  color: #1f3a33;
+  font-size: 11.5px;
+  font-weight: 700;
+}
+.radio-unit-fields textarea {
+  box-sizing: border-box;
+  width: 100%;
+  padding: 6px 8px;
+  font: inherit;
+  font-size: 12.5px;
+  resize: vertical;
+}
+.ru-issues {
+  display: grid;
+  gap: 2px;
+  margin: 0;
+  padding: 0 10px 10px 24px;
+  font-size: 11.5px;
+}
+.ru-issues .draft,
+.ru-issues .warning {
+  color: #92400e;
+}
+.ru-issues .error {
+  color: #991b1b;
+}
+.ru-power.invalid input,
+.option-picker.invalid .option-picker-value {
+  border-color: #dc2626;
+}
+.option-picker {
+  position: relative;
+  display: grid;
+  gap: 4px;
+  color: #5b746d;
+  font-size: 12px;
+}
+.option-picker-value {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  height: 30px;
+  padding: 0 8px;
+  background: #fff;
+  color: #1f2937;
+  font-size: 12.5px;
+  font-weight: 400;
+  text-align: left;
+}
+.option-picker-value .placeholder {
+  color: #8a9a95;
+}
+.option-picker-menu {
+  position: absolute;
+  z-index: 30;
+  top: 100%;
+  right: 0;
+  left: 0;
+  display: grid;
+  gap: 4px;
+  margin-top: 2px;
+  padding: 6px;
+  border: 1px solid #cfdcd7;
+  border-radius: 6px;
+  background: #fff;
+  box-shadow: 0 8px 24px rgb(15 23 42 / 14%);
+}
+.option-picker-menu ul {
+  display: grid;
+  max-height: 220px;
+  margin: 0;
+  padding: 0;
+  overflow-y: auto;
+  list-style: none;
+}
+.option-picker-menu li {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+.option-picker-menu li.selected .option-choice {
+  background: #e8f5f0;
+  font-weight: 600;
+}
+.option-picker-menu button {
+  height: 26px;
+  border: 0;
+  background: none;
+  font-size: 12px;
+}
+.option-picker-menu .option-choice,
+.option-picker-menu .option-add,
+.option-picker-menu .option-clear {
+  flex: 1;
+  padding: 0 6px;
+  border-radius: 4px;
+  color: #1f2937;
+  text-align: left;
+}
+.option-picker-menu .option-choice:hover,
+.option-picker-menu .option-add:hover {
+  background: #f1f7f5;
+}
+.option-picker-menu .option-add {
+  color: #0b7660;
+  font-weight: 600;
+}
+.option-picker-menu .option-clear {
+  color: #6b8079;
+}
+.option-picker-menu .option-tool {
+  flex: none;
+  padding: 0 5px;
+  color: #49615a;
+  font-size: 11px;
+}
+.option-picker-menu .option-edit {
+  display: flex;
+  flex: 1;
+  gap: 4px;
+}
+.option-picker-menu .option-edit input {
+  flex: 1;
+  min-width: 0;
+  height: 26px;
+}
+.option-picker-menu small {
+  color: #6b8079;
+}
+.option-empty {
+  padding: 4px 6px;
+  color: #6b8079;
+}
+.das-node-ru {
+  font-size: 9px;
+  fill: #334155;
+}
+.das-node-ru.is-off {
+  fill: #9ca3af;
+  text-decoration: line-through;
+}
+.das-node-ru-rule {
+  stroke: #e2e8f0;
+}

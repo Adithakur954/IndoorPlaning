@@ -227,7 +227,8 @@ test("a save based on an older version is refused, so a stale window cannot over
 test("radio unit choices added by users are saved for every project and survive a restart", (t) => {
   const f = fixture(t);
   const store = openProjectStore({ databaseFile: f.databaseFile, legacyFile: f.legacyFile });
-  assert.deepEqual(store.listRadioUnitOptions(), { operator: [], technology: [], band: [], frequency: [] });
+  const empty = { operator: [], manufacturer: [], model: [], technology: [], band: [], frequency: [], bandwidth: [], connector: [], mimo: [] };
+  assert.deepEqual(store.listRadioUnitOptions(), empty);
   store.addRadioUnitOption("operator", "  BSNL ");
   store.addRadioUnitOption("operator", "BSNL");
   store.addRadioUnitOption("frequency", "2350.0");
@@ -237,7 +238,7 @@ test("radio unit choices added by users are saved for every project and survive 
   assert.throws(() => store.addRadioUnitOption("operator", " "), /1 to 80/);
   store.close();
   const again = f.open();
-  assert.deepEqual(again.listRadioUnitOptions(), { operator: ["BSNL"], technology: [], band: ["n258"], frequency: ["2350"] });
+  assert.deepEqual(again.listRadioUnitOptions(), { ...empty, operator: ["BSNL"], band: ["n258"], frequency: ["2350"] });
   assert.equal(again.deleteRadioUnitOption("band", "n258"), true);
   assert.deepEqual(again.listRadioUnitOptions().band, []);
 });
@@ -251,8 +252,71 @@ test("a version 2 database gains the radio unit choices table and keeps its proj
   raw.close();
   first.close();
   const store = f.open();
-  assert.equal(f.inspect().prepare("PRAGMA user_version").get().user_version, 3);
+  assert.equal(f.inspect().prepare("PRAGMA user_version").get().user_version, 4);
   assert.equal(store.get("p").name, "P");
   store.addRadioUnitOption("technology", "5G NSA");
   assert.deepEqual(store.listRadioUnitOptions().technology, ["5G NSA"]);
+});
+
+test("a version 3 database keeps its radio unit choices when it gains the new lists, in one step", (t) => {
+  const f = fixture(t);
+  const first = openProjectStore({ databaseFile: f.databaseFile, legacyFile: f.legacyFile });
+  first.create({ id: "p", name: "P", createdAt: "a", updatedAt: "b", plan: { floors: [], rooms: [] } });
+  first.close();
+  // rebuild the version 3 table as it was shipped, with values in two cases
+  const raw = new DatabaseSync(f.databaseFile);
+  raw.exec(`DROP TABLE radio_unit_options;
+    CREATE TABLE radio_unit_options (
+      kind TEXT NOT NULL CHECK(kind IN ('operator','technology','band','frequency')),
+      value TEXT NOT NULL CHECK(length(trim(value)) > 0 AND length(value) <= 80),
+      created_at TEXT NOT NULL, PRIMARY KEY(kind, value)) STRICT;
+    INSERT INTO radio_unit_options VALUES ('operator','BSNL','2026-01-01'), ('operator','bsnl','2026-01-02'), ('frequency','2350','2026-01-01');
+    PRAGMA user_version = 3;`);
+  raw.close();
+  const store = f.open();
+  assert.equal(f.inspect().prepare("PRAGMA user_version").get().user_version, 4);
+  assert.deepEqual(store.listRadioUnitOptions().operator, ["BSNL"]);
+  assert.deepEqual(store.listRadioUnitOptions().frequency, ["2350"]);
+  assert.equal(store.get("p").name, "P");
+  store.addRadioUnitOption("manufacturer", "Acme Radio");
+  store.addRadioUnitOption("bandwidth", "20.0");
+  assert.deepEqual(store.listRadioUnitOptions().bandwidth, ["20"]);
+  assert.throws(() => store.addRadioUnitOption("bandwidth", "-5"), /bandwidth/);
+});
+
+test("saved radio unit choices can be renamed and deleted without changing saved projects", (t) => {
+  const store = fixture(t).open();
+  const plan = { floors: [{ id: "f" }], rooms: [], sources: [{ id: "bts", kind: "das", dasType: "source", floorId: "f",
+    radioUnits: [{ id: "ru-1", name: "RU1", operator: "BSNL", manufacturer: "Acme" }] }] };
+  store.create({ id: "p", name: "P", createdAt: "a", updatedAt: "b", plan });
+  store.addRadioUnitOption("operator", "BSNL");
+  store.addRadioUnitOption("operator", "bsnl"); // the same value in another case is not added twice
+  store.addRadioUnitOption("operator", "Other Op");
+  store.addRadioUnitOption("manufacturer", "Acme");
+  assert.deepEqual(store.listRadioUnitOptions().operator, ["BSNL", "Other Op"]);
+  assert.deepEqual(store.renameRadioUnitOption("operator", "BSNL", "BSNL Mobile").operator, ["BSNL Mobile", "Other Op"]);
+  assert.throws(() => store.renameRadioUnitOption("operator", "Other Op", "bsnl mobile"), /already/);
+  assert.throws(() => store.renameRadioUnitOption("operator", "Missing", "X"), /not in the saved list/);
+  assert.throws(() => store.renameRadioUnitOption("operator", "Other Op", " "), /1 to 80/);
+  assert.equal(store.deleteRadioUnitOption("manufacturer", "Acme"), true);
+  assert.equal(store.deleteRadioUnitOption("manufacturer", "Acme"), false);
+  assert.equal(store.deleteRadioUnitOption("nonsense", "Acme"), false);
+  // the project still holds the values it was saved with
+  assert.deepEqual(store.get("p").plan.sources[0].radioUnits[0], plan.sources[0].radioUnits[0]);
+});
+
+test("a failed version 4 migration rolls back and leaves the version 3 database untouched", (t) => {
+  const f = fixture(t);
+  openProjectStore({ databaseFile: f.databaseFile, legacyFile: f.legacyFile }).close();
+  const raw = new DatabaseSync(f.databaseFile);
+  raw.exec(`DROP TABLE radio_unit_options;
+    CREATE TABLE radio_unit_options (kind TEXT NOT NULL, value TEXT NOT NULL, created_at TEXT NOT NULL, PRIMARY KEY(kind, value)) STRICT;
+    INSERT INTO radio_unit_options VALUES ('operator','BSNL','2026-01-01');
+    CREATE TABLE radio_unit_options_v4 (blocked INTEGER) STRICT;
+    PRAGMA user_version = 3;`);
+  raw.close();
+  assert.throws(() => openProjectStore({ databaseFile: f.databaseFile, legacyFile: f.legacyFile }), /already exists/);
+  const db = f.inspect();
+  assert.equal(db.prepare("PRAGMA user_version").get().user_version, 3);
+  assert.deepEqual(db.prepare("SELECT value FROM radio_unit_options").all().map((r) => r.value), ["BSNL"]);
 });

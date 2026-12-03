@@ -77,3 +77,28 @@ test("complete IDA round trip packages saved prediction results and remaps their
     Buffer.from([1, 2, 3, 4]),
   );
 });
+
+test("IDA export and import keep every BTS configuration and radio unit, with the same ids", async () => {
+  const unit = (id, fields) => ({ id, name: id.toUpperCase(), equipmentId: `EQ-${id}`, manufacturer: "Acme", model: "RRU-9", description: "",
+    enabled: true, operator: "Op", technology: "NR", band: "n78", freqMHz: 3500, ulFreqMHz: 3500, bandwidthMHz: 100, duplex: "TDD",
+    mimo: "4x4 MIMO", sectorId: "sector-1", power: { value: 40, unit: "W", basis: "port" }, connector: "4.3-10 female",
+    ports: [{ id: `${id}-p1`, name: "P1" }, { id: `${id}-p2`, name: "P2" }], portSeq: 2, installNotes: "Rack 2", ...fields });
+  const plan = {
+    schemaVersion: 2, projectType: "cellular", floors: [{ id: "f" }], rooms: [],
+    sources: [
+      { id: "bts-1", kind: "das", dasType: "source", name: "BTS1", floorId: "f", powerDbm: {},
+        bts: { equipmentId: "BTS-001", manufacturer: "Acme", model: "B1", description: "Main", location: "Terrace",
+          dimensions: { widthMm: 600, heightMm: 2000, depthMm: 600 }, status: "Planned", notes: "n" },
+        radioUnits: [unit("ru-a"), unit("ru-b", { enabled: false })] },
+      { id: "bts-2", kind: "das", dasType: "source", name: "BTS2", floorId: "f", powerDbm: {}, radioUnits: [unit("ru-c")] },
+    ],
+    cellular: { carriers: [], cables: [], sectors: [{ id: "sector-1", name: "Sector 1" }] },
+    savedResults: {},
+  };
+  projectStore().create({ id: "bts-project", name: "BTS records", plan, createdAt: "2026-01-01T00:00:00.000Z", updatedAt: "2026-01-02T00:00:00.000Z" });
+  const archive = await exportPortableProject("bts-project", { mode: "design-only" });
+  const imported = await importPortableProject(archive.bytes, { conflict: "new" });
+  assert.deepEqual(imported.project.plan.sources, plan.sources);
+  // and it is stored, not only returned
+  assert.deepEqual(projectStore().get(imported.project.id).plan.sources, plan.sources);
+});
