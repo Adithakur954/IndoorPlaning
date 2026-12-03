@@ -102,6 +102,20 @@ test("malformed or duplicate legacy data rolls back the entire import and can be
   assert.deepEqual(f.open().get("p1"), project());
 });
 
+test("global equipment catalogue stores immutable revisions and refuses stale writes", (t) => {
+  const f = fixture(t), store = f.open();
+  const first = store.saveEquipment({ id: "custom-split", category: "splitters", expectedRevision: 0,
+    spec: { id: "custom-split", name: "2-way splitter", ways: 2, datasheetInsertionLossDb: 3.5, excessLossDb: 0.49 } });
+  assert.equal(first.revision, 1);
+  const second = store.saveEquipment({ id: "custom-split", category: "splitters", expectedRevision: 1,
+    spec: { id: "custom-split", name: "2-way splitter Rev B", ways: 2, datasheetInsertionLossDb: 3.6, excessLossDb: 0.59 } });
+  assert.equal(second.revision, 2);
+  assert.equal(store.getEquipment("custom-split").revisions.length, 2);
+  assert.throws(() => store.saveEquipment({ id: "custom-split", category: "splitters", expectedRevision: 1, spec: second.spec }), /changed since it was loaded/);
+  assert.throws(() => store.saveEquipment({ id: "bad-split", category: "splitters", expectedRevision: 0,
+    spec: { name: "Impossible low loss", ways: 4, datasheetInsertionLossDb: 2, excessLossDb: 0 } }), /theoretical division loss/);
+});
+
 test("CRUD persists across connections, updates only its project, and cascades child rows", (t) => {
   const f = fixture(t);
   const store = f.open();

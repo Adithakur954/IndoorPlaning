@@ -5,6 +5,7 @@ import { distDir } from "./config/paths.js";
 import { projectRouter } from "./routes/projects.js";
 import { sessionRouter } from "./routes/sessions.js";
 import { floorplanRouter } from "./routes/floorplan.js";
+import { equipmentRouter } from "./routes/equipment.js";
 import {
   licenseRouter,
   requireFeature,
@@ -24,6 +25,7 @@ app.get("/api/health", (_req, res) =>
 app.use("/api/license", licenseRouter);
 app.use("/api", requireLicense);
 app.use("/api/projects", projectRouter);
+app.use("/api/equipment", equipmentRouter);
 app.use("/api/sessions", sessionRouter);
 app.use("/api/floorplan", floorplanRouter);
 app.use("/api", (_req, res) =>

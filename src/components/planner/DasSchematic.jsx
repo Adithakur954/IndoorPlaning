@@ -22,6 +22,7 @@ import {
   withoutLooseCables,
 } from "../../infra/cellular/das.js";
 import { cellularOf } from "../../infra/cellular/model.js";
+import { exportDesignPlan } from "../../infra/cellular/designPlanExport.js";
 import {
   SHAFT_LANE_SPACING,
   SHAFT_LANE_START,
@@ -395,7 +396,7 @@ export function ImportDialog({ plan, shown, shownCables, catalogue, budget, star
   );
 }
 
-export default function DasSchematic({ plan, mutate, uid, carrier, budget, onOpenFloor, setMessage, onExportReports }) {
+export default function DasSchematic({ plan, mutate, uid, carrier, budget, onOpenFloor, setMessage, onExportReports, projectName = "Indoor Planner" }) {
   const [addFloorId, setAddFloorId] = useState(plan.selectedFloorId || plan.floors[0]?.id);
   const [options, setOptions] = useState({ splitter: "s2", coupler: "c10", combiner: "cm21" });
   const [connect, setConnect] = useState(false);
@@ -408,6 +409,22 @@ export default function DasSchematic({ plan, mutate, uid, carrier, budget, onOpe
   const { items, pos, bands, edges, height } = useMemo(() => layout(plan, shown, shownCables), [plan, shown, shownCables]);
   const { feeds, nodeFeeds, cableFeeds } = useMemo(() => schematicFeeds(plan.sources, cellularOf(plan).cables), [plan.sources, plan.cellular]);
   const [importOpen, setImportOpen] = useState(false);
+  const [exportBusy, setExportBusy] = useState(false);
+  const schematicSvgRef = useRef(null);
+  const exportPlan = async (format, button) => {
+    if (exportBusy) return;
+    setExportBusy(true);
+    if (button?.currentTarget?.closest("details")) button.currentTarget.closest("details").open = false;
+    setMessage?.(`Exporting design plan as ${format.toUpperCase()}…`);
+    try {
+      await exportDesignPlan(schematicSvgRef.current, projectName, format);
+      setMessage?.(`Design plan exported as ${format.toUpperCase()}.`);
+    } catch (error) {
+      setMessage?.(error.message || "Design plan export failed.");
+    } finally {
+      setExportBusy(false);
+    }
+  };
   const notShown =
     (plan.sources || []).filter((s) => isDasItem(s) && !shown.has(s.id)).length +
     cellularOf(plan).cables.filter((c) => !shownCables.has(c.id)).length;
@@ -690,6 +707,13 @@ export default function DasSchematic({ plan, mutate, uid, carrier, budget, onOpe
           ▦ Auto arrange
         </button>
         {onExportReports && <button type="button" onClick={onExportReports}>Export reports</button>}
+        <details className="das-export-menu">
+          <summary aria-label="Export design plan" title="Export the full design plan as an image or PDF">Export plan</summary>
+          <div role="menu" aria-label="Export design plan">
+            <button type="button" role="menuitem" disabled={exportBusy} onClick={(event) => exportPlan("png", event)}>Export image (PNG)</button>
+            <button type="button" role="menuitem" disabled={exportBusy} onClick={(event) => exportPlan("pdf", event)}>Export PDF</button>
+          </div>
+        </details>
         <span className="das-schematic-fill" />
         <span className="das-schematic-band">{carrier ? `Power at ${carrier.name || carrier.band || "band"}` : "Choose a band in Prediction to see powers"}</span>
       </div>
@@ -741,11 +765,14 @@ export default function DasSchematic({ plan, mutate, uid, carrier, budget, onOpe
       <div className="das-schematic-body">
         <div
           className="das-schematic-canvas"
+          role="region"
+          aria-label="Scrollable design plan schematic"
+          tabIndex={0}
           onClick={() => {
             if (!connect) focusFeed(null);
           }}
         >
-          <svg width={width} height={fullHeight} role="img" aria-label="DAS schematic" className={drag?.moved ? "dragging" : ""}>
+          <svg ref={schematicSvgRef} width={width} height={fullHeight} role="img" aria-label="DAS schematic" className={drag?.moved ? "dragging" : ""}>
             {bands.map((b, i) => (
               <g key={b.floor.id}>
                 <rect x={0} y={b.y} width={width} height={b.h} fill={i % 2 ? "#f7faf9" : "#fff"} />

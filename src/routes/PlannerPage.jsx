@@ -3576,16 +3576,17 @@ Cancel: ${what} of the optimised design instead.`,
                 Processing floor plan or session…
               </div>
             )}
-            <div hidden={tab !== "design" || showPlan}>
+            <div className="main-editor-content" hidden={tab !== "design" || showPlan}>
               <DesignPanel {...panelProps} onCatalogueDialogChange={setCatalogueDialogOpen} />
             </div>
-            <div hidden={!showPlan}>
+            <div className="main-editor-content" hidden={!showPlan}>
               <DasSchematic
                 plan={plan}
                 mutate={mutate}
                 uid={uid}
                 carrier={dasCarrier}
                 budget={cellular.budget}
+                projectName={projectName}
                 setMessage={setMessage}
                 onExportReports={() => setCellularReportsOpen(true)}
                 onOpenFloor={(id, sourceId) => {
