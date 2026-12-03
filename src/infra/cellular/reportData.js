@@ -277,10 +277,14 @@ export async function buildCellularReportData({ project, settings, selection, pr
     }
   }
 
-  const chosen = reportCarrierOptions(plan).filter(({ carrier }) => selection.carrierIds.includes(carrier.id));
+  const carrierOptions = reportCarrierOptions(plan);
+  const chosen = selection.reports.includes("design") && !selection.carrierIds.length
+    ? carrierOptions
+    : carrierOptions.filter(({ carrier }) => selection.carrierIds.includes(carrier.id));
   const requiresBudget = selection.reports.includes("link") || (selection.reports.includes("cableSchedule") && chosen.length > 0);
+  const designFeedCheck = selection.reports.includes("design") && chosen.length > 0;
   const viewerBudget = selection.reports.includes("model3d") && selection.viewerEngineering !== false && chosen.length > 0;
-  if (requiresBudget || viewerBudget) {
+  if (requiresBudget || designFeedCheck || viewerBudget) {
     if (!chosen.length) throw Error("Select at least one carrier for the link budget.");
     const cablesById = new Map(cables.map((c) => [c.id, c]));
     const cablesByEndpoints = new Map(cables.map((c) => [`${c.from}->${c.to}`, c]));
@@ -297,8 +301,8 @@ export async function buildCellularReportData({ project, settings, selection, pr
         try { budget = await evaluateDasBudget(JSON.stringify(dasBudgetInput(plan, carrier))); }
         catch (error) {
           if (requiresBudget) throw error;
-          data.viewerBudgetUnavailable = true;
-          continue;
+          budget = { antennas: {}, errors: [error.message], warnings: ["RF feed could not be evaluated"] };
+          if (viewerBudget) data.viewerBudgetUnavailable = true;
         }
       }
       // the budget is evaluated for the whole network; rows are limited to the report scope

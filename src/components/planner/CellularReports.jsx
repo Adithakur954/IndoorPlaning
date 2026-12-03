@@ -1,24 +1,74 @@
 ﻿import React, { useEffect, useMemo, useRef, useState } from "react";
 import { carrierHeading, cellularExportReadiness, reportCarrierOptions, reportSettings } from "../../infra/cellular/reportData.js";
+import { useId } from "react";
+import { Box, Cable, Calculator, CheckSquare, CircleHelp, ClipboardList, FileText, GitCompareArrows, Layers3, Presentation, Radio, Settings2, Wifi } from "lucide-react";
 import { downloadBlob } from "../../utils/sceneExport.js";
 import ReportDocumentControl from "./ReportDocumentControl.jsx";
 import { documentMetadata, metadataProblems } from "../../infra/export/reportCentre.js";
 import "./CellularReports.css";
 
-const options = [
-  ["design", "Design Report PDF", "Trunking diagram and floor plans with antenna and cable locations"],
-  ["coverage", "Prediction PDFs by frequency", "One file per selected carrier and metric"],
-  ["coverageBook", "Frequency-wise prediction PDF", "Selected carriers and metrics in one document"],
-  ["comparison", "Coverage comparison PDF", "Side-by-side coverage by floor"],
-  ["boq", "BOQ Excel", "Summary, equipment specifications, supply and services"],
-  ["link", "Link budget Excel", "Horizontal loss breakdown and every path step"],
-  ["cableSchedule", "Cable schedule Excel", "Physical cable routes and losses for selected carriers"],
-  ["compliance", "RF prediction analysis Excel", "Coverage, compliance and distributions"],
-  ["feasibility", "Feasibility PowerPoint", "Site details, observations and photos"],
-  ["costing", "Costing Excel", "Supply and services priced from the rate card"],
-  ["model3d", "3D model and offline viewer", "Building_Model.glb and Interactive_3D_Viewer.html (works without a server)"],
+const reportGroups = [
+  { title: "Design & Prediction", reports: [
+    ["design", "Design report", "PDF", FileText, "Trunking diagram and floor plans with antenna and cable locations"],
+    ["coverage", "Prediction by frequency", "PDF", Radio, "One file per selected carrier and metric"],
+    ["coverageBook", "Combined prediction report", "PDF", Layers3, "Selected carriers and metrics in one document"],
+    ["comparison", "Coverage comparison", "PDF", GitCompareArrows, "Side-by-side coverage by floor"],
+  ] },
+  { title: "Engineering", reports: [
+    ["boq", "Bill of quantities", "Excel", ClipboardList, "Summary, equipment specifications, supply and services"],
+    ["link", "Link budget", "Excel", Wifi, "Horizontal loss breakdown and every path step"],
+    ["cableSchedule", "Cable schedule", "Excel", Cable, "Physical cable routes and losses for selected carriers"],
+    ["compliance", "RF prediction analysis", "Excel", CheckSquare, "Coverage, compliance and distributions"],
+  ] },
+  { title: "Additional Exports", reports: [
+    ["feasibility", "Feasibility report", "PowerPoint", Presentation, "Site details, observations and photos"],
+    ["costing", "Cost estimation", "Excel", Calculator, "Supply and services priced from the rate card"],
+    ["model3d", "Interactive 3D model", "GLB + HTML", Box, "Building_Model.glb and Interactive_3D_Viewer.html (works without a server)"],
+  ] },
 ];
+const options = reportGroups.flatMap((group) => group.reports);
 const coverageKeys = new Set(["coverage", "coverageBook", "comparison", "compliance"]);
+
+function HelpButton({ text, label }) {
+  const [open, setOpen] = useState(false);
+  const [placement, setPlacement] = useState(null);
+  const root = useRef(null);
+  const button = useRef(null);
+  const popoverId = useId();
+  useEffect(() => {
+    if (!open) return undefined;
+    const place = () => {
+      const rect = button.current?.getBoundingClientRect();
+      if (!rect) return;
+      const width = Math.min(270, window.innerWidth - 16);
+      const left = Math.max(8, Math.min(window.innerWidth - width - 8, rect.right - width));
+      const top = rect.bottom + 120 < window.innerHeight ? rect.bottom + 5 : Math.max(8, rect.top - 120);
+      setPlacement({ left, top, width });
+    };
+    place();
+    const outside = (event) => { if (!root.current?.contains(event.target)) setOpen(false); };
+    const keydown = (event) => {
+      if (event.key === "Escape") { event.stopPropagation(); setOpen(false); button.current?.focus(); }
+    };
+    document.addEventListener("pointerdown", outside);
+    document.addEventListener("keydown", keydown, true);
+    window.addEventListener("resize", place);
+    window.addEventListener("scroll", place, true);
+    return () => {
+      document.removeEventListener("pointerdown", outside);
+      document.removeEventListener("keydown", keydown, true);
+      window.removeEventListener("resize", place);
+      window.removeEventListener("scroll", place, true);
+    };
+  }, [open]);
+  return <span className="report-help" ref={root}>
+    <button ref={button} type="button" className="report-icon-button report-help-button" aria-label={label || "More information"}
+      aria-expanded={open} aria-controls={open ? popoverId : undefined} onClick={(event) => { event.preventDefault(); event.stopPropagation(); setOpen((value) => !value); }}>
+      <CircleHelp aria-hidden="true" size={15} strokeWidth={1.8} />
+    </button>
+    {open && <span id={popoverId} role="tooltip" className="report-help-popover" style={placement || undefined}>{text}</span>}
+  </span>;
+}
 
 function loadPhoto(file) {
   return new Promise((resolve, reject) => {
@@ -40,11 +90,15 @@ function loadPhoto(file) {
 
 export default function CellularReports({ plan, onClose, captureProject, onSaveSettings }) {
   const dialog = useRef(null);
+  const settingsTriggers = useRef({});
+  const settingsPanelRef = useRef(null);
+  const settingsCloseRef = useRef(null);
   const [template, setTemplate] = useState(() => reportSettings(plan.cellularReport));
   const [selected, setSelected] = useState(["design"]);
   const [activeReport, setActiveReport] = useState(null);
   const [carrierIds, setCarrierIds] = useState([]);
   const [floorIds, setFloorIds] = useState([]);
+  const [floorMode, setFloorMode] = useState("all");
   const [metrics, setMetrics] = useState(["rsrp"]);
   const [bundle, setBundle] = useState(false);
   const [allowPartial, setAllowPartial] = useState(false);
@@ -53,9 +107,15 @@ export default function CellularReports({ plan, onClose, captureProject, onSaveS
   const [viewerCompanion, setViewerCompanion] = useState(false);
   const [viewerEngineering, setViewerEngineering] = useState(true);
   const [metadata, setMetadata] = useState(() => plan.reportCentre?.metadata || {});
-  const metadataOk = metadataProblems(documentMetadata(metadata, template, plan.name)).length === 0;
+  const metadataIssues = metadataProblems(documentMetadata(metadata, template, plan.name));
+  const metadataOk = metadataIssues.length === 0;
   const [status, setStatus] = useState("");
   const [error, setError] = useState("");
+  const closeSettings = () => {
+    const report = activeReport;
+    setActiveReport(null);
+    if (report) requestAnimationFrame(() => settingsTriggers.current[report]?.focus());
+  };
   const available = useMemo(() => reportCarrierOptions(plan), [plan]);
   const selectedCarriers = available.filter((option) => carrierIds.includes(option.carrier.id));
   const readyCarriers = selectedCarriers.filter((option) => option.ready);
@@ -69,23 +129,20 @@ export default function CellularReports({ plan, onClose, captureProject, onSaveS
     comparison: readyCarriers.length > 1 && readyCarriers.length === selectedCarriers.length,
     compliance: readyCarriers.length > 0 && readyCarriers.length === selectedCarriers.length,
   };
-  const unavailable = {
-    design: "Add a floor first", cableSchedule: "Add a floor first", boq: "Add a floor first", model3d: "Add a floor first", link: "Select a carrier",
-    coverage: "Select carriers with current predictions", coverageBook: "Select carriers with current predictions", comparison: "Select at least two carriers with current predictions",
-    compliance: "Select carriers with current predictions", feasibility: "Add a site address and observations or photos",
-    costing: "Add a currency and rate card",
-  };
   const needsCoverage = selected.some((id) => coverageKeys.has(id));
   // pre-export check of every selected document: ready / partial / missing / stale / unsupported / unavailable
   const readiness = useMemo(() => cellularExportReadiness(plan, { reports: selected, carrierIds, metrics }, template),
     [plan, selected, carrierIds, metrics, template]);
   const fullyReady = selected.length > 0 && selected.every((item) => ready[item]) && (!needsCoverage || metrics.length > 0);
   const readyToExport = metadataOk && (fullyReady || (allowPartial && readiness.anyAvailable));
+  const outputFormat = bundle || selected.length > 1 || (selected.includes("coverage") && selectedCarriers.length > 1)
+    ? "ZIP" : options.find(([id]) => id === selected[0])?.[2] || "—";
   useEffect(() => { dialog.current?.showModal(); }, []);
+  useEffect(() => { if (activeReport) settingsCloseRef.current?.focus(); }, [activeReport]);
   const preset = (pack) => {
     setError("");
     setBundle(pack);
-    if (!pack) { setSelected(["design"]); setCarrierIds([]); setActiveReport("design"); return; }
+    if (!pack) { setSelected(["design"]); setCarrierIds([]); setActiveReport(null); setFloorIds([]); setFloorMode("all"); return; }
     const current = available.filter((item) => item.ready);
     const saved = available.filter((item) => item.run);
     setCarrierIds((current.length ? current : saved.length ? saved : available).map((item) => item.carrier.id));
@@ -94,13 +151,12 @@ export default function CellularReports({ plan, onClose, captureProject, onSaveS
       ...(available.length ? ["link", "coverage"] : []),
     ];
     setSelected(reports);
-    setActiveReport(reports[0] || null);
+    setActiveReport(null);
   };
   const toggle = (set, id) => set((prev) => prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]);
   const chooseReport = (id) => {
     const isSelected = selected.includes(id);
     setSelected((prev) => isSelected ? prev.filter((item) => item !== id) : [...prev, id]);
-    if (!isSelected) setActiveReport(id);
   };
   const setField = (name, value) => setTemplate((prev) => ({ ...prev, [name]: value }));
   const field = (name, label, props = {}) => (
@@ -126,7 +182,7 @@ export default function CellularReports({ plan, onClose, captureProject, onSaveS
   }
   return (
     <dialog ref={dialog} className="cellular-reports" aria-labelledby="cellular-report-title"
-      onCancel={(event) => { event.preventDefault(); if (!status) onClose(); }}>
+      onCancel={(event) => { event.preventDefault(); if (activeReport) closeSettings(); else if (!status) onClose(); }}>
       <header>
         <h2 id="cellular-report-title">Export cellular reports</h2>
         <button type="button" disabled={Boolean(status)} onClick={onClose} aria-label="Close export reports">&times;</button>
@@ -137,15 +193,22 @@ export default function CellularReports({ plan, onClose, captureProject, onSaveS
           <button type="button" onClick={() => preset(true)}>Client report pack</button>
         </div>
         <div className="report-options">
-          {options.map(([id, label, detail]) => (
-            <div key={id} className="report-option-row">
-              <label className="report-choice">
-                <input type="checkbox" checked={selected.includes(id)} onChange={() => chooseReport(id)} />
-                <span><strong>{label}</strong><small>{detail}</small>{!ready[id] && <small className="report-unavailable">{unavailable[id]}</small>}</span>
-              </label>
-              {selected.includes(id) && <button type="button" onClick={() => setActiveReport(id)}>Settings</button>}
-            </div>
-          ))}
+          {reportGroups.map((group) => <section className="report-group" key={group.title} aria-label={group.title}>
+            <h3>{group.title}</h3>
+            {group.reports.map(([id, label, format, Icon, description]) => (
+              <div key={id} className="report-option-row">
+                <input id={`report-${id}`} type="checkbox" checked={selected.includes(id)} onChange={() => chooseReport(id)} />
+                <label htmlFor={`report-${id}`} className="report-option-label">
+                  <Icon aria-hidden="true" size={16} strokeWidth={1.8} />
+                  <strong>{label}</strong>
+                  <span className="report-format">{format}</span>
+                </label>
+                {selected.includes(id) && <button ref={(node) => { settingsTriggers.current[id] = node; }} type="button" className="report-icon-button" aria-label={`Settings for ${label}`}
+                  title={`Settings for ${label}`} onClick={() => setActiveReport(id)}><Settings2 aria-hidden="true" size={16} /></button>}
+                <HelpButton label={`About ${label}`} text={description} />
+              </div>
+            ))}
+          </section>)}
         </div>
         <details className="report-inputs">
           <summary>Report settings, survey and rates</summary>
@@ -211,37 +274,38 @@ export default function CellularReports({ plan, onClose, captureProject, onSaveS
             <button type="button" onClick={() => onSaveSettings(template, metadata)}>Save report settings</button>
           </div>
         </details>
-        <ReportDocumentControl value={metadata} onChange={setMetadata} onError={setError} />
-        <label className="report-choice"><input type="checkbox" checked={bundle} onChange={(e) => setBundle(e.target.checked)} /> Package in a ZIP</label>
-        <section className="report-carriers" aria-label="Export profile">
-          <h3>Export profile</h3>
-          <label className="report-choice"><input type="radio" name="report-profile" checked={profile === "customer"} onChange={() => setProfile("customer")} />
-            <span>Customer <small>Documents only; pricing only when the costing workbook is selected</small></span></label>
-          <label className="report-choice"><input type="radio" name="report-profile" checked={profile === "internal"} onChange={() => setProfile("internal")} />
-            <span>Internal <small>Adds engineering data with run IDs, model versions, assumptions and warnings</small></span></label>
-          {profile === "customer" && <label className="report-choice"><input type="checkbox" checked={engineeringData} onChange={(e) => setEngineeringData(e.target.checked)} />
-            <span>Include coverage statistics data (JSON / CSV) <small>No run IDs or internal notes</small></span></label>}
-          {selected.includes("model3d") && <label className="report-choice"><input type="checkbox" checked={viewerCompanion} onChange={(e) => setViewerCompanion(e.target.checked)} />
-            <span>Keep the 3D model as a companion file <small>For large models: the viewer opens Building_Model.glb from a file picker</small></span></label>}
-          {selected.includes("model3d") && <label className="report-choice"><input type="checkbox" checked={viewerEngineering} onChange={(e) => setViewerEngineering(e.target.checked)} />
-            <span>Include equipment models and carrier power in the 3D files</span></label>}
+        <details className="report-inputs">
+          <summary>Document control and sections</summary>
+          <ReportDocumentControl value={metadata} onChange={setMetadata} onError={setError} />
+        </details>
+        <section className="report-profile" aria-label="Export profile">
+          <strong>Profile</strong>
+          <div className="report-segmented" role="radiogroup" aria-label="Export profile">
+            <div className="report-segment-item"><label><input type="radio" name="report-profile" checked={profile === "customer"} onChange={() => setProfile("customer")} /><span>Customer</span></label>
+              <HelpButton label="About Customer profile" text="Documents only; pricing is included only when the costing workbook is selected." /></div>
+            <div className="report-segment-item"><label><input type="radio" name="report-profile" checked={profile === "internal"} onChange={() => setProfile("internal")} /><span>Internal</span></label>
+              <HelpButton label="About Internal profile" text="Adds engineering data with run IDs, model versions, assumptions and warnings." /></div>
+          </div>
+          {profile === "customer" && <div className="customer-data"><label className="report-choice"><input type="checkbox" checked={engineeringData} onChange={(e) => setEngineeringData(e.target.checked)} />
+            <span>Include coverage statistics data (JSON / CSV)</span></label><HelpButton label="About coverage statistics data" text="Includes coverage statistics data without run IDs or internal notes." /></div>}
         </section>
-        {selected.length > 0 && <section className="report-readiness" aria-label="Export check">
-          <h3>Export check</h3>
+        <label className="report-choice report-zip"><input type="checkbox" checked={bundle} onChange={(e) => setBundle(e.target.checked)} /> Package in a ZIP</label>
+        {selected.length > 0 && <section className="report-readiness" aria-label="Export readiness">
+          <h3>Readiness</h3>
           <ul>
-            {readiness.items.map((item) => (
-              <li key={item.document} data-status={item.status}>
-                <strong>{item.label}</strong>: {{ ready: "ready", partial: "only some carriers available", missing: "prediction missing",
-                  stale: "prediction out of date", unsupported: "metric not supported", unavailable: "unavailable" }[item.status]}
-                {item.reasons.length > 0 && <small> {item.reasons.join(" ")}</small>}
-              </li>
-            ))}
+            {readiness.items.map((item) => {
+              const statusLabel = { ready: "Ready", partial: "Partial", missing: "Missing prediction", stale: "Stale prediction", unsupported: "Metric unsupported", unavailable: "Unavailable" }[item.status];
+              return <li key={item.document} data-status={item.status}>
+                <span className="readiness-name">{item.label}</span><strong className="readiness-status">{statusLabel}</strong>
+                {item.reasons.length > 0 && <details><summary>Details ({item.reasons.length})</summary><ul>{item.reasons.map((reason, index) => <li key={index}>{reason}</li>)}</ul></details>}
+              </li>;
+            })}
           </ul>
           {!fullyReady && readiness.anyAvailable && (
-            <label className="report-choice">
+            <div className="report-partial-control"><label className="report-choice">
               <input type="checkbox" checked={allowPartial} onChange={(e) => setAllowPartial(e.target.checked)} />
-              <span>Export the available documents only <small>Missing, stale or unsupported results are left out and listed in the export.</small></span>
-            </label>
+              <span>Export available documents only</span>
+            </label><HelpButton label="About partial report export" text="Missing, stale or unsupported results are left out and listed in the export." /></div>
           )}
         </section>}
       </fieldset>
@@ -249,26 +313,40 @@ export default function CellularReports({ plan, onClose, captureProject, onSaveS
         const label = options.find(([id]) => id === activeReport)?.[1] || activeReport;
         const reportNeedsCarrier = coverageKeys.has(activeReport) || ["link", "cableSchedule", "model3d"].includes(activeReport);
         return <div className="report-settings-backdrop" role="presentation">
-          <section className="report-settings-popup" role="dialog" aria-modal="true" aria-labelledby="report-settings-title">
+          <section ref={settingsPanelRef} className="report-settings-popup" role="dialog" aria-modal="true" aria-labelledby="report-settings-title"
+            onKeyDown={(event) => {
+              if (event.key !== "Tab") return;
+              const focusable = [...(settingsPanelRef.current?.querySelectorAll("button:not(:disabled), input:not(:disabled), select:not(:disabled), textarea:not(:disabled), [tabindex]:not([tabindex='-1'])") || [])];
+              if (!focusable.length) return;
+              const first = focusable[0];
+              const last = focusable[focusable.length - 1];
+              if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last.focus(); }
+              else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first.focus(); }
+            }}>
             <header>
-              <div><h3 id="report-settings-title">{label} settings</h3><p>Choose the content for this report.</p></div>
-              <button type="button" onClick={() => setActiveReport(null)} aria-label="Close report settings">&times;</button>
+              <div><h3 id="report-settings-title">{label} settings</h3></div>
+              <button ref={settingsCloseRef} type="button" onClick={closeSettings} aria-label="Close report settings">&times;</button>
             </header>
             <div className="report-settings-content">
               <section className="report-carriers" aria-label="Report floors">
-                <h4>Floors <small>(none selected means all floors)</small></h4>
-                <button type="button" onClick={() => setFloorIds([])}>All floors</button>
-                <button type="button" onClick={() => setFloorIds(plan.floors.map((floor) => floor.id))}>Select all listed</button>
-                {plan.floors.map((floor) => <label key={floor.id} className="report-choice">
-                  <input type="checkbox" checked={floorIds.includes(floor.id)} onChange={() => toggle(setFloorIds, floor.id)} />
-                  <span>{floor.name}</span>
-                </label>)}
+                <h4>Floors</h4>
+                <div className="report-segmented" role="radiogroup" aria-label="Floor selection">
+                  <label><input type="radio" name="floor-mode" checked={floorMode === "all"} onChange={() => { setFloorMode("all"); setFloorIds([]); }} /><span>All Floors</span></label>
+                  <label><input type="radio" name="floor-mode" checked={floorMode === "selected"} onChange={() => { setFloorMode("selected"); if (!floorIds.length) setFloorIds(plan.floors.map((floor) => floor.id)); }} /><span>Selected Floors</span></label>
+                </div>
+                {floorMode === "selected" && <div className="report-floor-list" aria-label="Select floors">
+                  {plan.floors.map((floor) => <label key={floor.id} className="report-choice">
+                    <input type="checkbox" checked={floorIds.includes(floor.id)} disabled={floorIds.length === 1 && floorIds.includes(floor.id)} onChange={() => toggle(setFloorIds, floor.id)} />
+                    <span>{floor.name}</span>
+                  </label>)}
+                </div>}
               </section>
               {coverageKeys.has(activeReport) && <section className="report-carriers" aria-label="Prediction metrics">
                 <h4>Prediction metrics</h4>
-                {[["rsrp", "RSRP (equal-spread estimate; NR is not SS-RSRP)", "dBm"], ["sinr", "SINR", "dB"]].map(([id, metricLabel, unit]) => (
-                  <label key={id} className="report-choice"><input type="checkbox" checked={metrics.includes(id)} onChange={() => toggle(setMetrics, id)} />
-                    <span>{metricLabel}<small>{unit}; checked against each saved carrier map</small></span></label>
+                {[["rsrp", "RSRP", "dBm", "Equal-spread estimate; NR is not SS-RSRP."], ["sinr", "SINR", "dB", "Signal-to-interference-plus-noise ratio."]].map(([id, metricLabel, unit, definition]) => (
+                  <div key={id} className="report-metric-row"><label className="report-choice"><input type="checkbox" checked={metrics.includes(id)} onChange={() => toggle(setMetrics, id)} />
+                    <span>{metricLabel} ({unit})</span></label><HelpButton label="About prediction metric" text={definition + " Export validates that each saved carrier map contains this metric."} />
+                  </div>
                 ))}
               </section>}
               {reportNeedsCarrier && <section className="report-carriers" aria-label="Carriers">
@@ -292,7 +370,6 @@ export default function CellularReports({ plan, onClose, captureProject, onSaveS
               </section>}
               {activeReport === "feasibility" && <section className="report-carriers"><h4>Site survey</h4>
                 {field("address", "Site address")}{textArea("observations", "Survey observations", { rows: 3 })}
-                <small>Add survey photos under “Report settings, survey and rates”.</small>
               </section>}
               {activeReport === "costing" && <section className="report-carriers"><h4>Pricing</h4>
                 {field("currency", "Rate card currency")}{textArea("rates", "Rates (part or service ID, amount per line)", { rows: 3 })}
@@ -304,15 +381,21 @@ export default function CellularReports({ plan, onClose, captureProject, onSaveS
                   <span>Include equipment models and carrier power</span></label>
               </section>}
             </div>
-            <footer><button type="button" className="report-download" onClick={() => setActiveReport(null)}>Apply settings</button></footer>
+            <footer><button type="button" onClick={closeSettings}>Cancel</button><button type="button" className="report-download" onClick={closeSettings}>Apply</button></footer>
           </section>
         </div>;
       })()}
+      {metadataIssues.length > 0 && <div className="report-critical-errors" role="alert">
+        <strong>Document control needs attention:</strong> {metadataIssues.join(" ")}
+      </div>}
       {error && <p className="report-error" role="alert">{error}</p>}
       <footer>
-        <span role="status">{status || (selected.length > 1 || bundle || (selected.includes("coverage") && selectedCarriers.length > 1)
-          ? "One ZIP download" : "One file download")}</span>
-        <button type="button" className="report-download" onClick={download} disabled={!readyToExport || Boolean(status)}>Export</button>
+        <span className="report-footer-summary" role="status">{status || `${selected.length} ${selected.length === 1 ? "report" : "reports"} selected`}</span>
+        <span className="report-footer-format">Output: <strong>{outputFormat}</strong></span>
+        <div className="report-footer-actions">
+          <button type="button" disabled={Boolean(status)} onClick={onClose}>Cancel</button>
+          <button type="button" className="report-download" onClick={download} disabled={!readyToExport || Boolean(status)}>Export</button>
+        </div>
       </footer>
     </dialog>
   );

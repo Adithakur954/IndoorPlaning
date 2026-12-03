@@ -15,7 +15,7 @@ const { exportPortableProject, importPortableProject, inspectPortableProject } =
 after(() => { projectStore().close(); rmSync(temporary, { recursive: true, force: true }); });
 
 test("portable project design round trip preserves plan IDs and remaps project identity", async () => {
-  const plan = { schemaVersion: 2, floors: [{ id: "floor-a", elevationM: 0 }], rooms: [{ id: "room-a", floorId: "floor-a", name: "Office" }], sources: [{ id: "ap-a", floorId: "floor-a", kind: "wifi" }], savedResults: {} };
+  const plan = { schemaVersion: 2, floors: [{ id: "floor-a", elevationM: 0 }], rooms: [{ id: "room-a", floorId: "floor-a", name: "Office" }], sources: [{ id: "ap-a", floorId: "floor-a", kind: "wifi" }], cellular: { catalogue: { splitters: { "custom-s2": { id: "custom-s2", model: "Custom S2", ways: 2, datasheetInsertionLossDb: 3.4, source: "User datasheet", revision: 2, updatedAt: "2026-12-03T00:00:00.000Z" } } } }, savedResults: {} };
   projectStore().create({ id: "project-a", name: "Portable", plan, createdAt: "2026-01-01T00:00:00.000Z", updatedAt: "2026-01-02T00:00:00.000Z" });
   const archive = await exportPortableProject("project-a", { mode: "design-only" });
   assert.equal(archive.name, "Portable.ida");
@@ -25,6 +25,7 @@ test("portable project design round trip preserves plan IDs and remaps project i
   const imported = await importPortableProject(archive.bytes, { conflict: "new" });
   assert.notEqual(imported.project.id, "project-a");
   assert.equal(imported.project.plan.sources[0].id, "ap-a");
+  assert.deepEqual(imported.project.plan.cellular.catalogue, plan.cellular.catalogue);
   assert.deepEqual(imported.project.plan.floors, plan.floors);
   // The importer receives bytes rather than a suffix, so legacy files use the
   // same manifest, plan and checksum validation as new .ida files.

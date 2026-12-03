@@ -40,8 +40,7 @@ export default function ReportDocumentControl({ value, onChange, onError = () =>
   const problems = metadataProblems(meta);
   const sections = value?.sections || REPORT_SECTIONS.map((s) => s.id);
   return (
-    <details className="report-inputs">
-      <summary>Document control, page size and sections</summary>
+    <section className="report-document-control" aria-label="Document control fields">
       <div className="report-fields">
         {FIELDS.map(([name, label, type]) => (
           <label key={name}>{label}<input type={type || "text"} value={value?.[name] || ""} onChange={(e) => set(name, e.target.value)} /></label>
@@ -80,6 +79,6 @@ export default function ReportDocumentControl({ value, onChange, onError = () =>
         </fieldset>
         {problems.length > 0 && <p className="report-error" role="alert">{problems.join(" ")}</p>}
       </div>
-    </details>
+    </section>
   );
 }

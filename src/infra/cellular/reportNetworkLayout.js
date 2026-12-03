@@ -44,7 +44,9 @@ export function sourceNetworkLayouts(nodes, cables) {
     cyclic.forEach((id) => rank.set(id, cycleRank));
     const columns = [];
     for (const id of reachable) (columns[rank.get(id)] ||= []).push(byId.get(id));
-    const terminals = [...reachable].filter((id) => byId.get(id)?.kind === "cellular" || !(outgoing.get(id) || []).some((e) => reachable.has(e.to)));
+    const terminals = [...reachable]
+      .filter((id) => byId.get(id)?.kind === "cellular" || !(outgoing.get(id) || []).some((e) => reachable.has(e.to)))
+      .map((id) => byId.get(id));
     return {
       source, nodes: [...reachable].map((id) => byId.get(id)),
       edges: validEdges.filter((edge) => edges.has(edge.id)).map((edge) => ({ ...edge, fromNode: byId.get(edge.from), toNode: byId.get(edge.to),
@@ -91,7 +93,9 @@ export function sourceNetworkLayouts(nodes, cables) {
     cyclic.forEach((id) => rank.set(id, cycleRank));
     const columns = [];
     for (const id of reachable) (columns[rank.get(id)] ||= []).push(byId.get(id));
-    const terminals = [...reachable].filter((id) => byId.get(id)?.kind === "cellular" || !(outgoing.get(id) || []).some((edge) => edgeIds.has(edge.id)));
+    const terminals = [...reachable]
+      .filter((id) => byId.get(id)?.kind === "cellular" || !(outgoing.get(id) || []).some((edge) => edgeIds.has(edge.id)))
+      .map((id) => byId.get(id));
     return { source: group[0].source, sources: group.map((item) => item.source), nodes: [...reachable].map((id) => byId.get(id)), edges,
       columns, terminals, cyclic, multiInput: [...reachable].filter((id) => edges.filter((edge) => edge.to === id).length > 1) };
   });

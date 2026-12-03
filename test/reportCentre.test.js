@@ -59,6 +59,7 @@ test("cellular design PDF: document control page, sections, A3 and confidentiali
   plan.reportCentre = { metadata: { documentRef: "DAS-001", revision: "C", preparedBy: "P. Rep", confidentiality: "customer", pageSize: "A3", sections: ["documentControl", "summary", "schematics"] } };
   const data = await buildCellularReportData({ project: { name: "DAS", plan }, settings, selection: { reports: ["design", "boq"] }, snapshotKey: "abc" });
   assert.equal(data.meta.documentRef, "DAS-001");
+  assert.equal(data.budgets.length, 1, "the design report evaluates configured carrier feeds for its validation page");
   const pdf = await PDFDocument.load(await designPdf(data, () => {}));
   const page = pdf.getPage(0);
   assert.ok(Math.abs(page.getWidth() - 1190.55) < 0.5 && Math.abs(page.getHeight() - 841.89) < 0.5, "A3 landscape");

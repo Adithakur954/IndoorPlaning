@@ -4,6 +4,40 @@
 **Current implementation:** based on latest committed report work `008f72e9ec049425aaa1325230e502c31a8d5c94`; BOQ simplification is in the working tree.
 **Working tree:** includes uncommitted prediction work from the prior continuation and the report snapshot milestone documented here. Preserve these edits.
 
+## RF catalogue and engineering drawings — 2026-12-03
+
+- The source-network traversal now returns antenna records for its terminal
+  nodes, matching PDF consumers. Reports count physical reachability separately
+  from evaluated RF feeds per configured carrier, show review warnings, and use
+  human-readable antenna labels when project names are UUIDs.
+- 3D overview exports omit isometric fallback images and record a floor-specific
+  warning when a true 3D render is unavailable. A warnings page is retained.
+- The RF distribution drawing now places headend/source stages above downstream
+  components and antenna branches, with orthogonal feeder routes and shared
+  network references. The existing floor/elevation trunking drawing remains.
+- The DAS part picker and antenna datasheet catalogue support editing project
+  copies, saving custom models, updating project models (with DAS port checks),
+  resetting built-in overrides, and per-frequency cable loss tables. Edits are stored in `plan.cellular.catalogue`
+  (the existing SQLite `project_plans.plan_json` record and portable `.ida`
+  plan), carry source/revision timestamps, and clear the current prediction
+  marker. Splitter insertion loss is treated as total per-output loss; coupler
+  tap and through losses remain independent.
+- For the design PDF, feed budgets are requested for every configured carrier
+  when no carrier was explicitly selected; service failures become visible
+  evaluation warnings instead of suppressing the physical connectivity count.
+- Added regression checks for terminal record shape, a 127-antenna topology,
+  legacy splitter total-loss values, and `.ida` catalogue metadata round trips.
+- The supplied reference PDF was not found in the checkout; available PDFs were
+  generated artifacts. Manual PDF visual inspection is not recorded because no
+  local PDF rasterizer and no computer-use browser bridge were available.
+
+### Validation (2026-12-03)
+
+- `node --experimental-test-module-mocks --test`: **683 tests, 682 passed, 0
+  failed, 1 skipped**.
+- `npm.cmd run build`: passed after the planner, catalogue and report changes.
+- `node --test` focused RF engine, import and topology suite: passed.
+
 ## Audit summary
 
 ### Existing report systems
