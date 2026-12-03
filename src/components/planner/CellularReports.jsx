@@ -42,6 +42,7 @@ export default function CellularReports({ plan, onClose, captureProject, onSaveS
   const dialog = useRef(null);
   const [template, setTemplate] = useState(() => reportSettings(plan.cellularReport));
   const [selected, setSelected] = useState(["design"]);
+  const [activeReport, setActiveReport] = useState(null);
   const [carrierIds, setCarrierIds] = useState([]);
   const [floorIds, setFloorIds] = useState([]);
   const [metrics, setMetrics] = useState(["rsrp"]);
@@ -84,18 +85,24 @@ export default function CellularReports({ plan, onClose, captureProject, onSaveS
   const preset = (pack) => {
     setError("");
     setBundle(pack);
-    if (!pack) { setSelected(["design"]); setCarrierIds([]); return; }
+    if (!pack) { setSelected(["design"]); setCarrierIds([]); setActiveReport("design"); return; }
     const current = available.filter((item) => item.ready);
     const saved = available.filter((item) => item.run);
     setCarrierIds((current.length ? current : saved.length ? saved : available).map((item) => item.carrier.id));
-    setSelected([
+    const reports = [
       ...(plan.floors.length ? ["design", "boq"] : []),
       ...(available.length ? ["link", "coverage"] : []),
-    ]);
+    ];
+    setSelected(reports);
+    setActiveReport(reports[0] || null);
   };
   const toggle = (set, id) => set((prev) => prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]);
+  const chooseReport = (id) => {
+    const isSelected = selected.includes(id);
+    setSelected((prev) => isSelected ? prev.filter((item) => item !== id) : [...prev, id]);
+    if (!isSelected) setActiveReport(id);
+  };
   const setField = (name, value) => setTemplate((prev) => ({ ...prev, [name]: value }));
-  const needCarrier = selected.some((id) => coverageKeys.has(id) || ["link", "cableSchedule", "model3d"].includes(id));
   const field = (name, label, props = {}) => (
     <label>{label}<input {...props} value={template[name]} onChange={(event) => setField(name, event.target.value)} /></label>
   );
@@ -131,40 +138,15 @@ export default function CellularReports({ plan, onClose, captureProject, onSaveS
         </div>
         <div className="report-options">
           {options.map(([id, label, detail]) => (
-            <label key={id} className="report-choice">
-              <input type="checkbox" checked={selected.includes(id)} onChange={() => toggle(setSelected, id)} />
-              <span><strong>{label}</strong><small>{detail}</small>{!ready[id] && <small className="report-unavailable">{unavailable[id]}</small>}</span>
-            </label>
+            <div key={id} className="report-option-row">
+              <label className="report-choice">
+                <input type="checkbox" checked={selected.includes(id)} onChange={() => chooseReport(id)} />
+                <span><strong>{label}</strong><small>{detail}</small>{!ready[id] && <small className="report-unavailable">{unavailable[id]}</small>}</span>
+              </label>
+              {selected.includes(id) && <button type="button" onClick={() => setActiveReport(id)}>Settings</button>}
+            </div>
           ))}
         </div>
-        <section className="report-carriers" aria-label="Report floors">
-          <h3>Floors <small>(none selected means all floors)</small></h3>
-          <button type="button" onClick={() => setFloorIds([])}>All floors</button>
-          <button type="button" onClick={() => setFloorIds(plan.floors.map((floor) => floor.id))}>Select all listed</button>
-          {plan.floors.map((floor) => <label key={floor.id} className="report-choice">
-            <input type="checkbox" checked={floorIds.includes(floor.id)} onChange={() => toggle(setFloorIds, floor.id)} />
-            <span>{floor.name}</span>
-          </label>)}
-        </section>
-        {selected.some((id) => coverageKeys.has(id)) && <section className="report-carriers" aria-label="RF prediction metrics">
-          <h3>Prediction metrics</h3>
-          {[ ["rsrp", "RSRP (equal-spread estimate; NR is not SS-RSRP)", "dBm"], ["sinr", "SINR", "dB"] ].map(([id, label, unit]) => (
-            <label key={id} className="report-choice">
-              <input type="checkbox" checked={metrics.includes(id)} onChange={() => toggle(setMetrics, id)} />
-              <span>{label} <small>{unit}; export checks that each saved carrier map contains this metric</small></span>
-            </label>
-          ))}
-        </section>}
-        {needCarrier && <section className="report-carriers" aria-label="Carriers">
-          <h3>Carriers</h3>
-          {available.map(({ carrier, status: state }) => (
-            <label key={carrier.id} className="report-choice">
-              <input type="checkbox" checked={carrierIds.includes(carrier.id)} onChange={() => toggle(setCarrierIds, carrier.id)} />
-              <span>{carrierHeading(carrier)} <small>{state}</small></span>
-            </label>
-          ))}
-          {!available.length && <p>Add a cellular carrier in Network & RF.</p>}
-        </section>}
         <details className="report-inputs">
           <summary>Report settings, survey and rates</summary>
           <div className="report-fields">
@@ -263,6 +245,69 @@ export default function CellularReports({ plan, onClose, captureProject, onSaveS
           )}
         </section>}
       </fieldset>
+      {activeReport && (() => {
+        const label = options.find(([id]) => id === activeReport)?.[1] || activeReport;
+        const reportNeedsCarrier = coverageKeys.has(activeReport) || ["link", "cableSchedule", "model3d"].includes(activeReport);
+        return <div className="report-settings-backdrop" role="presentation">
+          <section className="report-settings-popup" role="dialog" aria-modal="true" aria-labelledby="report-settings-title">
+            <header>
+              <div><h3 id="report-settings-title">{label} settings</h3><p>Choose the content for this report.</p></div>
+              <button type="button" onClick={() => setActiveReport(null)} aria-label="Close report settings">&times;</button>
+            </header>
+            <div className="report-settings-content">
+              <section className="report-carriers" aria-label="Report floors">
+                <h4>Floors <small>(none selected means all floors)</small></h4>
+                <button type="button" onClick={() => setFloorIds([])}>All floors</button>
+                <button type="button" onClick={() => setFloorIds(plan.floors.map((floor) => floor.id))}>Select all listed</button>
+                {plan.floors.map((floor) => <label key={floor.id} className="report-choice">
+                  <input type="checkbox" checked={floorIds.includes(floor.id)} onChange={() => toggle(setFloorIds, floor.id)} />
+                  <span>{floor.name}</span>
+                </label>)}
+              </section>
+              {coverageKeys.has(activeReport) && <section className="report-carriers" aria-label="Prediction metrics">
+                <h4>Prediction metrics</h4>
+                {[["rsrp", "RSRP (equal-spread estimate; NR is not SS-RSRP)", "dBm"], ["sinr", "SINR", "dB"]].map(([id, metricLabel, unit]) => (
+                  <label key={id} className="report-choice"><input type="checkbox" checked={metrics.includes(id)} onChange={() => toggle(setMetrics, id)} />
+                    <span>{metricLabel}<small>{unit}; checked against each saved carrier map</small></span></label>
+                ))}
+              </section>}
+              {reportNeedsCarrier && <section className="report-carriers" aria-label="Carriers">
+                <h4>Carriers</h4>
+                {available.map(({ carrier, status: state }) => <label key={carrier.id} className="report-choice">
+                  <input type="checkbox" checked={carrierIds.includes(carrier.id)} onChange={() => toggle(setCarrierIds, carrier.id)} />
+                  <span>{carrierHeading(carrier)}<small>{state}</small></span>
+                </label>)}
+                {!available.length && <p>Add a cellular carrier in Network &amp; RF.</p>}
+              </section>}
+              {(activeReport === "boq" || activeReport === "costing") && <section className="report-carriers report-boq-options">
+                <h4>Workbook options</h4>
+                <label className="report-choice"><input type="radio" name="boq-mode" checked={(template.boqOptions?.mode || "standard") === "standard"}
+                  onChange={() => setField("boqOptions", { ...template.boqOptions, mode: "standard" })} /><span>Standard BOQ</span></label>
+                <label className="report-choice"><input type="radio" name="boq-mode" checked={template.boqOptions?.mode === "detailed"}
+                  onChange={() => setField("boqOptions", { ...template.boqOptions, mode: "detailed" })} /><span>Detailed engineering BOQ</span></label>
+                <label className="report-choice"><input type="checkbox" checked={template.boqOptions?.includeFloorSheets !== false}
+                  onChange={(e) => setField("boqOptions", { ...template.boqOptions, includeFloorSheets: e.target.checked })} /><span>Individual floor sheets</span></label>
+                <label className="report-choice"><input type="checkbox" checked={Boolean(template.boqOptions?.includeFullSpecs)}
+                  onChange={(e) => setField("boqOptions", { ...template.boqOptions, includeFullSpecs: e.target.checked })} /><span>Include full technical specifications</span></label>
+              </section>}
+              {activeReport === "feasibility" && <section className="report-carriers"><h4>Site survey</h4>
+                {field("address", "Site address")}{textArea("observations", "Survey observations", { rows: 3 })}
+                <small>Add survey photos under “Report settings, survey and rates”.</small>
+              </section>}
+              {activeReport === "costing" && <section className="report-carriers"><h4>Pricing</h4>
+                {field("currency", "Rate card currency")}{textArea("rates", "Rates (part or service ID, amount per line)", { rows: 3 })}
+              </section>}
+              {activeReport === "model3d" && <section className="report-carriers"><h4>3D model options</h4>
+                <label className="report-choice"><input type="checkbox" checked={viewerCompanion} onChange={(e) => setViewerCompanion(e.target.checked)} />
+                  <span>Keep the 3D model as a companion file</span></label>
+                <label className="report-choice"><input type="checkbox" checked={viewerEngineering} onChange={(e) => setViewerEngineering(e.target.checked)} />
+                  <span>Include equipment models and carrier power</span></label>
+              </section>}
+            </div>
+            <footer><button type="button" className="report-download" onClick={() => setActiveReport(null)}>Apply settings</button></footer>
+          </section>
+        </div>;
+      })()}
       {error && <p className="report-error" role="alert">{error}</p>}
       <footer>
         <span role="status">{status || (selected.length > 1 || bundle || (selected.includes("coverage") && selectedCarriers.length > 1)

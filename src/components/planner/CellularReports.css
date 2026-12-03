@@ -31,7 +31,9 @@
 .cellular-reports .report-download { background: #17674f; border-color: #17674f; color: white; font-weight: 650; }
 .report-presets { display: flex; flex-wrap: wrap; gap: 8px; }
 .report-options, .report-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
-.report-options .report-choice { padding: 8px; border: 1px solid #e1e9e5; border-radius: 6px; }
+.report-option-row { display: flex; align-items: stretch; gap: 6px; min-width: 0; }
+.report-options .report-choice { flex: 1; padding: 8px; border: 1px solid #e1e9e5; border-radius: 6px; }
+.report-option-row > button { align-self: center; padding: 5px 8px; font-size: 12px; }
 .report-choice { display: flex; align-items: flex-start; gap: 7px; font-size: 13px; }
 .report-choice small { display: block; margin: 2px 0; color: #4d605a; }
 .report-choice .report-unavailable, .report-error { color: #8a3a1e; }
@@ -50,3 +52,33 @@
 .cellular-reports .report-readiness li:not([data-status="ready"]) strong { color: #9a4a10; }
 .cellular-reports .report-sections { border: 0; padding: 0; margin: 0; grid-column: 1 / -1; }
 .cellular-reports .report-sections legend { font-weight: 600; }
+.report-settings-backdrop {
+  position: absolute;
+  inset: 0;
+  z-index: 5;
+  display: grid;
+  place-items: center;
+  padding: 18px;
+  background: #152c2a75;
+}
+.report-settings-popup {
+  display: flex;
+  flex-direction: column;
+  width: min(560px, 100%);
+  max-height: 100%;
+  overflow: hidden;
+  border: 1px solid #c7d7d1;
+  border-radius: 10px;
+  background: white;
+  box-shadow: 0 12px 48px #172e2a55;
+}
+.report-settings-popup > header,
+.report-settings-popup > footer { flex: none; }
+.report-settings-popup > header h3 { margin: 0; font-size: 17px; }
+.report-settings-popup > header p { margin: 3px 0 0; font-size: 13px; color: #4d605a; }
+.report-settings-content { display: grid; gap: 14px; overflow: auto; padding: 16px 20px; }
+.report-settings-content h4 { margin: 0 0 7px; font-size: 14px; }
+.report-settings-content .report-carriers { display: grid; gap: 7px; }
+.report-settings-content .report-fields { grid-template-columns: 1fr; }
+.report-settings-content .report-choice { padding: 3px 0; }
+.report-settings-content footer { justify-content: flex-end; }
