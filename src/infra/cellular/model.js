@@ -107,7 +107,9 @@ function scale(n) {
   });
 }
 
-export function rsrpLegendFor(plan, carrierId) {
+// fallbackTechnology: the legend to use when no carrier is found ("NR" gives the
+// 3.5 GHz design legend; otherwise the LTE one).
+export function rsrpLegendFor(plan, carrierId, fallbackTechnology) {
   const { carriers, settings } = cellularOf(plan);
   const carrier = carriers.find((c) => c.id === carrierId);
   if (Array.isArray(carrier?.rsrpLegend?.edges)) return carrier.rsrpLegend;
@@ -115,16 +117,16 @@ export function rsrpLegendFor(plan, carrierId) {
   // Existing custom project legends still apply until a carrier is customized.
   const { rsrpEdgesDbm: edges, rsrpColors: colors } = settings;
   if (Array.isArray(edges) && (colors || edges.join() !== RSRP_LEGEND.edges.join())) return { edges, colors };
-  return reportRsrpLegend(carrier);
+  return reportRsrpLegend(carrier || { technology: fallbackTechnology });
 }
 
 // Colour bands of a cellular map from the active carrier's RSRP legend or the
 // project's shared SINR settings.
-export function mapRanges(plan, metric, carrierId) {
+export function mapRanges(plan, metric, carrierId, fallbackTechnology) {
   const { settings: s } = cellularOf(plan);
   const unit = metric === "sinr" ? "dB" : "dBm";
   const sinr = metric === "sinr";
-  const legend = sinr ? { edges: s.sinrEdgesDb, colors: s.sinrColors } : rsrpLegendFor(plan, carrierId);
+  const legend = sinr ? { edges: s.sinrEdgesDb, colors: s.sinrColors } : rsrpLegendFor(plan, carrierId, fallbackTechnology);
   const edges = legend.edges.map(Number).filter(Number.isFinite).sort((a, b) => a - b);
   const own = legend.colors;
   const preset = edges.join() === NR_RSRP_LEGEND.edges.join() ? NR_RSRP_LEGEND : RSRP_LEGEND;

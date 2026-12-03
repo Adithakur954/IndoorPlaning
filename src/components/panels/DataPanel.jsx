@@ -5,6 +5,8 @@ import { num } from "../../utils/number.js";
 import LogManager from "../planner/LogManager.jsx";
 import FloorplanImport from "../planner/FloorplanImport.jsx";
 import { formatArea, useMeasurementUnit } from "../../utils/measurementUnits.jsx";
+import { rsrpLogCarrier } from "../../utils/logOverlay.js";
+import { carrierLabel } from "../../infra/cellular/bands.js";
 
 export default function DataPanel({
   workspace = "wifi",
@@ -265,6 +267,9 @@ export default function DataPanel({
           </div>
         </div>
         <h4>Threshold bands</h4>
+        {metric === "rsrp" && (
+          <RsrpLegendSource plan={plan} mutate={mutate} />
+        )}
         {metricRanges.map((r, i) => (
           <div className="threshold" key={i}>
             <input
@@ -398,5 +403,40 @@ export default function DataPanel({
         </div>
       </section>
     </div>
+  );
+}
+
+// RSRP bands follow the cellular RSRP legend until edited here; this says
+// which legend, and puts it back after an edit.
+function RsrpLegendSource({ plan, mutate }) {
+  const own = Boolean(plan.thresholds?.rsrp);
+  const carrier = rsrpLogCarrier(plan);
+  const source = carrier
+    ? `the cellular RSRP legend of ${carrierLabel(carrier)}`
+    : "the 3.5 GHz NR RSRP legend";
+  return (
+    <small className="hint">
+      {own ? (
+        <>
+          Your own bands. By default RSRP logs use {source}.{" "}
+          <button
+            type="button"
+            onClick={() =>
+              mutate((p) => {
+                const { rsrp, ...rest } = p.thresholds || {};
+                return { ...p, thresholds: rest };
+              })
+            }
+          >
+            Use cellular legend
+          </button>
+        </>
+      ) : (
+        <>
+          Same bands and colours as {source}. Changes to that legend apply
+          here too.
+        </>
+      )}
+    </small>
   );
 }
