@@ -24,6 +24,7 @@ export async function renderFloorImage({
   plan,
   floorId,
   cells = [],
+  predictionArea = null,
   ranges = [],
   aps = [],
   routes = [],
@@ -42,6 +43,7 @@ export async function renderFloorImage({
   const walls = buildWalls(plan, floorId);
   const points = [
     ...areas.flatMap((a) => pointsOf(a)),
+    ...(predictionArea?.include || []).flatMap(({ outer }) => outer),
     ...aps.map((a) => ({ x: a.x, z: a.z })),
     ...routes.flatMap((route) => route.points),
     ...walls.flatMap((wall) => [wall.a, wall.b]),
@@ -97,45 +99,72 @@ export async function renderFloorImage({
     ctx.fill();
   }
   // heatmap
+  const predictionLayer = predictionArea && cells.length ? document.createElement("canvas") : null;
+  if (predictionLayer) {
+    predictionLayer.width = width;
+    predictionLayer.height = height;
+  }
+  const heatContext = predictionLayer ? predictionLayer.getContext("2d") : ctx;
+  const heatAreas = predictionArea ? predictionArea.include.map(({ outer }) => ({ shape: "polygon", polygonPoints: outer })) : areas;
   if (flat && cells.length) {
-    ctx.save();
-    ctx.beginPath();
-    for (const area of areas) {
+    heatContext.save();
+    heatContext.beginPath();
+    for (const area of heatAreas) {
       // same direction for every outline, so a room inside another is not cut out as a hole (nonzero rule)
       let pts = pointsOf(area);
       const twice = pts.reduce((t, p, i) => t + p.x * pts[(i + 1) % pts.length].z - pts[(i + 1) % pts.length].x * p.z, 0);
       if (twice < 0) pts = [...pts].reverse();
       pts.forEach((p, i) =>
-        i ? ctx.lineTo(X(p.x), Z(p.z)) : ctx.moveTo(X(p.x), Z(p.z)),
+        i ? heatContext.lineTo(X(p.x), Z(p.z)) : heatContext.moveTo(X(p.x), Z(p.z)),
       );
-      ctx.closePath();
+      heatContext.closePath();
     }
-    ctx.clip();
-    ctx.globalAlpha = 0.85;
+    heatContext.clip();
+    heatContext.globalAlpha = 0.85;
     for (const c of cells) {
-      ctx.fillStyle = c.fill;
-      ctx.fillRect(
+      heatContext.fillStyle = c.fill;
+      heatContext.fillRect(
         X(c.x - c.step / 2),
         Z(c.z - c.step / 2),
         c.step * scale + 0.5,
         c.step * scale + 0.5,
       );
     }
-    ctx.restore();
+    heatContext.restore();
   }
   const heat = !flat && cells.length && ranges.length
-    ? heatmapCanvas(cells, areas, ranges, scale)
+    ? heatmapCanvas(cells, heatAreas, ranges, scale)
     : null;
   if (heat) {
-    ctx.globalAlpha = 0.85;
-    ctx.drawImage(
+    heatContext.globalAlpha = 0.85;
+    heatContext.drawImage(
       heat.canvas,
       X(heat.x),
       Z(heat.z),
       heat.widthM * scale,
       heat.heightM * scale,
     );
-    ctx.globalAlpha = 1;
+    heatContext.globalAlpha = 1;
+  }
+  if (predictionLayer) {
+    const mask = document.createElement("canvas");
+    mask.width = width;
+    mask.height = height;
+    const maskContext = mask.getContext("2d");
+    const fillPolygon = ({ outer, holes = [] }) => {
+      maskContext.beginPath();
+      for (const ring of [outer, ...holes]) {
+        ring.forEach((p, i) => i ? maskContext.lineTo(X(p.x), Z(p.z)) : maskContext.moveTo(X(p.x), Z(p.z)));
+        maskContext.closePath();
+      }
+      maskContext.fill("evenodd");
+    };
+    predictionArea.include.forEach(fillPolygon);
+    maskContext.globalCompositeOperation = "destination-out";
+    (predictionArea.exclude || []).forEach(fillPolygon);
+    heatContext.globalCompositeOperation = "destination-in";
+    heatContext.drawImage(mask, 0, 0);
+    ctx.drawImage(predictionLayer, 0, 0);
   }
   // walls: a dark outline with the core in the wall's material colour, as in the editor
   const core = Math.max(3, (plan.wallThickness || 0.15) * scale);

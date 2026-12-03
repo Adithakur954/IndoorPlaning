@@ -2,14 +2,13 @@ import { PDFDocument, StandardFonts, rgb } from "pdf-lib";
 import { renderFloorImage, bandLabel } from "../../utils/reportImages.js";
 import { rangesColorFn } from "../../utils/heatmapImage.js";
 import { carrierHeading, signalName } from "./reportData.js";
+import { evaluatedBandShares } from "./mapStatistics.js";
 import { PAGE_SIZES, documentControlRows, sectionOn } from "../export/reportCentre.js";
-import { equipmentSymbol } from "./equipmentSymbols.js";
 import { symbolKind, symbolPart, symbolShapes, SYMBOL_COLORS } from "./editorSymbols.js";
 import { reportSectorStyles, trunkBranches } from "./reportTopology.js";
 import { schematicFeeds } from "./schematicWires.js";
 import { sourceNetworkLayouts } from "./reportNetworkLayout.js";
 import { dasCatalogue } from "./das.js";
-import { render3dImage } from "../../utils/report3d.js";
 import { layoutFeederNetwork } from "./reportFeederLayout.js";
 
 const INK = rgb(0.12, 0.22, 0.24);
@@ -160,6 +159,7 @@ function floorPicture(data, floor, coverage, styles = null) {
   return renderFloorImage({
     plan: data.plan, floorId: floor.id, aps, routes: design ? designRoutes(data, floor.id, styles) : [],
     cells: color ? row?.cells.map((cell) => ({ ...cell, fill: `rgb(${color(cell.dbm).join(",")})` })) : row?.cells,
+    predictionArea: coverage ? floor.predictionArea : null,
     ranges: coverage?.ranges, flat: coverage?.flat, legend: [], dimensions: false, roomLabels: design, scaleBar: design,
   });
 }
@@ -530,27 +530,15 @@ export async function designPdf(data, progress = () => {}) {
   }
   if (on("schematics")) trunkingPages(doc, data, styles, reportFloorIds);
   if (on("rfDistribution")) rfDistributionPages(doc, data, styles);
-  const missing3dFloors = [];
-  if (on("threeDOverview")) for (const floor of reportFloors) {
-    const equipment = [...data.nodes.values()].filter((node) => node.floorId === floor.id && ["cellular", "das"].includes(node.kind)).map((node) => ({
-      ...node, kind: node.kind, antennaType: node.kind === "cellular" ? catalogue.antennas?.[node.antennaModelId]?.type : undefined,
-      heightM: node.heightM || (node.kind === "das" ? 1.5 : 2.8), color: node.kind === "cellular" ? styles.antenna(node.id)?.color : equipmentSymbol(node).color,
-    }));
-    const image = await render3dImage({ plan: data.plan, floorId: floor.id, aps: equipment,
-      rfLegend: [...styles.legend, styles.unassigned].map(({ name, color }) => ({ label: name || "Unassigned feed", color })),
-      title: `${floor.name} | 3D building and RF distribution` });
-    if (!image) {
-      missing3dFloors.push([floor.name, image?.fallback
-        ? `Fallback unavailable: ${image.reason || "no image returned"}`
-        : "No usable saved floor geometry or image renderer was available."]);
-      continue;
+  if (on("designPredictionMaps")) {
+    for (const item of data.coverage) for (const { floor, stats } of item.pages) {
+      progress(`Rendering 2D prediction for ${floor.name} at ${item.carrier.freqMHz} MHz`);
+      await predictionMapPage(doc, item, floor, stats, await floorPicture(data, floor, item), `${floor.name} | 2D prediction`);
     }
-    const page = doc.page(`${floor.name} | 3D design overview`, `${data.name} | actual project geometry and configured RF equipment`);
-    await doc.picture(page, image, { x: PAD, y: 76, w: WIDTH - 2 * PAD, h: 440 });
-    if (image.fallback) doc.text(page, `Geometry based isometric fallback | ${image.reason || "WebGL unavailable"}`, PAD + 4, 61, 7, WIDTH - 2 * PAD - 8);
+    const warnings = [...new Set(data.designPredictionWarnings || [])];
+    if (!data.coverage.length && !warnings.length) warnings.push("No current saved predictions are available. Run a prediction to include 2D maps.");
+    if (warnings.length) rowsPage(doc, "2D prediction maps | Availability", data.name, [["Note", 770]], warnings.map((warning) => [warning]));
   }
-  if (missing3dFloors.length) rowsPage(doc, "3D overview generation warnings", data.name,
-    [["Floor", 180], ["Warning", 560]], missing3dFloors);
   if (on("floorPlans")) for (const floor of reportFloors) {
     progress(`Rendering design for ${floor.name}`);
     const hasBts = sources.some((node) => node.floorId === floor.id);
@@ -566,14 +554,32 @@ export async function designPdf(data, progress = () => {}) {
   return doc.save();
 }
 
-function legend(doc, page, item, x, width) {
+function legend(doc, page, item, x, width, stats = null) {
+  const shares = evaluatedBandShares(stats, item.ranges);
+  const shareX = x + width - 31;
+  if (shares) doc.text(page, "% of evaluated area", x, 456, 8, width, true);
   for (const [i, range] of item.ranges.entries()) {
     const hex = /^#([a-f0-9]{6})$/i.exec(range.color)?.[1] || "808080";
     const swatch = rgb(...[0, 2, 4].map((offset) => parseInt(hex.slice(offset, offset + 2), 16) / 255));
     const y = 438 - i * 15;
     page.drawRectangle({ x, y: y - 2, width: 10, height: 10, color: swatch });
-    doc.text(page, bandLabel(range), x + 14, y, 8, width - 14);
+    doc.text(page, bandLabel(range), x + 14, y, 8, shares ? shareX - x - 17 : width - 14);
+    if (shares) doc.text(page, `${shares[i].toFixed(1)}%`, shareX, y, 8, 31);
   }
+  if (shares && stats.noSignalPct > 0) {
+    const y = 438 - item.ranges.length * 15;
+    doc.text(page, "No signal", x, y, 8, shareX - x - 3);
+    doc.text(page, `${stats.noSignalPct.toFixed(1)}%`, shareX, y, 8, 31);
+  }
+}
+
+async function predictionMapPage(doc, item, floor, stats, picture, title = floor.name) {
+  const page = doc.page(title, `${carrierHeading(item.carrier)} | ${metricName(item)}`);
+  doc.text(page, `${signalThreshold(item)} | Coverage ${pct(stats)} | Median ${valueStat(stats?.median, item.unit)} | Min ${valueStat(stats?.min, item.unit)} / Max ${valueStat(stats?.max, item.unit)}`, PAD, 489, 10, 710, true);
+  doc.text(page, provenance(item), PAD, 473, 8);
+  legend(doc, page, item, 688, 120, stats);
+  if (picture) await doc.picture(page, picture, { x: PAD, y: 60, w: 645, h: 397 });
+  else doc.text(page, "The floor map could not be rendered.", PAD, 435, 10);
 }
 
 const fmt = (value, unit) => Number.isFinite(value) ? `${value.toFixed(1)}${unit ? ` ${unit}` : ""}` : "-";
@@ -657,11 +663,7 @@ export async function coveragePdfs(data, selection, progress) {
   const render = async (doc, item) => {
     for (const { floor, stats } of sectionOn(data.meta, "coverageMaps") ? item.pages : []) {
       progress(`Rendering ${floor.name} at ${item.carrier.freqMHz} MHz`);
-      const p = doc.page(floor.name, `${carrierHeading(item.carrier)} | ${metricName(item)}`);
-      doc.text(p, `${signalThreshold(item)} | Coverage ${pct(stats)} | Median ${valueStat(stats?.median, item.unit)} | Min ${valueStat(stats?.min, item.unit)} / Max ${valueStat(stats?.max, item.unit)}`, PAD, 489, 10, 710, true);
-      doc.text(p, provenance(item), PAD, 473, 8);
-      legend(doc, p, item, 697, 102);
-      await doc.picture(p, await picture(item, floor), { x: PAD, y: 60, w: 645, h: 397 });
+      await predictionMapPage(doc, item, floor, stats, await picture(item, floor));
     }
     if (sectionOn(data.meta, "roomStatistics")) roomPages(doc, item);
     if (sectionOn(data.meta, "buildingSummary")) buildingPage(doc, data, item);

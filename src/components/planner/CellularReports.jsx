@@ -9,7 +9,7 @@ import "./CellularReports.css";
 
 const reportGroups = [
   { title: "Design & Prediction", reports: [
-    ["design", "Design report", "PDF", FileText, "Trunking diagram and floor plans with antenna and cable locations"],
+    ["design", "Design report", "PDF", FileText, "Trunking, equipment floor plans and 2D prediction maps"],
     ["coverage", "Prediction by frequency", "PDF", Radio, "One file per selected carrier and metric"],
     ["coverageBook", "Combined prediction report", "PDF", Layers3, "Selected carriers and metrics in one document"],
     ["comparison", "Coverage comparison", "PDF", GitCompareArrows, "Side-by-side coverage by floor"],
@@ -132,8 +132,8 @@ export default function CellularReports({ plan, onClose, captureProject, onSaveS
   };
   const needsCoverage = selected.some((id) => coverageKeys.has(id));
   // pre-export check of every selected document: ready / partial / missing / stale / unsupported / unavailable
-  const readiness = useMemo(() => cellularExportReadiness(plan, { reports: selected, carrierIds, metrics }, template),
-    [plan, selected, carrierIds, metrics, template]);
+  const readiness = useMemo(() => cellularExportReadiness(plan, { reports: selected, carrierIds, metrics, metadata }, template),
+    [plan, selected, carrierIds, metrics, metadata, template]);
   const fullyReady = selected.length > 0 && selected.every((item) => ready[item]) && (!needsCoverage || metrics.length > 0);
   const readyToExport = metadataOk && (fullyReady || (allowPartial && readiness.anyAvailable));
   const outputFormat = bundle || selected.length > 1 || (selected.includes("coverage") && selectedCarriers.length > 1)
@@ -313,7 +313,8 @@ export default function CellularReports({ plan, onClose, captureProject, onSaveS
       </fieldset>
       {activeReport && (() => {
         const label = options.find(([id]) => id === activeReport)?.[1] || activeReport;
-        const reportNeedsCarrier = coverageKeys.has(activeReport) || ["link", "cableSchedule", "model3d"].includes(activeReport);
+        const reportUsesMetrics = activeReport === "design" || coverageKeys.has(activeReport);
+        const reportNeedsCarrier = reportUsesMetrics || ["link", "cableSchedule", "model3d"].includes(activeReport);
         return <div className="report-settings-backdrop" role="presentation">
           <section ref={settingsPanelRef} className="report-settings-popup" role="dialog" aria-modal="true" aria-labelledby="report-settings-title"
             onKeyDown={(event) => {
@@ -343,7 +344,7 @@ export default function CellularReports({ plan, onClose, captureProject, onSaveS
                   </label>)}
                 </div>}
               </section>
-              {coverageKeys.has(activeReport) && <section className="report-carriers" aria-label="Prediction metrics">
+              {reportUsesMetrics && <section className="report-carriers" aria-label="Prediction metrics">
                 <h4>Prediction metrics</h4>
                 {[["rsrp", "RSRP", "dBm", "Equal-spread estimate; NR is not SS-RSRP."], ["sinr", "SINR", "dB", "Signal-to-interference-plus-noise ratio."]].map(([id, metricLabel, unit, definition]) => (
                   <div key={id} className="report-metric-row"><label className="report-choice"><input type="checkbox" checked={metrics.includes(id)} onChange={() => toggle(setMetrics, id)} />

@@ -7,7 +7,7 @@
 // Model conventions (glTF extras = Object3D.userData):
 //   root  userData.kind "building"; floors are children with kind "floor"
 //   every mesh/line has userData.layer: slabs | walls | equipment | cables | heatmap
-//   heatmaps: userData.heatmapKey, label, legend [{ color, label, countAtOrAbove? }], legendStats?
+//   heatmaps: userData.heatmapKey, label, legend [{ color, label, areaM2? }], legendStats?
 //   equipment: userData.kind "equipment" with its metadata fields
 import * as THREE from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
@@ -226,24 +226,36 @@ export function startViewer(container = document.getElementById("viewer")) {
     }
     const stats = maps.map((map) => map.legendStats);
     const hasStats = stats.every(Boolean);
+    const hasAreaStats = stats.every((row) => Number.isFinite(row?.evaluatedAreaM2));
+    const evaluatedArea = hasAreaStats ? stats.reduce((sum, row) => sum + row.evaluatedAreaM2, 0) : 0;
     const sampleCount = hasStats ? stats.reduce((sum, row) => sum + row.sampleCount, 0) : 0;
     if (hasStats) {
       const scope = all ? "All floors with this heatmap" : state.floors.find((floor) => floor.id === state.floor)?.name;
       if (scope) legendBox.append(el("small", { text: scope }));
-      legendBox.append(el("small", { text: sampleCount ? "% of receiver samples at or above each threshold" : "No receiver samples in this view." }));
+      const description = hasAreaStats
+        ? evaluatedArea ? "% of evaluated area in each band" : "No evaluated area in this view."
+        : sampleCount ? "% of receiver samples at or above each threshold" : "No receiver samples in this view.";
+      legendBox.append(el("small", { text: description }));
     }
+    const areaShare = (area) => ` (${((100 * area) / evaluatedArea).toFixed(1)}%)`;
     for (const [i, item] of (first.legend || []).entries()) {
       let share = "";
-      if (sampleCount && Number.isFinite(item.countAtOrAbove)) {
+      if (evaluatedArea) {
+        share = areaShare(maps.reduce((sum, map) => sum + (map.legend[i]?.areaM2 || 0), 0));
+      } else if (!hasAreaStats && sampleCount && maps.every((map) => Number.isFinite(map.legend?.[i]?.countAtOrAbove))) {
         const count = maps.reduce((sum, map) => sum + map.legend[i].countAtOrAbove, 0);
         share = ` (${((100 * count) / sampleCount).toFixed(1)}%)`;
       }
       legendBox.append(el("div", { class: "legend-row" }, el("span", { class: "swatch", style: `background:${item.color}` }),
         el("span", { text: item.label + share })));
     }
+    if (evaluatedArea) {
+      const noSignalArea = stats.reduce((sum, row) => sum + row.noSignalAreaM2, 0);
+      if (noSignalArea > 0) legendBox.append(el("div", { class: "legend-row", text: `No signal${areaShare(noSignalArea)}` }));
+    }
     if (sampleCount) {
       const average = stats.reduce((sum, row) => sum + row.sum, 0) / sampleCount;
-      legendBox.append(el("small", { class: "legend-average", text: `Average: ${average.toFixed(2)} ${stats[0].unit}` }));
+      legendBox.append(el("small", { class: "legend-average", text: `Sample average: ${average.toFixed(2)} ${stats[0].unit}` }));
     }
     if (Number.isFinite(first.legendStats?.target)) {
       legendBox.append(el("small", { text: `Target: ${first.legendStats.target} ${first.legendStats.unit}` }));

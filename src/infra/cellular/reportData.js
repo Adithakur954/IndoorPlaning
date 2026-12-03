@@ -18,7 +18,7 @@ import {
 import { cellularCoverageThreshold, cellularOf, mapRanges, predictionProblems } from "./model.js";
 import { buildCellularBoqModel, procurementFloorBoq } from "./reportBoq.js";
 import { createExportMapCache } from "../export/mapCache.js";
-import { documentMetadata, metadataProblems, reportDocumentIds } from "../export/reportCentre.js";
+import { documentMetadata, metadataProblems, reportDocumentIds, sectionOn } from "../export/reportCentre.js";
 
 export function carrierHeading(carrier) {
   const operator = carrier.operator || carrier.name;
@@ -124,7 +124,13 @@ export function cellularExportReadiness(plan, rawSelection, settings = reportSet
   const add = (document, status, reasons = [], extra = {}) => items.push({ document, label: CELLULAR_REPORT_DOCUMENTS[document] || document, status, reasons, ...extra });
   const unsupportedMetrics = metrics.filter((m) => !CELLULAR_REPORT_METRICS.includes(m));
   for (const document of reports) {
-    if (document === "model3d" && floors.length) {
+    if (document === "design" && floors.length && sectionOn(documentMetadata(rawSelection.metadata ?? plan.reportCentre?.metadata), "designPredictionMaps")) {
+      const carriers = chosen.length ? chosen : options.filter((option) => option.ready);
+      const reasons = carriers.filter((option) => !option.ready).map((option) => `${carrierHeading(option.carrier)}: ${option.status}. Its 2D maps will be omitted.`);
+      if (!carriers.length) reasons.push("No current predictions are available for the 2D maps.");
+      if (!metrics.length) reasons.push("Select a prediction metric to include 2D maps.");
+      add(document, "ready", reasons);
+    } else if (document === "model3d" && floors.length) {
       // the building always exports; say which predictions are not shown on it
       const left = modelCarriers.filter((o) => !o.ready).map((o) => `${carrierHeading(o.carrier)}: ${o.status}, its prediction is not shown in the 3D model.`);
       // a ticked carrier without a current prediction: the model exports only as a partial export
@@ -338,11 +344,23 @@ export async function buildCellularReportData({ project, settings, selection, pr
       data.budgets.push({ carrier, rows, cableLosses: budget.cables, errors: budget.errors, warnings: budget.warnings });
     }
   }
-  const coverageReports = selection.reports.some((key) => ["coverage", "coverageBook", "comparison", "compliance"].includes(key));
+  const coverageReports = selection.reports.some((key) => COVERAGE_DOCUMENTS.includes(key));
+  const designMaps = selection.reports.includes("design") && sectionOn(meta, "designPredictionMaps");
+  const modelMaps = selection.reports.includes("model3d");
+  const needsCompleteCarrier = coverageReports || modelMaps;
+  if (designMaps) {
+    data.designPredictionWarnings = chosen.filter((option) => !option.ready && (selection.carrierIds.length || option.run?.jobId))
+      .map((option) => `${carrierHeading(option.carrier)}: ${option.status}.`);
+    if (!selection.metrics.length) data.designPredictionWarnings.push("No prediction metric was selected.");
+  }
+  const predictionIssue = (entry) => {
+    if (designMaps) data.designPredictionWarnings.push(entry.reason);
+    if (needsCompleteCarrier) skip({ ...entry, document: "coverage" });
+  };
   // the 3D model shows the selected carriers' saved maps as heatmaps when carriers are chosen
   const predictionCarriers = coverageReports ? chosen : chosen.filter((option) => option.ready);
   // never drop a prediction from the 3D model silently: say which and why
-  if (selection.reports.includes("model3d") && !coverageReports)
+  if (modelMaps && !coverageReports)
     for (const option of chosen.filter((o) => !o.ready && (selection.carrierIds.length || o.run?.jobId))) {
       const entry = { carrierId: option.carrier.id, document: "model3d",
         reason: `${carrierHeading(option.carrier)}: ${option.status}. Its prediction is not shown in the 3D model; run the prediction again.`, status: option.state };
@@ -350,7 +368,7 @@ export async function buildCellularReportData({ project, settings, selection, pr
       if (selection.carrierIds.length) skip(entry);
       else skipped.push(entry);
     }
-  if (coverageReports || (selection.reports.includes("model3d") && predictionCarriers.length)) {
+  if (coverageReports || ((designMaps || modelMaps) && predictionCarriers.length && selection.metrics.length)) {
     if (coverageReports && (!chosen.length || (selection.reports.includes("comparison") && chosen.length < 2)))
       throw Error("Select the carriers needed for the coverage reports.");
     const goal = settings.goalPct === "" ? null : Number(settings.goalPct);
@@ -363,7 +381,7 @@ export async function buildCellularReportData({ project, settings, selection, pr
     for (const option of predictionCarriers) {
       const { carrier, run, ready, status } = option;
       if (!ready) {
-        skip({ carrierId: carrier.id, document: "coverage", reason: `${carrierHeading(carrier)}: ${status}.`, status: option.state });
+        predictionIssue({ carrierId: carrier.id, reason: `${carrierHeading(carrier)}: ${status}.`, status: option.state });
         continue;
       }
       progress(`Loading ${carrierHeading(carrier)} prediction`);
@@ -374,10 +392,14 @@ export async function buildCellularReportData({ project, settings, selection, pr
         job = null;
       }
       if (job?.status !== "done" || !job.result?.floors?.length) {
-        skip({ carrierId: carrier.id, document: "coverage", reason: `The saved result for ${carrierHeading(carrier)} is unavailable.`, status: "unavailable" });
+        predictionIssue({ carrierId: carrier.id, reason: `The saved result for ${carrierHeading(carrier)} is unavailable.`, status: "unavailable" });
         continue;
       }
-      if (job.result.carrier?.id && job.result.carrier.id !== carrier.id) throw Error("The saved prediction belongs to a different carrier.");
+      if (job.result.carrier?.id && job.result.carrier.id !== carrier.id) {
+        if (needsCompleteCarrier) throw Error("The saved prediction belongs to a different carrier.");
+        predictionIssue({ carrierId: carrier.id, reason: `The saved prediction for ${carrierHeading(carrier)} belongs to a different carrier.`, status: "unavailable" });
+        continue;
+      }
       const files = new Map(job.result.floors.map((floor) => [floor.floorId, floor.file?.split("/").pop()]));
       const floorMaps = new Map();
       let missing = null;
@@ -386,19 +408,18 @@ export async function buildCellularReportData({ project, settings, selection, pr
         if (!file && floor.areas.every((a) => a.receiverGrid === "excluded")) continue;
         if (!file) {
           missing = `${carrierHeading(carrier)} has no saved prediction map for ${floor.name}. Run a building prediction again.`;
-          break;
+        } else {
+          try {
+            floorMaps.set(floor.id, await cache.map(run.jobId, file));
+            continue;
+          } catch {
+            missing = `The saved map of ${floor.name} for ${carrierHeading(carrier)} is unavailable.`;
+          }
         }
-        try {
-          floorMaps.set(floor.id, await cache.map(run.jobId, file));
-        } catch {
-          missing = `The saved map of ${floor.name} for ${carrierHeading(carrier)} is unavailable.`;
-          break;
-        }
+        predictionIssue({ carrierId: carrier.id, reason: missing, status: "unavailable" });
+        if (needsCompleteCarrier) break;
       }
-      if (missing) {
-        skip({ carrierId: carrier.id, document: "coverage", reason: missing, status: "unavailable" });
-        continue;
-      }
+      if (missing && needsCompleteCarrier) continue;
       pinned.push({ carrier, run, job, floorMaps });
     }
 
@@ -414,16 +435,19 @@ export async function buildCellularReportData({ project, settings, selection, pr
           if (!map) continue;
           if (!(metric === "sinr" ? map.bestSinrDb : map.bestDbm)) {
             unavailable = `${label.short} is unavailable in the saved result for ${carrierHeading(carrier)} on ${floor.name}.`;
-            break;
+            predictionIssue({ carrierId: carrier.id, metric, reason: unavailable, status: "unsupported" });
+            if (needsCompleteCarrier) break;
+            continue;
           }
-          const cells = cellularCells(map, floor.areas, floor.excluded, { metric, threshold });
+          const asAreas = (polygons = []) => polygons.map(({ outer, holes }) => ({ shape: "polygon", polygonPoints: outer, holes }));
+          const cells = cellularCells(map, asAreas(floor.predictionArea.include), asAreas(floor.predictionArea.exclude), { metric, threshold });
           const stats = cellularMapStatistics(map, floor.predictionArea, { metric, threshold });
           const rooms = cellularRoomStatistics(map, floor.rooms, floor.predictionArea, { metric, threshold });
           pages.push({ floor, map, cells, stats, rooms, grid: JSON.stringify([map.cellSizeM, map.xCentersM, map.zCentersM]) });
         }
-        if (!unavailable && !pages.some((page) => page.stats)) unavailable = `No receiver samples in ${carrierHeading(carrier)} for ${label.short}.`;
-        if (unavailable) {
-          skip({ carrierId: carrier.id, metric, document: "coverage", reason: unavailable, status: "unsupported" });
+        if (unavailable && needsCompleteCarrier) continue;
+        if (!pages.some((page) => page.stats)) {
+          predictionIssue({ carrierId: carrier.id, metric, reason: `No receiver samples in ${carrierHeading(carrier)} for ${label.short}.`, status: "unsupported" });
           continue;
         }
         const building = cellularBuildingStatistics(pages.map((p) => ({ map: p.map, area: p.floor.predictionArea })), { metric, threshold });
