@@ -78,7 +78,7 @@ export function IconButton({
 }
 
 const controlClass =
-  "h-[30px] w-full min-w-0 rounded-control border border-border bg-panel px-2 text-ui-base font-normal text-text placeholder:text-muted focus-visible:border-focus focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-focus";
+  "h-[30px] w-full min-w-0 rounded-control border border-border bg-panel px-2 py-0 text-ui-base font-normal text-text placeholder:text-muted focus-visible:border-focus focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-focus";
 
 export function Input({ className, ...props }) {
   return <input {...props} className={cx(controlClass, className)} />;
