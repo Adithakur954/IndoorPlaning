@@ -821,7 +821,7 @@ export default function CellularPanel({ plan, mutate, cellular, floorId, selecte
         </button>
         {catalogueNote?.error && <p className="error">{catalogueNote.error}</p>}
         {catalogueNote?.ok && <p className="hint">{catalogueNote.ok}</p>}
-        <details className="equipment-library"><summary>My Equipment Library ({equipmentLibrary.length} items)</summary><EquipmentLibraryEditor items={equipmentLibrary} onSaved={(item) => setEquipmentLibrary((old) => [...old.filter((current) => current.id !== item.id), item])} onApply={applyGlobalEquipment} onError={(message) => setCatalogueNote({ error: message })} />{equipmentLibrary.filter((item) => item.category === "antennas").map((item) => <div className="button-row" key={item.id}><span>{item.spec.name} · antenna · Rev {item.revision}</span><button type="button" onClick={() => applyGlobalEquipment(item)}>Use in This Project</button></div>)}</details>}
+        <details className="equipment-library"><summary>My Equipment Library ({equipmentLibrary.length} items)</summary><EquipmentLibraryEditor items={equipmentLibrary} onSaved={(item) => setEquipmentLibrary((old) => [...old.filter((current) => current.id !== item.id), item])} onApply={applyGlobalEquipment} onError={(message) => setCatalogueNote({ error: message })} />{equipmentLibrary.filter((item) => item.category === "antennas").map((item) => <div className="button-row" key={item.id}><span>{item.spec.name} · antenna · Rev {item.revision}</span><button type="button" onClick={() => applyGlobalEquipment(item)}>Use in This Project</button></div>)}</details>
         {Object.values(models).map((m) => {
           const imported = Boolean(c.catalogue.antennas[m.id]);
           return (
