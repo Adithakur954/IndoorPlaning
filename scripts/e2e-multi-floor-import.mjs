@@ -510,6 +510,9 @@ try {
   check("plain name: suggested into the empty Level 2, read by the model, no 0 m clash", plainRow.target === "existing" && plainRow.floor === "f1" && plainRow.mode === "advanced" && !/0 m/.test(plainRow.problems), J(plainRow));
   await shot("14-plain-configure.png");
   await clickSel("[data-next-stage]");
+  const working = await waitFor(`!!document.querySelector("[data-working] [data-elapsed]") && !!document.querySelector("[data-working] img") && /reading walls/.test(document.querySelector("[data-working]").textContent)`, 20000);
+  if (working) await shot("15a-plain-model-running.png");
+  check("while the model runs, the drawing, a spinner and a clock are shown", working);
   const plainRead = await waitFor(`!!document.querySelector("[data-pixel-result]")`, 120000);
   check("the model reads the plain drawing first", plainRead, await evaluate(`document.querySelector("[data-pixel-result]")?.textContent || document.querySelector("dialog[open]")?.textContent.slice(0, 200)`));
   await shot("15-plain-reconstruct.png");

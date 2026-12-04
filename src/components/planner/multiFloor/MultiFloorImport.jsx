@@ -216,7 +216,7 @@ export default function MultiFloorImport({ open = true, plan, workspace = "wifi"
     controllers.current.set(r.key, ac);
     const level = floorsByRow.get(r.key);
     const clear = level?.clearHeightM || settings.clearHeightM;
-    patch(r.key, { status: r.importMode === "advanced" ? "reconstructing" : r.importMode === "quick" ? "detecting" : "reading", error: null, queued: false });
+    patch(r.key, { status: r.importMode === "advanced" ? "reconstructing" : r.importMode === "quick" ? "detecting" : "reading", error: null, queued: false, startedAt: Date.now() });
     const stopIfCancelled = () => {
       if (ac.signal.aborted) throw Object.assign(new Error("Cancelled"), { cancelled: true });
     };
