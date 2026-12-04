@@ -94,6 +94,17 @@ test("multi-floor import stages render with a realistic batch", async () => {
   assert.match(imp, /<strong>1<\/strong> basement</);
   assert.match(imp, /sum of rooms/);
   assert.match(imp, /no geometry \(picture only\)/);
+  // Reconstruct step: a drawing the model read without a scale shows what was found and asks for the scale; no approval yet
+  const pixelRow = row("p", "img_008.png", { status: "calibration-required", workerId: "w1", detected: { walls: 14, rooms: 6, openings: 9 } });
+  const reading = await render(h(ReviewStage, { phase: "process", rows: [pixelRow, rows[0]], setRows: noop, patch: noop, current: "p", setCurrent: noop, paused: false, setPaused: noop,
+    queue: noop, cancel: noop, retry: noop, progress: { total: 2, done: 2, failed: 0, busy: 0, fraction: 1 }, onRecalibrate: noop, floorsByRow }));
+  assert.match(reading, /Found <strong>14<\/strong> walls, <strong>6<\/strong> rooms/);
+  assert.match(reading, /overlay\.png/);
+  assert.match(reading, /read by the model, but no size is\s+printed on the drawing/);
+  assert.match(reading, />Set the scale</);
+  assert.doesNotMatch(reading, /Approve all ready|data-approve/);
+  assert.match(await render(h(CalibrateStage, { rows: [pixelRow], setRows: noop, patch: noop, current: "p", setCurrent: noop, previewOf: async () => null, created: { current: new Set() } })),
+    /The model has read this drawing: 14 walls, 6 rooms/);
   assert.match(await render(h(StatusBadge, { status: "review-required" })), /Review required/);
   assert.match(await render(h(CalibrationBadge, { calibration: { status: "suggested" } })), /Suggested/);
 });

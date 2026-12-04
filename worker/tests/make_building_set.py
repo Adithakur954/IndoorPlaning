@@ -6,7 +6,8 @@ Five floor plans (B1, GF, F1, F2, F3) of one 46 x 30 m office building drawn at
 40 px/m, as separate PNG files. F2 is drawn 3 m further right and 3 m lower on
 its sheet (as a sheet with a different origin would be), so it has to be
 aligned (its sheet is 49 x 33 m). Plus "Tower drawing set.pdf": cover, GF plan, door schedule, F1 plan,
-legend, of which only pages 2 and 4 are floor plans.
+legend, of which only pages 2 and 4 are floor plans. And img_008.png: the GF plan with no size
+printed on it (a plain-named scan whose scale has to be set by hand).
 """
 import sys
 from pathlib import Path
@@ -44,9 +45,16 @@ def make(out: Path) -> dict:
     pdf = out / "Tower drawing set.pdf"
     pil = [Image.fromarray(cv2.cvtColor(p, cv2.COLOR_BGR2RGB)) for p in pages]
     pil[0].save(pdf, save_all=True, append_images=pil[1:], resolution=72)
+    # a plain-named scan with no size printed on it (the dimension lines blanked out): the model reads it
+    # in pixels and the scale has to be set by hand
+    plain = make_office(seed=7)[0].copy()
+    plain[: int(2.2 * PX_PER_M), :] = 255
+    plain[:, int(43.6 * PX_PER_M):] = 255
+    plain_path = out / "img_008.png"
+    cv2.imwrite(str(plain_path), plain)
     corrupt = out / "corrupt.png"
     corrupt.write_bytes(b"\x89PNG\r\n\x1a\nnot really a picture")
-    return {"floors": floors, "pdf": str(pdf), "corrupt": str(corrupt)}
+    return {"floors": floors, "pdf": str(pdf), "corrupt": str(corrupt), "plain": str(plain_path)}
 
 
 if __name__ == "__main__":

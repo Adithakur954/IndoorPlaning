@@ -1,4 +1,4 @@
-// Reconstruct / review, Align and Import stages of the multi-floor import.
+// Reconstruct, Review, Align and Import stages of the multi-floor import.
 import React, { useMemo, useState } from "react";
 import { Badge, Button, Checkbox, Input, Select } from "../../ui/Controls.jsx";
 import { BUSY, CALIBRATION, IMPORT_MODES, draftSummary, drawingSize, engineeringReady } from "../../../utils/batchImport.js";
@@ -6,6 +6,7 @@ import { buildingPreview } from "../../../utils/buildingPreview.js";
 import { fitRigid, imageCentre, isIdentity, movePoint } from "../../../utils/floorAlignment.js";
 import { pointsOf } from "../../../utils/geometry.js";
 import { formatArea, formatLength, useMeasurementUnit } from "../../../utils/measurementUnits.jsx";
+import { fileUrl } from "../../../services/floorplan.js";
 import { CalibrationBadge, StatusBadge, Thumb } from "./MultiFloorImport.jsx";
 
 // ---- a drawing and its geometry in metres (SVG) -------------------------------------------------------------------------
@@ -98,8 +99,8 @@ function RowList({ rows, current, setCurrent, extra }) {
   );
 }
 
-// ---- 4. Reconstruct / review ---------------------------------------------------------------------------------------------
-export function ReviewStage({ rows, setRows, patch, current, setCurrent, paused, setPaused, queue, cancel, retry, progress, onRecalibrate, floorsByRow }) {
+// ---- 3. Reconstruct (phase "process") and 5. Review (phase "review") -----------------------------------------------------
+export function ReviewStage({ phase = "review", rows, setRows, patch, current, setCurrent, paused, setPaused, queue, cancel, retry, progress, onRecalibrate, floorsByRow }) {
   const unit = useMeasurementUnit();
   const list = rows;
   const row = list.find((r) => r.key === current) || list[0];
@@ -120,11 +121,20 @@ export function ReviewStage({ rows, setRows, patch, current, setCurrent, paused,
         <Button size="sm" onClick={() => setPaused(!paused)} aria-pressed={paused}>{paused ? "Continue" : "Pause new jobs"}</Button>
         <Button size="sm" variant="danger" onClick={() => rows.filter((r) => BUSY.has(r.status) || r.queued).forEach((r) => cancel(r.key))}>Cancel batch</Button>
         <span className="ml-auto" />
-        <Button size="sm" onClick={() => approve(rows.filter((r) => r.selected).map((r) => r.key))}>Approve selected</Button>
-        <Button size="sm" variant="primary" onClick={() => approve(rows.map((r) => r.key))} data-approve-all>Approve all ready</Button>
+        {phase === "review" && <Button size="sm" onClick={() => approve(rows.filter((r) => r.selected).map((r) => r.key))}>Approve selected</Button>}
+        {phase === "review" && <Button size="sm" variant="primary" onClick={() => approve(rows.map((r) => r.key))} data-approve-all>Approve all ready</Button>}
       </div>
-      {rows.some((r) => r.status === "calibration-required") && (
-        <p className="m-0 text-ui-xs text-warning-strong">{rows.filter((r) => r.status === "calibration-required").map((r) => r.name).join(", ")}: calibrate first (Calibrate step).</p>
+      {rows.some((r) => r.status === "calibration-required" && r.detected) && (
+        <p className="m-0 text-ui-xs text-warning-strong" data-needs-scale>
+          {rows.filter((r) => r.status === "calibration-required" && r.detected).map((r) => r.name).join(", ")}: read by the model, but no size is
+          printed on the drawing. Set the scale in the Calibrate step; the model then runs again with it.
+        </p>
+      )}
+      {rows.some((r) => r.status === "calibration-required" && !r.detected) && (
+        <p className="m-0 text-ui-xs text-text-secondary">
+          {rows.filter((r) => r.status === "calibration-required" && !r.detected).map((r) => r.name).join(", ")}: {""}
+          {rows.some((r) => r.status === "calibration-required" && !r.detected && r.importMode === "image") ? "pictures that" : "drawings that"} need a scale (Calibrate step) before they are placed.
+        </p>
       )}
       <div className="grid grid-cols-[230px_1fr] gap-3">
         <RowList rows={list} current={row?.key} setCurrent={setCurrent}
@@ -143,6 +153,13 @@ export function ReviewStage({ rows, setRows, patch, current, setCurrent, paused,
             </div>
             {row.image ? (
               <DrawingView label={`Detected geometry on ${row.name}`} layers={[{ image: row.image, geometry: row.draft, colour: "#0d7662", imageOpacity: 0.85 }]} />
+            ) : row.detected && row.workerId ? (
+              <figure className="m-0 grid gap-1" data-pixel-result>
+                <img src={fileUrl(row.workerId, "overlay.png")} alt={`What the model found on ${row.name}`} className="max-h-[44vh] w-full rounded-card border border-border-soft bg-white object-contain" />
+                <figcaption className="text-ui-xs text-text-secondary">
+                  Found <strong>{row.detected.walls}</strong> walls, <strong>{row.detected.rooms}</strong> rooms, <strong>{row.detected.openings}</strong> doors / windows, in pixels: set the scale to place them in metres.
+                </figcaption>
+              </figure>
             ) : (
               <p className="m-0 rounded-card border border-dashed border-border p-6 text-center text-ui-sm text-text-secondary">
                 {row.status === "failed" ? row.error : BUSY.has(row.status) ? `${STATUS_TEXT[row.status] || "Working"}…` : "Not read yet."}
@@ -164,9 +181,9 @@ export function ReviewStage({ rows, setRows, patch, current, setCurrent, paused,
             )}
             {(row.notes || []).slice(0, 6).map((n) => <p key={n} className="m-0 text-ui-xs text-warning-strong">⚠ {n}</p>)}
             <div className="flex flex-wrap items-center gap-1.5">
-              <Button size="sm" variant="primary" disabled={!approvable(row)} onClick={() => approve([row.key])} data-approve>Approve</Button>
-              <Button size="sm" onClick={() => patch(row.key, { review: "rejected", status: row.status === "ready" ? "review-required" : row.status })}>Reject</Button>
-              <Button size="sm" onClick={() => onRecalibrate(row.key)}>Correct calibration</Button>
+              {phase === "review" && <Button size="sm" variant="primary" disabled={!approvable(row)} onClick={() => approve([row.key])} data-approve>Approve</Button>}
+              {phase === "review" && <Button size="sm" onClick={() => patch(row.key, { review: "rejected", status: row.status === "ready" ? "review-required" : row.status })}>Reject</Button>}
+              <Button size="sm" onClick={() => onRecalibrate(row.key)}>{row.status === "calibration-required" ? "Set the scale" : "Correct calibration"}</Button>
               <Button size="sm" disabled={BUSY.has(row.status)} onClick={() => retry(row.key)}>{row.status === "failed" ? "Retry" : "Re-run"}</Button>
               {BUSY.has(row.status) || row.queued ? <Button size="sm" variant="danger" onClick={() => cancel(row.key)}>Cancel</Button> : null}
               <Button size="sm" variant="ghost" onClick={() => patch(row.key, { status: "skipped", review: "pending", queued: false })}>Skip</Button>
@@ -174,7 +191,7 @@ export function ReviewStage({ rows, setRows, patch, current, setCurrent, paused,
                 onChange={(e) => { patch(row.key, { importMode: e.target.value }); retry(row.key); }}>
                 {IMPORT_MODES.map(([id, label]) => <option key={id} value={id}>{label}</option>)}
               </Select>
-              {row.importMode !== "image" && !engineeringReady(row) && (
+              {phase === "review" && row.importMode !== "image" && !engineeringReady(row) && (
                 <label className="flex items-center gap-1 text-ui-xs text-warning-strong">
                   <Checkbox checked={row.acceptUnverified} onChange={(e) => patch(row.key, { acceptUnverified: e.target.checked })} />
                   Accept with a {CALIBRATION[row.calibration?.status || "uncalibrated"].toLowerCase()} scale (not engineering-ready)

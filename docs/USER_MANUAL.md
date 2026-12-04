@@ -91,7 +91,7 @@ Image detection and AI tracing produce approximate geometry. Check the dimension
 
 ### Import several floors from drawings
 
-Drop several pictures or PDFs on **Building from floor drawings** (or pick several files in the floor-plan importer). Each picture or PDF page becomes one floor. Names and levels are suggested from the file names. In the wizard you set each floor's elevation, clear height, scale and import mode (background only, quick scan or advanced reconstruction). You then review and approve each result, optionally align it to a reference floor, and import all approved floors in one undoable step. No equipment is created from drawings. See `docs/MULTI_FLOOR_IMAGE_IMPORT.md` for details.
+Drop several pictures or PDFs on **Building from floor drawings** (or pick several files in the floor-plan importer). Each picture or PDF page becomes one floor. Names and levels are suggested from the file names. In the wizard you set each floor's elevation, clear height and import mode (advanced reconstruction by default, quick scan or background only). The model then reads each drawing, taking the scale from printed sizes when there are any; you set or check the scale (A-B / C-D or the sheet size), and the model runs again with it. You then review and approve each result, optionally align it to a reference floor, and import all approved floors in one undoable step. No equipment is created from drawings. See `docs/MULTI_FLOOR_IMAGE_IMPORT.md` for details.
 
 ## 7. Import and display measurement logs
 

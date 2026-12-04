@@ -5,7 +5,7 @@ import { elevationIssues, stackElevations } from "../src/utils/floorElevations.j
 import {
   applyBatchImport, batchFloors, batchIssues, batchProgress, calibrationFromPoints, copyCalibration, dedupeNames,
   draftSummary, drawingSize, engineeringReady, newDrawing, nextToProcess, quickDraft, replacementImpact,
-  scaleFromSize, statusAfterCalibration, workerScale,
+  scaleFromSize, statusAfterCalibration, suggestTargets, workerScale,
 } from "../src/utils/batchImport.js";
 import { extentOverlap, fitRigid, geometryExtent, imageCentre, movePoint, moveDraft } from "../src/utils/floorAlignment.js";
 import { buildingPreview, floorArea } from "../src/utils/buildingPreview.js";
@@ -278,7 +278,7 @@ test("replace background only keeps the floor's geometry and equipment", () => {
   assert.notEqual(next.images.gf, plan.images.gf);
   assert.equal(next.images.gf.url, row.image.url);
   for (const key of ["rooms", "interiorWalls", "doors", "sources", "floors"]) assert.deepEqual(next[key], plan[key], key);
-  assert.equal(next.selectedFloorId, plan.selectedFloorId);
+  assert.equal(next.selectedFloorId, "gf"); // the floor that received the drawing is shown
   assert.equal(records[0].replacedPicture, true);
   // a picture is not RF geometry: predictions stay valid
   assert.equal(buildingStamp(next), buildingStamp(plan));
@@ -444,4 +444,51 @@ test("turning a draft moves rectangle openings onto polygon edges at the same pl
   const pairs = [{ from: { x: 0, z: 0 }, to: { x: 1, z: 1 } }, { from: { x: 10, z: 0 }, to: { x: 11, z: 1.2 } }];
   assert.equal(fitRigid(pairs, { x: 0, z: 0 }, { rotate: false }).rotationDeg, 0);
   assert.notEqual(fitRigid(pairs, { x: 0, z: 0 }).rotationDeg, 0);
+});
+
+// ---- a plain file name in a project that has floors (the case reported from the app) ---------------------------------
+const DEFAULTS = {};
+const twoFloors = () => ({
+  ...project(),
+  floors: [{ id: "l1", name: "Level 1", elevation: 0 }, { id: "l2", name: "Level 2", elevation: 3.2 }],
+  rooms: [{ id: "r1", floorId: "l1", name: "Lobby", shape: "rectangle", x: 0, z: 0, width: 20, depth: 10, height: 3 }],
+  interiorWalls: [], doors: [], wallTypes: {},
+  images: { l1: { url: "data:image/png;base64,AAA", widthM: 30, heightM: 20 } },
+});
+const plain = (key, fileName) => newDrawing({ key, fileName, fileType: "image", pixelWidth: 1045, pixelHeight: 797 });
+
+test("a drawing is read by the model unless another mode is chosen", () => {
+  assert.equal(plain("a", "img_008.png").importMode, "advanced");
+});
+
+test("a drawing whose name gives no level goes to the empty existing floor, never to 0 m on another floor", () => {
+  const plan = twoFloors();
+  const [row] = suggestTargets([plain("a", "img_008_1045x797.png")], plan);
+  assert.deepEqual([row.target, row.targetFloorId, row.suggestedTarget], ["existing", "l2", true]);
+  const floors = batchFloors([row], DEFAULTS, plan);
+  assert.deepEqual([floors[0].isNew, floors[0].elevationM, floors[0].name], [false, 3.2, "Level 2"]);
+  assert.equal(batchIssues([row], DEFAULTS, plan).filter((i) => /would be a new floor|already exists/.test(i.text)).length, 0);
+  // two plain drawings: the empty floor takes the first, the second is a new floor above the top one
+  const two = suggestTargets([plain("a", "img_008.png"), plain("b", "img_009.png")], plan);
+  assert.deepEqual(two.map((r) => r.target), ["existing", "new"]);
+  const levels = batchFloors(two, DEFAULTS, plan);
+  assert.deepEqual(levels.map((f) => f.elevationM), [3.2, 6.4]);
+  // named drawings keep what their names say
+  assert.equal(suggestTargets([plain("c", "F3.png")], plan)[0].target, "new");
+});
+
+test("with no empty floor, plain-named drawings stack above the top floor", () => {
+  const plan = { ...twoFloors(), images: { l1: { url: "x" }, l2: { url: "y" } } };
+  const rows = suggestTargets([plain("a", "scan.png"), plain("b", "scan (2).png")], plan);
+  assert.deepEqual(rows.map((r) => r.target), ["new", "new"]);
+  assert.deepEqual(batchFloors(rows, DEFAULTS, plan).map((f) => f.elevationM), [6.4, 9.6]);
+  assert.equal(batchIssues(rows, DEFAULTS, plan).filter((i) => i.level === "error").length, 0);
+});
+
+test("a drawing without a scale is read first (waiting), then again once it has one", () => {
+  const rows = [
+    { ...plain("a", "img_008.png"), status: "waiting", queued: true },
+    { ...plain("b", "img_009.png"), status: "calibration-required", queued: false },
+  ];
+  assert.deepEqual(nextToProcess(rows, { concurrency: 2 }).map((d) => d.key), ["a"]);
 });

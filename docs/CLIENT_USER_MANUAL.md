@@ -125,18 +125,19 @@ Use this when you have one drawing per floor (pictures, or a PDF drawing set).
 
 1. In **Imports & logs**, drop the drawings on **Building from floor drawings**, or click **Import several floors (PNG / JPG / PDF)**. You can also pick several files in **Choose floor plan**. PNG, JPG and PDF files up to 60 MB each are accepted; anything else is refused with the reason.
 2. For a PDF, tick the pages that are floor plans (or type a range such as `2, 4` or `3-6`). Cover sheets, schedules and legends can be left out. Each ticked page becomes one floor.
-3. **Configure.** The names and levels are suggested from the file names (B1, GF, First Floor, Level 3, Floor_02, Terrace…). The rows are listed bottom to top. Check each row:
+3. **Configure.** The names and levels are suggested from the file names (B1, GF, First Floor, Level 3, Floor_02, Terrace…). The rows are listed bottom to top. A drawing whose name gives no level (for example `img_008.png`) is suggested for an existing floor that has no drawing yet, or else as a new floor above the top floor. Check each row:
     - the **floor name**;
     - the **target**: a new floor, an existing floor (geometry added to it), *replace background only*, *reconstruct existing floor* (add or replace; replacing needs a ticked confirmation), or *typical floors* (one drawing for a range such as 3–6);
     - the **elevation**, **floor-to-floor** and **clear height**. Elevations follow the ground floor elevation and spacing at the top; type a value to override it, and tick **split level** for two floors at the same height;
-    - the **import mode**: *Background only*, *Quick scan* or *Advanced reconstruction*.
+    - the **import mode**: *Advanced reconstruction* (the default: the model reads walls, rooms, doors and windows), *Quick scan* or *Background only*.
     Select several rows to change the mode, the heights or the size of all of them at once.
-4. **Calibrate** each drawing: click A and B on a length you know and type it, then C and D for the height (or tick *not stretched*), and click **Use as verified scale**. Or type the sheet width and height and tick *I checked this size on the drawing*. Tick other rows and click **Copy to N selected (to check)** (or use **Copy verified scale from…** in the Configure step) to give drawings plotted at the same scale the same scale; they are marked *Suggested* until you check them.
-5. **Reconstruct / review.** Drawings are processed two at a time. Look at each result and click **Approve**, or **Reject**, **Re-run**, **Correct calibration** or **Skip**. **Approve all ready** approves every finished drawing. You can pause, continue or cancel the batch at any time.
-6. **Align** (optional): pick a reference floor and shift or turn the drawing until it lies on it, or click the same lift shaft, stair or corner on both and click **Align from the points**.
-7. **Import.** Check the building preview (floors by elevation, height, area) and click **Import N approved drawings**.
+4. **Reconstruct.** The model reads every drawing straight away, two at a time. If sizes are printed on the drawing, it takes the scale from them (marked *Suggested*). If not, it shows what it found and the drawing waits for a scale.
+5. **Calibrate** each drawing: click A and B on a length you know and type it, then C and D for the height (or tick *not stretched*), and click **Use as verified scale**. Printed sizes the model found are already placed as A-B / C-D: check them and confirm. You can also type the sheet width and height and tick *I checked this size on the drawing*. As soon as a scale is set, the model runs again with it. Tick other rows and click **Copy to N selected (to check)** to give drawings plotted at the same scale the same scale; they are marked *Suggested* until you check them.
+6. **Review.** Look at each result and click **Approve**, or **Reject**, **Re-run**, **Correct calibration** or **Skip**. **Approve all ready** approves every finished drawing. You can pause, continue or cancel the batch at any time.
+7. **Align** (optional): pick a reference floor and shift or turn the drawing until it lies on it, or click the same lift shaft, stair or corner on both and click **Align from the points**.
+8. **Import.** Check the building preview (floors by elevation, height, area) and click **Import N approved drawings**.
 
-The new floors appear as floor tabs, in 3D and in the Design Plan, each with its own drawing underneath. One **Undo** removes the whole import. Equipment is never created from drawings: place antennas, splitters and cables on the new floors afterwards. Existing floors, equipment and cables are not moved. Closing the import without importing leaves the project unchanged.
+The new floors appear as floor tabs, in 3D and in the Design Plan, each with its own drawing underneath; the editor opens the first new (or updated) floor. One **Undo** removes the whole import. Equipment is never created from drawings: place antennas, splitters and cables on the new floors afterwards. Existing floors, equipment and cables are not moved. Closing the import without importing leaves the project unchanged.
 
 ### 4.2 Import a building from Excel
 
