@@ -17,6 +17,7 @@ export default function DataPanel({
   imageWidth,
   setImageWidth,
   importImage,
+  openFloorBatch,
   plan,
   floorId,
   busy,
@@ -57,9 +58,18 @@ export default function DataPanel({
   metricRanges,
 }) {
   const unit = useMeasurementUnit();
+  // one picture keeps the single-floor quick scan; several drawings (or a PDF) open the multi-floor import
+  const pickImages = (fileList) => {
+    const files = [...(fileList || [])];
+    if (!files.length) return;
+    if (files.length === 1 && !/\.pdf$/i.test(files[0].name)) importImage(files[0]);
+    else openFloorBatch?.(files);
+  };
   return (
     <div className="panel-grid">
+      <MultiFloorEntry openFloorBatch={openFloorBatch} />
       <FloorplanImport
+        openFloorBatch={openFloorBatch}
         workspace={workspace}
         onBusyChange={onFloorplanBusy}
         onFinished={onFloorplanFinished}
@@ -103,8 +113,12 @@ export default function DataPanel({
           ⇪ Upload image and quick scan
           <input
             type="file"
-            accept="image/png,image/jpeg,image/webp"
-            onChange={(e) => importImage(e.target.files[0])}
+            multiple
+            accept="image/png,image/jpeg,image/webp,application/pdf,.pdf"
+            onChange={(e) => {
+              pickImages(e.target.files);
+              e.target.value = "";
+            }}
           />
         </label>
         {draftRooms && draftFloorId === floorId && (
@@ -438,5 +452,49 @@ function RsrpLegendSource({ plan, mutate }) {
         </>
       )}
     </small>
+  );
+}
+
+// Several floor drawings at once: chosen or dropped here, configured in the multi-floor import dialog.
+function MultiFloorEntry({ openFloorBatch }) {
+  const [over, setOver] = React.useState(false);
+  if (!openFloorBatch) return null;
+  return (
+    <section
+      className={`panel grid gap-2 border-2 border-dashed ${over ? "border-primary bg-success-soft" : "border-border"}`}
+      onDragOver={(e) => {
+        e.preventDefault();
+        setOver(true);
+      }}
+      onDragLeave={() => setOver(false)}
+      onDrop={(e) => {
+        e.preventDefault();
+        setOver(false);
+        if (e.dataTransfer.files.length) openFloorBatch(e.dataTransfer.files);
+      }}
+      data-multi-floor-entry
+    >
+      <h2>Building from floor drawings</h2>
+      <p className="m-0 text-ui-sm text-text-secondary">
+        Drop several pictures or PDFs here (or choose them) to make one floor per drawing or PDF page: names and levels
+        are suggested from the file names, each drawing gets its own scale, then you review, align and import them in one step.
+      </p>
+      <label className="upload">
+        ⇪ Import several floors (PNG / JPG / PDF)
+        <input
+          type="file"
+          multiple
+          accept="image/png,image/jpeg,application/pdf,.pdf"
+          aria-label="Floor drawings for several floors"
+          onChange={(e) => {
+            if (e.target.files.length) openFloorBatch(e.target.files);
+            e.target.value = "";
+          }}
+        />
+      </label>
+      <button type="button" className="justify-self-start" onClick={() => openFloorBatch([])}>
+        Open the multi-floor import…
+      </button>
+    </section>
   );
 }

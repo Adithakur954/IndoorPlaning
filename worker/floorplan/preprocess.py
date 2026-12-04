@@ -21,24 +21,105 @@ class Prepared:
     page_count: int = 1
 
 
-def load_image(path: str | Path, page: int = 0, pdf_dpi: int = 200) -> tuple[np.ndarray, int]:
-    """Returns (BGR image, number of pages). PDFs are rendered with pypdfium2."""
+class PageError(ValueError):
+    """A page that the document does not have (never replaced by another page)."""
+
+
+ROTATIONS = {0: None, 90: cv2.ROTATE_90_CLOCKWISE, 180: cv2.ROTATE_180, 270: cv2.ROTATE_90_COUNTERCLOCKWISE}
+
+
+def check_page(page, count: int) -> int:
+    """The 0-based page index, or PageError when the document has no such page."""
+    if isinstance(page, bool) or not isinstance(page, int):
+        try:
+            page = int(page) if float(page) == int(float(page)) else None
+        except (TypeError, ValueError):
+            page = None
+    if page is None or page < 0 or page >= count:
+        raise PageError(f"page {page if page is None else page + 1} does not exist: "
+                        f"the document has {count} page{'s' if count != 1 else ''}")
+    return page
+
+
+def rotate_quarter(img: np.ndarray, rotate) -> np.ndarray:
+    """Turns a drawing scanned on its side by 0, 90, 180 or 270 degrees (clockwise)."""
+    try:
+        code = ROTATIONS[int(rotate or 0) % 360]
+    except (KeyError, TypeError, ValueError):
+        raise ValueError("rotation must be 0, 90, 180 or 270 degrees") from None
+    return img if code is None else cv2.rotate(img, code)
+
+
+def page_count(path: str | Path) -> int:
+    path = Path(path)
+    if path.suffix.lower() != ".pdf":
+        return 1
+    import pypdfium2 as pdfium
+
+    pdf = pdfium.PdfDocument(str(path))
+    try:
+        return len(pdf)
+    finally:
+        pdf.close()
+
+
+def load_image(path: str | Path, page: int = 0, pdf_dpi: int = 200, rotate: int = 0) -> tuple[np.ndarray, int]:
+    """Returns (BGR image, number of pages). PDFs are rendered with pypdfium2.
+    A page the document does not have raises PageError: another page is never used instead."""
     path = Path(path)
     ext = path.suffix.lower()
     if ext == ".pdf":
         import pypdfium2 as pdfium
 
         pdf = pdfium.PdfDocument(str(path))
-        count = len(pdf)
-        bitmap = pdf[min(page, count - 1)].render(scale=pdf_dpi / 72.0)
-        rgb = np.asarray(bitmap.to_pil().convert("RGB"))
-        return cv2.cvtColor(rgb, cv2.COLOR_RGB2BGR), count
+        try:
+            count = len(pdf)
+            bitmap = pdf[check_page(page, count)].render(scale=pdf_dpi / 72.0)
+            rgb = np.asarray(bitmap.to_pil().convert("RGB"))
+        finally:
+            pdf.close()
+        return rotate_quarter(cv2.cvtColor(rgb, cv2.COLOR_RGB2BGR), rotate), count
+    check_page(page, 1)
     # PIL handles EXIF rotation and odd formats; OpenCV then takes over
     from PIL import Image, ImageOps
 
     with Image.open(path) as im:
         im = ImageOps.exif_transpose(im).convert("RGB")
-        return cv2.cvtColor(np.asarray(im), cv2.COLOR_RGB2BGR), 1
+        return rotate_quarter(cv2.cvtColor(np.asarray(im), cv2.COLOR_RGB2BGR), rotate), 1
+
+
+def page_thumbnails(path: str | Path, out_dir: str | Path, max_side: int = 220, limit: int = 200) -> list[dict]:
+    """A small PNG of every page (thumb-<n>.png, n from 0) and each page's size, for choosing pages."""
+    out = Path(out_dir)
+    out.mkdir(parents=True, exist_ok=True)
+    path = Path(path)
+    pages: list[dict] = []
+    if path.suffix.lower() != ".pdf":
+        img, _ = load_image(path)
+        small = _fit(img, max_side)
+        cv2.imwrite(str(out / "thumb-0.png"), small)
+        return [{"page": 0, "width": small.shape[1], "height": small.shape[0], "widthPt": None, "heightPt": None}]
+    import pypdfium2 as pdfium
+
+    pdf = pdfium.PdfDocument(str(path))
+    try:
+        for i in range(min(len(pdf), limit)):
+            page = pdf[i]
+            w_pt, h_pt = page.get_size()
+            bitmap = page.render(scale=max_side / max(w_pt, h_pt, 1.0))
+            img = cv2.cvtColor(np.asarray(bitmap.to_pil().convert("RGB")), cv2.COLOR_RGB2BGR)
+            cv2.imwrite(str(out / f"thumb-{i}.png"), img)
+            pages.append({"page": i, "width": img.shape[1], "height": img.shape[0],
+                          "widthPt": round(w_pt, 2), "heightPt": round(h_pt, 2)})
+    finally:
+        pdf.close()
+    return pages
+
+
+def _fit(img: np.ndarray, max_side: int) -> np.ndarray:
+    h, w = img.shape[:2]
+    k = max_side / max(h, w)
+    return img if k >= 1 else cv2.resize(img, (max(1, round(w * k)), max(1, round(h * k))), interpolation=cv2.INTER_AREA)
 
 
 def normalise_size(img: np.ndarray, max_side: int = 4000, min_side: int = 1500) -> tuple[np.ndarray, float]:
@@ -101,9 +182,9 @@ def rotate_keep(img: np.ndarray, deg: float, fill: int) -> np.ndarray:
 
 
 def prepare(path: str | Path, *, max_side: int = 4000, deskew: bool = True,
-            page: int = 0, pdf_dpi: int = 200, aspect_y: float = 1.0) -> tuple[Prepared, np.ndarray]:
+            page: int = 0, pdf_dpi: int = 200, aspect_y: float = 1.0, rotate: int = 0) -> tuple[Prepared, np.ndarray]:
     """Returns (Prepared, colour image after deskew/resize for overlays)."""
-    img, pages = load_image(path, page=page, pdf_dpi=pdf_dpi)
+    img, pages = load_image(path, page=page, pdf_dpi=pdf_dpi, rotate=rotate)
     original_size = (img.shape[1], img.shape[0])
     if abs(aspect_y - 1.0) > 0.005:   # a stretched picture: make its pixels square (see printed_scale)
         img = cv2.resize(img, (img.shape[1], max(8, round(img.shape[0] * aspect_y))),

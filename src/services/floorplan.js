@@ -17,6 +17,13 @@ export async function uploadFloorplan(file) {
   });
 }
 
+/** One page of a multi-page PDF (0-based) or a quarter turn of a sheet, as a drawing with its own id. */
+export const openPage = (id, { page = 0, rotate = 0 } = {}) =>
+  api(`/floorplan/uploads/${id}/pages`, { method: "POST", body: JSON.stringify({ page, rotate }) });
+
+export const cancelReconstruction = (id) =>
+  api(`/floorplan/jobs/${id}/cancel`, { method: "POST" }).catch(() => null);
+
 export const runReconstruction = (id, { scale, options }) =>
   api(`/floorplan/jobs/${id}/run`, {
     method: "POST",
@@ -25,14 +32,16 @@ export const runReconstruction = (id, { scale, options }) =>
 
 export const fileUrl = (id, name) => `/api/floorplan/jobs/${id}/files/${name}`;
 
-export async function waitForReconstruction(id, { onStatus, timeoutMs = 600_000 } = {}) {
+export async function waitForReconstruction(id, { onStatus, timeoutMs = 600_000, signal } = {}) {
   const start = Date.now();
   for (;;) {
+    if (signal?.aborted) throw Object.assign(new Error("Cancelled"), { cancelled: true });
     const status = await api(`/floorplan/jobs/${id}`);
     onStatus?.(status);
     if (status.status === "done") return status.result;
     if (status.status === "failed")
       throw new Error(status.error || "Reconstruction failed");
+    if (status.status === "cancelled") throw Object.assign(new Error("Cancelled"), { cancelled: true });
     if (Date.now() - start > timeoutMs)
       throw new Error("Reconstruction is taking too long; it keeps running in the background.");
     await new Promise((resolve) => setTimeout(resolve, 600));

@@ -46,6 +46,7 @@ export default function FloorplanImport({
   workspace = "wifi",
   onBusyChange,
   onFinished,
+  openFloorBatch,
 }) {
   const unit = useMeasurementUnit();
   const [upload, setUpload] = useState(null);
@@ -278,7 +279,14 @@ export default function FloorplanImport({
         <input
           type="file"
           accept="image/png,image/jpeg,application/pdf,.pdf"
-          onChange={(e) => pick(e.target.files[0])}
+          multiple={Boolean(openFloorBatch)}
+          onChange={(e) => {
+            // one drawing: this floor, as before; several: the multi-floor import
+            const files = [...e.target.files];
+            if (files.length > 1 && openFloorBatch) openFloorBatch(files);
+            else pick(files[0]);
+            e.target.value = "";
+          }}
         />
       </label>
       <label className="upload">

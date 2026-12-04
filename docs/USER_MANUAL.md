@@ -89,6 +89,10 @@ Choose **Import building Excel** and select an `.xlsx` file. Supported workbook 
 
 Image detection and AI tracing produce approximate geometry. Check the dimensions and boundaries against the source plan before using them for coverage estimates.
 
+### Import several floors from drawings
+
+Drop several pictures or PDFs on **Building from floor drawings** (or pick several files in the floor-plan importer). Each picture or PDF page becomes one floor. Names and levels are suggested from the file names. In the wizard you set each floor's elevation, clear height, scale and import mode (background only, quick scan or advanced reconstruction). You then review and approve each result, optionally align it to a reference floor, and import all approved floors in one undoable step. No equipment is created from drawings. See `docs/MULTI_FLOOR_IMAGE_IMPORT.md` for details.
+
 ## 7. Import and display measurement logs
 
 In **Imports & logs**, choose an input file or load a session:

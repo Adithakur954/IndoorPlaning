@@ -1,6 +1,8 @@
 import { Router } from "express";
 import {
+  cancelJob,
   cleanOldJobs,
+  createPageUpload,
   createUpload,
   jobFile,
   jobStatus,
@@ -20,6 +22,15 @@ const fail = (res, error) =>
 floorplanRouter.post("/uploads", async (req, res) => {
   try {
     res.json(await createUpload(req.body || {}));
+  } catch (error) {
+    fail(res, error);
+  }
+});
+
+// 1b. one page of a multi-page PDF (or a quarter turn of a sheet) as a drawing of its own
+floorplanRouter.post("/uploads/:id/pages", async (req, res) => {
+  try {
+    res.json(await createPageUpload(req.params.id, req.body || {}));
   } catch (error) {
     fail(res, error);
   }
@@ -47,6 +58,14 @@ floorplanRouter.get("/jobs/:id/files/:name", (req, res) => {
   return file
     ? res.sendFile(file)
     : res.status(404).json({ error: "File not found" });
+});
+
+floorplanRouter.post("/jobs/:id/cancel", async (req, res) => {
+  try {
+    res.json(await cancelJob(req.params.id));
+  } catch (error) {
+    fail(res, error);
+  }
 });
 
 floorplanRouter.delete("/jobs/:id", async (req, res) => {

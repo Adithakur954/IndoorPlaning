@@ -251,7 +251,7 @@ def _reconstruct(image_path: str | Path, out_dir: str | Path, *, scale: dict | N
                  options: dict | None = None) -> dict:
     opts = {"max_side": 4000, "deskew": True, "ocr": True, "wall_thickness_px": None,
             "wall_style": "auto", "min_room_m2": 1.0, "door_min_m": 0.55, "door_max_m": 2.6,
-            "page": 0, "pdf_dpi": 200, "text_suppression": True, "colour_mode": "auto"}
+            "page": 0, "rotate": 0, "pdf_dpi": 200, "text_suppression": True, "colour_mode": "auto"}
     opts.update(options or {})
     if "max_side" not in (options or {}) and opts.get("engine") in ("model", "hybrid"):
         opts["max_side"] = 8000   # the model reads large drawings in full-resolution tiles: keep the detail
@@ -278,7 +278,7 @@ def _reconstruct(image_path: str | Path, out_dir: str | Path, *, scale: dict | N
         from .ocr import read_text as _read
         from .preprocess import load_image as _load, normalise_size as _norm
 
-        raw, _pages = _load(image_path, page=opts["page"], pdf_dpi=opts["pdf_dpi"])
+        raw, _pages = _load(image_path, page=opts["page"], pdf_dpi=opts["pdf_dpi"], rotate=opts["rotate"])
         small, _f = _norm(raw, opts["max_side"])
         pre = _ps.estimate(small, [t for t in _read(cv2.cvtColor(small, cv2.COLOR_BGR2GRAY)) if t["kind"] != "error"])
         for fnd in pre.get("found", []):
@@ -304,11 +304,12 @@ def _reconstruct(image_path: str | Path, out_dir: str | Path, *, scale: dict | N
         scale = {**scale, "pointA": [scale["pointA"][0], scale["pointA"][1] * aspect_y],
                  "pointB": [scale["pointB"][0], scale["pointB"][1] * aspect_y]}
     prepared, colour = prepare(image_path, max_side=opts["max_side"], deskew=opts["deskew"],
-                               page=opts["page"], pdf_dpi=opts["pdf_dpi"], aspect_y=aspect_y)
+                               page=opts["page"], pdf_dpi=opts["pdf_dpi"], aspect_y=aspect_y,
+                               rotate=opts["rotate"])
     h, w = prepared.gray.shape
     meter.mark("load and preprocess")
     if prepared.page_count > 1:
-        warnings.append(f"the PDF has {prepared.page_count} pages; page {opts['page'] + 1} was used")
+        warnings.append(f"the PDF has {prepared.page_count} pages; page {int(opts['page']) + 1} was read")
 
     texts: list[dict] = []
     if opts["ocr"]:
