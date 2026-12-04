@@ -50,6 +50,8 @@ import {
 import { placementStatus, reassignFloor } from "../../infra/cellular/floorReassignment.js";
 import { downstreamOf } from "../../infra/cellular/designPlanView.js";
 import { DesignPlanFilters, DropIndicator } from "./DesignPlanControls.jsx";
+import { CursorButton } from "./WorkspaceFooter.jsx";
+import { drawingShortcut } from "../../utils/drawingShortcuts.js";
 
 export { designPlanIds, designPlanCableIds };
 import BtsConfigPanel from "./BtsConfigPanel.jsx";
@@ -492,6 +494,25 @@ export default function DasSchematic({ plan, mutate, uid, carrier, budget, onOpe
     setMessage?.(`${part.name} added to ${floorName(addTo)}. Move it to its place on the floor plan when ready.`);
   };
 
+  // Cursor (the button, V or Escape): leave Connect mode; an unfinished
+  // connection is dropped, completed cables stay
+  const leaveConnect = () => {
+    setConnect(false);
+    setFirst(null);
+    setPick(null);
+  };
+  const connectKeys = useRef();
+  connectKeys.current = { connect, leaveConnect };
+  useEffect(() => {
+    const onKey = (e) => {
+      const action = drawingShortcut(e, {});
+      if (!connectKeys.current.connect || (action !== "select" && action !== "cancel")) return;
+      e.preventDefault();
+      connectKeys.current.leaveConnect();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
   const usablePorts = (id, direction) =>
     componentPorts(plan, id).filter((p) => p.enabled && !p.cableIds.length && (!direction || p.direction === direction || p.direction === "bidirectional"));
   const opposite = (port) => (port.direction === "in" ? "out" : "in");
@@ -710,6 +731,7 @@ export default function DasSchematic({ plan, mutate, uid, carrier, budget, onOpe
           <i style={{ background: TYPE_COLOR.riser }} /> Shaft
         </button>
         <span className="das-schematic-sep" />
+        <CursorButton active={!connect} onClick={leaveConnect} />
         <button
           type="button"
           className={connect ? "active" : ""}

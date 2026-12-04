@@ -305,7 +305,7 @@ export default function Ribbon(props) {
                 <Big icon="redo" label="Redo" disabled={!canRedo} title="Redo (Ctrl+Y)" onClick={onRedo} />
               </Group>
               <Group label="Selection">
-                {toolBtn("select", "select", "Select", "Select and move items (Esc)")}
+                {toolBtn("select", "select", "Select", "Select / Cursor — exit drawing mode (V)")}
                 <Big icon="trash" label="Delete" disabled={!hasSelection} title="Delete the selected item (Delete key)" onClick={onDelete} />
                 <Big
                   icon="props"
@@ -393,7 +393,7 @@ export default function Ribbon(props) {
                     {toolBtn("combiner", "combiner", "Combiner")}
                     {toolBtn("riser", "riser", "Shaft", "Shaft (riser): takes the feeder from the BTS or a part and carries it to another floor")}
                   </Group>
-                  <Group label="Cables">{toolBtn("dascable", "cable", "Cable", "Join parts and antennas with a cable")}</Group>
+                  <Group label="Cables">{toolBtn("dascable", "cable", "Cable", "Join parts and antennas with a cable (C)")}</Group>
                   <Group label="Settings">
                     <Big
                       icon="props"

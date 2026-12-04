@@ -31,7 +31,36 @@ function StatusToggle({ label, on, title, onChange }) {
   );
 }
 
+export const CURSOR_TITLE = "Select / Cursor — exit drawing mode (V)";
+
+/**
+ * Always-available way out of any drawing tool: switches to Select through the
+ * planner's shared tool switch (unfinished drawing is cancelled, completed work,
+ * zoom, floor and camera stay). Pressed while Select is the tool.
+ */
+export function CursorButton({ active, onClick }) {
+  return (
+    <button
+      type="button"
+      aria-label="Select / Cursor"
+      aria-pressed={active}
+      title={CURSOR_TITLE}
+      onClick={onClick}
+      className={`my-0.5 inline-flex items-center gap-1 rounded-control border px-2 text-ui-xs font-semibold ${
+        active ? "border-primary bg-success-soft text-primary" : "border-transparent text-text-secondary hover:border-border-soft hover:bg-app"
+      }`}
+    >
+      <svg width="13" height="13" viewBox="0 0 24 24" aria-hidden="true" className="shrink-0">
+        <path d="M5 3l14 8-6 1.6L10 19z" fill={active ? "currentColor" : "none"} stroke="currentColor" strokeWidth="1.8" strokeLinejoin="round" />
+      </svg>
+      Cursor
+    </button>
+  );
+}
+
 export default function WorkspaceFooter({
+  tool,
+  onCursor,
   zoom,
   onZoom,
   floorName,
@@ -85,6 +114,7 @@ export default function WorkspaceFooter({
         )}
       </div>
       <div className="sb-side sb-right">
+        {onCursor && <CursorButton active={tool === "select"} onClick={onCursor} />}
         {onStaticChange && (
           <StatusToggle
             label="Static"

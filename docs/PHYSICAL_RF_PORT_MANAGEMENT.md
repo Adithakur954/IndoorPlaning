@@ -141,6 +141,12 @@ cables are refused.
 
 ## Workflows
 
+### Floor plan (Cable tool)
+
+See [SMART_CABLE_DRAWING.md](SMART_CABLE_DRAWING.md): one free compatible port is
+used at once, several open a port picker beside the equipment, ports are coloured by
+state and snapped in screen space, and every cable is validated as described here.
+
 ### Design Plan
 
 * Select a part, then use **Connect** on a port in its Ports section. You can
