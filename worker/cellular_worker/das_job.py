@@ -18,7 +18,15 @@ def _write(path, value):
 
 def prediction_input(designer, design, output, scene):
     profile = designer.profile
-    nodes, _, _, budgets = designer.evaluation(design)
+    contract = designer.raw.get("rfSignalNetwork")
+    if contract:
+        # port-aware network: carrier powers from the canonical RF contract
+        from .signal_flow import antenna_feeds
+
+        feeds, cabled = antenna_feeds(contract, designer.band["id"])
+        nodes = {n["id"]: n for n in design["sources"] if n.get("kind") in {"das", "cellular"}}
+    else:
+        nodes, _, _, budgets = designer.evaluation(design)
     patterns, antennas = {}, []
     rooms = designer.raw.get("receiverRooms", [])
     active = designer.raw.get("carrierSectors")
@@ -26,6 +34,11 @@ def prediction_input(designer, design, output, scene):
         if antenna["kind"] != "cellular" or antenna["floorId"] not in designer.heights:
             continue
         sector = antenna.get("sectorId")
+        if contract:
+            if antenna["id"] in feeds:
+                sector = feeds[antenna["id"]]["sectorId"] or sector
+            elif antenna["id"] in cabled:
+                continue  # fed by cables, but not with this carrier
         if sector not in designer.sectors:
             sector = designer.default_sector
         if active is not None and sector not in active:
@@ -46,7 +59,7 @@ def prediction_input(designer, design, output, scene):
             azimuth = 0
         elif antenna.get("mount") == "ceiling":
             tilt = 90
-        feed = budgets[0]["antennas"].get(antenna["id"], {})
+        feed = feeds.get(antenna["id"], {}) if contract else budgets[0]["antennas"].get(antenna["id"], {})
         power = feed.get("powerDbm", number(antenna.get("inputPowerDbm"), None))
         if power is None:
             raise ValueError(f"{antenna['name']}: antenna input power is missing")
@@ -209,6 +222,9 @@ def run_das(raw):
     designer = Design(raw["design"])
     original = designer.original
     action = raw["action"]
+    if action != "predict" and raw["design"].get("rfSignalNetwork"):
+        raise ValueError("DAS optimisation supports single-feed networks with BTS power per carrier only; "
+                         "this network uses radio unit ports or multi-input equipment.")
     if action == "predict":
         from .predict import run
 

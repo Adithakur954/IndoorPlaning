@@ -9,7 +9,8 @@ import { rsrpOffsetDb, resourceBlocksFor, carrierLabel } from "./bands.js";
 import { patternFor } from "./antennaPattern.js";
 import { antennaModels, cellularAntennas, cellularOf } from "./model.js";
 import { dasPowers } from "./das.js";
-import { cellularRunProblems } from "./physicalPorts.js";
+import { carrierFeeds, cellularRunProblems, usesPortAwareRf } from "./rfSignals.js";
+import { portIndex } from "./physicalPorts.js";
 
 // plan (x, y-up, z) -> Sionna scene (x, -z, y), as in sceneExport.js
 const toScene = (x, y, z) => [x, -z, y];
@@ -49,13 +50,21 @@ export function buildCellularRequest(plan, carrierId, { floorIds } = {}) {
   const sending = (sectorId) => !Array.isArray(carrier.sectorIds) || carrier.sectorIds.includes(sectorId);
   const sectorIds = new Set(c.sectors.map((s) => s.id));
   const sectorOf = (a) => (sectorIds.has(a.sectorId) ? a.sectorId : c.sectors[0].id);
-  const antennas = cellularAntennas(plan).filter((a) => elevation.has(a.floorId) && sending(sectorOf(a)));
+  const portAware = usesPortAwareRf(plan);
+  // port-aware network: an antenna emits this carrier only when an evaluated
+  // signal of it arrives (its cell from the signal); a cabled antenna that gets
+  // no such signal is left out, and only a standalone antenna keeps its typed power
+  const feeds = portAware ? carrierFeeds(plan, carrierId) : null;
+  const cabled = portAware ? new Set(portIndex(plan).cables.map((x) => x.to)) : null;
+  const cellOf = (a) => (feeds?.antennas[a.id]?.sectorId && sectorIds.has(feeds.antennas[a.id].sectorId) ? feeds.antennas[a.id].sectorId : sectorOf(a));
+  const antennas = cellularAntennas(plan).filter((a) => elevation.has(a.floorId) && sending(cellOf(a)) &&
+    (!portAware || feeds.antennas[a.id] || !cabled.has(a.id)));
   if (!antennas.length) return { problems: ["No antenna sends this band (check which sectors send it in Network & RF)."] };
 
   const patterns = {};
   const notes = [];
   // antennas fed by a DAS source get their port power from the network; the others keep the typed value
-  const das = dasPowers(plan, carrier);
+  const das = portAware ? { antennas: feeds.antennas, errors: feeds.problems, warnings: [...feeds.warnings, ...feeds.assumptions.map((x) => `Assumption: ${x}`)] } : dasPowers(plan, carrier);
   if (das.errors.length) return { problems: das.errors.map((e) => `DAS network: ${e}`) };
   notes.push(...das.warnings.map((w) => `DAS network: ${w}`));
   const fed = antennas.filter((a) => das.antennas[a.id]).length;
@@ -70,7 +79,7 @@ export function buildCellularRequest(plan, carrierId, { floorIds } = {}) {
       id: a.id,
       name: a.name,
       floorId: a.floorId,
-      sectorId: sectorOf(a),
+      sectorId: cellOf(a),
       position: toScene(+a.x, elevation.get(a.floorId) + h, +a.z).map((v) => round(v)),
       orientationDeg: orientationDeg(a, model),
       powerDbm: round(das.antennas[a.id]?.powerDbm ?? Number(a.inputPowerDbm), 3),

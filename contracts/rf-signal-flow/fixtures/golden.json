@@ -1,0 +1,463 @@
+{
+  "contract": "rf-signal-flow",
+  "version": 1,
+  "toleranceDb": 1e-6,
+  "note": "Engineering test fixtures. Loss values are hand-chosen test inputs, not manufacturer-certified specifications. Expected values are calculated by hand (see contracts/rf-signal-flow/README.md).",
+  "cases": [
+    {
+      "name": "A cable attenuation",
+      "input": {
+        "carriers": [{ "id": "cA", "operator": "OpA", "technology": "LTE", "band": "B3", "dlFreqMHz": 1800, "bandwidthMHz": 20, "predictionSupported": true }],
+        "sources": [{ "signalId": "sA", "carrierId": "cA", "btsId": "bts", "radioUnitId": "ru1", "portId": "p1", "origin": "radio-unit", "configuredPowerDbm": 43, "allocatedPowerDbm": 43, "status": "ok" }],
+        "components": [
+          { "id": "bts", "type": "bts", "ports": [{ "id": "p1", "direction": "out", "enabled": true }] },
+          { "id": "ant", "type": "antenna", "ports": [{ "id": "ant", "direction": "in", "enabled": true }], "gainDbi": { "cA": 4 } }
+        ],
+        "cables": [{ "id": "k1", "from": { "componentId": "bts", "portId": "p1" }, "to": { "componentId": "ant", "portId": "ant" }, "lengthM": 100, "lossDbPer100m": [{ "freqMHz": 1700, "loss": 5 }, { "freqMHz": 1900, "loss": 5 }], "connectors": 2, "connectorLossDb": 0.5 }]
+      },
+      "expect": {
+        "antennas": [{ "componentId": "ant", "portId": "ant", "signalId": "sA", "inputDbm": 37, "eirpDbm": 41, "pathLossDb": 6 }],
+        "cables": [{ "cableId": "k1", "signalId": "sA", "inputDbm": 43, "cableDb": 5, "connectorsDb": 1, "outputDbm": 37 }],
+        "signalStatus": { "sA": "evaluated" },
+        "issueCodes": []
+      }
+    },
+    {
+      "name": "B splitter total insertion loss",
+      "input": {
+        "carriers": [{ "id": "cA", "dlFreqMHz": 1800, "technology": "LTE", "predictionSupported": true }],
+        "sources": [{ "signalId": "sA", "carrierId": "cA", "btsId": "bts", "portId": "p1", "origin": "radio-unit", "allocatedPowerDbm": 40, "status": "ok" }],
+        "components": [
+          { "id": "bts", "type": "bts", "ports": [{ "id": "p1", "direction": "out", "enabled": true }] },
+          { "id": "sp", "type": "splitter", "ports": [{ "id": "in", "direction": "in", "enabled": true }, { "id": "out1", "direction": "out", "enabled": true }, { "id": "out2", "direction": "out", "enabled": true }],
+            "transfer": { "kind": "matrix", "multiInput": false, "paths": [{ "input": "in", "output": "out1", "loss": 3.5, "basis": "datasheet-total" }, { "input": "in", "output": "out2", "loss": 3.5, "basis": "datasheet-total" }] } },
+          { "id": "a1", "type": "antenna", "ports": [{ "id": "ant", "direction": "in", "enabled": true }], "gainDbi": { "cA": 2 } },
+          { "id": "a2", "type": "antenna", "ports": [{ "id": "ant", "direction": "in", "enabled": true }], "gainDbi": { "cA": 2 } }
+        ],
+        "cables": [
+          { "id": "k1", "from": { "componentId": "bts", "portId": "p1" }, "to": { "componentId": "sp", "portId": "in" }, "lengthM": 0, "lossDbPer100m": [{ "freqMHz": 700, "loss": 1 }, { "freqMHz": 3800, "loss": 1 }], "connectors": 0 },
+          { "id": "k2", "from": { "componentId": "sp", "portId": "out1" }, "to": { "componentId": "a1", "portId": "ant" }, "lengthM": 0, "lossDbPer100m": [{ "freqMHz": 700, "loss": 1 }, { "freqMHz": 3800, "loss": 1 }], "connectors": 0 },
+          { "id": "k3", "from": { "componentId": "sp", "portId": "out2" }, "to": { "componentId": "a2", "portId": "ant" }, "lengthM": 0, "lossDbPer100m": [{ "freqMHz": 700, "loss": 1 }, { "freqMHz": 3800, "loss": 1 }], "connectors": 0 }
+        ]
+      },
+      "expect": {
+        "antennas": [
+          { "componentId": "a1", "portId": "ant", "signalId": "sA", "inputDbm": 36.5, "eirpDbm": 38.5 },
+          { "componentId": "a2", "portId": "ant", "signalId": "sA", "inputDbm": 36.5, "eirpDbm": 38.5 }
+        ],
+        "transfers": [
+          { "componentId": "sp", "signalId": "sA", "inputPort": "in", "outputPort": "out1", "inputDbm": 40, "lossDb": 3.5, "outputDbm": 36.5 },
+          { "componentId": "sp", "signalId": "sA", "inputPort": "in", "outputPort": "out2", "inputDbm": 40, "lossDb": 3.5, "outputDbm": 36.5 }
+        ],
+        "ports": [{ "key": "sp|out1", "compositeDbm": 36.5 }],
+        "signalStatus": { "sA": "evaluated" },
+        "issueCodes": []
+      }
+    },
+    {
+      "name": "C directional coupler",
+      "input": {
+        "carriers": [{ "id": "cA", "dlFreqMHz": 2100, "technology": "LTE", "predictionSupported": true }],
+        "sources": [{ "signalId": "sA", "carrierId": "cA", "btsId": "bts", "portId": "p1", "origin": "radio-unit", "allocatedPowerDbm": 40, "status": "ok" }],
+        "components": [
+          { "id": "bts", "type": "bts", "ports": [{ "id": "p1", "direction": "out", "enabled": true }] },
+          { "id": "cp", "type": "coupler", "ports": [{ "id": "in", "direction": "in", "enabled": true }, { "id": "through", "direction": "out", "enabled": true }, { "id": "tap", "direction": "out", "enabled": true }],
+            "transfer": { "kind": "matrix", "multiInput": false, "paths": [{ "input": "in", "output": "through", "loss": 0.8, "basis": "coupler-through" }, { "input": "in", "output": "tap", "loss": 10, "basis": "coupler-tap" }] } },
+          { "id": "aT", "type": "antenna", "ports": [{ "id": "ant", "direction": "in", "enabled": true }], "gainDbi": { "cA": 3 } },
+          { "id": "aP", "type": "antenna", "ports": [{ "id": "ant", "direction": "in", "enabled": true }], "gainDbi": { "cA": 3 } }
+        ],
+        "cables": [
+          { "id": "k1", "from": { "componentId": "bts", "portId": "p1" }, "to": { "componentId": "cp", "portId": "in" }, "lengthM": 0, "lossDbPer100m": 1, "connectors": 0 },
+          { "id": "k2", "from": { "componentId": "cp", "portId": "through" }, "to": { "componentId": "aT", "portId": "ant" }, "lengthM": 0, "lossDbPer100m": 1, "connectors": 0 },
+          { "id": "k3", "from": { "componentId": "cp", "portId": "tap" }, "to": { "componentId": "aP", "portId": "ant" }, "lengthM": 0, "lossDbPer100m": 1, "connectors": 0 }
+        ]
+      },
+      "expect": {
+        "antennas": [
+          { "componentId": "aT", "portId": "ant", "signalId": "sA", "inputDbm": 39.2 },
+          { "componentId": "aP", "portId": "ant", "signalId": "sA", "inputDbm": 30 }
+        ],
+        "signalStatus": { "sA": "evaluated" },
+        "issueCodes": []
+      }
+    },
+    {
+      "name": "D multi-operator combiner keeps identities",
+      "input": {
+        "carriers": [
+          { "id": "c1800", "operator": "OpA", "technology": "LTE", "band": "B3", "dlFreqMHz": 1800, "predictionSupported": true },
+          { "id": "c2100", "operator": "OpB", "technology": "LTE", "band": "B1", "dlFreqMHz": 2100, "predictionSupported": true }
+        ],
+        "sources": [
+          { "signalId": "sA", "carrierId": "c1800", "btsId": "btsA", "radioUnitId": "ruA", "portId": "pA", "origin": "radio-unit", "allocatedPowerDbm": 43, "status": "ok" },
+          { "signalId": "sB", "carrierId": "c2100", "btsId": "btsB", "radioUnitId": "ruB", "portId": "pB", "origin": "radio-unit", "allocatedPowerDbm": 40, "status": "ok" }
+        ],
+        "components": [
+          { "id": "btsA", "type": "bts", "ports": [{ "id": "pA", "direction": "out", "enabled": true }] },
+          { "id": "btsB", "type": "bts", "ports": [{ "id": "pB", "direction": "out", "enabled": true }] },
+          { "id": "cb", "type": "combiner", "maxPowerW": 100,
+            "ports": [{ "id": "in1", "direction": "in", "enabled": true }, { "id": "in2", "direction": "in", "enabled": true }, { "id": "out", "direction": "out", "enabled": true }],
+            "transfer": { "kind": "matrix", "multiInput": true, "provenance": "test transfer data",
+              "paths": [
+                { "input": "in1", "output": "out", "loss": [{ "freqMHz": 1710, "loss": 3.8 }, { "freqMHz": 1880, "loss": 3.8 }], "fromMHz": 1710, "toMHz": 1880, "basis": "transfer-matrix" },
+                { "input": "in2", "output": "out", "loss": [{ "freqMHz": 1920, "loss": 4 }, { "freqMHz": 2170, "loss": 4 }], "fromMHz": 1920, "toMHz": 2170, "basis": "transfer-matrix" }
+              ] } },
+          { "id": "ant", "type": "antenna", "ports": [{ "id": "ant", "direction": "in", "enabled": true }], "gainDbi": { "c1800": 3, "c2100": 4 } }
+        ],
+        "cables": [
+          { "id": "kA", "from": { "componentId": "btsA", "portId": "pA" }, "to": { "componentId": "cb", "portId": "in1" }, "lengthM": 0, "lossDbPer100m": 1, "connectors": 0 },
+          { "id": "kB", "from": { "componentId": "btsB", "portId": "pB" }, "to": { "componentId": "cb", "portId": "in2" }, "lengthM": 0, "lossDbPer100m": 1, "connectors": 0 },
+          { "id": "kO", "from": { "componentId": "cb", "portId": "out" }, "to": { "componentId": "ant", "portId": "ant" }, "lengthM": 0, "lossDbPer100m": 1, "connectors": 0 }
+        ]
+      },
+      "expect": {
+        "cables": [
+          { "cableId": "kO", "signalId": "sA", "inputDbm": 39.2 },
+          { "cableId": "kO", "signalId": "sB", "inputDbm": 36 }
+        ],
+        "antennas": [
+          { "componentId": "ant", "portId": "ant", "signalId": "sA", "inputDbm": 39.2, "eirpDbm": 42.2 },
+          { "componentId": "ant", "portId": "ant", "signalId": "sB", "inputDbm": 36, "eirpDbm": 40 }
+        ],
+        "signalStatus": { "sA": "evaluated", "sB": "evaluated" },
+        "issueCodes": []
+      }
+    },
+    {
+      "name": "E composite power is a linear sum",
+      "input": {
+        "carriers": [
+          { "id": "c1", "dlFreqMHz": 1800, "technology": "LTE", "predictionSupported": true },
+          { "id": "c2", "dlFreqMHz": 2100, "technology": "LTE", "predictionSupported": true }
+        ],
+        "sources": [
+          { "signalId": "s1", "carrierId": "c1", "btsId": "b1", "portId": "p", "origin": "radio-unit", "allocatedPowerDbm": 30, "status": "ok" },
+          { "signalId": "s2", "carrierId": "c2", "btsId": "b2", "portId": "p", "origin": "radio-unit", "allocatedPowerDbm": 30, "status": "ok" }
+        ],
+        "components": [
+          { "id": "b1", "type": "bts", "ports": [{ "id": "p", "direction": "out", "enabled": true }] },
+          { "id": "b2", "type": "bts", "ports": [{ "id": "p", "direction": "out", "enabled": true }] },
+          { "id": "cb", "type": "combiner", "ports": [{ "id": "in1", "direction": "in", "enabled": true }, { "id": "in2", "direction": "in", "enabled": true }, { "id": "out", "direction": "out", "enabled": true }],
+            "transfer": { "kind": "matrix", "multiInput": true, "paths": [{ "input": "in1", "output": "out", "loss": 0 }, { "input": "in2", "output": "out", "loss": 0 }] } },
+          { "id": "ant", "type": "antenna", "ports": [{ "id": "ant", "direction": "in", "enabled": true }], "gainDbi": {} }
+        ],
+        "cables": [
+          { "id": "k1", "from": { "componentId": "b1", "portId": "p" }, "to": { "componentId": "cb", "portId": "in1" }, "lengthM": 0, "lossDbPer100m": 1, "connectors": 0 },
+          { "id": "k2", "from": { "componentId": "b2", "portId": "p" }, "to": { "componentId": "cb", "portId": "in2" }, "lengthM": 0, "lossDbPer100m": 1, "connectors": 0 },
+          { "id": "k3", "from": { "componentId": "cb", "portId": "out" }, "to": { "componentId": "ant", "portId": "ant" }, "lengthM": 0, "lossDbPer100m": 1, "connectors": 0 }
+        ]
+      },
+      "expect": {
+        "ports": [{ "key": "cb|out", "compositeDbm": 33.01029995663981 }, { "key": "ant|ant", "compositeDbm": 33.01029995663981 }],
+        "components": [{ "componentId": "cb", "compositeInDbm": 33.01029995663981, "compositeOutDbm": 33.01029995663981 }],
+        "antennas": [
+          { "componentId": "ant", "portId": "ant", "signalId": "s1", "inputDbm": 30, "eirpDbm": null },
+          { "componentId": "ant", "portId": "ant", "signalId": "s2", "inputDbm": 30, "eirpDbm": null }
+        ],
+        "issueCodes": ["missing-gain", "missing-gain"]
+      }
+    },
+    {
+      "name": "G complete DAS path",
+      "input": {
+        "carriers": [{ "id": "cA", "dlFreqMHz": 1800, "technology": "LTE", "predictionSupported": true }],
+        "sources": [{ "signalId": "sA", "carrierId": "cA", "btsId": "bts", "portId": "p1", "origin": "radio-unit", "allocatedPowerDbm": 43, "status": "ok" }],
+        "components": [
+          { "id": "bts", "type": "bts", "ports": [{ "id": "p1", "direction": "out", "enabled": true }] },
+          { "id": "cb", "type": "combiner", "ports": [{ "id": "in", "direction": "in", "enabled": true }, { "id": "out", "direction": "out", "enabled": true }],
+            "transfer": { "kind": "matrix", "multiInput": false, "paths": [{ "input": "in", "output": "out", "loss": 3.8, "basis": "legacy-generic" }] } },
+          { "id": "sp", "type": "splitter", "ports": [{ "id": "in", "direction": "in", "enabled": true }, { "id": "out1", "direction": "out", "enabled": true }, { "id": "out2", "direction": "out", "enabled": true }],
+            "transfer": { "kind": "matrix", "multiInput": false, "paths": [{ "input": "in", "output": "out1", "loss": 3.4, "basis": "datasheet-total" }, { "input": "in", "output": "out2", "loss": 3.4, "basis": "datasheet-total" }] } },
+          { "id": "ant", "type": "antenna", "ports": [{ "id": "ant", "direction": "in", "enabled": true }], "gainDbi": { "cA": 4 } }
+        ],
+        "cables": [
+          { "id": "k0", "from": { "componentId": "bts", "portId": "p1" }, "to": { "componentId": "cb", "portId": "in" }, "lengthM": 0, "lossDbPer100m": 1, "connectors": 0 },
+          { "id": "k1", "from": { "componentId": "cb", "portId": "out" }, "to": { "componentId": "sp", "portId": "in" }, "lengthM": 50, "lossDbPer100m": [{ "freqMHz": 700, "loss": 10 }, { "freqMHz": 3800, "loss": 10 }], "connectors": 2, "connectorLossDb": 0.2 },
+          { "id": "k2", "from": { "componentId": "sp", "portId": "out1" }, "to": { "componentId": "ant", "portId": "ant" }, "lengthM": 20, "lossDbPer100m": [{ "freqMHz": 700, "loss": 10 }, { "freqMHz": 3800, "loss": 10 }], "connectors": 0 }
+        ]
+      },
+      "expect": {
+        "antennas": [{ "componentId": "ant", "portId": "ant", "signalId": "sA", "inputDbm": 28.4, "eirpDbm": 32.4, "pathLossDb": 14.6,
+          "chain": [["source", 0, 43], ["cable", 0, 43], ["combiner", 3.8, 39.2], ["cable", 5, 34.2], ["connectors", 0.4, 33.8], ["splitter", 3.4, 30.4], ["cable", 2, 28.4]] }],
+        "signalStatus": { "sA": "evaluated" },
+        "issueCodes": []
+      }
+    },
+    {
+      "name": "H same signal through two paths is refused",
+      "input": {
+        "carriers": [{ "id": "cA", "dlFreqMHz": 1800, "technology": "LTE", "predictionSupported": true }],
+        "sources": [{ "signalId": "sA", "carrierId": "cA", "btsId": "bts", "portId": "p1", "origin": "radio-unit", "allocatedPowerDbm": 43, "status": "ok" }],
+        "components": [
+          { "id": "bts", "type": "bts", "ports": [{ "id": "p1", "direction": "out", "enabled": true }] },
+          { "id": "sp", "type": "splitter", "ports": [{ "id": "in", "direction": "in", "enabled": true }, { "id": "out1", "direction": "out", "enabled": true }, { "id": "out2", "direction": "out", "enabled": true }],
+            "transfer": { "kind": "matrix", "paths": [{ "input": "in", "output": "out1", "loss": 3.4 }, { "input": "in", "output": "out2", "loss": 3.4 }] } },
+          { "id": "cb", "type": "combiner", "ports": [{ "id": "in1", "direction": "in", "enabled": true }, { "id": "in2", "direction": "in", "enabled": true }, { "id": "out", "direction": "out", "enabled": true }],
+            "transfer": { "kind": "matrix", "multiInput": true, "paths": [{ "input": "in1", "output": "out", "loss": 3 }, { "input": "in2", "output": "out", "loss": 3 }] } },
+          { "id": "ant", "type": "antenna", "ports": [{ "id": "ant", "direction": "in", "enabled": true }], "gainDbi": { "cA": 2 } }
+        ],
+        "cables": [
+          { "id": "k0", "from": { "componentId": "bts", "portId": "p1" }, "to": { "componentId": "sp", "portId": "in" }, "lengthM": 0, "lossDbPer100m": 1, "connectors": 0 },
+          { "id": "k1", "from": { "componentId": "sp", "portId": "out1" }, "to": { "componentId": "cb", "portId": "in1" }, "lengthM": 0, "lossDbPer100m": 1, "connectors": 0 },
+          { "id": "k2", "from": { "componentId": "sp", "portId": "out2" }, "to": { "componentId": "cb", "portId": "in2" }, "lengthM": 0, "lossDbPer100m": 1, "connectors": 0 },
+          { "id": "k3", "from": { "componentId": "cb", "portId": "out" }, "to": { "componentId": "ant", "portId": "ant" }, "lengthM": 0, "lossDbPer100m": 1, "connectors": 0 }
+        ]
+      },
+      "expect": {
+        "antennas": [],
+        "signalStatus": { "sA": "unsupported" },
+        "issueCodes": ["coherent-recombination"]
+      }
+    },
+    {
+      "name": "I several inputs without multi-input data are refused",
+      "input": {
+        "carriers": [{ "id": "c1", "dlFreqMHz": 1800, "technology": "LTE" }, { "id": "c2", "dlFreqMHz": 2100, "technology": "LTE" }],
+        "sources": [
+          { "signalId": "s1", "carrierId": "c1", "btsId": "b1", "portId": "p", "origin": "radio-unit", "allocatedPowerDbm": 40, "status": "ok" },
+          { "signalId": "s2", "carrierId": "c2", "btsId": "b2", "portId": "p", "origin": "radio-unit", "allocatedPowerDbm": 40, "status": "ok" }
+        ],
+        "components": [
+          { "id": "b1", "type": "bts", "ports": [{ "id": "p", "direction": "out", "enabled": true }] },
+          { "id": "b2", "type": "bts", "ports": [{ "id": "p", "direction": "out", "enabled": true }] },
+          { "id": "cb", "type": "combiner", "ports": [{ "id": "in1", "direction": "in", "enabled": true }, { "id": "in2", "direction": "in", "enabled": true }, { "id": "out", "direction": "out", "enabled": true }],
+            "transfer": { "kind": "matrix", "multiInput": false, "paths": [{ "input": "in1", "output": "out", "loss": 3.8, "basis": "legacy-generic" }, { "input": "in2", "output": "out", "loss": 3.8, "basis": "legacy-generic" }] } },
+          { "id": "ant", "type": "antenna", "ports": [{ "id": "ant", "direction": "in", "enabled": true }], "gainDbi": {} }
+        ],
+        "cables": [
+          { "id": "k1", "from": { "componentId": "b1", "portId": "p" }, "to": { "componentId": "cb", "portId": "in1" }, "lengthM": 0, "lossDbPer100m": 1, "connectors": 0 },
+          { "id": "k2", "from": { "componentId": "b2", "portId": "p" }, "to": { "componentId": "cb", "portId": "in2" }, "lengthM": 0, "lossDbPer100m": 1, "connectors": 0 },
+          { "id": "k3", "from": { "componentId": "cb", "portId": "out" }, "to": { "componentId": "ant", "portId": "ant" }, "lengthM": 0, "lossDbPer100m": 1, "connectors": 0 }
+        ]
+      },
+      "expect": {
+        "antennas": [],
+        "signalStatus": { "s1": "unsupported", "s2": "unsupported" },
+        "issueCodes": ["unsupported-multi-input", "unsupported-multi-input"]
+      }
+    },
+    {
+      "name": "J out-of-band carrier is blocked, the other carrier still evaluates",
+      "input": {
+        "carriers": [{ "id": "c1800", "dlFreqMHz": 1800, "technology": "LTE" }, { "id": "c3500", "dlFreqMHz": 3500, "technology": "NR" }],
+        "sources": [
+          { "signalId": "s1", "carrierId": "c1800", "btsId": "b1", "portId": "p", "origin": "radio-unit", "allocatedPowerDbm": 40, "status": "ok" },
+          { "signalId": "s2", "carrierId": "c3500", "btsId": "b2", "portId": "p", "origin": "radio-unit", "allocatedPowerDbm": 40, "status": "ok" }
+        ],
+        "components": [
+          { "id": "b1", "type": "bts", "ports": [{ "id": "p", "direction": "out", "enabled": true }] },
+          { "id": "b2", "type": "bts", "ports": [{ "id": "p", "direction": "out", "enabled": true }] },
+          { "id": "cb", "type": "combiner", "ports": [{ "id": "in1", "direction": "in", "enabled": true, "fromMHz": 1710, "toMHz": 1880 }, { "id": "in2", "direction": "in", "enabled": true, "fromMHz": 1920, "toMHz": 2170 }, { "id": "out", "direction": "out", "enabled": true }],
+            "transfer": { "kind": "matrix", "multiInput": true, "paths": [{ "input": "in1", "output": "out", "loss": 3.8 }, { "input": "in2", "output": "out", "loss": 4 }] } },
+          { "id": "ant", "type": "antenna", "ports": [{ "id": "ant", "direction": "in", "enabled": true }], "gainDbi": { "c1800": 2 } }
+        ],
+        "cables": [
+          { "id": "k1", "from": { "componentId": "b1", "portId": "p" }, "to": { "componentId": "cb", "portId": "in1" }, "lengthM": 0, "lossDbPer100m": 1, "connectors": 0 },
+          { "id": "k2", "from": { "componentId": "b2", "portId": "p" }, "to": { "componentId": "cb", "portId": "in2" }, "lengthM": 0, "lossDbPer100m": 1, "connectors": 0 },
+          { "id": "k3", "from": { "componentId": "cb", "portId": "out" }, "to": { "componentId": "ant", "portId": "ant" }, "lengthM": 0, "lossDbPer100m": 1, "connectors": 0 }
+        ]
+      },
+      "expect": {
+        "antennas": [{ "componentId": "ant", "portId": "ant", "signalId": "s1", "inputDbm": 36.2, "eirpDbm": 38.2 }],
+        "signalStatus": { "s1": "evaluated", "s2": "invalid" },
+        "issueCodes": ["out-of-band"]
+      }
+    },
+    {
+      "name": "K disabled output port stops only that branch",
+      "input": {
+        "carriers": [{ "id": "cA", "dlFreqMHz": 1800, "technology": "LTE" }],
+        "sources": [{ "signalId": "sA", "carrierId": "cA", "btsId": "bts", "portId": "p1", "origin": "radio-unit", "allocatedPowerDbm": 40, "status": "ok" }],
+        "components": [
+          { "id": "bts", "type": "bts", "ports": [{ "id": "p1", "direction": "out", "enabled": true }] },
+          { "id": "sp", "type": "splitter", "ports": [{ "id": "in", "direction": "in", "enabled": true }, { "id": "out1", "direction": "out", "enabled": true }, { "id": "out2", "direction": "out", "enabled": false }],
+            "transfer": { "kind": "matrix", "paths": [{ "input": "in", "output": "out1", "loss": 3.4 }, { "input": "in", "output": "out2", "loss": 3.4 }] } },
+          { "id": "a1", "type": "antenna", "ports": [{ "id": "ant", "direction": "in", "enabled": true }], "gainDbi": { "cA": 2 } },
+          { "id": "a2", "type": "antenna", "ports": [{ "id": "ant", "direction": "in", "enabled": true }], "gainDbi": { "cA": 2 } }
+        ],
+        "cables": [
+          { "id": "k0", "from": { "componentId": "bts", "portId": "p1" }, "to": { "componentId": "sp", "portId": "in" }, "lengthM": 0, "lossDbPer100m": 1, "connectors": 0 },
+          { "id": "k1", "from": { "componentId": "sp", "portId": "out1" }, "to": { "componentId": "a1", "portId": "ant" }, "lengthM": 0, "lossDbPer100m": 1, "connectors": 0 },
+          { "id": "k2", "from": { "componentId": "sp", "portId": "out2" }, "to": { "componentId": "a2", "portId": "ant" }, "lengthM": 0, "lossDbPer100m": 1, "connectors": 0 }
+        ]
+      },
+      "expect": {
+        "antennas": [{ "componentId": "a1", "portId": "ant", "signalId": "sA", "inputDbm": 36.6 }],
+        "antennaStates": { "a1": "evaluated", "a2": "connected" },
+        "signalStatus": { "sA": "evaluated" },
+        "issueCodes": []
+      }
+    },
+    {
+      "name": "L unallocated power is unevaluated, never defaulted",
+      "input": {
+        "carriers": [{ "id": "cA", "dlFreqMHz": 1800, "technology": "LTE" }],
+        "sources": [{ "signalId": "sA", "carrierId": "cA", "btsId": "bts", "portId": "p1", "origin": "radio-unit", "configuredPowerDbm": 43, "allocatedPowerDbm": null, "status": "unevaluated", "reasons": ["total power needs an allocation policy"] }],
+        "components": [
+          { "id": "bts", "type": "bts", "ports": [{ "id": "p1", "direction": "out", "enabled": true }] },
+          { "id": "ant", "type": "antenna", "ports": [{ "id": "ant", "direction": "in", "enabled": true }], "gainDbi": { "cA": 2 } }
+        ],
+        "cables": [{ "id": "k1", "from": { "componentId": "bts", "portId": "p1" }, "to": { "componentId": "ant", "portId": "ant" }, "lengthM": 10, "lossDbPer100m": [{ "freqMHz": 1700, "loss": 10 }, { "freqMHz": 1900, "loss": 10 }], "connectors": 0 }]
+      },
+      "expect": {
+        "antennas": [{ "componentId": "ant", "portId": "ant", "signalId": "sA", "inputDbm": null, "eirpDbm": null, "pathLossDb": 1 }],
+        "antennaStates": { "ant": "fed" },
+        "signalStatus": { "sA": "unevaluated" },
+        "issueCodes": ["unevaluated-signal"]
+      }
+    },
+    {
+      "name": "M directed loop is refused",
+      "input": {
+        "carriers": [{ "id": "cA", "dlFreqMHz": 1800, "technology": "LTE" }],
+        "sources": [],
+        "components": [
+          { "id": "x", "type": "riser", "ports": [{ "id": "in", "direction": "in", "enabled": true }, { "id": "out", "direction": "out", "enabled": true }], "transfer": { "kind": "matrix", "paths": [{ "input": "in", "output": "out", "loss": 0 }] } },
+          { "id": "y", "type": "riser", "ports": [{ "id": "in", "direction": "in", "enabled": true }, { "id": "out", "direction": "out", "enabled": true }], "transfer": { "kind": "matrix", "paths": [{ "input": "in", "output": "out", "loss": 0 }] } }
+        ],
+        "cables": [
+          { "id": "k1", "from": { "componentId": "x", "portId": "out" }, "to": { "componentId": "y", "portId": "in" }, "lengthM": 0, "lossDbPer100m": 1 },
+          { "id": "k2", "from": { "componentId": "y", "portId": "out" }, "to": { "componentId": "x", "portId": "in" }, "lengthM": 0, "lossDbPer100m": 1 }
+        ]
+      },
+      "expect": { "antennas": [], "issueCodes": ["loop"] }
+    },
+    {
+      "name": "N composite power above the combiner rating",
+      "input": {
+        "carriers": [{ "id": "c1", "dlFreqMHz": 1800, "technology": "LTE" }, { "id": "c2", "dlFreqMHz": 2100, "technology": "LTE" }],
+        "sources": [
+          { "signalId": "s1", "carrierId": "c1", "btsId": "b1", "portId": "p", "origin": "radio-unit", "allocatedPowerDbm": 40, "status": "ok" },
+          { "signalId": "s2", "carrierId": "c2", "btsId": "b2", "portId": "p", "origin": "radio-unit", "allocatedPowerDbm": 40, "status": "ok" }
+        ],
+        "components": [
+          { "id": "b1", "type": "bts", "ports": [{ "id": "p", "direction": "out", "enabled": true }] },
+          { "id": "b2", "type": "bts", "ports": [{ "id": "p", "direction": "out", "enabled": true }] },
+          { "id": "cb", "type": "combiner", "maxPowerW": 10, "ports": [{ "id": "in1", "direction": "in", "enabled": true }, { "id": "in2", "direction": "in", "enabled": true }, { "id": "out", "direction": "out", "enabled": true }],
+            "transfer": { "kind": "matrix", "multiInput": true, "paths": [{ "input": "in1", "output": "out", "loss": 3 }, { "input": "in2", "output": "out", "loss": 3 }] } },
+          { "id": "ant", "type": "antenna", "ports": [{ "id": "ant", "direction": "in", "enabled": true }], "gainDbi": { "c1": 2, "c2": 2 } }
+        ],
+        "cables": [
+          { "id": "k1", "from": { "componentId": "b1", "portId": "p" }, "to": { "componentId": "cb", "portId": "in1" }, "lengthM": 0, "lossDbPer100m": 1, "connectors": 0 },
+          { "id": "k2", "from": { "componentId": "b2", "portId": "p" }, "to": { "componentId": "cb", "portId": "in2" }, "lengthM": 0, "lossDbPer100m": 1, "connectors": 0 },
+          { "id": "k3", "from": { "componentId": "cb", "portId": "out" }, "to": { "componentId": "ant", "portId": "ant" }, "lengthM": 0, "lossDbPer100m": 1, "connectors": 0 }
+        ]
+      },
+      "expect": {
+        "components": [{ "componentId": "cb", "compositeInDbm": 43.01029995663981, "compositeOutDbm": 40.01029995663981 }],
+        "signalStatus": { "s1": "evaluated", "s2": "evaluated" },
+        "issueCodes": ["power-rating"]
+      }
+    },
+    {
+      "name": "O frequency-selective 2x2 matrix to two antenna ports",
+      "input": {
+        "carriers": [{ "id": "c1", "dlFreqMHz": 1800, "technology": "LTE" }, { "id": "c2", "dlFreqMHz": 2100, "technology": "LTE" }],
+        "sources": [
+          { "signalId": "s1", "carrierId": "c1", "btsId": "b1", "portId": "p", "origin": "radio-unit", "allocatedPowerDbm": 40, "status": "ok" },
+          { "signalId": "s2", "carrierId": "c2", "btsId": "b2", "portId": "p", "origin": "radio-unit", "allocatedPowerDbm": 37, "status": "ok" }
+        ],
+        "components": [
+          { "id": "b1", "type": "bts", "ports": [{ "id": "p", "direction": "out", "enabled": true }] },
+          { "id": "b2", "type": "bts", "ports": [{ "id": "p", "direction": "out", "enabled": true }] },
+          { "id": "hy", "type": "combiner", "ports": [{ "id": "in1", "direction": "in", "enabled": true }, { "id": "in2", "direction": "in", "enabled": true }, { "id": "out1", "direction": "out", "enabled": true }, { "id": "out2", "direction": "out", "enabled": true }],
+            "transfer": { "kind": "matrix", "multiInput": true, "paths": [
+              { "input": "in1", "output": "out1", "loss": [{ "freqMHz": 1700, "loss": 3.2 }, { "freqMHz": 2200, "loss": 3.6 }] },
+              { "input": "in1", "output": "out2", "loss": [{ "freqMHz": 1700, "loss": 3.3 }, { "freqMHz": 2200, "loss": 3.7 }] },
+              { "input": "in2", "output": "out1", "loss": 3.5 },
+              { "input": "in2", "output": "out2", "loss": 3.4 }] } },
+          { "id": "ant", "type": "antenna", "ports": [{ "id": "ant", "direction": "in", "enabled": true }, { "id": "ant2", "direction": "in", "enabled": true }], "gainDbi": { "c1": 5, "c2": 6 } }
+        ],
+        "cables": [
+          { "id": "k1", "from": { "componentId": "b1", "portId": "p" }, "to": { "componentId": "hy", "portId": "in1" }, "lengthM": 0, "lossDbPer100m": 1, "connectors": 0 },
+          { "id": "k2", "from": { "componentId": "b2", "portId": "p" }, "to": { "componentId": "hy", "portId": "in2" }, "lengthM": 0, "lossDbPer100m": 1, "connectors": 0 },
+          { "id": "k3", "from": { "componentId": "hy", "portId": "out1" }, "to": { "componentId": "ant", "portId": "ant" }, "lengthM": 10, "lossDbPer100m": [{ "freqMHz": 1800, "loss": 16 }, { "freqMHz": 2000, "loss": 17 }, { "freqMHz": 2500, "loss": 19 }], "connectors": 0 },
+          { "id": "k4", "from": { "componentId": "hy", "portId": "out2" }, "to": { "componentId": "ant", "portId": "ant2" }, "lengthM": 0, "lossDbPer100m": 1, "connectors": 0 }
+        ]
+      },
+      "expect": {
+        "transfers": [
+          { "componentId": "hy", "signalId": "s1", "inputPort": "in1", "outputPort": "out1", "lossDb": 3.2886764322223625 },
+          { "componentId": "hy", "signalId": "s1", "inputPort": "in1", "outputPort": "out2", "lossDb": 3.388676432222362 }
+        ],
+        "antennas": [
+          { "componentId": "ant", "portId": "ant", "signalId": "s1", "inputDbm": 35.11132356777764, "eirpDbm": 40.11132356777764 },
+          { "componentId": "ant", "portId": "ant", "signalId": "s2", "inputDbm": 31.756270155348805, "eirpDbm": 37.7562701553488 },
+          { "componentId": "ant", "portId": "ant2", "signalId": "s1", "inputDbm": 36.61132356777764 },
+          { "componentId": "ant", "portId": "ant2", "signalId": "s2", "inputDbm": 33.6 }
+        ],
+        "issueCodes": []
+      }
+    },
+    {
+      "name": "Q legacy BTS: one signal on two outputs reaches two antennas",
+      "input": {
+        "carriers": [{ "id": "cA", "dlFreqMHz": 1800, "technology": "LTE" }],
+        "sources": [
+          { "signalId": "legacy", "carrierId": "cA", "btsId": "bts", "portId": "out1", "origin": "legacy-bts", "allocatedPowerDbm": 43, "status": "ok" },
+          { "signalId": "legacy", "carrierId": "cA", "btsId": "bts", "portId": "out2", "origin": "legacy-bts", "allocatedPowerDbm": 43, "status": "ok" }
+        ],
+        "components": [
+          { "id": "bts", "type": "bts", "ports": [{ "id": "out1", "direction": "out", "enabled": true }, { "id": "out2", "direction": "out", "enabled": true }] },
+          { "id": "a1", "type": "antenna", "ports": [{ "id": "ant", "direction": "in", "enabled": true }], "gainDbi": { "cA": 2 } },
+          { "id": "a2", "type": "antenna", "ports": [{ "id": "ant", "direction": "in", "enabled": true }], "gainDbi": { "cA": 2 } }
+        ],
+        "cables": [
+          { "id": "k1", "from": { "componentId": "bts", "portId": "out1" }, "to": { "componentId": "a1", "portId": "ant" }, "lengthM": 10, "lossDbPer100m": 10, "connectors": 0 },
+          { "id": "k2", "from": { "componentId": "bts", "portId": "out2" }, "to": { "componentId": "a2", "portId": "ant" }, "lengthM": 20, "lossDbPer100m": 10, "connectors": 0 }
+        ]
+      },
+      "expect": {
+        "antennas": [
+          { "componentId": "a1", "portId": "ant", "signalId": "legacy", "inputDbm": 42 },
+          { "componentId": "a2", "portId": "ant", "signalId": "legacy", "inputDbm": 41 }
+        ],
+        "signalStatus": { "legacy": "evaluated" },
+        "issueCodes": []
+      }
+    },
+    {
+      "name": "R legacy copies of one signal reconverging are refused",
+      "input": {
+        "carriers": [{ "id": "cA", "dlFreqMHz": 1800, "technology": "LTE" }],
+        "sources": [
+          { "signalId": "legacy", "carrierId": "cA", "btsId": "bts", "portId": "out1", "origin": "legacy-bts", "allocatedPowerDbm": 43, "status": "ok" },
+          { "signalId": "legacy", "carrierId": "cA", "btsId": "bts", "portId": "out2", "origin": "legacy-bts", "allocatedPowerDbm": 43, "status": "ok" }
+        ],
+        "components": [
+          { "id": "bts", "type": "bts", "ports": [{ "id": "out1", "direction": "out", "enabled": true }, { "id": "out2", "direction": "out", "enabled": true }] },
+          { "id": "cb", "type": "combiner", "ports": [{ "id": "in1", "direction": "in", "enabled": true }, { "id": "in2", "direction": "in", "enabled": true }, { "id": "out", "direction": "out", "enabled": true }],
+            "transfer": { "kind": "matrix", "multiInput": true, "paths": [{ "input": "in1", "output": "out", "loss": 3 }, { "input": "in2", "output": "out", "loss": 3 }] } },
+          { "id": "ant", "type": "antenna", "ports": [{ "id": "ant", "direction": "in", "enabled": true }], "gainDbi": { "cA": 2 } }
+        ],
+        "cables": [
+          { "id": "k1", "from": { "componentId": "bts", "portId": "out1" }, "to": { "componentId": "cb", "portId": "in1" }, "lengthM": 0, "lossDbPer100m": 1, "connectors": 0 },
+          { "id": "k2", "from": { "componentId": "bts", "portId": "out2" }, "to": { "componentId": "cb", "portId": "in2" }, "lengthM": 0, "lossDbPer100m": 1, "connectors": 0 },
+          { "id": "k3", "from": { "componentId": "cb", "portId": "out" }, "to": { "componentId": "ant", "portId": "ant" }, "lengthM": 0, "lossDbPer100m": 1, "connectors": 0 }
+        ]
+      },
+      "expect": { "antennas": [], "signalStatus": { "legacy": "unsupported" }, "issueCodes": ["coherent-recombination"] }
+    },
+    {
+      "name": "P log-frequency interpolation of cable loss, no extrapolation",
+      "input": {
+        "carriers": [{ "id": "c1", "dlFreqMHz": 1900, "technology": "LTE" }, { "id": "c2", "dlFreqMHz": 3500, "technology": "NR" }],
+        "sources": [
+          { "signalId": "s1", "carrierId": "c1", "btsId": "b", "portId": "p", "origin": "radio-unit", "allocatedPowerDbm": 30, "status": "ok" },
+          { "signalId": "s2", "carrierId": "c2", "btsId": "b", "portId": "p", "origin": "radio-unit", "allocatedPowerDbm": 30, "status": "ok" }
+        ],
+        "components": [
+          { "id": "b", "type": "bts", "ports": [{ "id": "p", "direction": "out", "enabled": true }] },
+          { "id": "ant", "type": "antenna", "ports": [{ "id": "ant", "direction": "in", "enabled": true }], "gainDbi": { "c1": 2, "c2": 2 } }
+        ],
+        "cables": [{ "id": "k1", "from": { "componentId": "b", "portId": "p" }, "to": { "componentId": "ant", "portId": "ant" }, "lengthM": 10, "lossDbPer100m": [{ "freqMHz": 1800, "loss": 16 }, { "freqMHz": 2000, "loss": 17 }], "connectors": 0 }]
+      },
+      "expect": {
+        "cables": [{ "cableId": "k1", "signalId": "s1", "cableDb": 1.651316397734676 }],
+        "antennas": [{ "componentId": "ant", "portId": "ant", "signalId": "s1", "inputDbm": 28.348683602265324 }],
+        "signalStatus": { "s1": "evaluated", "s2": "invalid" },
+        "issueCodes": ["no-loss-data"]
+      }
+    }
+  ]
+}

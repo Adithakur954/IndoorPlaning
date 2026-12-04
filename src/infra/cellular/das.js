@@ -22,6 +22,7 @@ import {
   rfReadiness,
   usesRadioUnitPorts,
 } from "./physicalPorts.js";
+import { portAwareBudget, usesPortAwareRf } from "./rfSignals.js";
 
 export { dasCatalogue, connectorOf };
 
@@ -84,10 +85,26 @@ export function newDasPart(plan, dasType, floorId, { x, z }, id, { partId } = {}
 
 const elevationOf = (plan, floorId) => Number(plan.floors.find((f) => f.id === floorId)?.elevation) || 0;
 
+// A part by id without scanning every source per cable (large networks): the
+// position map is cached per sources array and every hit is verified, so a
+// stale map (an array edited in place) falls back to the plain search.
+const sourcePositions = new WeakMap();
+export function sourceById(plan, id) {
+  const sources = plan?.sources || [];
+  let at = sourcePositions.get(sources);
+  if (!at) {
+    at = new Map();
+    sources.forEach((s, i) => s && !at.has(s.id) && at.set(s.id, i));
+    sourcePositions.set(sources, at);
+  }
+  const hit = sources[at.get(id)];
+  return hit && hit.id === id ? hit : sources.find((s) => s.id === id);
+}
+
 // The route of a cable: its start, the bends clicked while drawing it
 // (points: [{ floorId, x, z }]) and its end.
 export function cableRoute(plan, cable) {
-  const at = (id) => plan.sources.find((s) => s.id === id);
+  const at = (id) => sourceById(plan, id);
   const a = at(cable.from);
   const b = at(cable.to);
   if (!a || !b) return [];
@@ -105,8 +122,8 @@ export function cableRoute(plan, cable) {
 export function cableRoute3D(plan, cable) {
   const route = cableRoute(plan, cable);
   if (route.length < 2) return { points: [], estimated: true, issues: ["the cable's start or end part is missing"] };
-  const source = plan.sources.find((s) => s.id === cable.from);
-  const target = plan.sources.find((s) => s.id === cable.to);
+  const source = sourceById(plan, cable.from);
+  const target = sourceById(plan, cable.to);
   const issues = [];
   const explicitHeight = (item) =>
     item && item.heightM != null && item.heightM !== "" && Number.isFinite(Number(item.heightM)) && Number(item.heightM) >= 0
@@ -286,6 +303,10 @@ export function newCable(plan, fromId, toId, id, { cableId = "auto", points = []
 
 // Port power of every antenna fed by a source, for one band (carrier).
 // { antennas: { id: { powerDbm, pathLossDb, steps, sourceId } }, nodeInputDbm, warnings, errors }
+// A legacy network (BTS power per carrier, one feed per part) uses the tree
+// engine (engine/linkBudget.js); a network with radio unit port cables or
+// multi-input parts uses the port-aware engine (rfSignals.js), whose antennas
+// are only those with an evaluated power for this carrier.
 export function dasPowers(plan, carrier) {
   const out = { antennas: {}, nodeInputDbm: {}, warnings: [], routeWarnings: [], errors: [] };
   if (!carrier) return out;
@@ -295,6 +316,14 @@ export function dasPowers(plan, carrier) {
     out.errors.push(...readiness.problems.map((p) => `RF calculation unavailable: ${p}`));
     out.unsupported = true;
     return out;
+  }
+  // radio unit ports or several inputs on one part: the port-aware engine
+  if (usesPortAwareRf(plan)) {
+    const budget = portAwareBudget(plan, carrier);
+    const routeWarnings = cellularOf(plan).cables.filter((c) => budget.cables[c.id]?.estimated)
+      .map((c) => `${plan.sources.find((x) => x.id === c.from)?.name || "?"} to ${plan.sources.find((x) => x.id === c.to)?.name || "?"}: cable length and calculated loss use an estimated 3D route height.`);
+    return { antennas: budget.antennas, nodeInputDbm: budget.nodeInputDbm, warnings: [...routeWarnings, ...budget.warnings], routeWarnings,
+      errors: budget.errors, portAware: true, signalFlow: budget.signalFlow };
   }
   const parts = dasParts(plan);
   const cables = cellularOf(plan).cables;

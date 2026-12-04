@@ -74,6 +74,15 @@ results are not affected by anything in it.
    cell; the panel gives the share of the floor at or above the target, median and range.
    Each band keeps its latest run, so switching bands needs no new run.
 
+## Multi-operator DAS (radio units)
+
+Cables can start at a radio unit port. Each radio unit then sends the carriers
+assigned to it (BTS settings → radio unit → **Carriers and power**) with its
+allocated power, through combiners with transfer data, splitters, couplers and
+risers, to every antenna port. Operators and carriers stay separate signals;
+the Design Plan's **RF signals** mode shows each one. Details, rules and
+limitations: [MULTI_OPERATOR_RF_ENGINE.md](MULTI_OPERATOR_RF_ENGINE.md).
+
 ## Where it runs
 
 - Planner: `src/infra/cellular`, `src/hooks/useCellularPrediction.js`, `CellularPanel` (Editor → Cellular).
@@ -110,7 +119,9 @@ A file with any wrong entry imports nothing and lists what is wrong.
 
 - `src/infra/cellular/`: `bands.js` (3GPP bands, resource blocks), `antennaPattern.js`
   (datasheet and `.msi` patterns), `model.js` (plan.cellular), `request.js` (the job),
-  `catalogueImport.js`, `mapCells.js`, `engine/` (link budget for step 4).
+  `catalogueImport.js`, `mapCells.js`, `engine/` (link budget for step 4),
+  `engine/signalFlow.js` + `rfSignals.js` + `carrierMapping.js` + `equipmentTransfer.js`
+  (port-aware RF engine; Python twin `worker/cellular_worker/signal_flow.py`).
 - `src/hooks/useCellularPrediction.js`, `src/components/planner/CellularPanel.jsx`,
   `CellularLegend.jsx`, `src/services/cellular.js`.
 - Service: `POST /api/cellular/predictions` (feature check, own model version), the runner

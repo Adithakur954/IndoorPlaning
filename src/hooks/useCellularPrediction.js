@@ -26,7 +26,8 @@ import {
 import { cellularContractRequest } from "../infra/prediction/adapters.js";
 import { buildCellularRequest } from "../infra/cellular/request.js";
 import { nextAutoPrediction } from "../infra/cellular/autoPrediction.js";
-import { cellularRunProblems, rfReadiness } from "../infra/cellular/physicalPorts.js";
+import { rfReadiness } from "../infra/cellular/physicalPorts.js";
+import { cellularRunProblems, portAwareBudget, usesPortAwareRf } from "../infra/cellular/rfSignals.js";
 import { unavailableBudget } from "../infra/cellular/das.js";
 
 // What a carrier's result depends on: the building and the cellular job inputs.
@@ -86,12 +87,17 @@ export function useCellularPrediction({ plan, mutate, showOnMap, floorId }) {
     if (licensed !== true || !plan.sources.some((item) => item.kind === "das") || rfReadiness(plan).ready) return null;
     return unavailableBudget(plan, cellularOf(plan).carriers.find((item) => item.id === activeId));
   }, [plan, activeId, licensed]);
+  // radio unit ports or multi-input equipment: the port-aware engine (memoised per plan)
+  const signalBudget = useMemo(() => {
+    if (licensed !== true || unsupportedBudget || !plan.sources.some((item) => item.kind === "das") || !usesPortAwareRf(plan)) return null;
+    return portAwareBudget(plan, cellularOf(plan).carriers.find((item) => item.id === activeId));
+  }, [plan, activeId, licensed, unsupportedBudget]);
   const budgetInput = useMemo(() => {
     const carrier = cellularOf(plan).carriers.find((item) => item.id === activeId);
-    if (licensed !== true || !plan.sources.some((item) => item.kind === "das") || unsupportedBudget) return null;
+    if (licensed !== true || !plan.sources.some((item) => item.kind === "das") || unsupportedBudget || signalBudget) return null;
     return JSON.stringify(dasBudgetInput(plan, carrier));
-  }, [plan, activeId, licensed, unsupportedBudget]);
-  const budget = unsupportedBudget || (budgetInput && budgetResult?.input === budgetInput ? budgetResult.value : null);
+  }, [plan, activeId, licensed, unsupportedBudget, signalBudget]);
+  const budget = unsupportedBudget || signalBudget || (budgetInput && budgetResult?.input === budgetInput ? budgetResult.value : null);
   const budgetError = budgetInput && budgetResult?.input === budgetInput ? budgetResult.error : null;
   useEffect(() => {
     if (!budgetInput) return undefined;

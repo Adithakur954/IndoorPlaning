@@ -5,7 +5,7 @@
 import { cellularStamp, cellularStampMatches } from "../../utils/savedResults.js";
 import { dasDesignInput } from "./designInput.js";
 import { cellularOf } from "./model.js";
-import { cellularRunProblems } from "./physicalPorts.js";
+import { cellularRunProblems } from "./rfSignals.js";
 
 export function nextAutoPrediction(plan, shownId, tried = new Map()) {
   const runs = plan.savedResults?.cellular?.runs || {};

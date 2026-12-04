@@ -3,12 +3,11 @@
 Each BTS on a cellular design records its equipment details and the radio units
 mounted in it. This document covers how that works and what it does not do yet.
 
-The configuration is an equipment record. It does **not** change the link
-budget or the prediction. Those still use the bands in *Network & RF* and the
-BTS output power per band. Radio unit ports are physical ports that cables can
-connect to (see [PHYSICAL_RF_PORT_MANAGEMENT.md](PHYSICAL_RF_PORT_MANAGEMENT.md)),
-but a network that uses them is blocked from the RF calculation until the
-propagation engine models radio unit power.
+Once a radio unit port is cabled, the unit drives the RF calculation: its
+carrier assignments and power allocation set the power of every signal that
+leaves the port (see [MULTI_OPERATOR_RF_ENGINE.md](MULTI_OPERATOR_RF_ENGINE.md)).
+A BTS whose cables use only its legacy outputs keeps the power per band entered
+on the BTS.
 
 ## Architecture
 
@@ -67,8 +66,10 @@ values unchanged, gets one port, and is only rewritten when the user edits it.
 ### Power
 
 The power `basis` records what the value means: total radio output, per
-carrier or per RF port. These are never converted into each other, because
-that needs the carrier and port split, which the app does not assume.
+carrier or per RF port. The split into carriers and ports is never assumed:
+`carrierAssignments` say which carriers each port sends, and
+`powerAllocation` (equal, percentage or explicit dBm; computed in watts) says
+how the power is divided. A missing allocation leaves the signal unevaluated.
 Switching the unit between dBm and W converts the value
 (`dBm = 10·log10(W) + 30`). The panel shows both units.
 
@@ -199,10 +200,7 @@ it is, and a mismatch is reported as a warning.
 
 ## Known limitations
 
-* Radio units do not drive the RF calculation. Output power per band is still
-  entered on the BTS, and carriers are still defined in Network & RF. A cable
-  on a radio unit port makes the network not RF-ready: prediction, link
-  budget, optimisation and reports say so, and nothing is calculated.
+* MIMO branches on several antenna ports are refused for prediction, not modelled.
 * No browser was available for an interactive click-through. The UI was
   checked by server rendering and the API by the live test server.
 * Reports (BOQ, design PDF) do not list radio units yet.
@@ -220,11 +218,6 @@ name, connector, on/off state, power rating, frequency range and description.
 Removing a port or a unit that has cables asks first. Existing cables on the
 BTS stay on its legacy outputs and are never moved to a radio unit.
 
-Step 1 of the old plan (cables to ports, one cable per port, units switched
-off) is done. The remaining RF steps are listed in
-[PHYSICAL_RF_PORT_MANAGEMENT.md](PHYSICAL_RF_PORT_MANAGEMENT.md#requirements-for-the-future-propagation-engine):
-
-1. Derive the power entering each cable from the unit's power and basis, and
-   map units to carriers.
-2. Add the port fields to the RF worker input and the prediction stamp.
-3. Show units and ports in the BOQ, design PDF and link budget.
+The power entering each cable, the carrier mapping and the stamp fields are
+implemented by the multi-operator engine ([MULTI_OPERATOR_RF_ENGINE.md](MULTI_OPERATOR_RF_ENGINE.md)).
+Listing radio units in the BOQ and design PDF is still to do.

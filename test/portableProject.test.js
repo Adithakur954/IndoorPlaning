@@ -129,3 +129,35 @@ test("IDA export and import keep physical port endpoints, port settings and radi
   assert.deepEqual(stored.sources, plan.sources);
   assert.deepEqual(stored.cellular.cables, plan.cellular.cables);
 });
+
+test("IDA export and import keep radio unit carrier assignments, power allocation and combiner transfer data", async () => {
+  const plan = {
+    schemaVersion: 2, projectType: "cellular", floors: [{ id: "f", name: "Ground", elevation: 0 }], rooms: [],
+    sources: [
+      { id: "bts", kind: "das", dasType: "source", name: "BTS-01", floorId: "f", x: 0, z: 0, powerDbm: {},
+        radioUnits: [{ id: "ru1", name: "RU-01", power: { value: 40, unit: "dBm", basis: "total" }, ports: [{ id: "ru1-p1", name: "P1" }, { id: "ru1-p2", name: "P2" }], portSeq: 2,
+          carrierAssignments: [
+            { id: "ru1-a1", carrierId: "c18", portIds: ["ru1-p1", "ru1-p2"], sectorId: "sector-1", branch: "main", enabled: true },
+            { id: "ru1-a2", carrierId: null, portIds: ["ru1-p2"], enabled: false, sameCellCombining: "incoherent" }],
+          assignmentSeq: 2,
+          powerAllocation: { policy: "percent", shares: { "ru1-a1@ru1-p1": 60, "ru1-a1@ru1-p2": 40 } } }] },
+      { id: "com", kind: "das", dasType: "combiner", partId: "cmx", name: "COM-01", floorId: "f", x: 5, z: 0 },
+    ],
+    cellular: {
+      carriers: [{ id: "c18", operator: "Airtel", technology: "LTE", freqMHz: 1842.5, bandwidthMHz: 20 }], sectors: [{ id: "sector-1", name: "Sector 1" }],
+      cables: [{ id: "k1", from: "bts", fromUnitId: "ru1", port: "ru1-p1", to: "com", toPort: "in1", cableId: "1/2", extraM: 0, connectors: 2 }],
+      catalogue: { inline: { cmx: { id: "cmx", model: "Two-band combiner", lossDb: 0.5,
+        transfer: { provenance: "user-defined", reference: "site survey 12", paths: [
+          { input: "in1", output: "out", loss: [{ freqMHz: 1710, loss: 0.6 }, { freqMHz: 1880, loss: 0.7 }], fromMHz: 1710, toMHz: 1880 },
+          { input: "in2", output: "out", loss: 0.8, fromMHz: 1920, toMHz: 2170 }], isolation: [{ from: "in1", to: "in2", db: 50 }] } } } },
+    },
+    savedResults: {},
+  };
+  projectStore().create({ id: "rf-project", name: "RF", plan, createdAt: "2026-01-01T00:00:00.000Z", updatedAt: "2026-01-02T00:00:00.000Z" });
+  const archive = await exportPortableProject("rf-project", { mode: "design-only" });
+  const imported = await importPortableProject(archive.bytes, { conflict: "new" });
+  const stored = projectStore().get(imported.project.id).plan;
+  assert.deepEqual(stored.sources, plan.sources);
+  assert.deepEqual(stored.cellular.catalogue, plan.cellular.catalogue);
+  assert.deepEqual(stored.cellular.carriers, plan.cellular.carriers);
+});

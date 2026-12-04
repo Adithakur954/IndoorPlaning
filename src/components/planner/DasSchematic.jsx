@@ -26,6 +26,9 @@ import { CableEndpoints, PortManager, PortPicker } from "./PortControls.jsx";
 import { cellularOf } from "../../infra/cellular/model.js";
 import { btsNodeLines, radioUnitsOf } from "../../infra/cellular/radioUnits.js";
 import BtsConfigPanel from "./BtsConfigPanel.jsx";
+import { RfCableSignals, RfComponentSignals, RfFilterBar } from "./RfSignalInspector.jsx";
+import { rfSignalFlow } from "../../infra/cellular/rfSignals.js";
+import { RF_FILTER_ALL, cableLabelText, cableSignalRows, rfFilterOptions, rfHighlight } from "../../infra/cellular/rfInspection.js";
 import Field from "../ui/Field.jsx";
 import EquipmentSymbol from "./EquipmentSymbol.jsx";
 import { symbolPart } from "../../infra/cellular/editorSymbols.js";
@@ -423,6 +426,15 @@ export default function DasSchematic({ plan, mutate, uid, carrier, budget, onOpe
   const [pick, setPick] = useState(null); // { componentId, direction }
   const [selected, setSelected] = useState(null); // { type: "part" | "cable", id }
   const [focusedFeedId, setFocusedFeedId] = useState(null);
+  // RF inspection: highlight the signals of one operator / carrier / BTS / radio unit
+  const [rfMode, setRfMode] = useState(false);
+  const [rfChoice, setRfFilter] = useState(RF_FILTER_ALL);
+  const [rfLabels, setRfLabels] = useState(false);
+  const flow = useMemo(() => (rfMode ? rfSignalFlow(plan) : null), [rfMode, plan]);
+  const rfOptions = useMemo(() => (flow ? rfFilterOptions(plan, flow) : []), [flow, plan]);
+  const rfFilter = rfOptions.some((o) => o.value === rfChoice) ? rfChoice : RF_FILTER_ALL;
+  const rf = useMemo(() => (flow ? rfHighlight(flow, rfFilter) : null), [flow, rfFilter]);
+  const rfIssues = flow ? flow.signals.filter((x) => rf.signalIds.has(x.signalId) && x.status !== "evaluated").length : 0;
   const catalogue = useMemo(() => dasCatalogue(plan), [plan]);
   const options = Object.fromEntries(["splitter", "coupler", "combiner"].map((type) =>
     [type, dasPlacementModel(plan, type, chosenOptions[type])],
@@ -652,8 +664,8 @@ export default function DasSchematic({ plan, mutate, uid, carrier, budget, onOpe
   const feedsById = new Map(feedChoices.map((feed) => [feed.id, feed]));
   const singleFeed = (ids) => ids?.size === 1 ? feedsById.get(ids.values().next().value) : null;
   const feedName = (ids) => singleFeed(ids)?.label || (ids?.size > 1 ? "Multiple feeds" : "Unfed");
-  const activeFeed = !connect && feedsById.has(focusedFeedId) ? focusedFeedId : null;
-  const trace = !connect && !activeFeed && (part || cable) ? schematicTrace(edges, selected) : null;
+  const activeFeed = !connect && !rf && feedsById.has(focusedFeedId) ? focusedFeedId : null;
+  const trace = !connect && !rf && !activeFeed && (part || cable) ? schematicTrace(edges, selected) : null;
   const focusFeed = (id) => {
     setSelected(null);
     setFocusedFeedId(id);
@@ -677,8 +689,9 @@ export default function DasSchematic({ plan, mutate, uid, carrier, budget, onOpe
     const path = edgePath(positions.get(c.from), positions.get(c.to), lane);
     const fedBy = cableFeeds.get(c.id);
     const on = selected?.type === "cable" && selected.id === c.id;
-    const emphasized = on || Boolean(activeFeed ? fedBy?.has(activeFeed) : trace?.wireIds.has(c.id));
-    return { c, lane, path, fedBy, on, emphasized };
+    const emphasized = on || Boolean(rf ? rf.cableIds.has(c.id) : activeFeed ? fedBy?.has(activeFeed) : trace?.wireIds.has(c.id));
+    const rfLabel = rf && rfLabels ? cableLabelText(cableSignalRows(plan, flow, c.id, rfFilter)) : "";
+    return { c, lane, path, fedBy, on, emphasized, rfLabel };
   }).sort((a, b) => Number(a.emphasized) - Number(b.emphasized) || Number(a.on) - Number(b.on));
   for (const s of items) {
     const p = positions.get(s.id);
@@ -775,11 +788,23 @@ export default function DasSchematic({ plan, mutate, uid, carrier, budget, onOpe
             <button type="button" role="menuitem" disabled={exportBusy} onClick={(event) => exportPlan("pdf", event)}>Export PDF</button>
           </div>
         </details>
+        <button
+          type="button"
+          className={rfMode ? "active" : ""}
+          aria-pressed={rfMode}
+          onClick={() => setRfMode((v) => !v)}
+          title="Inspect RF signals: highlight one operator, carrier, BTS or radio unit and see its power on every cable, port and antenna"
+        >
+          ≋ RF signals
+        </button>
         <span className="das-schematic-fill" />
         <span className="das-schematic-band">{carrier ? `Power at ${carrier.name || carrier.band || "band"}` : "Choose a band in Prediction to see powers"}</span>
       </div>
 
-      {(feedChoices.length > 0 || edges.length > 0) && (
+      {rfMode && (
+        <RfFilterBar options={rfOptions} filter={rfFilter} onFilter={setRfFilter} labels={rfLabels} onLabels={setRfLabels} issues={rfIssues} />
+      )}
+      {!rfMode && (feedChoices.length > 0 || edges.length > 0) && (
         <div className="das-feed-legend" role="group" aria-label="Feed colors and tracing">
           {feedChoices.length > 0 && (
             <button type="button" disabled={connect} aria-pressed={!activeFeed && !trace} onClick={() => focusFeed(null)}>All feeds</button>
@@ -847,9 +872,9 @@ export default function DasSchematic({ plan, mutate, uid, carrier, budget, onOpe
                 <line x1={LABEL_W} x2={LABEL_W} y1={b.y} y2={b.y + b.h} stroke="#e6eeeb" />
               </g>
             ))}
-            {drawings.map(({ c, lane, path: { d, x1, y1 }, fedBy, on, emphasized }) => {
+            {drawings.map(({ c, lane, path: { d, x1, y1 }, fedBy, on, emphasized, rfLabel }) => {
               const label = cablePortLabel(plan, c);
-              const dim = (activeFeed || trace) && !emphasized;
+              const dim = (rf || activeFeed || trace) && !emphasized;
               const color = singleFeed(fedBy)?.color ?? TYPE_COLOR.cable;
               const strokeWidth = on ? 4 : emphasized ? 3.2 : lane.cross ? 2.5 : 2;
               const length = cableMetres(budget?.cables[c.id]);
@@ -874,7 +899,9 @@ export default function DasSchematic({ plan, mutate, uid, carrier, budget, onOpe
                       {label}
                     </text>
                   )}
-                  {(lane.outputCount === 1 || on) && (
+                  {rfLabel ? (
+                    <text x={x1 + 5} y={y1 + 13} className="das-edge-len">{rfLabel}</text>
+                  ) : (lane.outputCount === 1 || on) && (
                     <text x={x1 + 5} y={y1 + 13} className="das-edge-len">{length}</text>
                   )}
                 </g>
@@ -885,7 +912,7 @@ export default function DasSchematic({ plan, mutate, uid, carrier, budget, onOpe
               const color = TYPE_COLOR[itemType(s)] || "#57534e";
               const fedBy = nodeFeeds.get(s.id);
               const feed = singleFeed(fedBy);
-              const dim = activeFeed ? !fedBy?.has(activeFeed) : trace && !trace.nodeIds.has(s.id);
+              const dim = rf ? !rf.componentIds.has(s.id) : activeFeed ? !fedBy?.has(activeFeed) : trace && !trace.nodeIds.has(s.id);
               const rus = s.dasType === "source" ? radioUnitsOf(s).length : 0;
               const sub = s.kind === "cellular"
                 ? "Antenna"
@@ -1026,6 +1053,7 @@ export default function DasSchematic({ plan, mutate, uid, carrier, budget, onOpe
                   </select>
                 </label>
                 {powerAt(part) != null && <p className="das-inspector-note">{part.kind === "cellular" ? "Port power" : "Input"}: {fmt(powerAt(part))}</p>}
+                {flow && <RfComponentSignals plan={plan} flow={flow} componentId={part.id} filter={rfFilter} />}
                 <PortManager
                   plan={plan}
                   componentId={part.id}
@@ -1080,6 +1108,7 @@ export default function DasSchematic({ plan, mutate, uid, carrier, budget, onOpe
                     const l = budget?.cables[cable.id];
                     return Number.isFinite(l?.totalDb) ? <p className="das-inspector-note">Loss {l.totalDb.toFixed(2)} dB at {carrier.freqMHz} MHz</p> : null;
                   })()}
+                {flow && <RfCableSignals plan={plan} flow={flow} cableId={cable.id} filter={rfFilter} />}
                 <div className="das-inspector-actions">
                   <button type="button" onClick={hideSelected} title="Take it off the design plan; it stays on the floor plan">
                     Remove from plan
