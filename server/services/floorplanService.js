@@ -1,7 +1,7 @@
 import { spawn } from "node:child_process";
 import crypto from "node:crypto";
 import { existsSync } from "node:fs";
-import { mkdir, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { copyFile, link, mkdir, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { dataDir, rootDir } from "../config/paths.js";
 
@@ -15,6 +15,11 @@ const ALLOWED = new Set([".png", ".jpg", ".jpeg", ".pdf"]);
 const MAX_BYTES = 60 * 1024 * 1024;
 const JOB_TIMEOUT_MS = 10 * 60 * 1000;
 const KEEP_DAYS = 7;
+// Reconstructions run side by side up to this many Python processes (each can
+// use 1-2 GB on a large drawing); further jobs wait in a bounded queue.
+export const MAX_RUNNING = Math.min(4, Math.max(1, Number(process.env.FLOORPLAN_WORKERS) || 2));
+export const QUEUE_LIMIT = 40;
+const THUMB_LIMIT = 200; // pages with a thumbnail; later pages can still be chosen by number
 export const FILES = new Set([
   "preview.png",
   "overlay.png",
@@ -32,9 +37,10 @@ export function pythonPath() {
 }
 
 const isId = (id) => /^[0-9a-f]{24}$/.test(String(id));
+const THUMB = /^thumb-(\d{1,4})\.png$/;
 export const jobDir = (id) => path.join(floorplanDir, id);
 
-function run(args, { timeoutMs }) {
+function run(args, { timeoutMs, onChild }) {
   return new Promise((resolve) => {
     const child = spawn(pythonPath(), ["-m", "floorplan", ...args], {
       cwd: workerDir,
@@ -45,6 +51,7 @@ function run(args, { timeoutMs }) {
     let stderr = "";
     child.stdout.on("data", (d) => (stdout += d));
     child.stderr.on("data", (d) => (stderr += d));
+    onChild?.(child);
     const timer = setTimeout(() => child.kill(), timeoutMs);
     child.on("error", (error) => {
       clearTimeout(timer);
@@ -68,59 +75,117 @@ const lastJson = (text) => {
   return null;
 };
 
+const badRequest = (message, status = 400) => Object.assign(new Error(message), { status });
+
+async function readUpload(id) {
+  if (!isId(id) || !existsSync(path.join(jobDir(id), "upload.json"))) throw badRequest("Unknown upload.", 404);
+  return JSON.parse(await readFile(path.join(jobDir(id), "upload.json"), "utf8"));
+}
+
+const inputOf = (id, upload) => path.join(jobDir(id), `input${upload.ext}`);
+
+/** 0-based page index checked against the document: never replaced by another page. */
+export function checkPage(page, pages) {
+  const n = page === null || page === "" || typeof page === "boolean" ? NaN : Number(page);
+  if (!Number.isInteger(n) || n < 0 || n >= pages)
+    throw badRequest(`Page ${Number.isInteger(n) ? n + 1 : page} does not exist: the document has ${pages} page${pages === 1 ? "" : "s"}.`, 422);
+  return n;
+}
+
+const checkRotate = (rotate) => {
+  const r = Number(rotate || 0);
+  if (![0, 90, 180, 270].includes(r)) throw badRequest("Rotation must be 0, 90, 180 or 270 degrees.");
+  return r;
+};
+
+async function renderPreview(dir, input, page, rotate) {
+  const result = await run(
+    ["preview", input, path.join(dir, "preview.png"), "--page", String(page), "--rotate", String(rotate)],
+    { timeoutMs: 60_000 },
+  );
+  const info = lastJson(result.stdout);
+  if (result.code !== 0 || info?.status !== "done")
+    throw badRequest(info?.error || "The file could not be read as a floor plan image.", 422);
+  return info;
+}
+
 export async function createUpload({ name, dataBase64 }) {
   const ext = path.extname(String(name || "")).toLowerCase();
-  if (!ALLOWED.has(ext))
-    throw Object.assign(new Error("Use a PNG, JPG or PDF floor plan."), {
-      status: 400,
-    });
+  if (!ALLOWED.has(ext)) throw badRequest("Use a PNG, JPG or PDF floor plan.");
   const buffer = Buffer.from(String(dataBase64 || ""), "base64");
-  if (!buffer.length || buffer.length > MAX_BYTES)
-    throw Object.assign(new Error("The file is empty or larger than 60 MB."), {
-      status: 400,
-    });
+  if (!buffer.length || buffer.length > MAX_BYTES) throw badRequest("The file is empty or larger than 60 MB.");
   const id = crypto.randomBytes(12).toString("hex");
   const dir = jobDir(id);
   await mkdir(path.join(dir, "out"), { recursive: true });
   const input = path.join(dir, `input${ext}`);
   await writeFile(input, buffer);
-  const result = await run(["preview", input, path.join(dir, "preview.png")], {
-    timeoutMs: 60_000,
-  });
-  const info = lastJson(result.stdout);
-  if (result.code !== 0 || info?.status !== "done") {
+  let info;
+  let thumbnails = [];
+  try {
+    info = await renderPreview(dir, input, 0, 0);
+    // every page of a drawing set gets a small picture to choose the floor plans from
+    if (info.pages > 1) {
+      const thumbs = await run(["thumbs", input, path.join(dir, "thumbs"), "--max-side", "220", "--limit", String(THUMB_LIMIT)], {
+        timeoutMs: 120_000,
+      });
+      thumbnails = lastJson(thumbs.stdout)?.thumbnails || [];
+    }
+  } catch (error) {
     await rm(dir, { recursive: true, force: true });
-    throw Object.assign(
-      new Error(
-        info?.error || "The file could not be read as a floor plan image.",
-      ),
-      { status: 422 },
-    );
+    throw error;
   }
-  await writeFile(
-    path.join(dir, "upload.json"),
-    JSON.stringify({ name, ext, ...info }),
-  );
-  return { id, name, ...info };
+  const upload = { name, ext, ...info, page: 0, rotate: 0, thumbnails };
+  await writeFile(path.join(dir, "upload.json"), JSON.stringify(upload));
+  return { id, ...upload };
+}
+
+/**
+ * One page (and quarter turn) of an upload as a drawing of its own: a new id
+ * with its own preview, reconstruction and files, so the pages of one PDF are
+ * read side by side without sharing an output folder. The input is a hard link
+ * (or a copy) so removing either upload never removes the other's file.
+ */
+export async function createPageUpload(sourceId, { page = 0, rotate = 0 } = {}) {
+  const source = await readUpload(sourceId);
+  const p = checkPage(page, source.pages || 1);
+  const r = checkRotate(rotate);
+  const id = crypto.randomBytes(12).toString("hex");
+  const dir = jobDir(id);
+  await mkdir(path.join(dir, "out"), { recursive: true });
+  const input = path.join(dir, `input${source.ext}`);
+  try {
+    await link(inputOf(sourceId, source), input).catch(() => copyFile(inputOf(sourceId, source), input));
+    const info = await renderPreview(dir, input, p, r);
+    const upload = { name: source.name, ext: source.ext, ...info, page: p, rotate: r, sourceId, thumbnails: [] };
+    await writeFile(path.join(dir, "upload.json"), JSON.stringify(upload));
+    return { id, ...upload };
+  } catch (error) {
+    await rm(dir, { recursive: true, force: true });
+    throw error;
+  }
 }
 
 const state = new Map(); // id -> { status, error, startedAt, finishedAt }
 const queue = [];
-let running = false;
+const children = new Map(); // id -> running Python process
 
-async function pump() {
-  if (running) return;
-  const id = queue.shift();
-  if (!id) return;
-  running = true;
+export const runningCount = () => [...state.values()].filter((e) => e.status === "running").length;
+
+function pump() {
+  while (queue.length && runningCount() < MAX_RUNNING) {
+    const id = queue.shift();
+    const entry = state.get(id);
+    if (!entry || entry.status !== "queued") continue;
+    entry.status = "running";
+    entry.startedAt = Date.now();
+    execute(id, entry);
+  }
+}
+
+async function execute(id, entry) {
   const dir = jobDir(id);
-  const entry = state.get(id);
-  entry.status = "running";
-  entry.startedAt = Date.now();
   try {
-    const upload = JSON.parse(
-      await readFile(path.join(dir, "upload.json"), "utf8"),
-    );
+    const upload = JSON.parse(await readFile(path.join(dir, "upload.json"), "utf8"));
     const job = JSON.parse(await readFile(path.join(dir, "job.json"), "utf8"));
     await rm(path.join(dir, "out"), { recursive: true, force: true });
     const spec = {
@@ -130,48 +195,64 @@ async function pump() {
       options: job.options || {},
     };
     await writeFile(path.join(dir, "spec.json"), JSON.stringify(spec));
+    if (entry.status === "cancelled") return;
     const result = await run([path.join(dir, "spec.json")], {
       timeoutMs: JOB_TIMEOUT_MS,
+      onChild: (child) => children.set(id, child),
     });
+    if (entry.status === "cancelled") return;
     const info = lastJson(result.stdout);
     if (result.code === 0 && info?.status === "done") entry.status = "done";
     else {
       entry.status = "failed";
-      entry.error =
-        info?.error ||
-        result.stderr.split("\n").filter(Boolean).pop() ||
-        "reconstruction failed";
+      entry.error = info?.error || result.stderr.split("\n").filter(Boolean).pop() || "reconstruction failed";
     }
   } catch (error) {
-    entry.status = "failed";
-    entry.error = error.message;
+    if (entry.status !== "cancelled") {
+      entry.status = "failed";
+      entry.error = error.message;
+    }
   } finally {
+    children.delete(id);
     entry.finishedAt = Date.now();
-    running = false;
     pump();
   }
 }
 
-export async function startJob(id, { scale, options }) {
-  if (!isId(id) || !existsSync(path.join(jobDir(id), "upload.json")))
-    throw Object.assign(new Error("Unknown upload."), { status: 404 });
-  if (state.get(id)?.status === "running" || queue.includes(id))
-    throw Object.assign(new Error("This plan is already being processed."), {
-      status: 409,
-    });
-  if (queue.length >= 4)
-    throw Object.assign(
-      new Error("Too many reconstructions queued; try again shortly."),
-      { status: 429 },
-    );
-  await writeFile(
-    path.join(jobDir(id), "job.json"),
-    JSON.stringify({ scale, options }),
-  );
+export async function startJob(id, { scale, options } = {}) {
+  const upload = await readUpload(id);
+  const status = state.get(id)?.status;
+  if (status === "running" || status === "queued")
+    throw badRequest("This plan is already being processed.", 409);
+  if (queue.length >= QUEUE_LIMIT) throw badRequest("Too many reconstructions queued; try again shortly.", 429);
+  // the page and the quarter turn are the upload's: a different page is an error, never swapped silently
+  const opts = { ...(options || {}) };
+  if (opts.page != null && Number(opts.page) !== (upload.page || 0)) {
+    checkPage(opts.page, upload.pages || 1);
+    throw badRequest(`This upload is page ${(upload.page || 0) + 1}; open page ${Number(opts.page) + 1} as its own drawing first.`, 422);
+  }
+  opts.page = upload.page || 0;
+  opts.rotate = upload.rotate || 0;
+  await writeFile(path.join(jobDir(id), "job.json"), JSON.stringify({ scale, options: opts }));
   state.set(id, { status: "queued" });
   queue.push(id);
   pump();
-  return { id, status: "queued" };
+  return { id, status: state.get(id).status };
+}
+
+/** Stops a queued or running reconstruction of this upload only; other jobs and their files are untouched. */
+export async function cancelJob(id) {
+  if (!isId(id)) throw badRequest("Unknown job.", 404);
+  const entry = state.get(id);
+  if (!entry || !["queued", "running"].includes(entry.status)) return { id, status: entry?.status || "uploaded", cancelled: false };
+  const at = queue.indexOf(id);
+  if (at >= 0) queue.splice(at, 1);
+  entry.status = "cancelled";
+  entry.finishedAt = Date.now();
+  children.get(id)?.kill();
+  children.delete(id);
+  pump();
+  return { id, status: "cancelled", cancelled: true };
 }
 
 export async function jobStatus(id) {
@@ -190,6 +271,7 @@ export async function jobStatus(id) {
   }
   if (entry.status === "failed")
     return { id, status: "failed", error: entry.error };
+  if (entry.status === "cancelled") return { id, status: "cancelled" };
   return {
     id,
     status: entry.status,
@@ -198,7 +280,13 @@ export async function jobStatus(id) {
 }
 
 export function jobFile(id, name) {
-  if (!isId(id) || !FILES.has(name)) return null;
+  if (!isId(id)) return null;
+  const thumb = THUMB.exec(String(name));
+  if (thumb) {
+    const file = path.join(jobDir(id), "thumbs", name);
+    return existsSync(file) ? file : null;
+  }
+  if (!FILES.has(name)) return null;
   const file =
     name === "preview.png"
       ? path.join(jobDir(id), name)
@@ -208,6 +296,7 @@ export function jobFile(id, name) {
 
 export async function removeJob(id) {
   if (!isId(id)) return false;
+  await cancelJob(id).catch(() => {});
   state.delete(id);
   await rm(jobDir(id), { recursive: true, force: true });
   return true;
@@ -219,6 +308,7 @@ export async function cleanOldJobs() {
   let removed = 0;
   for (const name of await readdir(floorplanDir)) {
     const dir = path.join(floorplanDir, name);
+    if (["queued", "running"].includes(state.get(name)?.status)) continue; // never under a job at work
     try {
       const age = Date.now() - (await stat(dir)).mtimeMs;
       if (age > KEEP_DAYS * 24 * 3600 * 1000) {

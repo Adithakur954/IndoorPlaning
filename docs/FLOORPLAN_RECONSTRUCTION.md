@@ -57,14 +57,27 @@ Nothing here needs a GPU; the whole pipeline runs on the CPU.
 Run it directly:
 
 ```bash
-python -m floorplan preview plan.pdf preview.png
+python -m floorplan preview plan.pdf preview.png [--page N] [--rotate R] [--max-side S]
+python -m floorplan thumbs plan.pdf thumbs/ [--max-side S] [--limit L]   # thumb-<n>.png of every page
 python -m floorplan job.json     # {"image": ..., "out_dir": ..., "scale": {...}, "options": {...}}
 ```
 
+Options include `page` (PDF page, from 0), `rotate` (0, 90, 180, 270) and
+`pdf_dpi` (200). **A page that does not exist is an error** (`PageError`,
+"Page 5 does not exist: the document has 4 pages."): an invalid page is never
+replaced by another one (it used to be clamped to the last page).
+
 The Node API (`/api/floorplan/...`) runs the same thing as a background job:
-`POST /uploads` → `POST /jobs/:id/run` → `GET /jobs/:id` (poll) →
-`GET /jobs/:id/files/{overlay,walls_mask,deskewed}.png`. Uploads and results
-live in `data/floorplan/` and are deleted after 7 days.
+`POST /uploads` (returns `pages`, and for a multi-page PDF `thumbnails`) →
+optionally `POST /uploads/:id/pages {page, rotate}` (one PDF page or a turned
+picture as a drawing of its own, with its own id and preview) →
+`POST /jobs/:id/run` → `GET /jobs/:id` (poll) →
+`GET /jobs/:id/files/{overlay,walls_mask,deskewed,preview,thumb-<n>}.png`;
+`POST /jobs/:id/cancel` stops a queued or running job. A run with another page
+than the upload's is refused (422). Uploads and results live in
+`data/floorplan/` and are deleted after 7 days (never while queued or running).
+
+Several floors at once: see [MULTI_FLOOR_IMAGE_IMPORT.md](MULTI_FLOOR_IMAGE_IMPORT.md).
 
 Restart `npm run dev` (the API changed) after pulling.
 
@@ -152,9 +165,15 @@ in metres, origin top-left of the image).
 ## Performance
 
 Whole pipeline, one floor: 0.3–1.4 s without OCR, ~3 s with OCR (CPU,
-24 threads), peak RAM 150–500 MB. The RTX 5070 Ti is not used: there is no
-neural network in the pipeline yet. It runs in a separate process, one job at a
-time (queue of 4), with a 10-minute limit, so the web app stays responsive.
+24 threads), peak RAM 150–500 MB (classical engine, as first measured; the
+learned model added since needs more, see below). It runs in a separate process, in a
+queue, with a 10-minute limit, so the web app stays responsive.
+
+Since the multi-floor import, jobs run `FLOORPLAN_WORKERS` at a time (default 2,
+at most 4) from a queue of 40; each job is its own process and can be
+cancelled. With the learned model ("auto" engine) one job peaks at about
+1.4 GB resident memory on a 46 x 30 m floor and about 2.9 GB on an A1 sheet
+rendered at 200 dpi (measured with `scripts/bench-multi-floor-import.mjs`).
 
 ## Limits and what is not done
 
@@ -175,8 +194,8 @@ Not implemented from the brief: stairs, lift shafts and floor-boundary
 detection; furniture as objects (it is only suppressed; columns are kept);
 automatic scale from OCR dimensions (dimension text is read and returned, but
 the scale is only ever taken from you); neural-network detection and tiled
-inference; automatic alignment of several floors (each floor is imported on
-its own and aligned by hand, e.g. by editing positions or rotating a floor);
+inference; automatic alignment of several floors (the multi-floor import aligns a floor
+by a typed shift / turn or by reference points picked by hand);
 persistent "corrections as data" beyond the edited plan itself (corrections are
 stored in the plan, so re-importing the same file starts again); floor/ceiling
 surfaces beyond what the existing scene export already creates; material

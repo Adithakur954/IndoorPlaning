@@ -49,6 +49,8 @@ import DasSchematic from "../components/planner/DasSchematic.jsx";
 import CellularReports from "../components/planner/CellularReports.jsx";
 import { createReportSnapshot } from "../infra/export/reportSnapshot.js";
 import AddFloorDialog from "../components/planner/AddFloorDialog.jsx";
+import MultiFloorImport from "../components/planner/multiFloor/MultiFloorImport.jsx";
+import { applyBatchImport } from "../utils/batchImport.js";
 import { duplicateFloor } from "../utils/duplicateFloor.js";
 import SettingsPanel from "../components/panels/SettingsPanel.jsx";
 import NetworkPanel from "../components/panels/NetworkPanel.jsx";
@@ -1427,6 +1429,36 @@ export default function PlannerPage() {
     setPlanView(false);
     setSelected(null);
     setPanelMode("selection");
+  };
+  // several drawings -> several floors (multi-floor import): null when the dialog is closed
+  const [floorBatch, setFloorBatch] = useState(null);
+  const openFloorBatch = (files = []) => setFloorBatch({ files: [...files], at: Date.now() });
+  // the approved drawings in one edit (one Undo); an error changes nothing
+  const applyFloorBatch = (rows, settings, batchId) => {
+    try {
+      const result = applyBatchImport(planRef.current, rows, { settings, newId: uid, batchId });
+      if (!result.floors.length) {
+        setMessage("Nothing was imported: approve at least one drawing.");
+        return null;
+      }
+      mutate(result.plan);
+      const created = result.floors.filter((f) => f.created).length;
+      const review = result.records.reduce((n, r) => n + (r.equipmentToReview?.length || 0), 0);
+      setMessage(
+        `Imported ${result.floors.length} floor drawing(s): ${created} new floor(s), ${result.floors.length - created} existing floor(s) updated.` +
+          (review ? ` ${review} equipment item(s) stand on replaced geometry: check their positions.` : "") +
+          (result.records.some((r) => r.importMode !== "image" && !r.engineeringReady) ? " Some geometry has an unverified scale (not engineering-ready)." : ""),
+      );
+      setHiddenLayers((l) => l.filter((x) => x !== "image"));
+      setSelected(null);
+      // the new floors are shown in the editor (as after the single import), where Undo is at hand
+      setPlanView(false);
+      setTab("design");
+      return result;
+    } catch (e) {
+      setMessage(e.message);
+      return null;
+    }
   };
   const deleteFloor = () => {
     if (
@@ -3159,6 +3191,7 @@ Cancel: ${what} of the optimised design instead.`,
   }, [plan, floorId, workspace, antennaPowers]);
   const measurementUnit = plan.property?.unit || "m";
   const panelProps = {
+    openFloorBatch,
     dasCables,
     cableFrom,
     cableDraft,
@@ -3739,6 +3772,16 @@ Cancel: ${what} of the optimised design instead.`,
         isStatic={plan.property?.static !== false}
         onStaticChange={setStatic}
       />
+      )}
+      {floorBatch && (
+        <MultiFloorImport
+          key={floorBatch.at}
+          plan={plan}
+          workspace={workspace}
+          initialFiles={floorBatch.files}
+          onApply={applyFloorBatch}
+          onClose={() => setFloorBatch(null)}
+        />
       )}
       {addFloorOpen && (
         <AddFloorDialog plan={plan} currentFloorId={floorId} onAdd={createFloor} onClose={() => setAddFloorOpen(false)} />
