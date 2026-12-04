@@ -103,6 +103,16 @@ test("multi-floor import stages render with a realistic batch", async () => {
   assert.match(reading, /read by the model, but no size is\s+printed on the drawing/);
   assert.match(reading, />Set the scale</);
   assert.doesNotMatch(reading, /Approve all ready|data-approve/);
+  // while the model reads: the drawing, a spinner, what is happening and a clock (not an empty box)
+  const busyRow = row("q", "img_009.png", { status: "reconstructing", workerId: "w2", startedAt: Date.now() - 65_000 });
+  const busy = await render(h(ReviewStage, { phase: "process", rows: [busyRow], setRows: noop, patch: noop, current: "q", setCurrent: noop, paused: false, setPaused: noop,
+    queue: noop, cancel: noop, retry: noop, progress: { total: 1, done: 0, failed: 0, busy: 1, fraction: 0 }, onRecalibrate: noop, floorsByRow }));
+  assert.match(busy, /data-working="reconstructing"/);
+  assert.match(busy, /The model is reading walls, rooms, doors and windows…/);
+  assert.match(busy, /animate-spin/);
+  assert.match(busy, />1:0[45]</);
+  assert.match(busy, /jobs\/w2\/files\/preview\.png|w2/);
+  assert.doesNotMatch(busy, /Process \d* ?waiting/);
   assert.match(await render(h(CalibrateStage, { rows: [pixelRow], setRows: noop, patch: noop, current: "p", setCurrent: noop, previewOf: async () => null, created: { current: new Set() } })),
     /The model has read this drawing: 14 walls, 6 rooms/);
   assert.match(await render(h(StatusBadge, { status: "review-required" })), /Review required/);

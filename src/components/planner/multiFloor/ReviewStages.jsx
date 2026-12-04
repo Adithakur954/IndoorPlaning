@@ -1,5 +1,5 @@
 // Reconstruct, Review, Align and Import stages of the multi-floor import.
-import React, { useMemo, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import { Badge, Button, Checkbox, Input, Select } from "../../ui/Controls.jsx";
 import { BUSY, CALIBRATION, IMPORT_MODES, draftSummary, drawingSize, engineeringReady } from "../../../utils/batchImport.js";
 import { buildingPreview } from "../../../utils/buildingPreview.js";
@@ -114,10 +114,10 @@ export function ReviewStage({ phase = "review", rows, setRows, patch, current, s
     <div className="grid gap-2">
       <div className="flex flex-wrap items-center gap-1.5 rounded-control bg-app p-1.5" data-queue-bar>
         <div className="h-2 w-40 overflow-hidden rounded-full bg-disabled" role="progressbar" aria-valuenow={Math.round(progress.fraction * 100)} aria-valuemin={0} aria-valuemax={100} aria-label="Batch progress">
-          <div className="h-full bg-primary" style={{ width: `${progress.fraction * 100}%` }} />
+          <div className={`h-full bg-primary ${progress.busy ? "animate-pulse" : ""}`} style={{ width: `${Math.max(progress.fraction * 100, progress.busy ? 8 : 0)}%` }} />
         </div>
         <span className="text-ui-xs text-text-secondary">{progress.done}/{progress.total} read · {progress.failed} failed{row && BUSY.has(row.status) ? ` · now: ${row.name}` : ""}</span>
-        <Button size="sm" variant="primary" disabled={!waiting.length} onClick={() => queue(waiting)}>Process {waiting.length || ""} waiting</Button>
+        {waiting.length > 0 && <Button size="sm" variant="primary" onClick={() => queue(waiting)}>Process {waiting.length} waiting</Button>}
         <Button size="sm" onClick={() => setPaused(!paused)} aria-pressed={paused}>{paused ? "Continue" : "Pause new jobs"}</Button>
         <Button size="sm" variant="danger" onClick={() => rows.filter((r) => BUSY.has(r.status) || r.queued).forEach((r) => cancel(r.key))}>Cancel batch</Button>
         <span className="ml-auto" />
@@ -160,9 +160,11 @@ export function ReviewStage({ phase = "review", rows, setRows, patch, current, s
                   Found <strong>{row.detected.walls}</strong> walls, <strong>{row.detected.rooms}</strong> rooms, <strong>{row.detected.openings}</strong> doors / windows, in pixels: set the scale to place them in metres.
                 </figcaption>
               </figure>
+            ) : BUSY.has(row.status) || (row.queued && row.status === "waiting") ? (
+              <Working row={row} />
             ) : (
-              <p className="m-0 rounded-card border border-dashed border-border p-6 text-center text-ui-sm text-text-secondary">
-                {row.status === "failed" ? row.error : BUSY.has(row.status) ? `${STATUS_TEXT[row.status] || "Working"}…` : "Not read yet."}
+              <p className={`m-0 rounded-card border border-dashed p-6 text-center text-ui-sm ${row.status === "failed" ? "border-error text-error-strong" : "border-border text-text-secondary"}`}>
+                {row.status === "failed" ? row.error : row.status === "calibration-required" ? "Needs a scale before it is placed (Calibrate step)." : "Not read yet."}
               </p>
             )}
             {summary && (
@@ -204,7 +206,43 @@ export function ReviewStage({ phase = "review", rows, setRows, patch, current, s
     </div>
   );
 }
-const STATUS_TEXT = { uploading: "Uploading", reading: "Reading", detecting: "Detecting rooms", reconstructing: "Reconstructing geometry" };
+const STATUS_TEXT = {
+  waiting: "Waiting for a free slot",
+  uploading: "Sending the drawing to the model",
+  reading: "Placing the picture",
+  detecting: "Finding the rooms",
+  reconstructing: "The model is reading walls, rooms, doors and windows",
+};
+
+// A drawing being read: the drawing itself, dimmed, with a spinner, what is happening and for how long.
+function Working({ row }) {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    const t = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(t);
+  }, []);
+  const since = row.startedAt ? Math.max(0, Math.round((now - row.startedAt) / 1000)) : 0;
+  const clock = `${Math.floor(since / 60)}:${String(since % 60).padStart(2, "0")}`;
+  const id = row.workerId || row.pageUpload?.id;
+  const picture = id ? fileUrl(id, "preview.png") : row.thumbUrl;
+  return (
+    <figure className="relative m-0 grid place-items-center overflow-hidden rounded-card border border-border-soft bg-white" data-working={row.status}>
+      {picture && <img src={picture} alt={`${row.name} being read`} className="max-h-[44vh] w-full object-contain opacity-35" />}
+      <figcaption className={`${picture ? "absolute inset-0" : "p-8"} grid place-content-center`} role="status" aria-live="polite">
+        <span className="grid justify-items-center gap-2 rounded-card border border-border-soft bg-white/95 px-6 py-4 text-center shadow-dialog">
+        <span className="size-10 animate-spin rounded-full border-4 border-primary border-r-transparent" aria-hidden="true" />
+        <strong className="text-ui-base text-text">{STATUS_TEXT[row.status] || "Working"}…</strong>
+        <span className="text-ui-sm text-text-secondary" data-elapsed>{row.startedAt ? clock : ""}</span>
+        <span className="max-w-md text-ui-xs text-text-secondary">
+          {row.status === "reconstructing"
+            ? "Usually 5–60 s per drawing; the first one takes longer while the model loads. You can go on to the next step meanwhile."
+            : "This drawing starts when one of the two model slots is free."}
+        </span>
+        </span>
+      </figcaption>
+    </figure>
+  );
+}
 
 // ---- 5. Align ------------------------------------------------------------------------------------------------------------
 export function AlignStage({ plan, rows, aligned, patch, current, setCurrent }) {
