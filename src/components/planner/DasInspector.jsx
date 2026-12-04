@@ -4,6 +4,8 @@ import React from "react";
 import Field from "../ui/Field.jsx";
 import BtsConfigPanel from "./BtsConfigPanel.jsx";
 import { CableEndpoints, PortManager, PortPicker } from "./PortControls.jsx";
+import { CableRoutingControls } from "./CableDrawingControls.jsx";
+import { resetRouteBends, routingMode } from "../../infra/cellular/cableDrawing.js";
 import { formatLength, useMeasurementUnit } from "../../utils/measurementUnits.jsx";
 import { carrierLabel } from "../../infra/cellular/bands.js";
 import { DEFAULT_CATALOGUE } from "../../infra/cellular/engine/catalogue.js";
@@ -207,6 +209,7 @@ export function DasCableInspector({ plan, cable, mutate, cellular, onDelete, onL
             {text}
           </p>
         ))}
+      <CableRouteFields plan={plan} cable={cable} patch={patch} />
       <Field
         label="Cable"
         value={cable.cableId || "1/2"}
@@ -247,6 +250,43 @@ export function DasCableInspector({ plan, cable, mutate, cellular, onDelete, onL
         Delete cable
       </button>
     </div>
+  );
+}
+
+// How a drawn cable's route was made, and a reset to what a routing mode
+// proposes (asked first: the bends are replaced). The cable, its ports, type
+// and radio unit stay; length and RF follow from the new route.
+function CableRouteFields({ plan, cable, patch }) {
+  const [first, setFirst] = React.useState("horizontal");
+  const mode = routingMode(cable.routeMode);
+  const bends = (cable.points || []).length;
+  const reset = () => {
+    const what = mode === "orthogonal" ? "horizontal and vertical runs" : "a straight line";
+    if (!window.confirm(`Reset the route of this cable to ${what}? Its ${bends} bend${bends === 1 ? "" : "s"} on its own floors are replaced (bends on other floors stay). The cable, its ports and its type are kept.`)) return;
+    patch({ points: resetRouteBends(plan, cable, mode, first), routeMode: mode });
+  };
+  return (
+    <section className="col-span-full grid gap-1.5 rounded-control border border-border-soft p-2" aria-label="Cable route">
+      <CableRoutingControls
+        mode={mode}
+        first={first}
+        onChange={(f) => {
+          if (f.routeMode) patch({ routeMode: f.routeMode });
+          if (f.routeFirst) setFirst(f.routeFirst);
+        }}
+      />
+      <span className="text-ui-xs text-muted">
+        {bends} bend{bends === 1 ? "" : "s"}.{" "}
+        {mode === "orthogonal"
+          ? "Drag a run's handle to move it; drag a bend to move it, double-click or right-click it to remove it."
+          : "Drag a round handle to add a bend, drag a bend to move it, double-click or right-click it to remove it."}
+      </span>
+      <span className="flex">
+        <button type="button" className="min-h-0 px-2 py-1 text-ui-sm" onClick={reset} disabled={mode === "manual"} title={mode === "manual" ? "Choose Direct or Orthogonal to reset the route to it" : "Replace the bends with the route this mode proposes"}>
+          Reset route…
+        </button>
+      </span>
+    </section>
   );
 }
 
@@ -320,13 +360,16 @@ export function DasToolBar({
   cablePick,
   cableStartPort,
   chooseCableEnd,
+  view = "2d",
+  cableSuggestion = null,
+  startCableAt,
   onCableSettings,
   onPartSettings,
 }) {
   if (!DAS_TOOL_IDS.includes(tool)) return null;
-  const nameOf = (id) => plan.sources.find((s) => s.id === id)?.name || "?";
   const pickItem = tool === "dascable" && cablePick ? plan.sources.find((s) => s.id === cablePick) : null;
-  if (pickItem)
+  // on the 2D plan the port picker opens beside the equipment; the 3D view has it here
+  if (pickItem && view === "3d")
     return (
       <div className="das-toolbar" role="toolbar" aria-label="Choose the end">
         <strong>{pickItem.name}</strong>
@@ -422,20 +465,36 @@ export function DasToolBar({
               Change…
             </button>
           )}
-          <small>
-            {start && cableStartPort
-              ? `From ${start.name} ${portsOf(plan, start).find((p) => p.id === cableStartPort.port)?.label || ""}: click corners along the route${
-                  cablePoints.length ? ` (${cablePoints.length} so far)` : ""
-                }, then the other antenna or part and its end.`
-              : "Click an antenna or part, then the end (orange square) the cable starts at."}
+          <CableRoutingControls mode={routingMode(dasOptions.routeMode)} first={dasOptions.routeFirst} onChange={(fields) => setDasOptions((o) => ({ ...o, ...fields }))} />
+          <small className="text-ui-xs" role="status">
+            {pickItem
+              ? `${pickItem.name}: choose the port beside it (green = free and compatible).`
+              : start && cableStartPort
+                ? `From ${start.name} ${portsOf(plan, start).find((p) => p.id === cableStartPort.port)?.label || ""}${
+                    cableStartPort.floorId && cableStartPort.floorId !== plan.selectedFloorId ? ` (${plan.floors.find((f) => f.id === cableStartPort.floorId)?.name || "another floor"})` : ""
+                  }: ${routingMode(dasOptions.routeMode) === "direct" ? "click" : `click bends${cablePoints.length ? ` (${cablePoints.length} so far)` : ""}, then`} the other part, antenna or port. Change floor to continue there.`
+                : "Click a part, antenna or port to start. Green ports are free; one free port is used at once."}
           </small>
+          {cableSuggestion && startCableAt && (
+            <button
+              type="button"
+              title="Start the next cable at this output (nothing is connected until you click the other end)"
+              onClick={() => startCableAt({ componentId: cableSuggestion.componentId, id: cableSuggestion.port, direction: "out", radioUnitId: cableSuggestion.radioUnitId, name: cableSuggestion.portName })}
+            >
+              Next: {cableSuggestion.name}
+            </button>
+          )}
+          <label className="inline-flex items-center gap-1 text-ui-xs text-text-secondary" title="After a cable from a splitter, coupler or combiner output, offer its next free output">
+            <input type="checkbox" checked={dasOptions.autoAdvance !== false} onChange={(e) => setDasOptions((o) => ({ ...o, autoAdvance: e.target.checked }))} />
+            Suggest next output
+          </label>
           {start && cablePoints.length > 0 && (
-            <button type="button" onClick={undoCableBend}>
+            <button type="button" onClick={undoCableBend} title="Remove the last bend (Backspace)">
               Undo bend
             </button>
           )}
-          {start && (
-            <button type="button" onClick={cancelCable}>
+          {(start || pickItem) && (
+            <button type="button" onClick={cancelCable} title="Cancel this cable (Esc or right-click)">
               Cancel
             </button>
           )}

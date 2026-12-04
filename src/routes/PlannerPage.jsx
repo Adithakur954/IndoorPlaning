@@ -2,6 +2,7 @@ import React, {
   useCallback,
   useEffect,
   useMemo,
+  useReducer,
   useRef,
   useState,
 } from "react";
@@ -145,6 +146,18 @@ import {
   withoutLooseCables,
 } from "../infra/cellular/das.js";
 import { buildConnection, componentPorts, findPort, withCable } from "../infra/cellular/physicalPorts.js";
+import {
+  EMPTY_DRAFT,
+  cableDraftReducer,
+  clickBends,
+  draftActive,
+  nextOutputSuggestion,
+  orientedEnds,
+  resolvePortClick,
+  routeBends,
+  routingMode,
+} from "../infra/cellular/cableDrawing.js";
+import { drawingShortcut } from "../utils/drawingShortcuts.js";
 import { WORKSPACES, useWorkspace, workspaceOf } from "../workspace.js";
 import Ribbon from "../components/planner/Ribbon.jsx";
 import WorkspaceFooter from "../components/planner/WorkspaceFooter.jsx";
@@ -241,14 +254,19 @@ export default function PlannerPage() {
   const tabRef = useRef(tab);
   tabRef.current = tab;
   const [floorplanBusy, setFloorplanBusy] = useState("");
-  // DAS Cable tool: the part or antenna the next cable starts from, and the bends clicked since
-  const [cableFrom, setCableFrom] = useState(null);
-  const [cablePoints, setCablePoints] = useState([]);
-  // Cable tool: the item clicked whose end is being chosen, and the end the cable starts at
-  const [cablePick, setCablePick] = useState(null);
-  const [cableStartPort, setCableStartPort] = useState(null); // { id, port, dir: "in" | "out" }
-  // types chosen in the DAS tool bar for the next part or cable placed
-  const [chosenDasOptions, setDasOptions] = useState({ cable: "auto", cableConnectors: 2, cableExtraM: 0 });
+  // DAS Cable tool: the cable being drawn (never saved until it is completed):
+  // its start port, the bends clicked since, the item whose port is being chosen
+  // (cableDrawing.js). One reducer, so every way out of drawing clears the same state.
+  const [cableDraftState, draftCable] = useReducer(cableDraftReducer, EMPTY_DRAFT);
+  const cableStartPort = cableDraftState.start; // { id, port, dir: "in" | "out", radioUnitId }
+  const cableFrom = cableStartPort?.id || null;
+  const cablePoints = cableDraftState.points;
+  const cablePick = cableDraftState.pick;
+  // types chosen in the DAS tool bar for the next part or cable placed; the
+  // routing mode stays for the next cables until it is changed
+  const [chosenDasOptions, setDasOptions] = useState({
+    cable: "auto", cableConnectors: 2, cableExtraM: 0, routeMode: "manual", routeFirst: "horizontal", autoAdvance: true,
+  });
   const dasOptions = useMemo(() => ({
     ...chosenDasOptions,
     ...Object.fromEntries(["splitter", "coupler", "combiner", "riser"].map((type) =>
@@ -371,10 +389,22 @@ export default function PlannerPage() {
       if (!k?.active) return;
       const t = e.target;
       if (t?.isContentEditable || ["INPUT", "TEXTAREA", "SELECT"].includes(t?.tagName)) return;
-      if ((e.key === "Delete" || e.key === "Backspace") && k.selected) {
+      // V / C / Escape / Backspace (drawingShortcuts.js); text fields and dialogs keep their keys
+      const action = drawingShortcut(e, k);
+      if (action === "select" || action === "dascable") {
+        // the Design Plan has its own Cursor (it leaves its Connect mode)
+        if (k.designPlanOpen) return;
+        e.preventDefault();
+        k.switchTool(action);
+      } else if (action === "undoBend") {
+        // the last bend of the cable being drawn, never the selected equipment
+        e.preventDefault();
+        k.undoBend();
+      } else if (action === "cancel") k.cancel();
+      else if ((e.key === "Delete" || e.key === "Backspace") && k.selected && !k.drafting) {
         e.preventDefault();
         k.remove();
-      } else if (e.key === "Escape") k.cancel();
+      }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
@@ -1286,6 +1316,17 @@ export default function PlannerPage() {
   useEffect(() => {
     setCadPick(null);
   }, [tool, floorId]);
+  // The one way to change tool: the ribbon, the footer Cursor, the V / C keys
+  // and the DAS tool bar all call it. What is unfinished (a cable draft, a port
+  // picker, a wall chain, a room outline, a CAD pick) is dropped; completed
+  // drawing, the selection, zoom, floor and camera stay.
+  const [drawingReset, setDrawingReset] = useState(0);
+  const switchTool = useCallback((next) => {
+    setTool(next);
+    draftCable({ type: "cancel" });
+    setCadPick(null);
+    setDrawingReset((n) => n + 1);
+  }, []);
   const deleteObj = () => {
     if (multi.length > 1) {
       deleteMulti();
@@ -1333,11 +1374,14 @@ export default function PlannerPage() {
     cancel: () => {
       setCadPick(null);
       setMulti([]);
-      setCableFrom(null);
-      setCablePoints([]);
-      setCablePick(null);
-      setCableStartPort(null);
+      draftCable({ type: "cancel" });
     },
+    cellular: workspace === "cellular",
+    designPlanOpen: workspace === "cellular" && planView,
+    cableBends: cableStartPort ? cablePoints.length : 0,
+    drafting: draftActive(cableDraftState),
+    switchTool: (next) => switchTool(next),
+    undoBend: () => draftCable({ type: "undoBend" }),
   };
   const selectEntity = (entity) => {
     setSelected(entity);
@@ -1454,7 +1498,7 @@ export default function PlannerPage() {
   // one end of a cable chosen (Cable tool): the first is its start, the second
   // finishes it. An output joins an input; the signal runs output -> input.
   // Both are physical ports (physicalPorts.js): a radio unit port carries its unit.
-  const chooseCableEnd = ({ id, port, dir, radioUnitId }) => {
+  const chooseCableEnd = ({ id, port, radioUnitId }) => {
     const item = plan.sources.find((s) => s.id === id);
     const end = item && findPort(plan, id, port);
     if (!end) return;
@@ -1467,46 +1511,38 @@ export default function PlannerPage() {
       setMessage(`${label} is already used (${end.direction === "in" ? "from" : "to"} ${end.connected?.componentName || "another part"}). Choose a free end.`);
       return;
     }
-    setCablePick(null);
-    const picked = { id, port, dir: end.direction === "in" ? "in" : "out", radioUnitId: end.radioUnitId || radioUnitId || null };
+    draftCable({ type: "unpick" });
+    const picked = { id, port, dir: end.direction === "in" ? "in" : "out", radioUnitId: end.radioUnitId || radioUnitId || null, floorId: item.floorId };
     if (!cableStartPort) {
-      setCableFrom(id);
-      setCableStartPort(picked);
-      setCablePoints([]);
-      setMessage(`From ${label}: click corners along the route, then the other antenna or part and its end.`);
+      draftCable({ type: "start", end: picked });
+      setMessage(`From ${label}: ${routingMode(dasOptions.routeMode) === "direct" ? "click" : "click corners along the route, then"} the other antenna or part (or its port).`);
       return;
     }
-    if (cableStartPort.id === id) {
-      setMessage("Choose an end on another antenna or part.");
+    // either end may be clicked first: the cable still runs output → input
+    const ends = orientedEnds(cableStartPort, { componentId: id, port, dir: picked.dir, radioUnitId: picked.radioUnitId });
+    if (ends.problem) {
+      setMessage(ends.problem);
       return;
     }
-    if (cableStartPort.dir === picked.dir) {
-      setMessage(
-        picked.dir === "out"
-          ? "Both ends are outputs: an output joins an input (In or Ant)."
-          : "Both ends are inputs: an input (In or Ant) is fed from an output (Out, Through, Tap).",
-      );
-      return;
-    }
-    const startIsOut = cableStartPort.dir === "out";
-    const from = startIsOut ? cableStartPort : picked;
-    const to = startIsOut ? picked : cableStartPort;
-    addCable(
-      { componentId: from.id, radioUnitId: from.radioUnitId, portId: from.port },
-      { componentId: to.id, portId: to.port },
-      startIsOut ? cablePoints : [...cablePoints].reverse(),
-    );
+    const startItem = plan.sources.find((s) => s.id === cableStartPort.id);
+    const at = (s) => ({ floorId: s.floorId, x: +s.x, z: +s.z });
+    // the routing mode turns the clicked bends into the saved route
+    const bends = routeBends(dasOptions.routeMode, at(startItem), cablePoints, at(item), { first: dasOptions.routeFirst });
+    addCable(ends.from, ends.to, ends.reversed ? [...bends].reverse() : bends);
   };
-  // a cable started at a port from the port list (Connect)
+  // a cable started at a port from the port list (Connect) or a suggestion
   const startCableAt = (port) => {
     if (tool !== "dascable") setTool("dascable");
-    setCablePick(null);
-    setCableFrom(port.componentId);
-    setCableStartPort({ id: port.componentId, port: port.id, dir: port.direction === "in" ? "in" : "out", radioUnitId: port.radioUnitId || null });
-    setCablePoints([]);
     const item = plan.sources.find((s) => s.id === port.componentId);
-    setMessage(`From ${item?.name || "part"} ${port.unitName ? `${port.unitName} ` : ""}${port.name}: click corners along the route, then the other antenna or part and its end.`);
+    draftCable({ type: "start", end: { id: port.componentId, port: port.id, dir: port.direction === "in" ? "in" : "out", radioUnitId: port.radioUnitId || null, floorId: item?.floorId } });
+    setMessage(`From ${item?.name || "part"} ${port.unitName ? `${port.unitName} ` : ""}${port.name}: click the other antenna or part (or its port).`);
   };
+  // after a cable from a splitter / coupler / combiner output: its next free
+  // output, offered (never connected) as the start of the next cable
+  const cableSuggestion = useMemo(
+    () => (tool === "dascable" && dasOptions.autoAdvance && !cableStartPort ? nextOutputSuggestion(plan, cableDraftState.last) : null),
+    [tool, dasOptions.autoAdvance, cableStartPort, plan, cableDraftState.last],
+  );
   // the equipment at the other end of a port or cable, on its own floor
   const locateEquipment = (componentId) => {
     const item = plan.sources.find((s) => s.id === componentId);
@@ -1535,11 +1571,19 @@ export default function PlannerPage() {
         },
       };
     });
+  // the whole route of a drawn cable replaced (an orthogonal run moved): same
+  // cable, ports and type; its length and RF follow from the new bends
+  const routeCable = (cableId, points) =>
+    mutate((p) => {
+      const cur = cellularOf(p);
+      return { ...p, cellular: { ...(p.cellular || {}), ...cur, cables: cur.cables.map((c) => (c.id === cableId ? { ...c, points } : c)) } };
+    });
   // adds the cable being drawn between two chosen ports
   const addCable = (from, to, points) => {
     const built = buildConnection(plan, from, to, uid(), {
       cableId: dasOptions.cable,
       points,
+      routeMode: routingMode(dasOptions.routeMode),
       // chosen in the Cable pop-up
       connectors: dasOptions.cableConnectors ?? 2,
       extraM: dasOptions.cableExtraM ?? 0,
@@ -1556,11 +1600,9 @@ export default function PlannerPage() {
     const name = (id) => plan.sources.find((s) => s.id === id)?.name || "part";
     const label = (id, port) => `${name(id)} ${port?.unitName ? `${port.unitName} ` : ""}${port?.name || ""}`.trim();
     const notes = [...built.check.warnings].slice(0, 2);
-    setMessage(`Cable ${label(c.from, ends.from)} → ${label(c.to, ends.to)} added.${notes.length ? ` Check: ${notes.join(" ")}` : ""} Click the next end, or Cursor to stop.`);
-    setCableFrom(null);
-    setCablePoints([]);
-    setCablePick(null);
-    setCableStartPort(null);
+    setMessage(`Cable ${label(c.from, ends.from)} → ${label(c.to, ends.to)} added.${notes.length ? ` Check: ${notes.join(" ")}` : ""} Click the next end, or Cursor (V) to stop.`);
+    // the tool stays on: the draft is cleared, ready for the next cable
+    draftCable({ type: "complete", last: { id: c.from, port: c.port } });
   };
   const place = (kind, p) => {
     if (kind === "select") return;
@@ -1647,13 +1689,24 @@ export default function PlannerPage() {
       const name = (id) => plan.sources.find((s) => s.id === id)?.name || "part";
       if (!p.id) {
         // a click on the plan while a cable is being drawn is a bend of its route
-        if (cableFrom) setCablePoints((pts) => [...pts, { floorId, x: p.x, z: p.z }]);
-        else setMessage("Click the source, splitter, coupler, combiner or riser the cable starts from.");
+        // (the routing mode decides: a corner too when orthogonal, none when direct)
+        if (cableFrom) {
+          const startItem = plan.sources.find((s) => s.id === cableFrom);
+          const last = cablePoints[cablePoints.length - 1] || (startItem && { floorId: startItem.floorId, x: +startItem.x, z: +startItem.z });
+          const added = clickBends(dasOptions.routeMode, last, { floorId, x: p.x, z: p.z }, { first: dasOptions.routeFirst, startFloorId: startItem?.floorId });
+          if (added.length) draftCable({ type: "bend", point: added });
+          else setMessage("Direct cable: click the other antenna or part (choose Manual or Orthogonal to place bends).");
+        } else setMessage("Click the part, antenna or port the cable starts at.");
         return;
       }
-      // a click on an antenna or part: it pops out with its ends; one of them is chosen next
-      setCablePick(p.id);
-      setMessage(`${name(p.id)}: click the end to connect (the big orange squares, or the buttons below).`);
+      // a click on equipment: its only compatible port is used at once; with
+      // several the port picker opens beside it; none: why not
+      const hit = resolvePortClick(plan, p.id, cableStartPort);
+      if (hit.kind === "port") chooseCableEnd({ id: p.id, port: hit.choice.id, radioUnitId: hit.choice.radioUnitId });
+      else if (hit.kind === "pick") {
+        draftCable({ type: "pick", id: p.id });
+        setMessage(`${name(p.id)}: choose the port (green = free and compatible).`);
+      } else setMessage(hit.reason);
       return;
     }
     if (kind === "dasport") chooseCableEnd(p);
@@ -2985,12 +3038,7 @@ Cancel: ${what} of the optimised design instead.`,
   ]);
   const cableDesign = useCableOverlay(plan, showCables);
   useEffect(() => {
-    if (tool !== "dascable") {
-      setCableFrom(null);
-      setCablePoints([]);
-      setCablePick(null);
-      setCableStartPort(null);
-    }
+    if (tool !== "dascable") draftCable({ type: "cancel" });
   }, [tool]);
   // DAS cable sections on this floor (including inter-floor feeds).
   const dasCables = useMemo(() => {
@@ -3029,6 +3077,7 @@ Cancel: ${what} of the optimised design instead.`,
         // ends and bends in order (bend j is route[j + 1]), for reshaping the cable
         route,
         isTap: c.port === "tap",
+        routeMode: c.routeMode || null,
         lengthM: cableLengthM(plan, c),
         estimated: cableLengthEstimated(plan, c),
         fromName: sources.get(c.from)?.name || c.from,
@@ -3120,20 +3169,19 @@ Cancel: ${what} of the optimised design instead.`,
     portInfo,
     dasOptions,
     setDasOptions,
-    cancelCable: () => {
-      setCableFrom(null);
-      setCablePoints([]);
-      setCablePick(null);
-      setCableStartPort(null);
-    },
+    cancelCable: () => draftCable({ type: "cancel" }),
     cablePick,
     cableStartPort,
     chooseCableEnd,
     startCableAt,
     locateEquipment,
-    undoCableBend: () => setCablePoints((pts) => pts.slice(0, -1)),
+    undoCableBend: () => draftCable({ type: "undoBend" }),
+    unpickCable: () => draftCable({ type: "unpick" }),
+    routeCable,
+    cableSuggestion,
+    drawingReset,
     tool,
-    setTool,
+    setTool: switchTool,
     view,
     setView,
     plan,
@@ -3446,7 +3494,7 @@ Cancel: ${what} of the optimised design instead.`,
             <Ribbon
               workspace={workspace}
               tool={tool}
-              setTool={setTool}
+              setTool={switchTool}
               snap={snap}
               snapGrid={snapGrid}
               setSnapGrid={setSnapGrid}
@@ -3670,6 +3718,8 @@ Cancel: ${what} of the optimised design instead.`,
       </div>
       {tab === "design" && !showPlan && (
       <WorkspaceFooter
+        tool={tool}
+        onCursor={() => switchTool("select")}
         view={view}
         onViewChange={setView}
         outputBand={optOnMap && optimization.show !== "off" ? optimization.opt?.settingsUsed.band : null}

@@ -659,7 +659,10 @@ export const rfTopologyProblems = (plan) =>
  */
 export function rfCables(plan) {
   const index = portIndex(plan);
-  return index.cables.map((c) => {
+  return index.cables.map((raw) => {
+    // how the route was drawn is not an RF input: its geometry is (points)
+    // eslint-disable-next-line no-unused-vars
+    const { routeMode, ...c } = raw;
     if (c.toPort == null) return c;
     const ins = (index.ports.get(c.to) || []).filter(isIn);
     if (ins.length === 1 && ins[0].id === c.toPort) {
@@ -680,7 +683,7 @@ const uidFallback = () => `cable-${Date.now().toString(36)}-${Math.random().toSt
  * opts: cableId ("auto": 7/8" in the shaft or between floors, else 1/2"),
  * points (bends), connectors, extraM.
  */
-export function buildConnection(plan, from, to, id = uidFallback(), { cableId = "auto", points = [], connectors = 2, extraM = 0, defaultCableId = "1/2", riserCableId = "7/8" } = {}) {
+export function buildConnection(plan, from, to, id = uidFallback(), { cableId = "auto", points = [], connectors = 2, extraM = 0, defaultCableId = "1/2", riserCableId = "7/8", routeMode = null } = {}) {
   const fromPort = findPort(plan, from.componentId, from.portId);
   const start = { ...from, radioUnitId: from.radioUnitId || fromPort?.radioUnitId || null };
   const check = connectionCheck(plan, start, to, { cableId });
@@ -701,6 +704,8 @@ export function buildConnection(plan, from, to, id = uidFallback(), { cableId = 
       toPort: check.to.id,
       cableId: chosen,
       ...(points.length ? { points } : {}),
+      // how the route was drawn (direct / orthogonal / manual): presentation only
+      ...(routeMode ? { routeMode } : {}),
       extraM,
       connectors,
     },

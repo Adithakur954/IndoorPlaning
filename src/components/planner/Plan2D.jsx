@@ -30,6 +30,19 @@ import {
 import { floorAntennaMarkers } from "../../infra/cellular/floorAntennaMarkers.js";
 import { floorCableDisplay } from "../../infra/cellular/floorCableDisplay.js";
 import { dasCatalogue } from "../../infra/cellular/das.js";
+import {
+  PORT_SNAP_PX,
+  constrainPoint,
+  draftLengthM,
+  moveRouteSegment,
+  portChoices,
+  previewPath,
+  routeBends,
+  routeFlags,
+  routingMode,
+} from "../../infra/cellular/cableDrawing.js";
+import { connectorLayout, nearestPort } from "./connectorLayout.js";
+import { CableDraftChip, CablePortPicker, cableTypeLabel } from "./CableDrawingControls.jsx";
 
 const AP_FONT = 0.4;
 
@@ -168,42 +181,63 @@ const DAS_PLACING_TOOLS = ["dassource", "splitter", "coupler", "combiner", "rise
 
 
 // One connector of a DAS part or antenna while drawing a cable: a small square,
-// orange when free to connect, grey when a cable already uses it.
-function Connector({ x, z, size, free, label, side, font, stroke, chosen, onPick }) {
+// green when free and compatible, grey when used or switched off, red with a
+// cross when it cannot take this cable, orange for the cable's start. The
+// invisible hit square is sized in screen pixels (hit), so ports stay easy to
+// click at any zoom without changing the drawn equipment.
+export const CONNECTOR_COLORS = {
+  compatible: ["#16a34a", "#15803d"],
+  occupied: ["#9ca3af", "#6b7280"],
+  disabled: ["#d1d5db", "#9ca3af"],
+  incompatible: ["#dc2626", "#b91c1c"],
+  start: ["#e8790a", "#c2410c"],
+};
+function Connector({ x, z, size, hit, status, label, title, side, font, stroke, selected, onPick }) {
+  const [fill, text] = CONNECTOR_COLORS[status] || CONNECTOR_COLORS.occupied;
+  const h = Math.max(size, hit || 0);
   return (
     <g
-      className={onPick && free ? "das-end" : undefined}
+      className={onPick && status === "compatible" ? "das-end" : undefined}
+      data-port-status={status}
+      style={onPick ? { cursor: status === "compatible" || status === "start" ? "pointer" : "not-allowed" } : undefined}
       onPointerDown={
         onPick
           ? (e) => {
+              if (e.button !== 0) return;
               e.stopPropagation();
               onPick();
             }
           : undefined
       }
     >
+      {title && <title>{title}</title>}
       {/* a wider invisible square: easy to hit */}
-      {onPick && <rect x={x - size} y={z - size} width={size * 2} height={size * 2} fill="transparent" />}
+      {onPick && <rect x={x - h} y={z - h} width={h * 2} height={h * 2} fill="transparent" />}
+      {selected && <rect x={x - size * 1.05} y={z - size * 1.05} width={size * 2.1} height={size * 2.1} rx={size * 0.3} fill="none" stroke={fill} strokeWidth={stroke * 1.3} />}
       <rect
         x={x - size / 2}
         y={z - size / 2}
         width={size}
         height={size}
         rx={size * 0.15}
-        fill={chosen ? "#16a34a" : free ? "#f97316" : "#9ca3af"}
+        fill={fill}
         stroke="white"
         strokeWidth={stroke * 0.6}
       />
+      {status === "incompatible" && (
+        <path d={`M${x - size * 0.25} ${z - size * 0.25}L${x + size * 0.25} ${z + size * 0.25}M${x + size * 0.25} ${z - size * 0.25}L${x - size * 0.25} ${z + size * 0.25}`} stroke="white" strokeWidth={stroke * 0.7} pointerEvents="none" />
+      )}
       {label && (
         <text
           x={side === "left" ? x - size : side === "below" || side === "above" ? x : x + size}
           y={side === "below" ? z + size * 0.75 : side === "above" ? z - size * 0.75 : z}
           fontSize={font}
           fontWeight={700}
-          fill={chosen ? "#15803d" : free ? "#c2410c" : "#6b7280"}
+          fill={text}
           textAnchor={side === "left" ? "end" : side === "below" || side === "above" ? "middle" : "start"}
           dominantBaseline={side === "below" ? "hanging" : side === "above" ? "auto" : "middle"}
           className="plan-label"
+          pointerEvents="none"
         >
           {label}
         </text>
@@ -266,6 +300,16 @@ export default function Plan2D({
   // Cable tool: the item whose end is being chosen, and the chosen start end
   cablePick = null,
   cableStartPort = null,
+  // every confirmed bend of the cable being drawn (all floors), the DAS tool
+  // options (routing mode, cable type), and the ways out of a draft
+  cablePoints = [],
+  cableOptions = null,
+  onCableCancel,
+  onCableUnpick,
+  // the whole route of a drawn cable replaced (an orthogonal segment moved)
+  onCableRoute,
+  // bumped by the shared tool switch (Cursor, V): unfinished drawing is dropped
+  drawingReset = 0,
   // reshape a drawn cable: (cableId, "insert" | "move" | "remove", index in its bends, point)
   onCableBend,
   // walls lit while the pointer is on a button that uses them (merge, make room)
@@ -305,7 +349,10 @@ export default function Plan2D({
     // the DAS part or antenna under the pointer while drawing a cable
     [hoverId, setHoverId] = useState(null),
     // where the wall being split would be cut, under the pointer
-    [splitCursor, setSplitCursor] = useState(null);
+    [splitCursor, setSplitCursor] = useState(null),
+    // Cable tool: the pointer (snapped) and the compatible port it is pulled onto
+    [cableCursor, setCableCursor] = useState(null);
+  const root = useRef(null);
   const rooms = plan.rooms.filter((r) => r.floorId === floorId),
     doors = plan.doors.filter((d) => d.floorId === floorId),
     windows = plan.windows.filter((w) => w.floorId === floorId),
@@ -335,7 +382,22 @@ export default function Plan2D({
       setTyped("");
     }
     if (tool !== "rectangle") setRectDraft(null);
+    if (tool !== "dascable") setCableCursor(null);
   }, [tool]);
+  // the shared tool switch (footer Cursor, V, the ribbon) drops what is unfinished,
+  // even when the tool itself does not change
+  useEffect(() => {
+    if (!drawingReset) return;
+    setWallStart(null);
+    setChainStart(null);
+    setWallCursor(null);
+    setTyped("");
+    setPoly([]);
+    setPolyCursor(null);
+    setRectDraft(null);
+    setCableCursor(null);
+    setHoverId(null);
+  }, [drawingReset]);
   const rawLogs = getFloorLogs(plan, floorId);
   const floorImage = plan.images[floorId];
   // The view frames what is drawn on this floor (with a margin), so the building
@@ -411,6 +473,102 @@ export default function Plan2D({
   const apFont = Math.max(AP_FONT, 12 * mPerPx);
   const apStroke = Math.max(0.12, 2 * mPerPx);
   const displayCables = useMemo(() => floorCableDisplay(dasCables, apStroke * 4), [dasCables, apStroke]);
+  // ---- Cable tool: ports, their connectors and port snapping ------------------
+  const drawingCable = tool === "dascable";
+  // what a click on each port of each item on this floor would do (portChoices:
+  // free / used / not for this cable), relative to the cable's start
+  const cableChoices = useMemo(() => {
+    if (!drawingCable) return null;
+    return new Map(
+      plan.sources
+        .filter((s) => s.floorId === floorId && (s.kind === "das" || s.kind === "cellular"))
+        .map((s) => [s.id, portChoices(plan, s.id, cableStartPort)]),
+    );
+  }, [drawingCable, plan, floorId, cableStartPort]);
+  // the connectors as drawn: the item being picked, the start and the one under
+  // the pointer open out; each spot keeps its port
+  const cableGeometry = new Map();
+  const cableSpots = [];
+  if (cableChoices) {
+    for (const source of sources) {
+      const choices = cableChoices.get(source.id);
+      if (!choices?.length) continue;
+      const s = antennaMarkers.get(source.id) || source;
+      const picking = cablePick === s.id;
+      const big = picking || hoverId === s.id || cableFrom === s.id;
+      const k = picking ? 1.9 : big ? 1.5 : 1;
+      const endSize = apR * (picking ? 1.0 : big ? 0.75 : 0.5);
+      const layout = connectorLayout(s, choices, { apR, endSize, k, bar: big && s.kind === "das" });
+      for (const spot of layout.spots) {
+        spot.componentId = s.id;
+        spot.key = `${s.id}|${spot.choice.id}`;
+        cableSpots.push(spot);
+      }
+      cableGeometry.set(s.id, { choices, layout, big, k, endSize });
+    }
+  }
+  // a port is easy to hit at any zoom: its hit square is sized in screen pixels
+  const portHit = (PORT_SNAP_PX / 2) * mPerPx;
+  const portArgs = (spot) => ({ id: spot.componentId, port: spot.choice.id, dir: spot.choice.dir, radioUnitId: spot.choice.radioUnitId });
+  // where the cable's start connector is drawn on this floor (the item's point otherwise)
+  const startSpot = cableStartPort ? cableSpots.find((x) => x.componentId === cableStartPort.id && x.choice.id === cableStartPort.port) : null;
+  const startItem = cableFrom ? plan.sources.find((x) => x.id === cableFrom) : null;
+  const cableStart = startItem
+    ? { floorId: startItem.floorId, ...(startSpot ? { x: startSpot.x, z: startSpot.z } : { x: +startItem.x, z: +startItem.z }) }
+    : null;
+  const lastDraftPoint = (() => {
+    const last = cablePoints[cablePoints.length - 1] || cableStart;
+    return last && last.floorId === floorId ? last : null;
+  })();
+  // the preview: the routing mode shapes the last leg to the pointer or the port
+  const draftTarget = cableCursor?.spot || null;
+  const draftPath =
+    drawingCable && cableStart
+      ? previewPath({ mode: cableOptions?.routeMode, first: cableOptions?.routeFirst, start: cableStart, points: cablePoints, cursor: cableCursor, floorId })
+      : [];
+  // what the chip beside the pointer says: the start, the port it would join (or
+  // why not), the length, the cable type, the routing mode and route checks
+  const draftInfo = (() => {
+    if (!drawingCable || !cableFrom || !cableCursor || !startItem) return null;
+    const mode = routingMode(cableOptions?.routeMode);
+    const startChoice = portChoices(plan, startItem.id).find((c) => c.id === cableStartPort?.port);
+    const info = {
+      from: `${startItem.name} ${startChoice?.label || ""}`.trim(),
+      fromFloor: startItem.floorId !== floorId ? plan.floors.find((f) => f.id === startItem.floorId)?.name : null,
+      mode,
+      cable: cableTypeLabel(plan, cableOptions?.cable),
+      bends: cablePoints.length,
+      target: null,
+      flags: [],
+    };
+    const at = (x) => ({ floorId: x.floorId, x: +x.x, z: +x.z });
+    if (draftTarget) {
+      const other = plan.sources.find((x) => x.id === draftTarget.componentId);
+      const out = cableStartPort.dir === "out";
+      const fromId = out ? startItem.id : other.id;
+      const toId = out ? other.id : startItem.id;
+      const bends = routeBends(mode, at(startItem), cablePoints, at(other), { first: cableOptions?.routeFirst });
+      const points = out ? bends : [...bends].reverse();
+      info.target = { name: `${other.name} ${draftTarget.choice.label}`, ok: true };
+      info.lengthM = draftLengthM(plan, { from: fromId, to: toId, points, cableId: cableOptions?.cable === "auto" ? null : cableOptions?.cable });
+      info.flags = routeFlags(plan, { from: fromId, to: toId, points, mode });
+    } else {
+      const hoverChoice = hoverId && hoverId !== startItem.id ? cableChoices?.get(hoverId) : null;
+      if (hoverChoice && !hoverChoice.some((c) => c.status === "compatible"))
+        info.target = { name: plan.sources.find((x) => x.id === hoverId)?.name, ok: false, reason: (hoverChoice.find((c) => c.status === "incompatible") || hoverChoice[0])?.reason };
+      info.lengthM = draftLengthM(plan, { from: startItem.id, points: cablePoints, cursor: cableCursor, floorId });
+    }
+    return info;
+  })();
+  // plan metres to pixels inside the plan box (for the chip and the port picker)
+  const toScreen = (p) => {
+    const el = svg.current;
+    const box = root.current;
+    const m = el?.getScreenCTM?.();
+    if (!m || !box || !p) return null;
+    const r = box.getBoundingClientRect();
+    return { left: m.a * p.x + m.c * p.z + m.e - r.left, top: m.b * p.x + m.d * p.z + m.f - r.top };
+  };
   const grid = Number(snapGrid) > 0 ? Number(snapGrid) : 0.5;
   const onGrid = (v) => Math.round(v / grid) * grid;
   const point = (e, shouldSnap = snap) => {
@@ -455,6 +613,20 @@ export default function Plan2D({
       ortho: e.shiftKey,
       disabled: e.altKey,
     });
+  // the Cable tool's pointer: pulled onto a compatible port within a few screen
+  // pixels first (ports beat the grid); otherwise snapped like a bend (walls,
+  // equipment, grid); Shift draws straight from the last point; Alt: no snapping
+  // Over an item's body there is no pull: a click there means the item (its only
+  // port, or the picker), never a guessed port; its ports are clicked directly.
+  const cablePointAt = (e) => {
+    const raw = point(e, false);
+    const overBody = Boolean(e.target?.closest?.("[data-source-id]") && !e.target.closest("[data-port-status]"));
+    const spot = e.altKey || overBody ? null : nearestPort(cableSpots, raw, PORT_SNAP_PX * mPerPx);
+    if (spot) return { x: spot.x, z: spot.z, spot };
+    let p = equipmentPoint(raw, e, true);
+    if (e.shiftKey && cableFrom && lastDraftPoint) p = constrainPoint(lastDraftPoint, p);
+    return { x: p.x, z: p.z, spot: null };
+  };
   // the rooms the wall being drawn would create or reshape (computed on the
   // real topology engine, nothing is committed)
   const previewKey = wallStart && wallCursor ? `${wallStart.x},${wallStart.z},${wallCursor.x.toFixed(3)},${wallCursor.z.toFixed(3)}` : "";
@@ -562,6 +734,8 @@ export default function Plan2D({
     }
     // the Cable tool joins the part or antenna clicked first to the one clicked next
     if (tool === "dascable" && type === "source") {
+      if (e.button !== 0) return;
+      // its only compatible port, or the port picker (PlannerPage: resolvePortClick)
       onPlace("dascable", { id });
       return;
     }
@@ -638,6 +812,10 @@ export default function Plan2D({
     return { x: x1 + dx * t, z: z1 + dz * t };
   };
   const move = (e) => {
+    if (drawingCable && !panDrag.current && !drag.current) {
+      const c = cablePointAt(e);
+      setCableCursor((old) => (old && old.x === c.x && old.z === c.z && old.spot?.key === c.spot?.key ? old : c));
+    }
     if (tool === "wall" && !panDrag.current) {
       const c = cadPoint(e, wallStart);
       setWallCursor((old) =>
@@ -684,6 +862,12 @@ export default function Plan2D({
       // snapped like drawing (wall ends, crossings, on-wall, grid); Alt: free
       const c = cadPoint(e, null);
       onDimensionPoint?.(d.id, d.index, { x: c.x, z: c.z }, d.moved);
+      d.moved = true;
+      return;
+    }
+    if (d.type === "cable-segment") {
+      const at = equipmentPoint(point(e, false), e, true);
+      onCableRoute?.(d.cableId, moveRouteSegment(d.route, d.index, at));
       d.moved = true;
       return;
     }
@@ -770,6 +954,15 @@ export default function Plan2D({
     }
   };
   const background = (e) => {
+    if (tool === "dascable") {
+      // right-click cancels (onContextMenu); a click on or near a compatible port
+      // connects it; anywhere else it is a bend of the route
+      if (e.button !== 0) return;
+      const c = cablePointAt(e);
+      if (c.spot) onPlace("dasport", portArgs(c.spot));
+      else onPlace("dascable", { x: c.x, z: c.z });
+      return;
+    }
     if (tool === "wall") {
       // walls are drawn as a connected chain: each click ends one wall and
       // starts the next; Esc, right-click or closing the loop ends the chain
@@ -1129,7 +1322,7 @@ export default function Plan2D({
     );
   };
   return (
-    <div className="plan2d">
+    <div className="plan2d" ref={root}>
       {shown("compass") && <PlanCompass alignment={plan.alignment} />}
       {(poly.length > 0 || wallStart || tool === "rectangle" || splitTarget) && (
         <div className="plan-canvas-actions">
@@ -1191,11 +1384,19 @@ export default function Plan2D({
         onPointerMove={move}
         onPointerUp={up}
         onPointerCancel={up}
-        onPointerLeave={() => tool === "wall" && setWallCursor(null)}
+        onPointerLeave={() => {
+          if (tool === "wall") setWallCursor(null);
+          if (drawingCable) setCableCursor(null);
+        }}
         onContextMenu={(e) => {
           if (tool === "wall" && wallStart) {
             e.preventDefault();
             endChain();
+          }
+          // right-click: the unfinished cable route is dropped (completed cables stay)
+          if (drawingCable && (cableFrom || cablePick || cablePoints.length)) {
+            e.preventDefault();
+            onCableCancel?.();
           }
         }}
         onDoubleClick={(e) => {
@@ -1693,6 +1894,31 @@ export default function Plan2D({
                       if (Math.hypot(b.x - a.x, b.z - a.z) < apR * 1.5) return null;
                       const mx = (a.x + b.x) / 2,
                         mz = (a.z + b.z) / 2;
+                      // an orthogonal cable's straight run moves sideways as a whole
+                      const level = Math.abs(a.z - b.z) < 1e-6;
+                      const plumb = Math.abs(a.x - b.x) < 1e-6;
+                      if (c.routeMode === "orthogonal" && onCableRoute && (level || plumb))
+                        return (
+                          <g key={`m${i}`} className="cable-segment" style={{ cursor: level ? "ns-resize" : "ew-resize" }} onPointerDown={(e) => {
+                            if (e.button !== 0) return;
+                            e.stopPropagation();
+                            drag.current = { type: "cable-segment", cableId: c.id, index: i, route: c.route, pointer: { x: e.clientX, y: e.clientY } };
+                            svg.current.setPointerCapture(e.pointerId);
+                          }}>
+                            <title>Drag to move this run {level ? "up or down" : "left or right"}</title>
+                            <rect x={mx - apR} y={mz - apR} width={apR * 2} height={apR * 2} fill="transparent" />
+                            <rect
+                              x={mx - (level ? apR * 0.6 : apR * 0.22)}
+                              y={mz - (level ? apR * 0.22 : apR * 0.6)}
+                              width={level ? apR * 1.2 : apR * 0.44}
+                              height={level ? apR * 0.44 : apR * 1.2}
+                              rx={apR * 0.15}
+                              fill="#fff"
+                              stroke="#e8790a"
+                              strokeWidth={apStroke}
+                            />
+                          </g>
+                        );
                       return (
                         <g key={`m${i}`} className="cable-mid" onPointerDown={(e) => {
                           e.stopPropagation();
@@ -1715,8 +1941,12 @@ export default function Plan2D({
                         }} onDoubleClick={(e) => {
                           e.stopPropagation();
                           onCableBend(c.id, "remove", j);
+                        }} onContextMenu={(e) => {
+                          e.preventDefault();
+                          e.stopPropagation();
+                          onCableBend(c.id, "remove", j);
                         }}>
-                          <title>Drag to move this bend; double-click to take it out</title>
+                          <title>Drag to move this bend; double-click or right-click to take it out</title>
                           <rect x={p.x - apR * 0.8} y={p.z - apR * 0.8} width={apR * 1.6} height={apR * 1.6} fill="transparent" />
                           <rect x={p.x - apR * 0.36} y={p.z - apR * 0.36} width={apR * 0.72} height={apR * 0.72} rx={apR * 0.1} fill="#e8790a" stroke="#fff" strokeWidth={apStroke * 0.7} />
                         </g>
@@ -1727,53 +1957,47 @@ export default function Plan2D({
               </g>
             );
           })}
-        {cableDraft && (
-          <g pointerEvents="none">
+        {drawingCable && cableFrom && (
+          // the cable being drawn: from its start connector through the confirmed
+          // bends to the pointer (or the port it snaps to), shaped by the routing mode
+          <g pointerEvents="none" data-cable-preview="true">
             <polyline
-              points={[cableDraft.start, ...cableDraft.points].filter(Boolean).map((p) => `${p.x},${p.z}`).join(" ")}
+              points={draftPath.map((p) => `${p.x},${p.z}`).join(" ")}
               fill="none"
-              stroke="#e8790a"
+              stroke={draftTarget?.choice.status === "compatible" ? "#16a34a" : "#e8790a"}
               strokeWidth={apStroke * 1.4}
+              strokeLinejoin="round"
               strokeDasharray={`${apR / 1.5} ${apR / 3}`}
             />
-            {cableDraft.points.map((p, i) => (
-              <circle key={i} cx={p.x} cy={p.z} r={apR * 0.3} fill="#e8790a" />
+            {cableDraft?.points.map((p, i) => (
+              <rect key={i} x={p.x - apR * 0.3} y={p.z - apR * 0.3} width={apR * 0.6} height={apR * 0.6} fill="#e8790a" stroke="#fff" strokeWidth={apStroke * 0.5} />
             ))}
+            {cableStart?.floorId === floorId && <circle cx={cableStart.x} cy={cableStart.z} r={apR * 0.45} fill="none" stroke="#e8790a" strokeWidth={apStroke * 1.2} />}
           </g>
         )}
         {(shown("sources") ? sources : []).map((source) => {
           const s = antennaMarkers.get(source.id) || source;
           const part = ({ splitter: equipment.splitters, coupler: equipment.couplers, combiner: equipment.inline })[s.dasType]?.[s.partId];
-          const ports = tool === "dascable" ? dasPorts[s.id] : null;
+          // Cable tool: the connectors as drawn (connectorLayout.js), with what a click does
+          const geo = cableGeometry.get(s.id) || null;
+          const ports = geo ? geo.choices : null;
           // the item under the pointer and the cable's start pop out while drawing a cable
-          const picking = Boolean(ports) && cablePick === s.id;
-          const big = Boolean(ports) && (picking || hoverId === s.id || cableFrom === s.id);
+          const picking = Boolean(geo) && cablePick === s.id;
+          const big = Boolean(geo) && geo.big;
           // the item whose end is being chosen is the largest, so its ends are easy to click
-          const k = picking ? 1.9 : big ? 1.5 : 1;
-          const endSize = apR * (picking ? 1.0 : big ? 0.75 : 0.5);
-          const pick = (port, dir) => () => onPlace("dasport", { id: s.id, port, dir });
-          const isStart = (port) => cableStartPort?.id === s.id && cableStartPort.port === port;
-          // a DAS part being joined opens out into a bar: the input at its left end, the
+          const k = geo?.k || 1;
+          const endSize = geo?.endSize || 0;
+          // a DAS part being joined opens out into a bar: the inputs at its left end, the
           // outputs hanging below it (a coupler's through output at the right end)
-          const bar = big && s.kind === "das" && ports;
+          const bar = geo?.layout.bar || null;
           const showName = s.kind === "das" ? showDasNames : showWifiNames;
-          const outs = bar ? ports.ports || [] : [];
-          // a coupler's through output (or a part's only output) at the right end, in line
-          // with the input; a splitter's outputs above and below the bar in turn, each
-          // pair facing each other: 1 above, 2 below, 3 above, 4 below
-          const endOut = bar
-            ? (s.dasType === "coupler" ? outs.find((o) => o.id === "through") : outs.length === 1 ? outs[0] : null) || null
-            : null;
-          const rest = outs.filter((o) => o !== endOut);
-          const tapOnly = s.dasType === "coupler";
-          const above = tapOnly ? [] : rest.filter((_, i) => i % 2 === 0),
-            below = tapOnly ? rest : rest.filter((_, i) => i % 2 === 1);
-          const gap = endSize * 2.6;
-          const barH = apR * 1.35;
-          const barL = Math.max(apR * 5.5, apR * 3.2 + Math.max(below.length, above.length) * gap);
-          const bx = +s.x - barL / 2,
-            by = +s.z - barH / 2;
-          const sideX = (list, i) => bx + barL - apR * 0.9 - (list.length - 1 - i) * gap;
+          const above = bar?.above || [],
+            below = bar?.below || [];
+          const barL = bar?.barL || 0,
+            barH = bar?.barH || 0,
+            bx = bar?.bx || 0,
+            by = bar?.by || 0;
+          const sideX = bar?.sideX;
           const shortLabel = (label) => (s.dasType === "splitter" ? label.replace(/^Out /, "") : label);
           return (
           <g
@@ -1797,7 +2021,7 @@ export default function Plan2D({
                 <rect
                   x={bx - endSize * 1.6}
                   y={by - (above.length ? endSize * 2.5 + apFont : endSize * 1.1)}
-                  width={barL + endSize * 3.2 + (endOut ? endSize * 1.2 : 0)}
+                  width={barL + endSize * 3.2 + (bar.endOut ? endSize * 1.2 : 0)}
                   height={barH + endSize * 3.6 + apFont + (above.length ? endSize * 1.4 + apFont : 0)}
                   rx={endSize}
                   fill="#e8790a"
@@ -1865,104 +2089,26 @@ export default function Plan2D({
                 {antennaPowers[s.id].toFixed(1)} dBm
               </text>
             )}
-            {bar && (
-              // the bar's ends: orange = free, grey = used, green = the chosen start
-              <g>
-                {ports.input && (
-                  <Connector
-                    x={bx - endSize * 0.55}
-                    z={+s.z}
-                    size={endSize}
-                    free={!ports.input.used}
-                    chosen={isStart(ports.input.id)}
-                    label={ports.input.label}
-                    side="left"
-                    font={apFont * 0.85}
-                    stroke={apStroke}
-                    onPick={pick(ports.input.id, "in")}
-                  />
-                )}
-                {endOut && (
-                  <Connector
-                    x={bx + barL + endSize * 0.55}
-                    z={+s.z}
-                    size={endSize}
-                    free={!endOut.cableId}
-                    chosen={isStart(endOut.id)}
-                    label={shortLabel(endOut.label)}
-                    side="right"
-                    font={apFont * 0.85}
-                    stroke={apStroke}
-                    onPick={pick(endOut.id, "out")}
-                  />
-                )}
-                {above.map((port, i) => (
-                  <Connector
-                    key={port.id}
-                    x={sideX(above, i)}
-                    z={by - endSize * 1.4}
-                    size={endSize}
-                    free={!port.cableId}
-                    chosen={isStart(port.id)}
-                    label={shortLabel(port.label)}
-                    side="above"
-                    font={apFont * 0.85}
-                    stroke={apStroke}
-                    onPick={pick(port.id, "out")}
-                  />
-                ))}
-                {below.map((port, i) => (
-                  <Connector
-                    key={port.id}
-                    x={sideX(below, i)}
-                    z={by + barH + endSize * 1.4}
-                    size={endSize}
-                    free={!port.cableId}
-                    chosen={isStart(port.id)}
-                    label={shortLabel(port.label)}
-                    side="below"
-                    font={apFont * 0.85}
-                    stroke={apStroke}
-                    onPick={pick(port.id, "out")}
-                  />
-                ))}
-              </g>
-            )}
-            {ports && !bar && (
-              // ends: the input on the left, the outputs on the right; orange = free,
-              // grey = used, green = the chosen start. Click an end to connect it.
-              <g>
-                {ports.input && (
-                  <Connector
-                    x={+s.x - apR * k - endSize * 0.9}
-                    z={+s.z}
-                    size={endSize}
-                    free={!ports.input.used}
-                    chosen={isStart(ports.input.id)}
-                    label={big ? ports.input.label : null}
-                    side="left"
-                    font={apFont * (picking ? 1 : 0.8)}
-                    stroke={apStroke}
-                    onPick={pick(ports.input.id, "in")}
-                  />
-                )}
-                {(ports.ports || []).map((port, i) => (
-                  <Connector
-                    key={port.id}
-                    x={+s.x + apR * k + endSize * 0.9}
-                    z={+s.z + (i - (ports.ports.length - 1) / 2) * endSize * 1.5}
-                    size={endSize}
-                    free={!port.cableId}
-                    chosen={isStart(port.id)}
-                    label={big ? port.label : null}
-                    side="right"
-                    font={apFont * (picking ? 1 : 0.8)}
-                    stroke={apStroke}
-                    onPick={pick(port.id, "out")}
-                  />
-                ))}
-              </g>
-            )}
+            {geo &&
+              // green = free and compatible, grey = used / off, red = not for this cable,
+              // orange = the cable's start; the port under the pointer is ringed
+              geo.layout.spots.map((spot) => (
+                <Connector
+                  key={spot.choice.id}
+                  x={spot.x}
+                  z={spot.z}
+                  size={endSize}
+                  hit={portHit}
+                  status={spot.choice.status}
+                  selected={cableCursor?.spot?.key === spot.key}
+                  label={big ? shortLabel(spot.choice.label) : null}
+                  title={`${s.name} · ${spot.choice.label}: ${spot.choice.reason}${spot.choice.warnings?.length ? ` (check: ${spot.choice.warnings[0]})` : ""}`}
+                  side={spot.side}
+                  font={apFont * (picking ? 1 : 0.85)}
+                  stroke={apStroke}
+                  onPick={() => onPlace("dasport", portArgs(spot))}
+                />
+              ))}
           </g>
           );
         })}
@@ -2272,6 +2418,17 @@ export default function Plan2D({
             />
           </div>
         </>
+      )}
+      {draftInfo && !cablePick && <CableDraftChip info={draftInfo} at={toScreen(cableCursor)} unit={unit} />}
+      {drawingCable && cablePick && cableGeometry.get(cablePick) && (
+        <CablePortPicker
+          item={plan.sources.find((x) => x.id === cablePick)}
+          choices={cableGeometry.get(cablePick).choices}
+          starting={!cableStartPort}
+          at={toScreen(plan.sources.find((x) => x.id === cablePick))}
+          onPick={(c) => onPlace("dasport", { id: cablePick, port: c.id, dir: c.dir, radioUnitId: c.radioUnitId })}
+          onClose={() => onCableUnpick?.()}
+        />
       )}
       {heatmap && cellularMetric && predictions.length > 0 && tool === "select" && !splitTarget && (
         <PredictionTooltip key={floorId} svg={svg} cells={predictions} areas={heatAreas} metric={cellularMetric} />

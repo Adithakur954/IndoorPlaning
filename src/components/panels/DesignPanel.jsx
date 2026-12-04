@@ -142,6 +142,10 @@ export default function DesignPanel({
   setDasOptions,
   cancelCable,
   undoCableBend,
+  unpickCable,
+  cableSuggestion = null,
+  drawingReset = 0,
+  routeCable,
   portInfo = {},
   cablePick = null,
   cableStartPort = null,
@@ -151,10 +155,11 @@ export default function DesignPanel({
   onCatalogueDialogChange,
 }) {
   const unit = useMeasurementUnit();
-  // the Splitter, Coupler, Combiner, Riser and Cable tools open the "Select part" window
+  // the Splitter, Coupler, Combiner and Riser tools open the "Select part" window;
+  // the Cable tool starts drawing at once (its cable type is in the tool bar: Change…)
   const [partDialog, setPartDialog] = useState(false);
   useEffect(() => {
-    setPartDialog(Boolean(PART_TYPES[tool]));
+    setPartDialog(Boolean(PART_TYPES[tool]) && tool !== "dascable");
   }, [tool]);
   useEffect(() => {
     onCatalogueDialogChange?.(partDialog);
@@ -165,6 +170,10 @@ export default function DesignPanel({
   // walls lit on the plan while the pointer is on a button that uses them
   const [wallHighlight, setWallHighlight] = useState([]);
   useEffect(() => setWallHighlight([]), [selected]);
+  // the shared tool switch (footer Cursor, V) drops a pending wall split too
+  useEffect(() => {
+    if (drawingReset) setSplitPick(null);
+  }, [drawingReset]);
   const floorWalls = obj && selected?.type === "wall"
     ? plan.interiorWalls.filter((w) => w.floorId === obj.floorId)
     : [];
@@ -302,6 +311,9 @@ export default function DesignPanel({
               cablePick={cablePick}
               cableStartPort={cableStartPort}
               chooseCableEnd={chooseCableEnd}
+              view={view}
+              cableSuggestion={cableSuggestion}
+              startCableAt={startCableAt}
               onCableSettings={() => setPartDialog(true)}
               onPartSettings={() => setPartDialog(true)}
             />
@@ -421,6 +433,12 @@ export default function DesignPanel({
                 portInfo,
                 cablePick,
                 cableStartPort,
+                cablePoints,
+                cableOptions: dasOptions,
+                onCableCancel: cancelCable,
+                onCableUnpick: unpickCable,
+                onCableRoute: routeCable,
+                drawingReset,
                 splitWallId: splitPick,
                 onCableBend: bendCable,
                 highlightWalls: wallHighlight,
