@@ -11,6 +11,7 @@
 //   updated to the equivalent generic profiles.
 
 import { genericAntennaModelId } from "../infra/cellular/builtInAntennas.js";
+import { cleanDesignPlan, isDasItem, migrateDesignPlan } from "../infra/cellular/designPlanView.js";
 
 export const PLAN_SCHEMA_VERSION = 2;
 
@@ -101,5 +102,16 @@ export function migratePlan(input) {
   };
   if (from < 2)
     changes.push("Plan schema 1 -> 2: version stamped; no geometry changed.");
-  return { plan: out, from, to: PLAN_SCHEMA_VERSION, changes };
+  // Design Plan presentation: automatic visibility and floor-relative places
+  // (presentation only: no equipment, cable or floor is changed)
+  let result = out;
+  if (out.designPlan || (out.sources || []).some(isDasItem)) {
+    if (out.designPlan?.version !== 2) {
+      const migrated = migrateDesignPlan(out);
+      changes.push(...migrated.changes);
+      result = { ...out, designPlan: migrated.designPlan };
+    }
+    result = cleanDesignPlan(result);
+  }
+  return { plan: result, from, to: PLAN_SCHEMA_VERSION, changes };
 }

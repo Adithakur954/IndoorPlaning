@@ -78,6 +78,7 @@ import {
   topologyIssues,
 } from "../utils/geometryTopology.js";
 import { migratePlan } from "../utils/planSchema.js";
+import { cleanDesignPlan } from "../infra/cellular/designPlanView.js";
 import { parseThickness } from "../utils/wallSolids.js";
 import { applyWallConstraints, createWallConstraint } from "../utils/cadConstraints.js";
 import { copySelection, pasteClipboard } from "../utils/clipboard.js";
@@ -1408,7 +1409,8 @@ export default function PlannerPage() {
         "logs",
       ])
         next[key] = p[key].filter((x) => x.floorId !== floorId);
-      return withoutLooseCables(next);
+      // the Design Plan drops its places / hidden marks of what was deleted
+      return cleanDesignPlan(withoutLooseCables(next));
     });
     setSelected(null);
     setPanelMode("selection");

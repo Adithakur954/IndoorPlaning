@@ -84,6 +84,16 @@ export function duplicateFloor(plan, sourceFloorId, { id, name, elevation, build
       }));
     if (copies.length) next.cellular = { ...plan.cellular, cables: [...cables, ...copies] };
   }
+  // the copies keep the Design Plan places of their originals, on the new floor's band
+  // (floor-relative, so the band order does not matter; a hidden original stays hidden)
+  if (components && plan.designPlan?.version === 2) {
+    const dp = plan.designPlan;
+    const pos = { ...(dp.pos || {}) };
+    for (const [oldId, p] of Object.entries(dp.pos || {}))
+      if (ids.has(oldId) && p?.floorId === sourceFloorId) pos[ids.get(oldId)] = { ...p, floorId: id };
+    const hidden = [...(dp.hidden || []), ...(dp.hidden || []).filter((x) => ids.has(x)).map((x) => ids.get(x))];
+    next.designPlan = { ...dp, pos, hidden };
+  }
   if (image && plan.images?.[sourceFloorId]) next.images = { ...plan.images, [id]: { ...plan.images[sourceFloorId] } };
 
   next.floors = [...plan.floors, { ...source, id, name, elevation }];

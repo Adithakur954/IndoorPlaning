@@ -161,3 +161,24 @@ test("IDA export and import keep radio unit carrier assignments, power allocatio
   assert.deepEqual(stored.cellular.catalogue, plan.cellular.catalogue);
   assert.deepEqual(stored.cellular.carriers, plan.cellular.carriers);
 });
+
+test("IDA export and import keep floor-relative Design Plan places and hidden items, and reopen unchanged", async () => {
+  const { migratePlan } = await import("../src/utils/planSchema.js");
+  const plan = {
+    schemaVersion: 2, projectType: "cellular", floors: [{ id: "f0", name: "Ground", elevation: 0 }, { id: "f1", name: "First", elevation: 4 }], rooms: [],
+    sources: [
+      { id: "bts", kind: "das", dasType: "source", name: "BTS-01", floorId: "f0", x: 0, z: 0, powerDbm: {} },
+      { id: "sp", kind: "das", dasType: "splitter", partId: "s2", name: "SP-01", floorId: "f1", x: 5, z: 0 },
+      { id: "a1", kind: "cellular", name: "A1", floorId: "f1", x: 9, z: 0, antennaModelId: "builtin-omni-siso" },
+    ],
+    cellular: { carriers: [], cables: [{ id: "k1", from: "bts", to: "sp", cableId: "7/8" }, { id: "k2", from: "sp", port: "out1", to: "a1", cableId: "1/2" }] },
+    designPlan: { version: 2, pos: { sp: { floorId: "f1", x: 420, dy: 36 } }, hidden: ["a1"], hiddenCables: [], feedColors: { bts: "#112233" } },
+    savedResults: {},
+  };
+  projectStore().create({ id: "dp-project", name: "Design plan", plan, createdAt: "2026-01-01T00:00:00.000Z", updatedAt: "2026-01-02T00:00:00.000Z" });
+  const archive = await exportPortableProject("dp-project", { mode: "design-only" });
+  const imported = await importPortableProject(archive.bytes, { conflict: "new" });
+  const stored = projectStore().get(imported.project.id).plan;
+  assert.deepEqual(stored.designPlan, plan.designPlan);
+  assert.deepEqual(migratePlan(stored).plan.designPlan, plan.designPlan);
+});
