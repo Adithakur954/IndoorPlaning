@@ -20,7 +20,7 @@ import {
 import { bandEntry, bandProblems, patternFileFor } from "../../infra/cellular/antennaPattern.js";
 import { BUILT_IN_ANTENNAS } from "../../infra/cellular/builtInAntennas.js";
 import { parseCatalogue, validateAntenna, withPatternFile } from "../../infra/cellular/catalogueImport.js";
-import { AntennaFeed } from "./DasInspector.jsx";
+import { AntennaFeed, InstallationFloorField } from "./DasInspector.jsx";
 import { BUILDING_EQUIPMENT_NAMES } from "../../infra/cellular/equipmentNames.js";
 import DasOptimizer from "./DasOptimizer.jsx";
 import PredictionWorkspace from "./PredictionWorkspace.jsx";
@@ -130,6 +130,7 @@ export function CellularAntennaInspector({ plan, antenna: selected, mutate, cell
         <Field label="Power at the antenna port (dBm)" type="number" value={selected.inputPowerDbm ?? ""}
           onChange={(v) => patchAntenna({ inputPowerDbm: Number(v) })} />
       )}
+      <InstallationFloorField plan={plan} item={selected} mutate={mutate} label="Floor" />
       <Field label="Mounting height (m)" type="number" value={selected.heightM ?? ""}
         onChange={(v) => patchAntenna({ heightM: Number(v) })} />
       {selectedModel?.type !== "omni" && (

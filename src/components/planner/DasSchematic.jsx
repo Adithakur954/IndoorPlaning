@@ -1,10 +1,11 @@
 // Design plan: the DAS of a cellular project as one schematic, floor by floor
 // (top floor first). Each floor is a band; inside it the signal runs left to
 // right from the source (BTS / repeater) through couplers, splitters, combiners
-// and risers to the antennas. Nothing shows by itself: the plan holds the parts
-// added here and the parts, antennas and cables imported from the floors.
-// Parts can be dragged anywhere on it; those places are the design plan's own
-// (plan.designPlan.pos) and never move anything on the floor plans.
+// and risers to the antennas. It shows every DAS part, antenna and cable of
+// every floor by itself (designPlanView.js); parts can be hidden, never copied.
+// Dragging a part inside its floor band changes only its schematic place
+// (floor-relative, plan.designPlan.pos); dropping it on another floor's band
+// moves it to that floor (floorReassignment.js), as the floor field does.
 //
 // The design plan also stores user-selected feed colors by BTS id.
 // The parts and cables themselves are the same ones as on the floor plans.
@@ -24,7 +25,33 @@ import {
 import { buildConnection, componentPorts, withCable, withPartModel } from "../../infra/cellular/physicalPorts.js";
 import { CableEndpoints, PortManager, PortPicker } from "./PortControls.jsx";
 import { cellularOf } from "../../infra/cellular/model.js";
-import { btsNodeLines, radioUnitsOf } from "../../infra/cellular/radioUnits.js";
+import { radioUnitsOf } from "../../infra/cellular/radioUnits.js";
+import {
+  LABEL_W,
+  COL_W,
+  NODE_H,
+  NODE_W,
+  RU_LINE_H,
+  bandAt,
+  designPlanCableIds,
+  designPlanIds,
+  designPlanLayout,
+  hiddenOnDesignPlan,
+  isDasItem,
+  itemType,
+  networkBranch,
+  nodeHeight,
+  nodeLines,
+  schematicDrop,
+  withDesignPlanVisibility,
+  withSchematicPosition,
+  cleanDesignPlan,
+} from "../../infra/cellular/designPlanView.js";
+import { placementStatus, reassignFloor } from "../../infra/cellular/floorReassignment.js";
+import { downstreamOf } from "../../infra/cellular/designPlanView.js";
+import { DesignPlanFilters, DropIndicator } from "./DesignPlanControls.jsx";
+
+export { designPlanIds, designPlanCableIds };
 import BtsConfigPanel from "./BtsConfigPanel.jsx";
 import { RfCableSignals, RfComponentSignals, RfFilterBar } from "./RfSignalInspector.jsx";
 import { rfSignalFlow } from "../../infra/cellular/rfSignals.js";
@@ -35,27 +62,13 @@ import { symbolPart } from "../../infra/cellular/editorSymbols.js";
 import { exportDesignPlan } from "../../infra/cellular/designPlanExport.js";
 import { BUILDING_EQUIPMENT_NAMES } from "../../infra/cellular/equipmentNames.js";
 import {
-  SHAFT_LANE_SPACING,
   SHAFT_LANE_START,
   schematicFeeds,
   schematicTrace,
   schematicWireLanes,
 } from "../../infra/cellular/schematicWires.js";
 
-const COL_W = 210;
-const NODE_W = 140;
-const NODE_H = 46;
-const ROW_H = 76;
-const BAND_PAD = 18;
-const LABEL_W = 132;
 const GRID = 4; // a dragged part lands on this grid (px)
-// A BTS box grows to list its radio units (at most five lines, then "+N more").
-const RU_LINE_H = 13;
-const nodeLines = (s) => (s.kind === "das" && s.dasType === "source" ? btsNodeLines(s) : []);
-const nodeHeight = (s) => {
-  const lines = nodeLines(s).length;
-  return lines ? NODE_H + 4 + lines * RU_LINE_H : NODE_H;
-};
 const validFeedColor = (color) => /^#[0-9a-f]{6}$/i.test(color);
 
 const TYPE_COLOR = {
@@ -103,136 +116,10 @@ function floorCentre(plan, floorId) {
   return { x: (Math.min(...xs) + Math.max(...xs)) / 2, z: (Math.min(...zs) + Math.max(...zs)) / 2 };
 }
 
-// DAS parts and antennas (the items a design plan can show)
-const isDasItem = (s) => s.kind === "das" || s.kind === "cellular";
-const itemType = (s) => (s.kind === "cellular" ? "antenna" : s.dasType);
-
-// the part and antenna ids on the design plan (ones whose item was deleted drop out)
-export function designPlanIds(plan) {
-  const ids = new Set(plan?.designPlan?.ids || []);
-  return new Set((plan?.sources || []).filter((s) => isDasItem(s) && ids.has(s.id)).map((s) => s.id));
-}
-
-// the cable ids on the design plan: imported (or drawn here) and with both ends on it.
-// A plan saved before cables were imported one by one shows every cable between its parts.
-export function designPlanCableIds(plan, shown = designPlanIds(plan)) {
-  const cables = cellularOf(plan).cables.filter((c) => shown.has(c.from) && shown.has(c.to));
-  const kept = plan?.designPlan?.cableIds;
-  if (!Array.isArray(kept)) return new Set(cables.map((c) => c.id));
-  const ids = new Set(kept);
-  return new Set(cables.filter((c) => ids.has(c.id)).map((c) => c.id));
-}
-
-// the plan with parts / cables put on (or taken off) the design plan
-function withDesignPlan(p, { add = [], remove = [], addCables = [], removeCables = [] } = {}) {
-  const dp = p.designPlan || {};
-  const ids = new Set(dp.ids || []);
-  // the first change to the cables keeps the ones shown so far
-  const cableIds = new Set(Array.isArray(dp.cableIds) ? dp.cableIds : designPlanCableIds(p));
-  const pos = { ...(dp.pos || {}) };
-  for (const id of add) ids.add(id);
-  for (const id of remove) {
-    ids.delete(id);
-    delete pos[id];
-  }
-  for (const id of addCables) cableIds.add(id);
-  for (const id of removeCables) cableIds.delete(id);
-  return { ...p, designPlan: { ...dp, ids: [...ids], cableIds: [...cableIds], pos } };
-}
-
 const TYPE_ORDER = { source: 0, riser: 1, coupler: 2, combiner: 3, splitter: 4, antenna: 5 };
 const typeName = (s) => (s.kind === "cellular" ? "Antenna" : DAS_TYPES[s.dasType]?.label || "Part");
 const byTypeThenName = (a, b) =>
   (TYPE_ORDER[itemType(a)] ?? 9) - (TYPE_ORDER[itemType(b)] ?? 9) || String(a.name).localeCompare(String(b.name), undefined, { numeric: true });
-
-// Where each part sits when it has not been dragged: floor bands, the signal left to right.
-function layout(plan, shown, shownCables) {
-  const cables = cellularOf(plan).cables.filter((c) => shownCables.has(c.id));
-  const items = (plan.sources || []).filter((s) => isDasItem(s) && shown.has(s.id));
-  const byId = new Map(items.map((s) => [s.id, s]));
-  const children = new Map();
-  const parent = new Map();
-  for (const c of cables) {
-    if (!byId.has(c.from) || !byId.has(c.to)) continue;
-    if (!children.has(c.from)) children.set(c.from, []);
-    children.get(c.from).push(c);
-    parent.set(c.to, c.from);
-  }
-  // depth from the top of each tree (a source, or a part not fed yet)
-  const depth = new Map();
-  const roots = items.filter((s) => !parent.has(s.id));
-  roots.sort((a, b) => (a.dasType === "source" ? -1 : 0) - (b.dasType === "source" ? -1 : 0));
-  const order = [];
-  const visit = (id, d) => {
-    if (depth.has(id)) return;
-    depth.set(id, d);
-    order.push(id);
-    for (const c of children.get(id) || []) visit(c.to, d + 1);
-  };
-  for (const r of roots) visit(r.id, r.kind === "cellular" ? 1 : 0);
-  for (const s of items) visit(s.id, 0); // anything left (should not happen: no loops)
-
-  const shaftLanesByDepth = new Map();
-  let columnWidth = COL_W;
-  for (const cable of cables) {
-    if (byId.get(cable.from).floorId === byId.get(cable.to).floorId) continue;
-    const column = depth.get(cable.from);
-    const lanes = (shaftLanesByDepth.get(column) || 0) + 1;
-    shaftLanesByDepth.set(column, lanes);
-    columnWidth = Math.max(columnWidth, NODE_W + SHAFT_LANE_START + lanes * SHAFT_LANE_SPACING + 20);
-  }
-
-  // rows per floor: a node sits on the row of its first child on the same floor, else on a new row
-  const floors = [...plan.floors].sort((a, b) => (+b.elevation || 0) - (+a.elevation || 0));
-  const nextRow = new Map(floors.map((f) => [f.id, 0]));
-  const row = new Map();
-  const taken = new Set();
-  const place = (id) => {
-    if (row.has(id)) return;
-    const s = byId.get(id);
-    for (const c of children.get(id) || []) place(c.to);
-    const same = (children.get(id) || []).find((c) => byId.get(c.to)?.floorId === s.floorId && !taken.has(c.to));
-    if (same) {
-      row.set(id, row.get(same.to));
-      taken.add(same.to);
-    } else {
-      const r = nextRow.get(s.floorId) ?? 0;
-      nextRow.set(s.floorId, r + 1);
-      row.set(id, r);
-    }
-    // a tall BTS (radio unit lines) keeps the rows under it free
-    const span = Math.ceil((nodeHeight(s) + (ROW_H - NODE_H)) / ROW_H);
-    if (span > 1) nextRow.set(s.floorId, Math.max(nextRow.get(s.floorId) ?? 0, row.get(id) + span));
-  };
-  for (const id of order) place(id);
-
-  let y = 0;
-  const bands = floors.map((f) => {
-    const rows = Math.max(1, nextRow.get(f.id) || 0);
-    const band = { floor: f, y, h: rows * ROW_H + BAND_PAD * 2 };
-    y += band.h;
-    return band;
-  });
-  const bandOf = new Map(bands.map((b) => [b.floor.id, b]));
-  const auto = new Map();
-  for (const s of items) {
-    const b = bandOf.get(s.floorId);
-    if (!b) continue;
-    auto.set(s.id, {
-      x: LABEL_W + 24 + (depth.get(s.id) || 0) * columnWidth,
-      y: b.y + BAND_PAD + row.get(s.id) * ROW_H + (ROW_H - NODE_H) / 2,
-    });
-  }
-  // a part dragged on the design plan keeps its own place
-  const saved = plan.designPlan?.pos || {};
-  const pos = new Map();
-  for (const [id, p] of auto) {
-    const s = saved[id];
-    pos.set(id, s && Number.isFinite(+s.x) && Number.isFinite(+s.y) ? { x: +s.x, y: +s.y } : p);
-  }
-  const edges = cables.filter((c) => pos.has(c.from) && pos.has(c.to));
-  return { items: items.filter((s) => pos.has(s.id)), pos, bands, edges, height: Math.max(y, 120) };
-}
 
 // The route of a cable between two boxes: out of the right side of the first,
 // into the left side of the second (round the back when the second is to the left).
@@ -259,9 +146,10 @@ function modelName(s, catalogue) {
   return group?.[s.partId]?.name || "";
 }
 
-// Import: floors on the left (all, or one), the floor's BTS, risers, couplers,
+// Show hidden: floors on the left (all, or one), the floor's BTS, risers, couplers,
 // splitters, combiners, antennas and cables on the right (all, or one type).
-// The ticked ones go onto the design plan; a cable brings its two ends with it.
+// Everything is on the Design Plan unless hidden there; the ticked hidden ones
+// are shown again; a cable brings its two ends with it.
 export function ImportDialog({ plan, shown, shownCables, catalogue, budget, startFloorId, onImport, onClose }) {
   const floors = useMemo(() => [...plan.floors].sort((a, b) => (+b.elevation || 0) - (+a.elevation || 0)), [plan.floors]);
   const [view, setView] = useState(floors.some((f) => f.id === startFloorId) ? startFloorId : "all");
@@ -314,9 +202,9 @@ export function ImportDialog({ plan, shown, shownCables, catalogue, budget, star
 
   return (
     <div className="das-import-overlay" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
-      <div className="das-import-dialog" role="dialog" aria-modal="true" aria-label="Import to the design plan">
+      <div className="das-import-dialog" role="dialog" aria-modal="true" aria-label="Show hidden equipment">
         <header>
-          <strong>Import to the design plan</strong>
+          <strong>Show hidden equipment on the Design Plan</strong>
           <button type="button" aria-label="Close" onClick={onClose}>
             ×
           </button>
@@ -329,7 +217,7 @@ export function ImportDialog({ plan, shown, shownCables, catalogue, budget, star
               return (
                 <button key={f.id} type="button" className={view === f.id ? "active" : ""} onClick={() => setView(f.id)}>
                   <span>{f.name}</span>
-                  <small title={`${left} not on the design plan, ${list.length} in all`}>
+                  <small title={`${left} hidden, ${list.length} in all`}>
                     {left}/{list.length}
                   </small>
                 </button>
@@ -404,12 +292,12 @@ export function ImportDialog({ plan, shown, shownCables, catalogue, budget, star
           </section>
         </div>
         <footer>
-          <span className="das-import-hint">A cable brings its two ends with it.</span>
+          <span className="das-import-hint">Hidden items are still on their floors and in every calculation. A cable brings its two ends with it.</span>
           <button type="button" onClick={onClose}>
             Cancel
           </button>
           <button type="button" className="primary" disabled={!ticked.size} onClick={importTicked}>
-            Import{ticked.size ? ` ${ticked.size}` : ""}
+            Show{ticked.size ? ` ${ticked.size}` : ""}
           </button>
         </footer>
       </div>
@@ -430,7 +318,11 @@ export default function DasSchematic({ plan, mutate, uid, carrier, budget, onOpe
   const [rfMode, setRfMode] = useState(false);
   const [rfChoice, setRfFilter] = useState(RF_FILTER_ALL);
   const [rfLabels, setRfLabels] = useState(false);
-  const flow = useMemo(() => (rfMode ? rfSignalFlow(plan) : null), [rfMode, plan]);
+  // presentation filters: they change what is drawn, never the network or its calculations
+  const [filter, setFilter] = useState({ floorId: "all", type: "all", btsId: "all", signal: "all", branch: false });
+  // the evaluated network (memoised per RF input): filters and the RF inspection mode
+  const signalFlow = useMemo(() => rfSignalFlow(plan), [plan]);
+  const flow = rfMode ? signalFlow : null;
   const rfOptions = useMemo(() => (flow ? rfFilterOptions(plan, flow) : []), [flow, plan]);
   const rfFilter = rfOptions.some((o) => o.value === rfChoice) ? rfChoice : RF_FILTER_ALL;
   const rf = useMemo(() => (flow ? rfHighlight(flow, rfFilter) : null), [flow, rfFilter]);
@@ -439,10 +331,35 @@ export default function DasSchematic({ plan, mutate, uid, carrier, budget, onOpe
   const options = Object.fromEntries(["splitter", "coupler", "combiner"].map((type) =>
     [type, dasPlacementModel(plan, type, chosenOptions[type])],
   ));
+  // every DAS item and cable of the project, minus the ones hidden here
   const shown = useMemo(() => designPlanIds(plan), [plan]);
   const shownCables = useMemo(() => designPlanCableIds(plan, shown), [plan, shown]);
-  const { items, pos, bands, edges, height } = useMemo(() => layout(plan, shown, shownCables), [plan, shown, shownCables]);
+  const branchOf = filter.branch && selected?.type === "part" ? selected.id : null;
+  const visible = useMemo(() => {
+    let ids = [...shown];
+    const byId = new Map(plan.sources.map((s) => [s.id, s]));
+    if (filter.floorId !== "all") ids = ids.filter((id) => byId.get(id)?.floorId === filter.floorId);
+    if (filter.type !== "all") ids = ids.filter((id) => itemType(byId.get(id)) === filter.type);
+    if (filter.btsId !== "all") {
+      const fed = downstreamOf(plan, [filter.btsId]);
+      ids = ids.filter((id) => fed.has(id));
+    }
+    if (filter.signal !== "all") {
+      const on = rfHighlight(signalFlow, filter.signal).componentIds;
+      ids = ids.filter((id) => on.has(id));
+    }
+    if (branchOf) {
+      const branch = networkBranch(plan, branchOf);
+      ids = ids.filter((id) => branch.has(id));
+    }
+    const set = new Set(ids);
+    const cables = cellularOf(plan).cables.filter((c) => shownCables.has(c.id) && set.has(c.from) && set.has(c.to));
+    return { ids: set, cables: new Set(cables.map((c) => c.id)) };
+  }, [plan, shown, shownCables, filter, signalFlow, branchOf]);
+  const filtered = visible.ids.size < shown.size;
+  const { items, pos, bands, edges, height } = useMemo(() => designPlanLayout(plan, visible.ids, visible.cables), [plan, visible]);
   const { feeds, nodeFeeds, cableFeeds } = useMemo(() => schematicFeeds(plan.sources, cellularOf(plan).cables), [plan.sources, plan.cellular]);
+  const signalOptions = useMemo(() => rfFilterOptions(plan, signalFlow), [signalFlow, plan]);
   const [importOpen, setImportOpen] = useState(false);
   const [exportBusy, setExportBusy] = useState(false);
   const schematicSvgRef = useRef(null);
@@ -460,27 +377,40 @@ export default function DasSchematic({ plan, mutate, uid, carrier, budget, onOpe
       setExportBusy(false);
     }
   };
-  const notShown =
-    (plan.sources || []).filter((s) => isDasItem(s) && !shown.has(s.id)).length +
-    cellularOf(plan).cables.filter((c) => !shownCables.has(c.id)).length;
+  const hidden = hiddenOnDesignPlan(plan);
+  const notShown = hidden.items.length + hidden.cables.length;
+  // hidden items and cables shown again (a cable brings its two ends)
   const importItems = (parts, cables) => {
     const all = cellularOf(plan).cables;
-    // a cable comes with its two ends
     const ends = cables.flatMap((id) => {
       const c = all.find((x) => x.id === id);
       return c ? [c.from, c.to] : [];
     });
-    if (parts.length || cables.length) mutate((p) => withDesignPlan(p, { add: [...parts, ...ends], addCables: cables }));
+    if (parts.length || cables.length) mutate((p) => withDesignPlanVisibility(p, { show: [...parts, ...ends], showCables: cables }));
     setImportOpen(false);
   };
+  const showAll = () => mutate((p) => withDesignPlanVisibility(p, { showAll: true }));
   const powers = budget;
   const floorName = (id) => plan.floors.find((f) => f.id === id)?.name || "?";
   const addTo = plan.floors.some((f) => f.id === addFloorId) ? addFloorId : plan.floors[0]?.id;
 
-  // ---- dragging a part: only its place on the design plan changes
+  // ---- dragging a part: inside its floor band only its schematic place changes;
+  // dropped on another floor's band it moves to that floor (one undo step)
   const [drag, setDrag] = useState(null); // { id, sx, sy, ox, oy, x, y, moved }
   const dragRef = useRef(null); // the same, for the window listeners
   const justDragged = useRef(false);
+  // items whose plan position is not on their floor's geometry (e.g. after a floor move)
+  const misplaced = useMemo(() => {
+    const out = new Map();
+    for (const s of plan.sources || []) {
+      if (!isDasItem(s)) continue;
+      const p = placementStatus(plan, s);
+      if (p.status === "outside") out.set(s.id, p.text);
+    }
+    return out;
+  }, [plan]);
+  const dragItem = drag?.moved ? plan.sources.find((s) => s.id === drag.id) : null;
+  const dragBand = dragItem ? bandAt(bands, drag.y, nodeHeight(dragItem)) : null;
   const posOf = (id) => (drag?.id === id && drag.moved ? { x: drag.x, y: drag.y } : pos.get(id));
   useEffect(() => {
     if (!drag) return undefined;
@@ -500,10 +430,11 @@ export default function DasSchematic({ plan, mutate, uid, carrier, budget, onOpe
       setDrag(null);
       if (!d?.moved) return;
       justDragged.current = true;
-      mutate((p) => {
-        const dp = p.designPlan || {};
-        return { ...p, designPlan: { ...dp, pos: { ...(dp.pos || {}), [d.id]: { x: d.x, y: d.y } } } };
-      });
+      const item = plan.sources.find((s) => s.id === d.id);
+      const drop = item && schematicDrop(bandsRef.current, item, d.x, d.y);
+      if (!drop) return;
+      if (drop.floorId === item.floorId) mutate((p) => withSchematicPosition(p, d.id, drop));
+      else moveToFloor(d.id, drop.floorId, { x: drop.x, dy: drop.dy });
       setSelected({ type: "part", id: d.id });
     };
     window.addEventListener("pointermove", move);
@@ -517,6 +448,21 @@ export default function DasSchematic({ plan, mutate, uid, carrier, budget, onOpe
     // the listeners live as long as one drag; its values are read from dragRef
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [drag?.id]);
+  const bandsRef = useRef(bands);
+  bandsRef.current = bands;
+  // the one way an item changes floor here (drag and the floor field)
+  const moveToFloor = (id, floorId, schematic) => {
+    const r = reassignFloor(plan, id, floorId, { schematic });
+    if (r.problem) {
+      setMessage?.(r.problem);
+      return;
+    }
+    mutate((p) => reassignFloor(p, id, floorId, { schematic }).plan);
+    if (r.changed) {
+      const name = nameOf(id);
+      setMessage?.(`${name} moved to ${floorName(floorId)}${r.cableIds.length ? `; ${r.cableIds.length} cable${r.cableIds.length === 1 ? "" : "s"} kept, lengths and RF recalculated` : ""}.${r.warnings.length ? ` Check: ${r.warnings.slice(0, 2).join(" ")}` : ""} Undo moves it back.`);
+    }
+  };
   const startDrag = (e, id) => {
     justDragged.current = false;
     if (e.button !== 0 || connect) return;
@@ -526,10 +472,11 @@ export default function DasSchematic({ plan, mutate, uid, carrier, budget, onOpe
     dragRef.current = { id, sx: e.clientX, sy: e.clientY, ox: p.x, oy: p.y, x: p.x, y: p.y, moved: false };
     setDrag(dragRef.current);
   };
+  // schematic places only: installation floors and floor plan positions never change
   const autoArrange = () => {
     if (!Object.keys(plan.designPlan?.pos || {}).length) return;
     mutate((p) => ({ ...p, designPlan: { ...(p.designPlan || {}), pos: {} } }));
-    setMessage?.("Design plan arranged by floor again. Undo puts the parts back where you dragged them.");
+    setMessage?.("Design plan arranged by floor again (floors and floor plan positions unchanged). Undo puts the parts back where you dragged them.");
   };
 
   const addPart = (dasType) => {
@@ -540,7 +487,7 @@ export default function DasSchematic({ plan, mutate, uid, carrier, budget, onOpe
     const part = newDasPart(plan, dasType, addTo, { x: at.x + (n % 5) * 1.5, z: at.z + Math.floor(n / 5) * 1.5 }, uid(), {
       partId: options[dasType],
     });
-    mutate((p) => withDesignPlan({ ...p, sources: [...p.sources, part] }, { add: [part.id] }));
+    mutate((p) => ({ ...p, sources: [...p.sources, part] }));
     setSelected({ type: "part", id: part.id });
     setMessage?.(`${part.name} added to ${floorName(addTo)}. Move it to its place on the floor plan when ready.`);
   };
@@ -564,7 +511,7 @@ export default function DasSchematic({ plan, mutate, uid, carrier, budget, onOpe
       return;
     }
     const c = built.cable;
-    mutate((p) => withDesignPlan(withCable(p, c), { addCables: [c.id] }));
+    mutate((p) => withCable(p, c));
     setSelected({ type: "cable", id: c.id });
     if (built.check.warnings.length) setMessage?.(`Cable added. Check: ${built.check.warnings.slice(0, 2).join(" ")}`);
   };
@@ -626,23 +573,28 @@ export default function DasSchematic({ plan, mutate, uid, carrier, budget, onOpe
       const cur = cellularOf(p);
       return { ...p, cellular: { ...(p.cellular || {}), ...cur, cables: cur.cables.map((c) => (c.id === id ? { ...c, ...patch } : c)) } };
     });
+  // deletes from the project (both views, the network and the calculations), after confirmation
   const removeSelected = () => {
     if (!selected) return;
-    if (selected.type === "cable")
+    if (selected.type === "cable") {
+      const c = cellularOf(plan).cables.find((x) => x.id === selected.id);
+      if (!c || !window.confirm(`Delete the cable ${nameOf(c.from)} → ${nameOf(c.to)} from the project? It is removed from the floor plan too.`)) return;
       mutate((p) => {
         const cur = cellularOf(p);
-        return withDesignPlan(
-          { ...p, cellular: { ...(p.cellular || {}), ...cur, cables: cur.cables.filter((c) => c.id !== selected.id) } },
-          { removeCables: [selected.id] },
-        );
+        return cleanDesignPlan({ ...p, cellular: { ...(p.cellular || {}), ...cur, cables: cur.cables.filter((x) => x.id !== selected.id) } });
       });
-    else mutate((p) => withDesignPlan(withoutLooseCables({ ...p, sources: p.sources.filter((s) => s.id !== selected.id) }), { remove: [selected.id] }));
+    } else {
+      const n = cellularOf(plan).cables.filter((c) => c.from === selected.id || c.to === selected.id).length;
+      if (!window.confirm(`Delete ${nameOf(selected.id)} from the project? It is removed from ${floorName(plan.sources.find((s) => s.id === selected.id)?.floorId)}${n ? ` with its ${n} cable${n === 1 ? "" : "s"}` : ""}. Use "Hide from Design Plan" to keep it.`)) return;
+      mutate((p) => cleanDesignPlan(withoutLooseCables({ ...p, sources: p.sources.filter((s) => s.id !== selected.id) })));
+    }
     setSelected(null);
   };
-  // takes the part or cable off the design plan only: it stays on the floor plan
+  // takes the part or cable off the Design Plan only: it stays in the project, on its floor and in every calculation
   const hideSelected = () => {
     if (!selected) return;
-    mutate((p) => withDesignPlan(p, selected.type === "cable" ? { removeCables: [selected.id] } : { remove: [selected.id] }));
+    mutate((p) => withDesignPlanVisibility(p, selected.type === "cable" ? { hideCables: [selected.id] } : { hide: [selected.id] }));
+    setMessage?.("Hidden from the Design Plan only; it is still on its floor plan and in the calculations. \"Show all\" brings it back.");
     setSelected(null);
   };
 
@@ -758,9 +710,6 @@ export default function DasSchematic({ plan, mutate, uid, carrier, budget, onOpe
           <i style={{ background: TYPE_COLOR.riser }} /> Shaft
         </button>
         <span className="das-schematic-sep" />
-        <button type="button" onClick={() => setImportOpen(true)} title="Choose parts, antennas and cables from the floors to show on the design plan">
-          ⇩ Import{notShown ? ` (${notShown})` : ""}
-        </button>
         <button
           type="button"
           className={connect ? "active" : ""}
@@ -801,6 +750,18 @@ export default function DasSchematic({ plan, mutate, uid, carrier, budget, onOpe
         <span className="das-schematic-band">{carrier ? `Power at ${carrier.name || carrier.band || "band"}` : "Choose a band in Prediction to see powers"}</span>
       </div>
 
+      <DesignPlanFilters
+        plan={plan}
+        filter={filter}
+        onFilter={setFilter}
+        signalOptions={signalOptions}
+        hiddenCount={notShown}
+        onShowHidden={() => setImportOpen(true)}
+        onShowAll={showAll}
+        filtered={filtered}
+        canBranch={selected?.type === "part"}
+      />
+      {dragItem && <DropIndicator name={dragItem.name || "Part"} from={plan.floors.find((f) => f.id === dragItem.floorId)} to={dragBand?.floor} />}
       {rfMode && (
         <RfFilterBar options={rfOptions} filter={rfFilter} onFilter={setRfFilter} labels={rfLabels} onLabels={setRfLabels} issues={rfIssues} />
       )}
@@ -862,6 +823,11 @@ export default function DasSchematic({ plan, mutate, uid, carrier, budget, onOpe
             {bands.map((b, i) => (
               <g key={b.floor.id}>
                 <rect x={0} y={b.y} width={width} height={b.h} fill={i % 2 ? "#f7faf9" : "#fff"} />
+                {dragBand?.floor.id === b.floor.id && (
+                  <rect x={1} y={b.y + 1} width={width - 2} height={b.h - 2} rx={4} pointerEvents="none"
+                    className={dragBand.floor.id === dragItem.floorId ? "fill-success-soft stroke-success" : "fill-warning-soft stroke-warning"}
+                    strokeWidth={2} strokeDasharray={dragBand.floor.id === dragItem.floorId ? undefined : "8 4"} />
+                )}
                 <line x1={0} x2={width} y1={b.y + b.h} y2={b.y + b.h} stroke="#dce7e2" />
                 <text x={14} y={b.y + 26} className="das-band-name">
                   {b.floor.name}
@@ -962,6 +928,13 @@ export default function DasSchematic({ plan, mutate, uid, carrier, budget, onOpe
                       {line.text.length > 24 ? `${line.text.slice(0, 23)}…` : line.text}
                     </text>
                   ))}
+                  {misplaced.has(s.id) && (
+                    <g className="text-warning-strong">
+                      <title>{misplaced.get(s.id)}</title>
+                      <circle cx={NODE_W - 10} cy={10} r={7} className="fill-warning-soft stroke-warning" strokeWidth={1.4} />
+                      <text x={NODE_W - 10} y={14} textAnchor="middle" className="fill-warning-strong text-[11px] font-bold">!</text>
+                    </g>
+                  )}
                   {pw != null && (
                     <text x={NODE_W / 2} y={h + 13} textAnchor="middle" className="das-node-power">
                       {fmt(pw)}
@@ -1044,7 +1017,7 @@ export default function DasSchematic({ plan, mutate, uid, carrier, budget, onOpe
                 )}
                 <label>
                   {part.dasType === "source" ? "Installation floor" : "Floor"}
-                  <select value={part.floorId} onChange={(e) => updatePart(part.id, { floorId: e.target.value })}>
+                  <select value={part.floorId} onChange={(e) => moveToFloor(part.id, e.target.value)}>
                     {plan.floors.map((f) => (
                       <option key={f.id} value={f.id}>
                         {f.name}
@@ -1052,6 +1025,11 @@ export default function DasSchematic({ plan, mutate, uid, carrier, budget, onOpe
                     ))}
                   </select>
                 </label>
+                {misplaced.has(part.id) && (
+                  <p className="m-0 rounded-control border border-warning bg-warning-soft p-1.5 text-ui-sm text-warning-strong" role="status">
+                    Needs placement: {misplaced.get(part.id)}. Use <strong>Show on floor</strong> and drag it to its place.
+                  </p>
+                )}
                 {powerAt(part) != null && <p className="das-inspector-note">{part.kind === "cellular" ? "Port power" : "Input"}: {fmt(powerAt(part))}</p>}
                 {flow && <RfComponentSignals plan={plan} flow={flow} componentId={part.id} filter={rfFilter} />}
                 <PortManager
@@ -1070,8 +1048,8 @@ export default function DasSchematic({ plan, mutate, uid, carrier, budget, onOpe
                   <button type="button" onClick={() => onOpenFloor?.(part.floorId, part.id)}>
                     Show on floor
                   </button>
-                  <button type="button" onClick={hideSelected} title="Take it off the design plan; it stays on its floor plan">
-                    Remove from plan
+                  <button type="button" onClick={hideSelected} title="Take it off the Design Plan only; it stays in the project, on its floor plan and in the calculations">
+                    Hide from Design Plan
                   </button>
                   <button type="button" className="danger" onClick={removeSelected}>
                     Delete
@@ -1110,8 +1088,8 @@ export default function DasSchematic({ plan, mutate, uid, carrier, budget, onOpe
                   })()}
                 {flow && <RfCableSignals plan={plan} flow={flow} cableId={cable.id} filter={rfFilter} />}
                 <div className="das-inspector-actions">
-                  <button type="button" onClick={hideSelected} title="Take it off the design plan; it stays on the floor plan">
-                    Remove from plan
+                  <button type="button" onClick={hideSelected} title="Take it off the Design Plan only; it stays in the project and on the floor plan">
+                    Hide from Design Plan
                   </button>
                   <button type="button" className="danger" onClick={removeSelected}>
                     Delete cable

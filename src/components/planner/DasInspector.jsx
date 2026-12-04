@@ -20,10 +20,40 @@ import {
   portsOf,
 } from "../../infra/cellular/das.js";
 import { componentPorts, withPartModel } from "../../infra/cellular/physicalPorts.js";
+import { placementStatus, reassignFloor } from "../../infra/cellular/floorReassignment.js";
 
 const fmt = (v, d = 1) => (Number.isFinite(v) ? v.toFixed(d) : "–");
 // where the loss values come from (engine/catalogue.js)
 const sourceNote = (entry) => (entry?.source ? <p className="hint">Values: {entry.source}.</p> : null);
+
+/**
+ * The installation floor of a DAS part or antenna. Changing it moves the item
+ * to that floor (same id, ports, cables; Design Plan band follows), through the
+ * same floorReassignment.js function as dragging on the Design Plan.
+ */
+export function InstallationFloorField({ plan, item, mutate, label = "Installation floor" }) {
+  const [note, setNote] = React.useState("");
+  const floors = [...(plan.floors || [])].sort((a, b) => (+b.elevation || 0) - (+a.elevation || 0));
+  const placement = placementStatus(plan, item);
+  const move = (floorId) => {
+    const r = reassignFloor(plan, item.id, floorId);
+    if (r.problem) return setNote(r.problem);
+    mutate((p) => reassignFloor(p, item.id, floorId).plan);
+    setNote(r.changed ? `Moved to ${floors.find((f) => f.id === floorId)?.name}; cables kept, lengths and RF recalculated.${r.warnings.length ? ` Check: ${r.warnings.join(" ")}` : ""}` : "");
+  };
+  return (
+    <div className="grid gap-1">
+      <Field label={label} value={item.floorId} options={floors.map((f) => f.id)}
+        optionLabels={Object.fromEntries(floors.map((f) => [f.id, f.name]))} onChange={move} />
+      {placement.status === "outside" && (
+        <p className="m-0 rounded-control border border-warning bg-warning-soft p-1.5 text-ui-sm text-warning-strong" role="status">
+          Needs placement: {placement.text}.
+        </p>
+      )}
+      {note && <p className="m-0 text-ui-sm text-text-secondary" role="status">{note}</p>}
+    </div>
+  );
+}
 
 const activeCarrier = (plan, cellular) => cellularOf(plan).carriers.find((x) => x.id === cellular?.carrierId) || null;
 
@@ -50,6 +80,7 @@ export function DasPartInspector({ plan, part, mutate, cellular, onConnectPort, 
   const model = choices.find((item) => item.id === part.partId);
   return (
     <div className="inspector-fields">
+      <InstallationFloorField plan={plan} item={part} mutate={mutate} label={part.dasType === "source" ? "Installation floor" : "Floor"} />
       <p className="hint">
         <strong>{DAS_TYPES[part.dasType]?.label}</strong>
         {input ? ` · fed from ${name(input.from)}` : part.dasType === "source" ? "" : " · not connected yet"}
