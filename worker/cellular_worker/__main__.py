@@ -15,6 +15,8 @@ def main(argv=None) -> int:
     parser.add_argument("job", nargs="?")
     parser.add_argument("--model-version", action="store_true")
     parser.add_argument("--das-budget", action="store_true")
+    parser.add_argument("--rf-signal-flow", action="store_true",
+                        help="evaluate rf-signal-flow contracts from stdin (cross-engine checks)")
     args = parser.parse_args(argv)
     if args.model_version:
         from .version import model_info
@@ -23,6 +25,11 @@ def main(argv=None) -> int:
         return 0
     out_dir = None
     try:
+        if args.rf_signal_flow:
+            from .signal_flow import batch
+
+            print(json.dumps(batch(json.load(sys.stdin)), allow_nan=False))
+            return 0
         if args.das_budget:
             from .das_network import live_budget
 

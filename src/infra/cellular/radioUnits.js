@@ -15,13 +15,16 @@
 //     connector, ports: [{ id, name }],   one entry per RF output port
 //     portSeq,            the highest port number issued (ids are never reused)
 //     installNotes,
+//     carrierAssignments, assignmentSeq, powerAllocation: the logical carriers the
+//                         unit transmits, on which ports and with what power
+//                         (carrierMapping.js)
 //   }]
 //
-// This is a record of the equipment. It does not drive the RF calculation:
-// the link budget and prediction still use the bands in Network & RF and the
-// BTS output power, and designInput.js leaves these fields out of the worker
-// request. Each port has its own stable id so a later task can connect cables
-// to individual ports.
+// A cable from a radio unit port is evaluated by the port-aware RF engine
+// (rfSignals.js): each enabled carrier assignment on each of its ports is one
+// RF signal with its allocated power. Names, descriptions, equipment IDs,
+// manufacturer, model and notes are documentation only and never change a
+// calculated result.
 //
 // No operator is chosen for the user: a new unit starts with none.
 
@@ -148,7 +151,7 @@ const UNIT_DEFAULTS = {
   name: "", equipmentId: "", manufacturer: "", model: "", description: "", enabled: true,
   operator: "", technology: "LTE", band: "", freqMHz: "", ulFreqMHz: "", bandwidthMHz: "",
   duplex: "", mimo: "", sectorId: "", power: { value: "", unit: "dBm", basis: "total" },
-  connector: "", ports: [], installNotes: "",
+  connector: "", ports: [], installNotes: "", carrierAssignments: [],
 };
 
 /** A saved unit with every field present. Values already entered are never changed. */
@@ -198,8 +201,10 @@ export function duplicateRadioUnit(part, unitId, newId) {
   let name = `${text(original.name) || "RU"} copy`;
   for (let n = 2; names.has(name.toLowerCase()); n++) name = `${text(original.name) || "RU"} copy ${n}`;
   const fresh = portsFor(newId, original.ports.length);
+  const portIds = new Map(original.ports.map((p, i) => [p.id, fresh.ports[i].id]));
   const copy = { ...structuredClone(original), id: newId, name, equipmentId: "", portSeq: fresh.portSeq,
-    ports: fresh.ports.map((p, i) => ({ ...p, name: original.ports[i]?.name || p.name })) };
+    ports: fresh.ports.map((p, i) => ({ ...p, name: original.ports[i]?.name || p.name })),
+    ...remapAssignments(original, newId, portIds) };
   return withUnits(part, [...units.slice(0, index + 1), copy, ...units.slice(index + 1)]);
 }
 
@@ -219,7 +224,38 @@ export function setPortCount(part, unitId, count) {
   const n = Number(count);
   if (!Number.isInteger(n) || n < 1 || n > 64) throw new Error("Enter a whole number of ports from 1 to 64.");
   const unit = normalizeRadioUnit(radioUnitsOf(part).find((u) => u.id === unitId));
-  return patchRadioUnit(part, unitId, portsFor(unitId, n, unit.ports, unit.portSeq));
+  const next = portsFor(unitId, n, unit.ports, unit.portSeq);
+  // a removed port leaves the carrier assignments and power shares that used it
+  const kept = new Set(next.ports.map((p) => p.id));
+  const assignments = Array.isArray(unit.carrierAssignments)
+    ? { carrierAssignments: unit.carrierAssignments.map((a) => ({ ...a, portIds: (a.portIds || []).filter((id) => kept.has(id)) })) }
+    : {};
+  const allocation = unit.powerAllocation?.shares
+    ? { powerAllocation: { ...unit.powerAllocation, shares: Object.fromEntries(Object.entries(unit.powerAllocation.shares).filter(([k]) => kept.has(k.slice(k.indexOf("@") + 1)))) } }
+    : {};
+  return patchRadioUnit(part, unitId, { ...next, ...assignments, ...allocation });
+}
+
+// Carrier assignments and power shares copied to a unit with new unit and port ids.
+function remapAssignments(unit, newUnitId, portIds) {
+  if (!Array.isArray(unit.carrierAssignments) && !unit.powerAllocation) return {};
+  const ids = new Map();
+  const carrierAssignments = (unit.carrierAssignments || []).map((a) => {
+    const id = `${newUnitId}-a${Number(/-a(\d+)$/.exec(a.id)?.[1]) || 1}`;
+    ids.set(a.id, id);
+    return { ...structuredClone(a), id, portIds: (a.portIds || []).map((p) => portIds.get(p) || p) };
+  });
+  const out = { carrierAssignments };
+  if (unit.assignmentSeq != null) out.assignmentSeq = unit.assignmentSeq;
+  if (unit.powerAllocation) {
+    const shares = {};
+    for (const [k, v] of Object.entries(unit.powerAllocation.shares || {})) {
+      const at = k.indexOf("@");
+      shares[`${ids.get(k.slice(0, at)) || k.slice(0, at)}@${portIds.get(k.slice(at + 1)) || k.slice(at + 1)}`] = v;
+    }
+    out.powerAllocation = { ...unit.powerAllocation, shares };
+  }
+  return out;
 }
 
 /** The ports that setPortCount(part, unitId, count) would remove (the last ones). */
@@ -279,7 +315,7 @@ export function withFreshRadioUnitIds(part, makeId) {
       portIds.set(p.id, pid);
       return { ...p, id: pid };
     });
-    return { ...structuredClone(u), id, ports, portSeq: full.portSeq };
+    return { ...structuredClone(u), id, ports, portSeq: full.portSeq, ...remapAssignments(u, id, portIds) };
   });
   return { part: { ...part, radioUnits }, unitIds, portIds };
 }

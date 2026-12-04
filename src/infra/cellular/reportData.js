@@ -19,7 +19,8 @@ import { cellularCoverageThreshold, cellularOf, mapRanges } from "./model.js";
 import { buildCellularBoqModel, procurementFloorBoq } from "./reportBoq.js";
 import { createExportMapCache } from "../export/mapCache.js";
 import { documentMetadata, metadataProblems, reportDocumentIds, sectionOn } from "../export/reportCentre.js";
-import { cellularRunProblems, rfReadiness } from "./physicalPorts.js";
+import { rfReadiness } from "./physicalPorts.js";
+import { cellularRunProblems, portAwareBudget, usesPortAwareRf } from "./rfSignals.js";
 
 export function carrierHeading(carrier) {
   const operator = carrier.operator || carrier.name;
@@ -335,6 +336,11 @@ export async function buildCellularReportData({ project, settings, selection, pr
         if (selection.reports.includes("link")) throw Error(`Link budget unavailable: ${readiness.problems.join(" ")}`);
         budget = unavailableBudget(plan, carrier);
         if (viewerBudget) data.viewerBudgetUnavailable = true;
+      } else if (usesPortAwareRf(plan)) {
+        // port-aware network: evaluated per carrier; antennas without an evaluated feed get none
+        budget = portAwareBudget(plan, carrier);
+        if (selection.reports.includes("link") && budget.errors.length)
+          throw Error(`Link budget unavailable for ${carrierHeading(carrier)}: ${budget.errors.join(" ")}`);
       } else if (cables.length || [...nodes.values()].some((node) => node.dasType === "source")) {
         try {
           budget = await evaluateDasBudget(JSON.stringify(dasBudgetInput(plan, carrier)));

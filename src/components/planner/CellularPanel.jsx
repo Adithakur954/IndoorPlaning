@@ -196,6 +196,8 @@ export default function CellularPanel({ plan, mutate, cellular, floorId, selecte
     for (const carrier of cellularOf(candidatePlan).carriers) {
       const evaluated = dasPowers(candidatePlan, carrier);
       if (evaluated.errors.length) return evaluated.errors[0];
+      // port-aware: a carrier reaches only the antennas its radio units feed; unevaluated feeds are errors above
+      if (evaluated.portAware) continue;
       const fed = Object.keys(evaluated.antennas).filter((id) => Number.isFinite(evaluated.antennas[id].powerDbm));
       if (fed.length !== reachable.size) return `${carrier.name || carrier.id}: only ${fed.length} of ${reachable.size} physically reachable antennas have a valid RF feed.`;
     }

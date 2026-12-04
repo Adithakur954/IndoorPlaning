@@ -5,6 +5,7 @@ import { bandEntry, patternFileFor } from "./antennaPattern.js";
 import { carrierLabel, resourceBlocksFor, rsrpOffsetDb } from "./bands.js";
 import { dasCatalogue } from "./das.js";
 import { rfCables } from "./physicalPorts.js";
+import { rfSignalContractFor, usesPortAwareRf } from "./rfSignals.js";
 import { syncEquipmentNames } from "./equipmentNames.js";
 import { cellularOf, defaultAntennaModel } from "./model.js";
 
@@ -27,10 +28,11 @@ const obstructed = (room) => room.installationAccess === "forbidden" ||
 // The client serializes the existing plan geometry and catalogue. Route
 // finding, RF budgets, candidate search and coverage scoring run in the worker.
 // The DAS parts and antennas the RF worker evaluates. A BTS's equipment
-// record and radio units (radioUnits.js) are documentation only, and so are a
-// part's port names, connectors and notes (portSettings) and an antenna's port
-// count (rfPorts): they are left out, so editing them never changes a
-// prediction or link budget. Which port a cable uses is in the cables
+// record and radio units (radioUnits.js), a part's port names, connectors and
+// notes (portSettings) and an antenna's port count (rfPorts) are left out of
+// these sources: their RF-relevant values (carriers, allocated power, enabled
+// ports, passbands) reach the worker through rfSignalNetwork instead, and their
+// documentation never changes a prediction or link budget. Which port a cable uses is in the cables
 // (rfCables); a network the engine cannot evaluate is stopped before a
 // request is built (physicalPorts.js rfReadiness).
 export const rfNetworkSources = (plan) =>
@@ -62,6 +64,10 @@ export function dasDesignInput(plan, carrierId, floorId, options = {}) {
   return {
     ...options, floorId, catalogue, gains, carriers: bands, policy: config.optimizationParts,
     network: { sources: rfNetworkSources(plan), cables: rfCables(plan) },
+    // a network with radio unit ports or multi-input equipment: the canonical
+    // RF contract (contracts/rf-signal-flow) the worker evaluates for antenna
+    // powers. Absent for a legacy network, so its request and stamp are unchanged.
+    ...(usesPortAwareRf(plan) && { rfSignalNetwork: rfSignalContractFor(plan, carrierId) }),
     floors: plan.floors.map(({ id, elevation }) => ({ id, elevation })), sectors: config.sectors,
     equipmentRooms: plan.infrastructure?.equipmentRooms || [], defaultModel: defaultAntennaModel(plan)?.id,
     newCellHeightM: Number(plan.rf?.newCellHeightM) || 3, carrierSectors: carrier.sectorIds,

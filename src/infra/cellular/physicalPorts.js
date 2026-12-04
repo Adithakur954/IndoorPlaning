@@ -22,10 +22,11 @@
 // Occupancy ("which cable uses this port") is derived from the cables only.
 
 import { dasCatalogue } from "./dasCatalogue.js";
-import { cellularOf, predictionProblems } from "./model.js";
+import { cellularOf } from "./model.js";
 import { normalizeRadioUnit, radioUnitPower, radioUnitsOf } from "./radioUnits.js";
 import { bandInfo } from "./bands.js";
 import { wattsToDbm } from "./engine/rf.js";
+import { supportsMultiInput } from "./equipmentTransfer.js";
 
 export const PORT_DIRECTIONS = ["in", "out", "bidirectional"];
 export const OK_STATUSES = ["explicit", "resolved", "legacy"];
@@ -353,7 +354,7 @@ function buildIndex(plan, cables) {
         (occupancy.get(k) || occupancy.set(k, []).get(k)).push(c.id);
       }
     }
-  return { catalogue, components, ports, ends, occupancy, cables, definitionIssues };
+  return { catalogue, components, ports, ends, occupancy, cables, cableById: new Map(cables.map((c) => [c.id, c])), definitionIssues };
 }
 
 // ---------------------------------------------------------------- reading
@@ -374,7 +375,7 @@ export function componentPorts(plan, itemOrId) {
   const defined = index.ports.get(item.id) || definePorts(item, index.catalogue, index.cables).ports;
   return defined.map((p) => {
     const cableIds = index.occupancy.get(key(item.id, p.id)) || [];
-    const cable = cableIds[0] ? index.cables.find((c) => c.id === cableIds[0]) : null;
+    const cable = cableIds[0] ? index.cableById.get(cableIds[0]) : null;
     const other = cable ? index.ends.get(cable.id)[cable.from === item.id && index.ends.get(cable.id).from.port?.id === p.id ? "to" : "from"] : null;
     const otherItem = other ? index.components.get(other.componentId) : null;
     return {
@@ -598,10 +599,13 @@ const issueCache = new WeakMap();
 // ---------------------------------------------------------------- RF readiness
 
 /**
- * Whether the existing RF engine (a single-root tree walk per BTS, BTS power
- * per carrier) can evaluate the network without misleading values.
- * { ready, problems: [text], warnings: [text] }. When not ready, no antenna
- * power, link budget, prediction or optimisation may be produced.
+ * Whether the network can be evaluated at all, independent of any carrier.
+ * { ready, problems, warnings, assumptions }. Problems are physically invalid
+ * networks (broken endpoints, occupied ports, loops), equipment fed on several
+ * inputs without a multi-input transfer model, and radio unit ports that carry
+ * a cable but no carrier. Carrier-specific problems (power allocation,
+ * carrier mapping, passbands, combinations) are reported per carrier by
+ * rfSignals.js, so one carrier's mistake never blocks another carrier.
  */
 export function rfReadiness(plan) {
   const index = portIndex(plan);
@@ -609,31 +613,36 @@ export function rfReadiness(plan) {
   if (hit) return hit;
   const issues = networkIssues(plan);
   const problems = issues.filter((i) => i.level === "error").map((i) => i.text);
+  const warnings = issues.filter((i) => i.level === "warning").map((i) => i.text);
   const name = (id) => index.components.get(id)?.name || "?";
-  // cables from individual radio unit ports: the engine only knows the BTS power per carrier
-  const ruCables = new Map();
   const disabled = [];
   const incoming = new Map();
+  const unassigned = [];
   for (const c of index.cables) {
     const { from, to } = index.ends.get(c.id);
-    if (from?.radioUnitId || from?.port?.radioUnitId) ruCables.set(c.from, (ruCables.get(c.from) || 0) + 1);
     if ((from?.port && !from.port.enabled) || (to?.port && !to.port.enabled)) disabled.push(c);
     incoming.set(c.to, (incoming.get(c.to) || 0) + 1);
+    const port = from?.port;
+    if (port?.radioUnitId && port.enabled) {
+      const unit = radioUnitsOf(index.components.get(c.from)).find((u) => u.id === port.radioUnitId);
+      const carried = (unit?.carrierAssignments || []).some((a) => a.enabled !== false && (a.portIds || []).includes(port.id));
+      if (!carried) unassigned.push(`${name(c.from)} / ${port.unitName} ${port.name}`);
+    }
   }
-  for (const [id, n] of ruCables)
-    problems.push(
-      `${name(id)}: ${n} cable${n === 1 ? " starts" : "s start"} at radio unit ports. RF calculation per radio unit port is not available yet, so no antenna power is calculated (the BTS output power is not used in its place).`,
-    );
   for (const [id, n] of incoming)
-    if (n > 1)
-      problems.push(`${name(id)}: ${n} inputs are connected. The RF engine evaluates one feed per part; combining several inputs is not calculated yet.`);
+    if (n > 1) {
+      const item = index.components.get(id);
+      // an antenna's RF ports stay separate (one cable each, checked as occupancy)
+      if (!item || item.kind === "cellular") continue;
+      const ports = componentPorts(plan, item);
+      if (!supportsMultiInput(item, index.catalogue, ports))
+        problems.push(`${name(id)}: ${n} inputs are connected and its equipment model has no multi-input transfer data (an input-to-output loss for every connected input). Add the datasheet transfer matrix, or a user-defined engineering model, to the model.`);
+    }
+  if (unassigned.length)
+    problems.push(`${unassigned.join(", ")}: ${unassigned.length === 1 ? "this radio unit port carries" : "these radio unit ports carry"} a cable but no carrier is assigned. Assign the carrier and its power in the radio unit, or disconnect the cable.`);
   if (disabled.length)
-    problems.push(`${disabled.length} cable${disabled.length === 1 ? " is" : "s are"} connected to a disabled port or switched-off radio unit: it is not treated as an active RF path.`);
-  const result = {
-    ready: problems.length === 0,
-    problems: [...new Set(problems)],
-    warnings: issues.filter((i) => i.level === "warning").map((i) => i.text),
-  };
+    warnings.push(`${disabled.length} cable${disabled.length === 1 ? " is" : "s are"} connected to a disabled port or switched-off radio unit: no signal passes there.`);
+  const result = { ready: problems.length === 0, problems: [...new Set(problems)], warnings: [...new Set(warnings)] };
   readinessCache.set(index, result);
   return result;
 }
@@ -642,9 +651,6 @@ const readinessCache = new WeakMap();
 /** The prediction / budget problems from the network topology, worded for the run panel. */
 export const rfTopologyProblems = (plan) =>
   rfReadiness(plan).problems.map((p) => `RF calculation unavailable: ${p}`);
-
-/** Everything that stops a cellular prediction of one carrier: the carrier and antennas, then the network topology. */
-export const cellularRunProblems = (plan, carrierId) => [...predictionProblems(plan, carrierId), ...rfTopologyProblems(plan)];
 
 /**
  * The cables as the RF worker gets them. A destination port that is the

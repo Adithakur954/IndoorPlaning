@@ -5,11 +5,11 @@ every cable records the exact port at each end. This covers BTS radio units,
 splitters, couplers, combiners, risers and antennas. Both the Design Plan and
 the DAS schematic view the same model.
 
-The RF calculation did not change. A network that uses only the existing
-connection types gives the same powers and the same prediction stamp as
-before. Topologies the current engine cannot calculate are blocked from the
-calculations and the reasons are shown. Port-level RF arrives with the future
-multi-operator propagation engine (see the [last section](#requirements-for-the-future-propagation-engine)).
+Port-level RF is calculated by the multi-operator signal flow engine
+([MULTI_OPERATOR_RF_ENGINE.md](MULTI_OPERATOR_RF_ENGINE.md)) as soon as a cable
+starts at a radio unit port or a part has several incoming cables. A network
+that uses only the historical connection types keeps the previous engine, the
+same powers and the same prediction stamp.
 
 ## Architecture
 
@@ -190,23 +190,27 @@ ports that the new type does not have.
 
 ## RF readiness and limitations
 
-`rfReadiness(plan)` decides whether the current engine can calculate the
-network. The network is **not ready** when it has:
+`rfReadiness(plan)` decides whether the network can be calculated. The network
+is **not ready** when it has:
 
 * any error from `networkIssues`;
-* a cable on a radio unit port (radio unit power is not modelled yet);
-* a part with more than one incoming cable (the engine needs a single tree);
-* a cable on a disabled port.
+* a part other than an antenna with more than one incoming cable whose model
+  has no multi-input transfer data (a combiner `transfer` matrix or
+  `portLosses` covering every input);
+* a cabled radio unit port that carries no enabled carrier assignment.
+
+A cable on a disabled port is a warning: the signal stops there (`inactive`).
+Per-carrier problems (unallocated power, out-of-band, coherent recombination,
+MIMO on several antenna ports) come from `cellularRunProblems(plan, carrierId)`
+in `rfSignals.js` and block only that carrier.
 
 When the network is not ready:
 
 * **Prediction** (manual and automatic) and the run request refuse to start,
-  and give the reasons (`cellularRunProblems`).
-* **Link budget** shows cable lengths and losses but no antenna powers, with
-  "RF calculation unavailable: …". The worker is not called.
-* **Optimisation** stops with "Optimisation unavailable: …".
-* **Reports:** the link budget section is withheld ("Link budget unavailable:
-  …"), and the carrier choices show the reason.
+  and give the reasons.
+* **Link budget** shows no antenna powers, with "RF calculation unavailable: …".
+* **Optimisation** stops with a reason; port-aware networks are not optimised.
+* **Reports:** the link budget section is withheld with the reasons.
 
 Port names, connectors, descriptions, power ratings and `rfPorts` are left out
 of the prediction stamp and the worker input (`comparableCellularInput`,
@@ -230,18 +234,10 @@ only input (`rfCables`), so legacy networks hash the same as before.
   a test cable from a radio unit port to a combiner input. No browser was
   available in this environment for a click-through.
 
-## Requirements for the future propagation engine
+## Propagation engine
 
-1. Read the canonical endpoints (`cableEndpoints`) instead of `from`/`to`
-   alone. Calculate per port: splitter outputs, coupler through and tap,
-   combiner inputs, and antenna ports.
-2. Derive the power on each radio unit port from the unit (power basis,
-   carriers, port split), and map units to carriers by operator, band and
-   frequency.
-3. Allow several feeds into a combiner (multi-operator), which removes the
-   "more than one incoming cable" readiness rule.
-4. Treat several antenna ports as MIMO branches only when this is configured
-   explicitly.
-5. Add the RF-relevant port fields to `rfNetworkSources` and the prediction
-   stamp at the same time, so that results go stale when they should.
-6. Then remove the matching rules from `rfReadiness`.
+The requirements listed here earlier are implemented by the port-aware engine:
+canonical endpoints per port, radio unit power and carrier mapping, multi-input
+combiners with transfer data, explicit refusal of multi-port (MIMO) antenna
+feeds, and the RF port fields in the prediction stamp through the
+`rfSignalNetwork` contract. See [MULTI_OPERATOR_RF_ENGINE.md](MULTI_OPERATOR_RF_ENGINE.md).

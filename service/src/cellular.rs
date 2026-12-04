@@ -149,6 +149,42 @@ impl CellularRequest {
     }
 }
 
+/// Size and shape limits of the canonical RF signal-flow contract a DAS design
+/// request may carry (`design.rfSignalNetwork`, contracts/rf-signal-flow). The
+/// worker evaluates it (worker/cellular_worker/signal_flow.py) and checks every
+/// value again; this only keeps malformed or oversized input out of the queue.
+pub const MAX_RF_SIGNALS: usize = 50_000;
+
+pub fn rf_signal_network_ok(design: &Value) -> Result<(), String> {
+    let Some(network) = design.get("rfSignalNetwork") else {
+        return Ok(());
+    };
+    let obj = network
+        .as_object()
+        .ok_or("rfSignalNetwork must be an object")?;
+    if obj.get("contract").and_then(Value::as_str) != Some("rf-signal-flow")
+        || obj.get("version").and_then(Value::as_u64) != Some(1)
+    {
+        return Err("rfSignalNetwork must be rf-signal-flow contract version 1".into());
+    }
+    for (key, max) in [
+        ("carriers", 500),
+        ("sources", MAX_RF_SIGNALS),
+        ("components", 25_000),
+        ("cables", 25_000),
+    ] {
+        let n = obj
+            .get(key)
+            .and_then(Value::as_array)
+            .ok_or(format!("rfSignalNetwork.{key} must be a list"))?
+            .len();
+        if n > max {
+            return Err(format!("rfSignalNetwork.{key} holds more than {max} entries"));
+        }
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -198,6 +234,24 @@ mod tests {
             change(&mut r);
             assert!(parse(&r).is_err(), "{r}");
         }
+    }
+
+    #[test]
+    fn checks_the_rf_signal_contract() {
+        assert!(rf_signal_network_ok(&json!({})).is_ok());
+        let ok = json!({ "rfSignalNetwork": { "contract": "rf-signal-flow", "version": 1,
+            "carriers": [], "sources": [], "components": [], "cables": [] } });
+        assert!(rf_signal_network_ok(&ok).is_ok());
+        let mut wrong = ok.clone();
+        wrong["rfSignalNetwork"]["version"] = json!(2);
+        assert!(rf_signal_network_ok(&wrong).is_err());
+        let mut missing = ok.clone();
+        missing["rfSignalNetwork"]
+            .as_object_mut()
+            .unwrap()
+            .remove("cables");
+        assert!(rf_signal_network_ok(&missing).is_err());
+        assert!(rf_signal_network_ok(&json!({ "rfSignalNetwork": [] })).is_err());
     }
 
     #[test]

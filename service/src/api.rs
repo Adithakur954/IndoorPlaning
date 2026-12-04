@@ -556,6 +556,7 @@ async fn submit_das_design(
     {
         return Err(bad("invalid or oversized DAS design input"));
     }
+    crate::cellular::rf_signal_network_ok(&request.design).map_err(bad)?;
     let abs = |path: &std::path::Path| {
         std::fs::canonicalize(path)
             .map(|p| p.to_string_lossy().trim_start_matches(r"\\?\").to_string())

@@ -227,6 +227,12 @@ const endConnector = (plan, cable, side) => {
   return connectorOf(plan.sources.find((s) => s.id === id));
 };
 
+const radioUnitPortName = (source, unitId, portId) => {
+  const unit = (source?.radioUnits || []).find((u) => u.id === unitId);
+  const port = unit?.ports?.find((p) => p.id === portId);
+  return [unit?.name, port?.name].filter(Boolean).join(" ");
+};
+
 // The loss chain of one antenna from its source, for the antenna's panel.
 export function AntennaFeed({ plan, antenna, carrier, budget }) {
   if (!carrier) return null;
@@ -240,9 +246,16 @@ export function AntennaFeed({ plan, antenna, carrier, budget }) {
         <strong>Port power from the DAS network: {fmt(fed.powerDbm)} dBm</strong> at {carrierLabel(carrier)} (the typed value is
         not used while a cable feeds this antenna).
       </p>
+      {fed.combined?.length > 0 && (
+        <p className="hint">
+          Incoherent sum (stated assumption) of {fed.combined.map((c) => `${fmt(c.powerDbm)} dBm`).join(" + ")}.
+        </p>
+      )}
       <ol className="hint">
         <li>
-          {source?.name}: {fmt(budget.nodeInputDbm[fed.sourceId])} dBm
+          {source?.name}
+          {fed.radioUnitId ? ` ${radioUnitPortName(source, fed.radioUnitId, fed.sourcePort)}` : ""}:{" "}
+          {fmt(Number.isFinite(fed.sourcePowerDbm) ? fed.sourcePowerDbm : budget.nodeInputDbm[fed.sourceId])} dBm
         </li>
         {fed.steps.map((s, i) => (
           <li key={i}>

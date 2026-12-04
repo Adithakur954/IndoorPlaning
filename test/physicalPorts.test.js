@@ -18,7 +18,6 @@ import {
   cablesOfRadioUnit,
   cablesOnPorts,
   catalogueChangeProblem,
-  cellularRunProblems,
   componentPorts,
   connectionCheck,
   endpointLabel,
@@ -39,6 +38,7 @@ import {
   setRadioUnitEnabled,
 } from "../src/infra/cellular/radioUnits.js";
 import { dasDesignInput } from "../src/infra/cellular/designInput.js";
+import { cellularRunProblems } from "../src/infra/cellular/rfSignals.js";
 import { buildCellularRequest } from "../src/infra/cellular/request.js";
 import { reportCarrierOptions } from "../src/infra/cellular/reportData.js";
 import { cellularStamp, cellularStampMatches } from "../src/utils/savedResults.js";
@@ -181,7 +181,9 @@ test("disabled ports keep their cable, are shown disabled and refuse new connect
   assert.equal(plan.cellular.cables.length, 1);
   assert.equal(componentPorts(plan, "bts1")[0].state, "disabled");
   assert.ok(networkIssues(plan).some((i) => i.code === "disabled"));
-  assert.ok(rfReadiness(plan).problems.some((p) => /disabled port/.test(p)));
+  // a disabled port is not a broken network: no signal passes there (a warning, not a refusal)
+  assert.ok(rfReadiness(plan).warnings.some((p) => /disabled port/.test(p)));
+  assert.ok(!rfReadiness(plan).problems.some((p) => /disabled port/.test(p)));
   // a disabled splitter output refuses a new cable
   const off = { ...plan, sources: plan.sources.map((s) => (s.id === "sp" ? patchPartPort(s, "out1", { enabled: false }) : s)) };
   assert.match(connectionCheck(off, ep("sp", "out1"), ep("a1", "ant")).errors.join(" "), /disabled/);
@@ -228,7 +230,7 @@ test("coupler through and tap, explicit and from older cables", () => {
   assert.deepEqual(componentPorts(tap, "cp").map((p) => p.state), ["connected", "free", "connected"]);
 });
 
-test("a multi-input combiner takes one cable per input; RF is marked unsupported", () => {
+test("a multi-input combiner without transfer data takes one cable per input; RF is refused", () => {
   let plan = connect(base(), ep("bts1", "ru1-p1", "ru1"), ep("com", "in1"), "k1");
   plan = connect(plan, ep("bts2", "out1"), ep("com", "in2"), "k2");
   plan = connect(plan, ep("com", "out"), ep("a1", "ant"), "k3");
@@ -236,8 +238,10 @@ test("a multi-input combiner takes one cable per input; RF is marked unsupported
   assert.match(connectionCheck(plan, ep("bts2", "out2"), ep("com", "in1")).errors[0], /already used/);
   const ready = rfReadiness(plan);
   assert.equal(ready.ready, false);
-  assert.ok(ready.problems.some((p) => /COM-01: 2 inputs/.test(p)));
-  assert.ok(ready.problems.some((p) => /radio unit ports/.test(p)));
+  // cm21 has only a generic insertion loss: no multi-input transfer model
+  assert.ok(ready.problems.some((p) => /COM-01: 2 inputs .*no multi-input transfer data/.test(p)));
+  // RU-01 P1 carries a cable but no carrier: refused, never given the BTS power
+  assert.ok(ready.problems.some((p) => /RU-01 P1.*no carrier is assigned/.test(p)));
   // no invented antenna power anywhere
   const powers = dasPowers(plan, band);
   assert.deepEqual(powers.antennas, {});
@@ -391,10 +395,10 @@ test("floor duplication copies radio units with new ids and remaps their cables"
   assert.deepEqual(networkIssues(next).filter((i) => i.level === "error"), []);
 });
 
-test("unsupported topologies stop prediction, link budget and report readiness", () => {
+test("a radio unit port without a carrier stops prediction, link budget and report readiness", () => {
   const plan = connect(connect(base(), ep("bts1", "ru1-p1", "ru1"), ep("sp", "in"), "k1"), ep("sp", "out1"), ep("a1", "ant"), "k2");
   assert.ok(cellularRunProblems(plan, band.id).some((p) => /RF calculation unavailable/.test(p)));
-  assert.ok(buildCellularRequest(plan, band.id).problems.some((p) => /radio unit ports/.test(p)));
+  assert.ok(buildCellularRequest(plan, band.id).problems.some((p) => /no carrier is assigned/.test(p)));
   // lengths stay available, antenna power does not
   const budget = unavailableBudget(plan, band);
   assert.deepEqual(budget.antennas, {});

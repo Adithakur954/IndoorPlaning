@@ -15,6 +15,7 @@ import {
 } from "../ui/Controls.jsx";
 import { AppIcon } from "../ui/AppIcon.jsx";
 import OptionPicker from "./OptionPicker.jsx";
+import RadioUnitCarriers from "./RadioUnitCarriers.jsx";
 import { useRadioUnitOptions } from "../../services/radioUnitOptions.js";
 import { cellularOf } from "../../infra/cellular/model.js";
 import {
@@ -207,7 +208,7 @@ function PortsField({ plan, unit, part, onChange, mutate }) {
   );
 }
 
-function UnitBody({ plan, mutate, unit, part, onChange, saved, sectors, issues }) {
+function UnitBody({ plan, mutate, unit, part, onChange, saved, sectors, carriers, issues }) {
   const set = (fields) => onChange(patchRadioUnit(part, unit.id, fields));
   const bad = (field) =>
     issues.some((i) => i.field === field && i.level === "error");
@@ -337,6 +338,12 @@ function UnitBody({ plan, mutate, unit, part, onChange, saved, sectors, issues }
       </fieldset>
       <fieldset className={groupStyle}>
         <legend className="px-1 text-ui-sm font-bold text-text">
+          Carriers and power
+        </legend>
+        <RadioUnitCarriers plan={plan} part={part} unit={unit} carriers={carriers} sectors={sectors} onChange={onChange} />
+      </fieldset>
+      <fieldset className={groupStyle}>
+        <legend className="px-1 text-ui-sm font-bold text-text">
           Physical
         </legend>
         <PortsField plan={plan} unit={unit} part={part} onChange={onChange} mutate={mutate} />
@@ -358,6 +365,7 @@ export default function RadioUnitsEditor({ plan, part, onChange, mutate }) {
   const saved = useRadioUnitOptions();
   const units = radioUnitsOf(part).map(normalizeRadioUnit);
   const sectors = plan ? cellularOf(plan).sectors : [];
+  const carriers = plan ? cellularOf(plan).carriers : [];
   const duplicateIds = plan ? duplicateEquipmentIds(plan) : new Set();
   const [open, setOpen] = useState(
     () =>
@@ -419,9 +427,10 @@ export default function RadioUnitsEditor({ plan, part, onChange, mutate }) {
         </Button>
       </div>
       <p className="m-0 text-ui-sm leading-relaxed text-muted">
-        A record of the radio units in this BTS. The link budget and prediction
-        do not use it yet: they use the bands in Network &amp; RF and the BTS
-        output power.
+        The radio units in this BTS. Once a radio unit port is cabled, its
+        assigned carriers and allocated power drive the link budget and
+        prediction of every antenna it feeds; an unassigned or unallocated
+        carrier is reported as not evaluated, never given a default power.
       </p>
       {!units.length && (
         <EmptyState
@@ -521,6 +530,7 @@ export default function RadioUnitsEditor({ plan, part, onChange, mutate }) {
                   onChange={onChange}
                   saved={saved}
                   sectors={sectors}
+                  carriers={carriers}
                   issues={issues}
                 />
                 <Issues issues={issues} />

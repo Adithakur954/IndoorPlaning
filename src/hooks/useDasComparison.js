@@ -5,6 +5,7 @@ import { buildingStamp } from "../utils/savedResults.js";
 import { buildSceneZip } from "../utils/sceneExport.js";
 import { applyDasDesign, dasDesignInput } from "../infra/cellular/designInput.js";
 import { rfReadiness } from "../infra/cellular/physicalPorts.js";
+import { usesPortAwareRf } from "../infra/cellular/rfSignals.js";
 
 export const dasComparisonStamp = (plan) => JSON.stringify([
   buildingStamp(plan), plan.sources, plan.furniture, plan.rf?.newCellHeightM,
@@ -38,6 +39,9 @@ export function useDasComparison(plan, carrierId, onDisplay, floorId) {
       // the optimiser evaluates the network with the same tree engine
       const readiness = rfReadiness(plan);
       if (!readiness.ready) throw Error(`Optimisation unavailable: ${readiness.problems.join(" ")}`);
+      // the optimiser's topology and power model is the single-feed tree with BTS power per carrier
+      if (usesPortAwareRf(plan))
+        throw Error("Optimisation unavailable: the optimiser supports single-feed networks with BTS power per carrier. This network uses radio unit ports or multi-input equipment, which it cannot change or evaluate yet.");
       phase(action === "preview" ? "Calculating DAS preview" : "Preparing comparison");
       let sceneId;
       if (action === "compare") {
