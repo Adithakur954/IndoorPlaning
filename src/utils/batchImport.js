@@ -89,7 +89,7 @@ export function newDrawing({ key, fileName, fileType, page = 0, pageCount = 1, p
     splitLevel: false,
     rotate: 0,
     calibration: { status: "uncalibrated", source: null, xPxPerM: null, yPxPerM: null },
-    importMode: "image",
+    importMode: "advanced", // the model reads every drawing unless the user chooses otherwise
     status: "waiting",
     error: null,
     selected: false,
@@ -230,7 +230,12 @@ export function batchFloors(drawings, settings, plan) {
 function contextFloor(entries, floors) {
   if (!entries.length || entries.some((e) => !e.isNew || e.kind === "ground" || e.level === 0)) return null;
   const known = entries.filter((e) => Number.isFinite(e.level));
-  if (!known.length || !Number.isFinite(entries[0].level)) return null;
+  if (!known.length) {
+    // names that give no level ("img_008.png"): new floors go above the project's top floor, never onto ground
+    const top = [...floors].sort((a, b) => (Number(b.elevation) || 0) - (Number(a.elevation) || 0))[0];
+    return top ? { key: "__context", name: top.name, level: null, kind: "context", isNew: false, elevationM: Number(top.elevation) || 0 } : null;
+  }
+  if (!Number.isFinite(entries[0].level)) return null;
   const lowest = entries[0].level;
   let best = null;
   for (const f of floors) {
@@ -430,9 +435,28 @@ export function applyBatchImport(plan, drawings, { settings = {}, newId, now = n
     }
   }
   if (out.records.length) next.floorImports = [...(plan.floorImports || []), ...out.records];
-  const firstNew = out.floors.find((f) => f.created);
-  if (firstNew) next.selectedFloorId = firstNew.floorId;
+  // open the first new floor, else the first floor that received a drawing
+  const shown = out.floors.find((f) => f.created) || out.floors[0];
+  if (shown) next.selectedFloorId = shown.floorId;
   return { plan: next, ...out };
+}
+
+/**
+ * Drawings whose name gives no level go, as a suggestion, to the project's
+ * floors that have nothing yet (no picture, no rooms, no walls), lowest first;
+ * the others stay new floors (above the top floor). Named drawings are left as read.
+ */
+export function suggestTargets(drawings, plan) {
+  const floors = [...(plan?.floors || [])].sort((a, b) => (Number(a.elevation) || 0) - (Number(b.elevation) || 0));
+  const used = new Set(drawings.filter((d) => d.targetFloorId).map((d) => d.targetFloorId));
+  const empty = floors.filter((f) =>
+    !used.has(f.id) && !plan?.images?.[f.id]?.url
+    && !(plan.rooms || []).some((r) => r.floorId === f.id) && !(plan.interiorWalls || []).some((w) => w.floorId === f.id));
+  return drawings.map((d) => {
+    if (d.kind !== "unknown" || d.target !== "new" || !empty.length) return d;
+    const f = empty.shift();
+    return { ...d, target: "existing", targetFloorId: f.id, suggestedTarget: true };
+  });
 }
 
 /** Floor names for new drawings that do not clash with the plan or with each other (suggestions only). */
@@ -489,13 +513,15 @@ export function nextToProcess(drawings, { concurrency = 2, paused = false } = {}
   if (paused) return [];
   const running = drawings.filter((d) => d.status === "reconstructing" || d.status === "detecting").length;
   const free = Math.max(0, concurrency - running);
-  return drawings.filter((d) => d.queued && d.status === "calibrated" && d.review !== "rejected").slice(0, free);
+  // "waiting": an advanced drawing without a scale yet; the model reads it first (it may find the scale printed on it)
+  return drawings.filter((d) => d.queued && (d.status === "calibrated" || d.status === "waiting") && d.review !== "rejected").slice(0, free);
 }
 
 /** Overall progress of the batch: { total, done, failed, busy, fraction }. */
 export function batchProgress(drawings) {
   const live = drawings.filter((d) => d.status !== "skipped" && d.status !== "cancelled");
-  const finished = live.filter((d) => ["review-required", "ready", "imported", "failed"].includes(d.status));
+  // read by the model in pixels (waiting for a scale) counts as read
+  const finished = live.filter((d) => ["review-required", "ready", "imported", "failed"].includes(d.status) || (d.status === "calibration-required" && d.detected));
   return {
     total: live.length,
     done: finished.length,

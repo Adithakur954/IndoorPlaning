@@ -27,13 +27,16 @@ worker, the same `reconstructionToPlan` conversion, the same browser quick scan
 | --- | --- |
 | 1. Select files | Add pictures and PDFs (several at a time, drag and drop). Files that are not PNG/JPG/PDF, empty or over 60 MB are refused with the reason. A PDF shows its pages as thumbnails: pick all, single pages, a range ("2-4, 7"), or deselect pages; each picked page becomes its own drawing. |
 | 2. Configure | One row per drawing: thumbnail, file (and "page N of M"), floor name, target, elevation, floor-to-floor, clear height, sheet width × height, turn (0/90/180/270), import mode, scale status, status, remove. Rows can be reordered; selected rows can be bulk edited (mode, clear height, floor-to-floor, size, copy a verified scale). |
-| 3. Calibrate | Per drawing: A–B and C–D reference lengths on the preview, the printed sizes (OCR) or a typed sheet size; copy a verified scale to other drawings. Skipped when every drawing is background only and already sized. |
-| 4. Reconstruct / review | The queue processes drawings (two at a time). Each one is reviewed on its own: drawing + detected overlay, counts, confidence, warnings; approve, reject, correct the calibration, re-run, change mode, skip, cancel. **Approve selected** / **Approve all ready**. |
-| 5. Align | Lay a drawing on a reference floor (a project floor or another drawing of the batch): shift X/Z and turn, overlay with opacity, or reference point pairs (lift shaft, stair, column, corner). |
-| 6. Import | Building preview (floors by elevation, basements, height, footprint, area and its basis, stack sketch, warnings) and **Import N approved drawings**. |
+| 3. Reconstruct | The model reads every drawing at once (two at a time), **before any scale is set**. When sizes are printed on the drawing it takes the scale from them (*Suggested*) and the result is in metres; otherwise it shows what it found in pixels (overlay, counts) and the drawing waits for a scale. |
+| 4. Calibrate | Per drawing: A–B and C–D reference lengths (pre-placed on the printed sizes the model found, for checking), or a typed sheet size; copy a verified scale to other drawings. Setting a scale runs the model again with it. |
+| 5. Review | Each drawing on its own: drawing + detected geometry, counts, confidence, warnings; approve, reject, correct the calibration, re-run, change mode, skip, cancel. **Approve selected** / **Approve all ready**. |
+| 6. Align | Lay a drawing on a reference floor (a project floor or another drawing of the batch): shift X/Z and turn, overlay with opacity, or reference point pairs (lift shaft, stair, column, corner). |
+| 7. Import | Building preview (floors by elevation, basements, height, footprint, area and its basis, stack sketch, warnings) and **Import N approved drawings**. |
 
-Image-only batches (every row "Background only") skip the review stage: their
-rows are approved when the picture has been read.
+New drawings are read by the model (**Advanced reconstruction**) unless
+another mode is chosen. Image-only batches (every row "Background only") skip
+Reconstruct and Review: their rows are approved when the picture has been
+placed at its scale.
 
 ## Architecture
 
@@ -98,6 +101,11 @@ project exactly as it was and deletes the batch's uploads on the worker.
 | Typical Floor 3-6, F3-F6 | a typical range (several floors) |
 | Terrace, Roof | above the highest numbered floor |
 
+A name that gives no level ("img_008.png", "scan.png") is suggested for an
+existing floor that has nothing yet (no picture, rooms or walls), lowest first;
+with none free it becomes a new floor **above the project's top floor**, never
+at 0 m on top of an existing floor.
+
 Names are **suggestions only**. Rows are ordered by the parsed level, unknown
 names after them in natural order ("F2" before "F10"), never by upload or
 alphabetical order. Typing a new name re-reads its level; every elevation can be
@@ -158,6 +166,8 @@ Statuses: **Uncalibrated**, **Estimated** (picture size only), **Suggested**
 
 ## Import modes
 
+Default: **Advanced reconstruction**.
+
 | Mode | Engine | Result |
 | --- | --- | --- |
 | A. Background only | browser | The picture at its calibrated size; no geometry. |
@@ -173,6 +183,9 @@ Detecting rooms, Reconstructing, Review required, Ready, Failed, Imported,
 Cancelled, Skipped. The review stage shows overall progress (done / failed /
 running of total).
 
+* A drawing without a scale is read in pixels first (status *Calibration
+  required* with the model's overlay); once a scale is set it is queued again
+  and read in metres.
 * Two drawings are processed at a time in the browser; the worker runs
   `FLOORPLAN_WORKERS` jobs at once (default 2, at most 4) with a queue of 40 and
   a 10-minute limit per job.
@@ -233,6 +246,8 @@ ids.
   `rotationDeg`, `fileName`, `page`).
 * Only approved drawings are imported; rejected, failed, skipped and cancelled
   ones are listed as not imported.
+* The editor opens the first new floor, or else the first floor that received
+  a drawing.
 * `plan.floorImports` keeps one record per imported floor: file, page, target,
   mode, calibration status and source, size, `engineeringReady`, alignment and
   reference floor, counts, elevation, `copyOf` for typical copies, and for a
@@ -320,11 +335,11 @@ base project has one Ground floor, the batch adds B1, F1, F2…
 
 | Test | What it covers |
 | --- | --- |
-| `test/multiFloorImport.test.js` (21) | naming and ordering, elevations and basements, split levels, calibration and copies, quick-scan heights, queue concurrency and pause, five floors around an existing floor, duplicate prevention, apply (one plan change, existing floors and equipment untouched), typical floors without equipment, replace background only, append / replace with confirmation and impact, unverified geometry, undo / redo, migration, rigid alignment, moving drafts and openings, building preview, stacking on existing floors, prediction stamps |
+| `test/multiFloorImport.test.js` (25) | naming and ordering, plain names (suggested into an empty floor or above the top floor), advanced as the default mode, the model reading a drawing before its scale, elevations and basements, split levels, calibration and copies, quick-scan heights, queue concurrency and pause, five floors around an existing floor, duplicate prevention, apply (one plan change, existing floors and equipment untouched), typical floors without equipment, replace background only, append / replace with confirmation and impact, unverified geometry, undo / redo, migration, rigid alignment, moving drafts and openings, building preview, stacking on existing floors, prediction stamps |
 | `test/multiFloorImportUi.test.js` (2) | server render of every wizard stage with a realistic batch; file screening; page ranges |
 | `test/floorplanBatchApi.test.js` (2) | real worker: page validation, PDF pages as drawings, thumbnails, rotation, wrong page refused, bounded concurrency, double run refused, cancel, pages survive the source's deletion |
 | `worker/tests/test_multipage.py` (7) | page count, per-page reads, invalid pages, rotation, thumbnails, reconstructing a chosen page, CLI |
-| `scripts/e2e-multi-floor-import.mjs` | browser, 60 checks: an existing cellular project (BTS, radio units, splitter, antennas, cables), five drawings plus a corrupt file, calibration by clicks, mixed modes, review, point alignment, import, undo / redo, 2D per floor, 3D building, a splitter pair and cable on an imported floor, Design Plan bands, reload, IDA round trip, pages 2 and 4 of a five-page PDF. Screenshots in `worker/out/multi-floor-import/`. |
+| `scripts/e2e-multi-floor-import.mjs` | browser, 72 checks: an existing cellular project (BTS, radio units, splitter, antennas, cables), five drawings plus a corrupt file, calibration by clicks, mixed modes, review, point alignment, import, undo / redo, 2D per floor, 3D building, a splitter pair and cable on an imported floor, Design Plan bands, reload, IDA round trip, pages 2 and 4 of a five-page PDF; then the reported case: a project with Level 1 (drawing, rooms) and an empty Level 2, one `img_008.png` with no printed size on the default settings → suggested into Level 2, read by the model in pixels, scale set, read again, imported into Level 2 with Level 1 untouched. Screenshots in `worker/out/multi-floor-import/`. |
 | `scripts/bench-multi-floor-import.mjs` | the benchmark above |
 
 Fixtures are synthetic but realistic drawings made by the worker

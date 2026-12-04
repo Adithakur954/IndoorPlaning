@@ -208,12 +208,15 @@ try {
   check("configure table", await waitFor(`document.querySelectorAll("[data-batch-table] tr[data-row]").length === 5`));
   const order = await evaluate(`[...document.querySelectorAll("[data-batch-table] tr[data-row]")].map((r) => r.dataset.row)`);
   check("ordered by level, not by the order chosen", J(order) === J(["B1", "GF", "F1", "F2", "F3"]), order.join(","));
+  const defaults = await evaluate(`[...document.querySelectorAll('[data-batch-table] select[aria-label^="Import mode of"]')].map((s) => s.value)`);
+  check("every drawing is read by the model by default", defaults.length === 5 && defaults.every((v) => v === "advanced"), J(defaults));
+  for (const n of ["B1", "F3"]) await setField(`Import mode of ${n}`, "image");
   await setField("Target of GF", "existing");
   await setField("Existing floor for GF", "f0");
   await setField("Import mode of GF", "advanced");
   await setField("Target of F1", "background");
   await setField("Existing floor for F1", "f1");
-  await setField("Import mode of F2", "advanced");
+  await setField("Import mode of F1", "image");
   await sleep(300);
   const elevations = await evaluate(`["B1", "F2", "F3"].map((n) => document.querySelector('[aria-label="Elevation of ' + n + '"]').placeholder)`);
   check("elevations stack around the existing floors (B1 -3.2, F2 7.2, F3 10.4)", J(elevations) === J(["-3.2", "7.2", "10.4"]), elevations.join(","));
@@ -222,7 +225,22 @@ try {
   await shot("03-configure.png");
   await clickSel("[data-next-stage]");
 
-  // ======== 3. Calibrate ========
+  // ======== 3. Reconstruct: the model reads GF and F2 before any scale is set (it finds the sizes printed on them) ========
+  const steps = await evaluate(`[...document.querySelectorAll('nav[aria-label="Import steps"] button')].map((b) => b.textContent.replace(/^\\d+\\. /, ""))`);
+  check("steps: the model runs before calibration", J(steps) === J(["Select files", "Configure", "Reconstruct", "Calibrate", "Review", "Align", "Import"]), steps.join(" > "));
+  const readFirst = await timed("model reads 2 drawings without a scale", () =>
+    waitFor(`(() => { const s = Object.fromEntries([...document.querySelectorAll("dialog[open] li")].map((li) => [li.querySelector("strong")?.textContent, li.querySelector("[data-status]")?.dataset.status])); return s.GF === "review-required" && s.F2 === "review-required"; })()`, 240000));
+  await listClick("GF");
+  await sleep(500);
+  const gfRead = await evaluate(`({ counts: document.querySelector("[data-counts]")?.textContent || "", scale: document.querySelector('[data-review] [data-calibration]')?.dataset.calibration,
+    sheet: [...document.querySelectorAll("[data-review] span")].map((x) => x.textContent).find((t) => /sheet /.test(t)) || "" })`);
+  check("the model read GF before any scale and took the scale from the printed sizes (suggested, 46 × 30 m)",
+    readFirst && gfRead.scale === "suggested" && /sheet 46\.\d+ m × 30\.\d+ m/.test(gfRead.sheet) && +(gfRead.counts.match(/(\d+) rooms/)?.[1] || 0) >= 8, J(gfRead));
+  check("no approval before the scale is set", !(await evaluate(`!!document.querySelector("[data-approve-all], [data-approve]")`)));
+  await shot("03b-reconstruct-before-scale.png");
+  await clickSel("[data-next-stage]");
+
+  // ======== 4. Calibrate ========
   check("calibrate stage", await waitFor(`!!document.querySelector("[data-calibration-canvas]")`));
   const sheet = { B1: [46, 30], F1: [46, 30], F2: [49, 33], F3: [46, 30] };
   for (const [name, [w, h]] of Object.entries(sheet)) {
@@ -238,6 +256,8 @@ try {
   await listClick("GF");
   await waitFor(`!!document.querySelector('dialog[open] img[alt="Drawing GF"]')`, 15000);
   await waitFor(`document.querySelector('dialog[open] img[alt="Drawing GF"]').complete && document.querySelector('dialog[open] img[alt="Drawing GF"]').naturalWidth > 0`);
+  check("the printed sizes are placed as A-B / C-D for checking", /Found on the drawing: 40\.00 m across/.test(await evaluate(`document.querySelector("dialog[open]").textContent`)));
+  await clickButton("^Clear points$"); // the test calibrates GF by its own clicks
   await evaluate(`document.querySelector('dialog[open] img[alt="Drawing GF"]').scrollIntoView({ block: "start" })`);
   await sleep(300);
   const box = await evaluate(`(() => { const r = document.querySelector('dialog[open] img[alt="Drawing GF"]').getBoundingClientRect(); return { x: r.x, y: r.y, w: r.width, h: r.height }; })()`);
@@ -249,11 +269,12 @@ try {
   const cal = await evaluate(`[...document.querySelectorAll('ul[aria-label="Drawings to calibrate"] li')].map((li) => [li.querySelector("strong").textContent, li.querySelector("[data-calibration]").dataset.calibration])`);
   check("every drawing user-verified", cal.length === 5 && cal.every(([, s]) => s === "verified"), J(cal));
   const gfSheet = await evaluate(`[...document.querySelectorAll("dialog[open] span")].map((s) => s.textContent).find((t) => /^Sheet /.test(t)) || ""`);
-  check("GF sheet from the clicked lengths is 46 × 30 m", /Sheet 46\.\d\d m × 30\.\d\d m/.test(gfSheet) && Math.abs(parseFloat(gfSheet.slice(6)) - 46) < 0.6, gfSheet);
+  const gfWH = (gfSheet.match(/Sheet ([\d.]+) m × ([\d.]+) m/) || []).slice(1).map(Number);
+  check("GF sheet from the clicked lengths is 46 × 30 m (within click precision)", gfWH.length === 2 && Math.abs(gfWH[0] - 46) < 0.6 && Math.abs(gfWH[1] - 30) < 0.6, gfSheet);
   await clickSel("[data-next-stage]");
 
-  // ======== 4. Process and review ========
-  const processed = await timed("process 5 drawings (2 advanced)", () =>
+  // ======== 5. Review: the model ran again with the scales ========
+  const processed = await timed("process 5 drawings (2 advanced, again with the scale)", () =>
     waitFor(`(() => { const s = [...document.querySelectorAll("dialog[open] li [data-status]")].map((b) => b.dataset.status); return s.length === 5 && s.every((x) => ["review-required", "ready", "failed"].includes(x)); })()`, 240000));
   check("batch processed", processed, J(await rowStatuses()));
   const statuses = Object.fromEntries(await rowStatuses());
@@ -444,6 +465,8 @@ try {
   const pdfNames = await evaluate(`[...document.querySelectorAll('[data-batch-table] input[aria-label^="Floor name of"]')].map((i) => i.getAttribute("aria-label"))`);
   await setField(pdfNames[0], "F4");
   await setField(pdfNames[1], "F5");
+  await setField("Import mode of F4", "image");
+  await setField("Import mode of F5", "image");
   await clickSel("[data-next-stage]");
   for (const name of ["F4", "F5"]) {
     await listClick(name);
@@ -466,6 +489,65 @@ try {
   check("pages 2 and 4 became F4 and F5; nothing else", Boolean(withPdf) && J(withPdf.floors.slice(-2).map((f) => [f.name, f.elevation])) === J([["F4", 13.6], ["F5", 16.8]]),
     withPdf && withPdf.floors.map((f) => `${f.name}@${f.elevation}`).join(","));
   if (withPdf) check("PDF pages recorded in provenance", J(withPdf.floorImports.slice(-2).map((r) => r.page)) === J([2, 4]));
+
+  // ======== the reported case: Level 1 (drawing and rooms) and an empty Level 2, one plain-named picture, defaults ========
+  const plainFile = /^[A-Z]:/i.test(files.plain) ? files.plain : abs(files.plain);
+  const twoLevels = {
+    ...original,
+    floors: [{ id: "f0", name: "Level 1", elevation: 0 }, { id: "f1", name: "Level 2", elevation: 3.2 }],
+    images: { f0: { url: "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==", widthM: 46, heightM: 30 } },
+    rooms: original.rooms.filter((r) => r.floorId === "f0"),
+  };
+  const caseId = await create("Plain drawing into Level 2 (temporary)", twoLevels);
+  await send("Page.navigate", { url: `${APP}/projects/${caseId}/data` });
+  await waitFor(`!!document.querySelector('[aria-label="Floor drawings for several floors"]')`, 30000);
+  await setFiles('input[aria-label="Floor drawings for several floors"]', [plainFile.replaceAll("\\", "/")]);
+  await waitFor(`/Picture, /.test(document.querySelector('dialog[open] [data-file]')?.textContent || "")`, 20000);
+  await clickSel("[data-next-stage]");
+  await waitFor(`document.querySelectorAll("[data-batch-table] tr[data-row]").length === 1`);
+  const plainRow = await evaluate(`(() => { const r = document.querySelector("[data-batch-table] tr[data-row]"); const sel = (p) => r.querySelector('select[aria-label^="' + p + '"]')?.value;
+    return { target: sel("Target of"), floor: sel("Existing floor for"), mode: sel("Import mode of"), problems: [...document.querySelectorAll("[data-batch-table] p")].map((p) => p.textContent).join(" | ") }; })()`);
+  check("plain name: suggested into the empty Level 2, read by the model, no 0 m clash", plainRow.target === "existing" && plainRow.floor === "f1" && plainRow.mode === "advanced" && !/0 m/.test(plainRow.problems), J(plainRow));
+  await shot("14-plain-configure.png");
+  await clickSel("[data-next-stage]");
+  const plainRead = await waitFor(`!!document.querySelector("[data-pixel-result]")`, 120000);
+  check("the model reads the plain drawing first", plainRead, await evaluate(`document.querySelector("[data-pixel-result]")?.textContent || document.querySelector("dialog[open]")?.textContent.slice(0, 200)`));
+  await shot("15-plain-reconstruct.png");
+  await clickSel("[data-next-stage]");
+  check("calibrate shows what the model found", await waitFor(`!!document.querySelector("[data-detected-before-scale]")`, 15000));
+  await setField("Sheet width", 46);
+  await setField("Sheet height", 30);
+  await evaluate(`(() => { const l = [...document.querySelectorAll("dialog[open] label")].find((x) => /I checked this size/.test(x.textContent)); const c = l.querySelector("input"); if (!c.checked) c.click(); })()`);
+  await clickSel("[data-apply-size]");
+  await shot("16-plain-calibrate.png");
+  check("the model runs again with the scale", await waitFor(`document.querySelector("dialog[open] li [data-status]")?.dataset.status === "review-required"`, 120000),
+    await evaluate(`document.querySelector("dialog[open] li [data-status]")?.dataset.status`));
+  await clickSel("[data-next-stage]");
+  await waitFor(`!!document.querySelector("[data-counts]")`, 15000);
+  check("review shows the geometry in metres", /\d+ rooms/.test(await evaluate(`document.querySelector("[data-counts]")?.textContent || ""`)));
+  await shot("17-plain-review.png");
+  await clickSel("[data-approve-all]");
+  await clickSel("[data-next-stage]"); // align
+  await clickSel("[data-next-stage]"); // import
+  await waitFor(`!!document.querySelector("[data-import]:not([disabled])")`, 15000);
+  await clickSel("[data-import]");
+  await waitFor(`!document.querySelector("dialog[open]")`);
+  const caseSaved = await (async () => {
+    const end = Date.now() + 20000;
+    while (Date.now() < end) {
+      const p = await saved(caseId);
+      if (p.rooms.some((r) => r.floorId === "f1")) return p;
+      await sleep(400);
+    }
+    return null;
+  })();
+  check("Level 2 now has its drawing and rooms; still two floors; Level 1 untouched",
+    Boolean(caseSaved) && caseSaved.floors.length === 2 && caseSaved.rooms.filter((r) => r.floorId === "f1").length >= 8 && caseSaved.images.f1?.url?.startsWith("data:image")
+      && J(caseSaved.rooms.filter((r) => r.floorId === "f0")) === J(twoLevels.rooms) && caseSaved.images.f0.url === twoLevels.images.f0.url,
+    caseSaved && `${caseSaved.floors.map((f) => f.name).join(",")}; L2 rooms ${caseSaved.rooms.filter((r) => r.floorId === "f1").length}`);
+  check("the editor opens Level 2 after the import", caseSaved?.selectedFloorId === "f1", caseSaved?.selectedFloorId);
+  await shot("18-plain-imported.png");
+
   check("no page errors", pageErrors.length === 0, pageErrors.slice(0, 3).join(" / "));
 } catch (error) {
   check("run", false, error.stack || String(error));

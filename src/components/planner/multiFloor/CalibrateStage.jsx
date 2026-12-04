@@ -31,7 +31,7 @@ export default function CalibrateStage({ rows, setRows, patch, current, setCurre
               <Thumb url={r.thumbUrl} label={r.name} />
               <span className="grid min-w-0 gap-0.5">
                 <strong className="truncate text-ui-sm">{r.name}</strong>
-                <CalibrationBadge calibration={r.calibration} />
+                <span className="flex flex-wrap gap-1"><CalibrationBadge calibration={r.calibration} /><StatusBadge status={r.status} /></span>
               </span>
             </button>
           </li>
@@ -65,6 +65,10 @@ function Calibrator({ row, rows, setRows, patch, previewOf, created }) {
     };
   }, [row.key, row.pageUpload?.id, row.pixelWidth]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  // the model has read the drawing already: the sizes it found printed on it are placed for checking
+  useEffect(() => {
+    if (preview && !Object.keys(pts).length && row.printed?.length) placePrinted(row.printed, preview.previewScale);
+  }, [preview]); // eslint-disable-line react-hooks/exhaustive-deps
   if (!row.pixelWidth) return <p className="text-ui-sm text-text-secondary">{row.status === "failed" ? row.error : "Reading the drawing…"}</p>;
   const toPreview = (e) => {
     const box = img.current.getBoundingClientRect();
@@ -100,6 +104,18 @@ function Calibrator({ row, rows, setRows, patch, previewOf, created }) {
       return { ...next, status: statusAfterCalibration(["review-required", "ready"].includes(cur.status) ? { ...next, status: "calibrated" } : next) };
     });
   };
+  // A-B / C-D on sizes printed on the drawing (original pixels, k: preview pixels per original pixel)
+  function placePrinted(lines, k) { // eslint-disable-line no-inner-declarations
+    const found = pointsFromPrinted(lines);
+    if (!found.ab && !found.cd) return false;
+    const toPv = (p) => p.map((v) => Math.round(v * k));
+    setPts({ ...(found.ab ? { A: toPv(found.ab.a), B: toPv(found.ab.b) } : {}), ...(found.cd ? { C: toPv(found.cd.a), D: toPv(found.cd.b) } : {}) });
+    const toUnit = (m) => String(+(m / unitToMetres(1, unit)).toFixed(3));
+    setLengths({ ab: found.ab ? toUnit(found.ab.metres) : "", cd: found.cd ? toUnit(found.cd.metres) : "" });
+    if (!found.cd) setNotStretched(true);
+    setNote(`Found on the drawing: ${[found.ab && `${found.ab.text} across`, found.cd && `${found.cd.text} up-down`].filter(Boolean).join(" and ")}. Check that each point sits on the line's end marks, then press "Use as verified scale".`);
+    return true;
+  }
   // the printed sizes, read by the worker without a scale: suggestions to check, as in the single import
   const readPrinted = async () => {
     setBusy("Reading the sizes printed on the drawing…");
@@ -116,17 +132,8 @@ function Calibrator({ row, rows, setRows, patch, previewOf, created }) {
       const done = await waitForReconstruction(id);
       // the worker's pixels are the preview's when it read the preview itself
       const k = row.fileType === "pdf" || row.workerId ? preview.previewScale : 1;
-      const found = pointsFromPrinted(done.scale?.printedLines);
-      const toPv = (p) => p.map((v) => Math.round(v * k));
-      if (!found.ab && !found.cd) {
+      if (!placePrinted(done.scale?.printedLines, k))
         setNote("No printed sizes were found: place A-B and C-D on two known lengths, or type the sheet size.");
-        return;
-      }
-      setPts({ ...(found.ab ? { A: toPv(found.ab.a), B: toPv(found.ab.b) } : {}), ...(found.cd ? { C: toPv(found.cd.a), D: toPv(found.cd.b) } : {}) });
-      const toUnit = (m) => String(+(m / unitToMetres(1, unit)).toFixed(3));
-      setLengths({ ab: found.ab ? toUnit(found.ab.metres) : "", cd: found.cd ? toUnit(found.cd.metres) : "" });
-      if (!found.cd) setNotStretched(true);
-      setNote(`Found on the drawing: ${[found.ab && `${found.ab.text} across`, found.cd && `${found.cd.text} up-down`].filter(Boolean).join(" and ")}. Check that each point sits on the line's end marks, then press "Use as verified scale".`);
     } catch (e) {
       setError(e.message);
     } finally {
@@ -145,6 +152,13 @@ function Calibrator({ row, rows, setRows, patch, previewOf, created }) {
         <StatusBadge status={row.status} />
         {size && <span className="text-ui-xs text-text-secondary">Sheet {formatLength(size.widthM, unit)} × {formatLength(size.heightM, unit)}{row.calibration?.stretchPct > 1 ? ` · stretched ${row.calibration.stretchPct.toFixed(1)} %, corrected` : ""}</span>}
       </div>
+      {row.detected && !row.draft && row.status !== "reconstructing" && (
+        <p className="m-0 rounded-control bg-success-soft px-2 py-1 text-ui-xs text-success" data-detected-before-scale>
+          The model has read this drawing: {row.detected.walls} walls, {row.detected.rooms} rooms, {row.detected.openings} doors / windows.
+          Set the scale below; the model then runs again with it and the result goes to Review.
+        </p>
+      )}
+      {row.status === "reconstructing" && <p className="m-0 text-ui-xs text-text-secondary">Running the model again with this scale…</p>}
       <p className="m-0 text-ui-xs text-text-secondary">
         Click A and B at the ends of a known length across, then C and D on one up-down (drag a point to move it).
         Two lengths show a stretched picture and correct it.
