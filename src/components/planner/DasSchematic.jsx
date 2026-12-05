@@ -521,10 +521,15 @@ export default function DasSchematic({ plan, mutate, uid, carrier, budget, onOpe
     setPick(null);
   };
   const connectKeys = useRef();
-  connectKeys.current = { connect, leaveConnect };
+  connectKeys.current = { connect, leaveConnect, addPlace };
   useEffect(() => {
     const onKey = (e) => {
       const action = drawingShortcut(e, {});
+      // Escape also removes the "Next part goes here" marker
+      if (!connectKeys.current.connect && action === "cancel" && connectKeys.current.addPlace) {
+        setAddPlace(null);
+        return;
+      }
       if (!connectKeys.current.connect || (action !== "select" && action !== "cancel")) return;
       e.preventDefault();
       connectKeys.current.leaveConnect();
@@ -892,11 +897,27 @@ export default function DasSchematic({ plan, mutate, uid, carrier, budget, onOpe
               </g>
             ))}
             {addPlace && addPlace.floorId === addTo && !connect && (
-              <g pointerEvents="none" data-add-place={addPlace.floorId}>
-                <rect x={addPlace.x} y={addPlace.y} width={NODE_W} height={NODE_H} rx={7} fill="none" className="stroke-success" strokeWidth={1.5} strokeDasharray="6 4" />
-                <text x={addPlace.x + NODE_W / 2} y={addPlace.y + NODE_H / 2 + 4} textAnchor="middle" className="das-band-sub">
+              // right-click, the × or Escape removes the marker (parts are then added the usual way)
+              <g data-add-place={addPlace.floorId}
+                onContextMenu={(e) => {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  setAddPlace(null);
+                }}
+                onClick={(e) => e.stopPropagation()}>
+                <title>Next part goes here. Right-click, × or Esc removes this marker.</title>
+                <rect x={addPlace.x} y={addPlace.y} width={NODE_W} height={NODE_H} rx={7} fill="#fff" fillOpacity={0.01} className="stroke-success" strokeWidth={1.5} strokeDasharray="6 4" />
+                <text x={addPlace.x + NODE_W / 2} y={addPlace.y + NODE_H / 2 + 4} textAnchor="middle" className="das-band-sub" pointerEvents="none">
                   Next part goes here
                 </text>
+                <g role="button" aria-label="Remove the next part marker" data-add-place-remove className="cursor-pointer"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setAddPlace(null);
+                  }}>
+                  <circle cx={addPlace.x + NODE_W - 9} cy={addPlace.y + 9} r={7} fill="#fff" className="stroke-success" strokeWidth={1.2} />
+                  <text x={addPlace.x + NODE_W - 9} y={addPlace.y + 12.5} textAnchor="middle" className="fill-success text-[11px] font-bold" pointerEvents="none">×</text>
+                </g>
               </g>
             )}
             {drawings.map(({ c, lane, path: { d, x1, y1 }, fedBy, on, emphasized, rfLabel }) => {

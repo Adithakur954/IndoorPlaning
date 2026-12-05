@@ -176,6 +176,31 @@ try {
   check("drawn where the band was clicked", place?.floorId === terrace.id && Math.abs(place.x - (1000 - 80)) < 140, J(place));
   await sleep(500);
   await shot("02-added.png");
+  // the "Next part goes here" marker can be removed: right-click, its × or Escape
+  const marker = `document.querySelector('[data-add-place=${J(terrace.id)}]')`;
+  const markerAt = async () => evaluate(`(() => { const m = ${marker}; if (!m) return null; const b = m.querySelector('rect').getBoundingClientRect(); return { x: b.left + 30, y: b.top + b.height / 2 }; })()`);
+  const rePlace = async () => {
+    const s = await evaluate(`(() => { const b = document.querySelector('[data-band=${J(terrace.id)}]').getBoundingClientRect(); return { x: b.left + 700, y: b.top + b.height * 0.75 }; })()`);
+    await mouseClick(s.x, s.y);
+    return waitFor(`!!${marker}`, 3000);
+  };
+  check("a band click places the marker", await rePlace());
+  const m1 = await markerAt();
+  if (m1) {
+    for (const type of ["mouseMoved", "mousePressed", "mouseReleased"])
+      await send("Input.dispatchMouseEvent", { type, x: m1.x, y: m1.y, button: "right", buttons: type === "mouseReleased" ? 0 : 2, clickCount: 1 });
+    check("right-click removes the marker", await waitFor(`!${marker}`, 3000));
+  }
+  check("a band click places it again", await rePlace());
+  await shot("03-marker.png");
+  const x = await evaluate(`(() => { const b = document.querySelector('[data-add-place-remove] circle').getBoundingClientRect(); return { x: b.left + b.width / 2, y: b.top + b.height / 2 }; })()`);
+  await mouseClick(x.x, x.y);
+  check("× removes the marker", await waitFor(`!${marker}`, 3000));
+  await rePlace();
+  await send("Input.dispatchKeyEvent", { type: "keyDown", key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 });
+  await send("Input.dispatchKeyEvent", { type: "keyUp", key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 });
+  check("Escape removes the marker", await waitFor(`!${marker}`, 3000));
+  check("removing the marker adds or deletes nothing", (await saved()).sources.length === before + 1);
   // a selected part's floor becomes the add floor
   if (bts) {
     await setField("Add to floor", low.id);
