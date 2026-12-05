@@ -35,6 +35,7 @@ import { areaOf, pointsOf, resizePolygonPoints } from "../../utils/geometry.js";
 import { num } from "../../utils/number.js";
 import { ownThickness, wallThicknessOf } from "../../utils/wallSolids.js";
 import { distanceAlongWall, mergeableWalls, roomOutlineFromWalls } from "../../utils/wallRoom.js";
+import { applyGeometryFixes } from "../../utils/buildingValidation.js";
 
 export default function DesignPanel({
   zoom,
@@ -1219,6 +1220,7 @@ export default function DesignPanel({
               <ReviewPanel
                 plan={plan}
                 floorId={floorId}
+                onFix={(fixes) => mutate((p) => applyGeometryFixes(p, fixes))}
                 onSelect={setSelected}
                 onConfirm={(item) =>
                   mutate((p) => {

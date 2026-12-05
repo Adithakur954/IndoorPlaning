@@ -49,7 +49,10 @@ export function preflight({ plan, request, caps, notes = [] }) {
     if (!planFloor) add("error", "missing-floor", `Floor ${f.id} is not in the project.`, { floorId: f.id });
     else if (!Number.isFinite(Number(planFloor.elevation))) add("error", "floor-elevation", `${planFloor.name || f.id} has no valid elevation.`, { floorId: f.id });
     const v = validateBuilding(plan, f.id);
-    for (const e of v.errors) add("error", "geometry", `${f.name || f.id}: ${e}`, { floorId: f.id });
+    v.errors.forEach((e, i) => {
+      add("error", "geometry", `${f.name || f.id}: ${e}`, { floorId: f.id });
+      if (v.errorFixes?.[i]) findings[findings.length - 1].fix = v.errorFixes[i];
+    });
     for (const w of v.warnings) add("warning", "geometry", `${f.name || f.id}: ${w}`, { floorId: f.id });
     const rooms = (plan.rooms || []).filter((r) => r.floorId === f.id);
     if (!rooms.length && !(plan.boundaries || []).some((b) => b.floorId === f.id)) {
