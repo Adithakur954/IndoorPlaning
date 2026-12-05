@@ -50,6 +50,7 @@ import {
 } from "../../infra/cellular/designPlanView.js";
 import { placementStatus, reassignFloor } from "../../infra/cellular/floorReassignment.js";
 import { downstreamOf } from "../../infra/cellular/designPlanView.js";
+import { canInsertBefore, insertBefore } from "../../infra/cellular/insertPart.js";
 import { DesignPlanFilters, DropIndicator } from "./DesignPlanControls.jsx";
 import { CursorButton } from "./WorkspaceFooter.jsx";
 import { drawingShortcut } from "../../utils/drawingShortcuts.js";
@@ -511,6 +512,20 @@ export default function DasSchematic({ plan, mutate, uid, carrier, budget, onOpe
     setAddFloorId(band.floor.id);
     setAddPlace({ floorId: band.floor.id, x: Math.max(LABEL_W + 10, x - NODE_W / 2), y: y - NODE_H / 2 });
     setSelected(null);
+  };
+  // a splitter / coupler / combiner put in front of the selected part: the feed
+  // moves to the new part and the chain after it moves one step on
+  const [insertChoice, setInsertChoice] = useState("");
+  const insertPartBefore = (targetId) => {
+    const [dasType, partId] = (insertChoice || `splitter:${options.splitter}`).split(":");
+    const r = insertBefore(plan, targetId, { dasType, partId }, { part: uid(), cable: uid() });
+    if (r.problem) {
+      setMessage?.(r.problem);
+      return;
+    }
+    mutate(() => r.plan);
+    setSelected({ type: "part", id: r.part.id });
+    setMessage?.(`${r.part.name} inserted before ${nameOf(targetId)}${r.feedId ? ": the cable that fed it now feeds " + r.part.name : ""}. ${nameOf(targetId)} and the parts after it moved on.`);
   };
   const addPart = (dasType) => {
     if (!addTo) return;
@@ -1147,6 +1162,28 @@ export default function DasSchematic({ plan, mutate, uid, carrier, budget, onOpe
                   }}
                   onLocate={(id) => setSelected({ type: "part", id })}
                 />
+                {canInsertBefore(part) && (
+                  <div className="das-insert-before">
+                    <label>
+                      Insert before {part.name}
+                      <select value={insertChoice || `splitter:${options.splitter}`} onChange={(e) => setInsertChoice(e.target.value)} aria-label={`Part to insert before ${part.name}`}>
+                        {["splitter", "coupler", "combiner"].map((t) => (
+                          <optgroup key={t} label={DAS_TYPES[t].label}>
+                            {dasEquipmentOptions(plan, t).map((c) => (
+                              <option key={c.id} value={`${t}:${c.id}`}>
+                                {c.model || c.name}
+                              </option>
+                            ))}
+                          </optgroup>
+                        ))}
+                      </select>
+                    </label>
+                    <button type="button" data-insert-before onClick={() => insertPartBefore(part.id)}
+                      title={`Put the chosen part in front of ${part.name}: the cable that feeds ${part.name} goes to the new part, the new part feeds ${part.name}, and the chain moves on`}>
+                      Insert
+                    </button>
+                  </div>
+                )}
                 <div className="das-inspector-actions">
                   <button type="button" onClick={() => onOpenFloor?.(part.floorId, part.id)}>
                     Show on floor
