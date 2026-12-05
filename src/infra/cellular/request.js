@@ -116,7 +116,6 @@ export function buildCellularRequest(plan, carrierId, { floorIds = predictionFlo
         ...(gain !== 0 && { ueAntennaGainDbi: gain }),
         ...(bodyLoss !== 0 && { ueBodyLossDb: bodyLoss }),
         // sent only when not the default, so earlier results keep their job id
-        ...(s.rsrpCombining === "strongest-antenna" && { rsrpCombining: "strongest-antenna" }),
       },
     },
   };

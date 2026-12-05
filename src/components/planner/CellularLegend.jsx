@@ -3,7 +3,7 @@
 import React, { useState } from "react";
 import { carrierLabel } from "../../infra/cellular/bands.js";
 import { cellularMetricLabel } from "../../infra/cellular/mapStatistics.js";
-import { receiverLegend, receiverShare } from "../../infra/cellular/mapCells.js";
+import { RSRP_VIEWS, receiverLegend, receiverShare } from "../../infra/cellular/mapCells.js";
 
 // Vertical colour bar of the smooth map, highest value on top, with a tick and
 // "> edge (share above it)" at every band edge, as the design tool's legend.
@@ -63,9 +63,20 @@ export default function CellularLegend({ cellular, floorId }) {
               value={cellular.metric}
               onChange={(e) => cellular.setMetric(e.target.value)}
             >
-              <option value="rsrp">RSRP (dBm), best cell</option>
-              <option value="sinr">SINR (dB), best cell</option>
+              <option value="rsrp">RSRP (dBm)</option>
+              <option value="sinr">SINR (dB)</option>
             </select>
+            {cellular.metric === "rsrp" && cellular.setRsrpView && (
+              <div className="segmented map-legend-rsrp-view" role="group" aria-label="RSRP view">
+                {RSRP_VIEWS.map(([id, label, title]) => (
+                  <button key={id} type="button" title={title} data-rsrp-view={id}
+                    className={cellular.rsrpView === id ? "active" : ""} aria-pressed={cellular.rsrpView === id}
+                    onClick={() => cellular.setRsrpView(id)}>
+                    {label}
+                  </button>
+                ))}
+              </div>
+            )}
             {carrier && (
               <small className="hint">
                 {carrierLabel(carrier)}
@@ -73,7 +84,7 @@ export default function CellularLegend({ cellular, floorId }) {
             )}
             <small className="hint" title={cellularMetricLabel(carrier, cellular.metric, cellular.result).definition}>
               {cellular.comparingHistory ? `Change of ${cellular.metric === "sinr" ? "SINR" : "RSRP"}: current minus historical run [dB]`
-                : `${cellularMetricLabel(carrier, cellular.metric, cellular.result).long} [${unit}]`}
+                : `${cellularMetricLabel(carrier, cellular.metric, cellular.result).long}${cellular.metric === "rsrp" && cellular.rsrpView ? `, ${cellular.rsrpView === "strongest-antenna" ? "best path" : "total of the cell"}` : ""} [${unit}]`}
             </small>
             {smooth ? (
               <GradientBar ranges={cellular.ranges} share={share} />

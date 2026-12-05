@@ -103,7 +103,6 @@ export function dasDesignInput(plan, carrierId, floorId, options = {}) {
         resolutionM: Number(s.resolutionM), receiverHeightM: Number(s.receiverHeightM), maxDepth: Number(s.maxDepth),
         samplesPerTx: Number(s.samplesPerTx), diffraction: Boolean(s.diffraction), ueNoiseFigureDb: Number(s.ueNoiseFigureDb),
         ueAntennaGainDbi: Number(s.ueAntennaGainDbi), ueBodyLossDb: Number(s.ueBodyLossDb),
-        ...(s.rsrpCombining === "strongest-antenna" && { rsrpCombining: "strongest-antenna" }),
         floorIds: floorId ? [floorId] : predictionFloorIds(plan),
       },
     },

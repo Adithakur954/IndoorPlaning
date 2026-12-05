@@ -176,14 +176,11 @@ test("receiver settings change the RF request and coverage margins only change t
   assert.match(buildCellularRequest(plan, "c1").problems[0], /body loss/);
 });
 
-test("the RSRP shown is sent only when it is not the sector total", () => {
+test("the RSRP view (Best path / Total) is display only: the run request does not change", () => {
   const plan = cellPlan();
   const { request: original } = buildCellularRequest(plan, "c1");
   assert.equal(original.settings.rsrpCombining, undefined);
   plan.cellular.settings = { ...cellularOf(plan).settings, rsrpCombining: "strongest-antenna" };
-  const revised = buildCellularRequest(plan, "c1").request;
-  assert.deepEqual(revised.settings, { ...original.settings, rsrpCombining: "strongest-antenna" });
-  plan.cellular.settings.rsrpCombining = "sector-sum";
   assert.deepEqual(buildCellularRequest(plan, "c1").request, original);
 });
 

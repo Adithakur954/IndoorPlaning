@@ -1024,12 +1024,12 @@ export default function CellularPanel({ plan, mutate, cellular, floorId, selecte
             <Field key={key} label={label} type="number" value={c.settings[key]} onChange={(v) => patchSettings({ [key]: Number(v) })} />
           ))}
           <Field
-            label="RSRP shown"
+            label="RSRP shown (no new run needed)"
             value={c.settings.rsrpCombining || "sector-sum"}
-            options={["sector-sum", "strongest-antenna"]}
+            options={["strongest-antenna", "sector-sum"]}
             optionLabels={{
-              "sector-sum": "Sector total (antennas of the cell added)",
-              "strongest-antenna": "Strongest antenna (best path)",
+              "strongest-antenna": "Best path (strongest antenna, as iBwave)",
+              "sector-sum": "Total (antennas of the cell added)",
             }}
             onChange={(v) => patchSettings({ rsrpCombining: v })}
           />
