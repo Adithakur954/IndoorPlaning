@@ -55,6 +55,7 @@ The code is split across four modules:
   - Parts laid out from a dragged part keep their place relative to it: a riser stays straight under a dragged combiner.
   - An automatic node moves to the first free row when a dragged node is in the way. Nodes never overlap and never cover the floor names (x ≥ `MIN_X`). Each band grows to hold all of its nodes, including tall BTS boxes.
 - **Connecting snaps the fed part into the layout.** A cable made with Connect on the Design Plan clears the saved place of the part it feeds, so that part goes straight under (or beside) the part feeding it. Drag it afterwards to put it anywhere else.
+- **Insert before** (in the inspector of a selected part or antenna) puts a splitter, coupler or combiner in front of it, as one undo step (`insertBefore`, `src/infra/cellular/insertPart.js`). The new part goes on the same floor, 1 m before the part. The cable that fed the part now feeds the new part, with the same id, type and route. A new cable runs from the new part's main output (a coupler's Through, a splitter's Out 1) to the part's input. On the Design Plan the new part takes the part's place, and the part with everything after it moves one step on.
 - **Auto arrange** clears the schematic places only. It never changes installation floors or plan positions. On a project whose parts were placed by hand, one Auto arrange lays out the whole riser.
 - **Floor duplication** copies the originals' places to the copies' new band.
 

@@ -4878,3 +4878,12 @@ p.warn {
   color: #64748b;
   font-size: 12px;
 }
+.das-insert-before {
+  display: flex;
+  align-items: flex-end;
+  gap: 6px;
+}
+.das-insert-before label {
+  flex: 1;
+  min-width: 0;
+}
