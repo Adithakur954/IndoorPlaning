@@ -363,3 +363,19 @@ export function networkBranch(plan, id) {
   while (stack.length) for (const from of prev.get(stack.pop()) || []) if (!out.has(from)) out.add(from), stack.push(from);
   return out;
 }
+
+// The notes under the Design plan. "X: estimated cable route height" (no
+// mounting height recorded, the default height is used) is not a fault: the
+// cables concerned are counted in one information line instead of filling the
+// warning box, which keeps real errors and warnings.
+const ESTIMATED_HEIGHT = /: estimated cable route height$/;
+export function designPlanNotices(budget) {
+  const warnings = budget?.warnings || [];
+  const estimated = warnings.filter((w) => ESTIMATED_HEIGHT.test(w)).length;
+  return {
+    problems: [...(budget?.errors || []), ...warnings.filter((w) => !ESTIMATED_HEIGHT.test(w))],
+    info: estimated
+      ? `${estimated} cable length${estimated === 1 ? " uses" : "s use"} the default mounting height (no height set on the part). Set the heights for exact lengths.`
+      : "",
+  };
+}
