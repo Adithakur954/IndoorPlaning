@@ -29,7 +29,13 @@ const cb = original.sources.find((s) => s.name === "CB1");
 const cp = original.sources.find((s) => s.name === "CP1");
 if (!cb || !cp) throw new Error("CB1 / CP1 not in the project");
 const createdIds = [];
-const r = await (await fetch(`${API}/projects`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name: "Design plan connect test (temporary)", plan: original }) })).json();
+// the copy starts without a CB1 → CP1 cable (the test makes it), with CP1 dragged somewhere
+const start = {
+  ...original,
+  cellular: { ...original.cellular, cables: original.cellular.cables.filter((c) => !(c.from === cb.id && c.to === cp.id)) },
+  designPlan: { ...(original.designPlan || {}), version: 2, pos: { ...(original.designPlan?.pos || {}), [cp.id]: { floorId: cp.floorId, x: 1100, dy: 40 } } },
+};
+const r = await (await fetch(`${API}/projects`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name: "Design plan connect test (temporary)", plan: start }) })).json();
 createdIds.push(r.id);
 const projectId = r.id;
 const saved = async () => (await (await fetch(`${API}/projects/${projectId}`)).json()).plan;
@@ -170,6 +176,11 @@ try {
   const made = await savedWhen((p) => p.cellular.cables.some((c) => c.from === cb.id && c.to === cp.id));
   const cable = made?.cellular.cables.find((c) => c.from === cb.id && c.to === cp.id);
   check("cable CB1 Out 1 → CP1 saved", Boolean(cable), cable && `port ${cable.port}`);
+  const boxAt = (name) => evaluate(`(() => { const g = [...document.querySelectorAll(".das-node")].find((n) => n.querySelector("title")?.textContent.startsWith(${J(name)})); const t = g?.getAttribute("transform") || ""; return t.startsWith("translate(") ? t.slice(10, -1).split(/[ ,]+/).map(Number) : null; })()`);
+  await sleep(500);
+  const [cbBox, cpBox] = [await boxAt("CB1"), await boxAt("CP1")];
+  check("CP1 snaps straight under CB1 once connected", cbBox && cpBox && cbBox[0] === cpBox[0] && cpBox[1] > cbBox[1], `${J(cbBox)} / ${J(cpBox)}`);
+  check("its dragged place is cleared", !(await saved()).designPlan?.pos?.[cp.id]);
   check("the new cable is selected, with its panel", await waitFor(`!!document.querySelector("[data-specified-length]")`));
   const options = await evaluate(`[...document.querySelectorAll(".das-schematic-inspector select")].map((s) => [...s.options].map((o) => o.textContent)).find((o) => o.some((t) => t.includes("7/8"))) || []`);
   check("cable types offered", options.length > 1, options.join(" | "));
