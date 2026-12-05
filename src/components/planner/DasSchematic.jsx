@@ -46,6 +46,7 @@ import {
   withDesignPlanVisibility,
   withSchematicPosition,
   cleanDesignPlan,
+  designPlanNotices,
 } from "../../infra/cellular/designPlanView.js";
 import { placementStatus, reassignFloor } from "../../infra/cellular/floorReassignment.js";
 import { downstreamOf } from "../../infra/cellular/designPlanView.js";
@@ -411,6 +412,7 @@ export default function DasSchematic({ plan, mutate, uid, carrier, budget, onOpe
   };
   const showAll = () => mutate((p) => withDesignPlanVisibility(p, { showAll: true }));
   const powers = budget;
+  const notices = designPlanNotices(budget);
   const floorName = (id) => plan.floors.find((f) => f.id === id)?.name || "?";
   const addTo = plan.floors.some((f) => f.id === addFloorId) ? addFloorId : plan.floors[0]?.id;
 
@@ -1237,13 +1239,14 @@ export default function DasSchematic({ plan, mutate, uid, carrier, budget, onOpe
           onClose={() => setImportOpen(false)}
         />
       )}
-      {powers && (powers.errors.length > 0 || powers.warnings.length > 0) && (
+      {notices.problems.length > 0 && (
         <div className="das-schematic-warnings">
-          {[...powers.errors, ...powers.warnings].slice(0, 4).map((w, i) => (
+          {notices.problems.slice(0, 4).map((w, i) => (
             <span key={i}>{w}</span>
           ))}
         </div>
       )}
+      {notices.info && <div className="das-schematic-info">{notices.info}</div>}
     </div>
   );
 }

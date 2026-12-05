@@ -4869,3 +4869,12 @@ p.warn {
 }
 
 /* ---------- BTS and radio unit configuration (BtsConfigPanel, RadioUnitsEditor, OptionPicker) */
+
+.das-schematic-info {
+  flex: none;
+  padding: 4px 12px;
+  border-top: 1px solid #e5e7eb;
+  background: #f8fafc;
+  color: #64748b;
+  font-size: 12px;
+}
