@@ -41,6 +41,7 @@ import {
   defaultAntennaModel,
   newCarrier,
   newSector,
+  predictionFloorIds,
   reportRsrpLegend,
   rsrpLegendFor,
 } from "../../infra/cellular/model.js";
@@ -215,6 +216,12 @@ export default function CellularPanel({ plan, mutate, cellular, floorId, selecte
   const patchCarrier = (id, patch) =>
     setCellular((cur) => ({ ...cur, carriers: cur.carriers.map((x) => (x.id === id ? { ...x, ...patch } : x)) }));
   const patchSettings = (patch) => setCellular((cur) => ({ ...cur, settings: { ...cur.settings, ...patch } }));
+  // the floors the prediction covers (null: all); unticking "All floors" starts
+  // from the floor shown, or the first floor with rooms
+  const runFloors = predictionFloorIds(plan);
+  const firstFloor = plan.floors.some((f) => f.id === plan.selectedFloorId)
+    ? plan.selectedFloorId
+    : (plan.floors.find((f) => (plan.rooms || []).some((r) => r.floorId === f.id)) || plan.floors[0])?.id;
   // the run as a contract request, for the checks before it is submitted
   // (the run itself covers every floor; areas apply when results are read)
   const preview = React.useMemo(() => {
@@ -357,6 +364,24 @@ export default function CellularPanel({ plan, mutate, cellular, floorId, selecte
               onChange={cellular.setCarrierId}
             />
           </div>
+        )}
+        {plan.floors.length > 1 && (
+          <fieldset className="prediction-floors">
+            <legend>Floors to predict</legend>
+            <label className="check" title="Predict every floor, or untick to choose the floors: only those are calculated and checked">
+              <input type="checkbox" checked={!runFloors} aria-label="Predict all floors"
+                onChange={(e) => patchSettings({ predictionFloorIds: e.target.checked ? null : [firstFloor] })} />
+              All floors
+            </label>
+            {runFloors && plan.floors.map((f) => (
+              <label className="check" key={f.id}>
+                <input type="checkbox" checked={runFloors.includes(f.id)} aria-label={`Predict ${f.name}`}
+                  disabled={runFloors.length === 1 && runFloors.includes(f.id)}
+                  onChange={() => patchSettings({ predictionFloorIds: runFloors.includes(f.id) ? runFloors.filter((id) => id !== f.id) : [...runFloors, f.id] })} />
+                {f.name}
+              </label>
+            ))}
+          </fieldset>
         )}
         {cellular.problems.length > 0 && (
           <ul className="warn-list">

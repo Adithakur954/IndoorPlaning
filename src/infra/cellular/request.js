@@ -7,7 +7,7 @@
 import { inside } from "../../utils/geometry.js";
 import { rsrpOffsetDb, resourceBlocksFor, carrierLabel } from "./bands.js";
 import { patternFor } from "./antennaPattern.js";
-import { antennaModels, cellularAntennas, cellularOf } from "./model.js";
+import { antennaModels, cellularAntennas, cellularOf, predictionFloorIds } from "./model.js";
 import { dasPowers } from "./das.js";
 import { carrierFeeds, cellularRunProblems, usesPortAwareRf } from "./rfSignals.js";
 import { portIndex } from "./physicalPorts.js";
@@ -36,7 +36,7 @@ function mountingHeight(plan, antenna) {
   return ceiling ? Math.min(wanted, ceiling - CEILING_CLEARANCE_M) : wanted;
 }
 
-export function buildCellularRequest(plan, carrierId, { floorIds } = {}) {
+export function buildCellularRequest(plan, carrierId, { floorIds = predictionFloorIds(plan) } = {}) {
   const problems = cellularRunProblems(plan, carrierId);
   if (problems.length) return { problems };
   const c = cellularOf(plan);
