@@ -309,6 +309,8 @@ export function ImportDialog({ plan, shown, shownCables, catalogue, budget, star
 
 export default function DasSchematic({ plan, mutate, uid, carrier, budget, onOpenFloor, setMessage, onExportReports, projectName = "Indoor Planner" }) {
   const [addFloorId, setAddFloorId] = useState(plan.selectedFloorId || plan.floors[0]?.id);
+  // where the next added part goes: the spot last clicked on a floor's band ({ floorId, x, y } in drawing units)
+  const [addPlace, setAddPlace] = useState(null);
   const [chosenOptions, setOptions] = useState({});
   const [connect, setConnect] = useState(false);
   // connecting: the first end ({ componentId, port }) and the component whose port is being chosen
@@ -481,6 +483,17 @@ export default function DasSchematic({ plan, mutate, uid, carrier, budget, onOpe
     setMessage?.("Design plan arranged by floor again (floors and floor plan positions unchanged). Undo puts the parts back where you dragged them.");
   };
 
+  // a click on an empty spot of a floor's band: the next part is added there, on that floor
+  const chooseAddPlace = (e, band) => {
+    if (connect) return;
+    const box = schematicSvgRef.current?.getBoundingClientRect();
+    if (!box) return;
+    const x = e.clientX - box.left;
+    const y = e.clientY - box.top;
+    setAddFloorId(band.floor.id);
+    setAddPlace({ floorId: band.floor.id, x: Math.max(LABEL_W + 10, x - NODE_W / 2), y: y - NODE_H / 2 });
+    setSelected(null);
+  };
   const addPart = (dasType) => {
     if (!addTo) return;
     const at = floorCentre(plan, addTo);
@@ -489,7 +502,13 @@ export default function DasSchematic({ plan, mutate, uid, carrier, budget, onOpe
     const part = newDasPart(plan, dasType, addTo, { x: at.x + (n % 5) * 1.5, z: at.z + Math.floor(n / 5) * 1.5 }, uid(), {
       partId: options[dasType],
     });
-    mutate((p) => ({ ...p, sources: [...p.sources, part] }));
+    const place = addPlace?.floorId === addTo ? schematicDrop(bands, part, addPlace.x, addPlace.y) : null;
+    mutate((p) => {
+      const next = { ...p, sources: [...p.sources, part] };
+      return place?.floorId === addTo ? withSchematicPosition(next, part.id, place) : next;
+    });
+    // the next one goes beside it
+    if (place) setAddPlace((a) => (a ? { ...a, x: a.x + NODE_W + 40 } : a));
     setSelected({ type: "part", id: part.id });
     setMessage?.(`${part.name} added to ${floorName(addTo)}. Move it to its place on the floor plan when ready.`);
   };
@@ -620,6 +639,12 @@ export default function DasSchematic({ plan, mutate, uid, carrier, budget, onOpe
   };
 
   const part = selected?.type === "part" ? plan.sources.find((s) => s.id === selected.id) : null;
+  // a selected part's floor is where the next part goes (beside it, not on the floor last opened)
+  useEffect(() => {
+    if (!part?.floorId) return;
+    setAddFloorId(part.floorId);
+    setAddPlace(null);
+  }, [part?.id, part?.floorId]);
   const cable = selected?.type === "cable" ? cellularOf(plan).cables.find((c) => c.id === selected.id) : null;
   const nameOf = (id) => plan.sources.find((s) => s.id === id)?.name || "?";
   const powerAt = (s) => (s.kind === "cellular" ? powers?.antennas[s.id]?.powerDbm : powers?.nodeInputDbm[s.id]);
@@ -679,7 +704,7 @@ export default function DasSchematic({ plan, mutate, uid, carrier, budget, onOpe
       <div className="das-schematic-toolbar">
         <label>
           Add to
-          <select value={addTo || ""} onChange={(e) => setAddFloorId(e.target.value)}>
+          <select value={addTo || ""} onChange={(e) => { setAddFloorId(e.target.value); setAddPlace(null); }} aria-label="Add to floor" data-add-floor={addTo || ""}>
             {plan.floors.map((f) => (
               <option key={f.id} value={f.id}>
                 {f.name}
@@ -841,16 +866,22 @@ export default function DasSchematic({ plan, mutate, uid, carrier, budget, onOpe
             if (!connect) focusFeed(null);
           }}
         >
-          <svg ref={schematicSvgRef} width={width} height={fullHeight} role="img" aria-label="DAS schematic" className={drag?.moved ? "dragging" : ""}>
+          <svg ref={schematicSvgRef} width={width} height={fullHeight} style={{ minWidth: "100%" }} role="img" aria-label="DAS schematic" className={drag?.moved ? "dragging" : ""}>
             {bands.map((b, i) => (
               <g key={b.floor.id}>
-                <rect x={0} y={b.y} width={width} height={b.h} fill={i % 2 ? "#f7faf9" : "#fff"} />
+                <rect x={0} y={b.y} width="100%" height={b.h} fill={i % 2 ? "#f7faf9" : "#fff"} data-band={b.floor.id}
+                  onClick={(e) => chooseAddPlace(e, b)}>
+                  <title>{`Click to add the next part on ${b.floor.name}`}</title>
+                </rect>
+                {addTo === b.floor.id && (
+                  <rect x={1} y={b.y + 1} width={LABEL_W - 2} height={b.h - 2} pointerEvents="none" className="fill-success-soft" opacity={0.6} />
+                )}
                 {dragBand?.floor.id === b.floor.id && (
                   <rect x={1} y={b.y + 1} width={width - 2} height={b.h - 2} rx={4} pointerEvents="none"
                     className={dragBand.floor.id === dragItem.floorId ? "fill-success-soft stroke-success" : "fill-warning-soft stroke-warning"}
                     strokeWidth={2} strokeDasharray={dragBand.floor.id === dragItem.floorId ? undefined : "8 4"} />
                 )}
-                <line x1={0} x2={width} y1={b.y + b.h} y2={b.y + b.h} stroke="#dce7e2" />
+                <line x1={0} x2="100%" y1={b.y + b.h} y2={b.y + b.h} stroke="#dce7e2" />
                 <text x={14} y={b.y + 26} className="das-band-name">
                   {b.floor.name}
                 </text>
@@ -860,6 +891,14 @@ export default function DasSchematic({ plan, mutate, uid, carrier, budget, onOpe
                 <line x1={LABEL_W} x2={LABEL_W} y1={b.y} y2={b.y + b.h} stroke="#e6eeeb" />
               </g>
             ))}
+            {addPlace && addPlace.floorId === addTo && !connect && (
+              <g pointerEvents="none" data-add-place={addPlace.floorId}>
+                <rect x={addPlace.x} y={addPlace.y} width={NODE_W} height={NODE_H} rx={7} fill="none" className="stroke-success" strokeWidth={1.5} strokeDasharray="6 4" />
+                <text x={addPlace.x + NODE_W / 2} y={addPlace.y + NODE_H / 2 + 4} textAnchor="middle" className="das-band-sub">
+                  Next part goes here
+                </text>
+              </g>
+            )}
             {drawings.map(({ c, lane, path: { d, x1, y1 }, fedBy, on, emphasized, rfLabel }) => {
               const label = cablePortLabel(plan, c);
               const dim = (rf || activeFeed || trace) && !emphasized;
@@ -1094,15 +1133,39 @@ export default function DasSchematic({ plan, mutate, uid, carrier, budget, onOpe
                     ))}
                   </select>
                 </label>
-                <label>
-                  Extra length, m
-                  <input type="number" min={0} value={cable.extraM ?? 0} onChange={(e) => updateCable(cable.id, { extraM: Number(e.target.value) || 0 })} />
-                </label>
+                {(() => {
+                  const specified = Number.isFinite(cable.specifiedLengthM) && cable.specifiedLengthM >= 0;
+                  const auto = budget?.cables[cable.id]?.lengthM;
+                  return (
+                    <>
+                      <label>
+                        Specified length, m
+                        <input type="number" min={0} step="0.1" data-specified-length
+                          placeholder={!specified && Number.isFinite(auto) ? `Auto · ${auto.toFixed(1)}` : ""}
+                          value={specified ? cable.specifiedLengthM : ""}
+                          onChange={(e) => updateCable(cable.id, { specifiedLengthM: e.target.value.trim() === "" ? null : Math.max(0, Number(e.target.value) || 0) })} />
+                      </label>
+                      {!specified && (
+                        <label>
+                          Extra length, m
+                          <input type="number" min={0} value={cable.extraM ?? 0} onChange={(e) => updateCable(cable.id, { extraM: Number(e.target.value) || 0 })} />
+                        </label>
+                      )}
+                    </>
+                  );
+                })()}
                 <label>
                   Connectors
                   <input type="number" min={0} value={cable.connectors ?? 2} onChange={(e) => updateCable(cable.id, { connectors: Number(e.target.value) || 0 })} />
                 </label>
-                <p className="das-inspector-note">Length {cableMetres(budget?.cables[cable.id])}{budget?.cables[cable.id]?.estimated ? " · estimated route height" : ""}</p>
+                <p className="das-inspector-note" data-cable-length>
+                  Length {cableMetres(budget?.cables[cable.id])}
+                  {Number.isFinite(cable.specifiedLengthM) && cable.specifiedLengthM >= 0
+                    ? " · specified length"
+                    : budget?.cables[cable.id]?.estimated
+                    ? " · estimated from where the parts stand on the floor plan; type the installed length above, or place both parts on the floor plan"
+                    : " · along the route on the floor plan"}
+                </p>
                 {carrier &&
                   (() => {
                     const l = budget?.cables[cable.id];
