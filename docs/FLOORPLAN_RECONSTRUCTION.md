@@ -50,9 +50,39 @@ python -m venv .venv            # already present if Sionna RT is installed
 ```
 
 The floor-plan part needs `opencv-python-headless`, `scikit-image`, `shapely`,
-`pypdfium2`, `rapidocr` and `onnxruntime` (all in `requirements.txt`). The OCR
+`pypdfium2`, `rapidocr` and an onnxruntime build (all in `requirements.txt`). The OCR
 models ship inside the `rapidocr` wheel: no separate weight download.
-Nothing here needs a GPU; the whole pipeline runs on the CPU.
+
+### GPU or CPU for the learned model
+
+The onnxruntime build is chosen per platform in `requirements.txt`:
+`onnxruntime-directml` on Windows (any DirectX 12 GPU, integrated or dedicated,
+plus the CPU), `onnxruntime-gpu` on Linux x86-64 (NVIDIA CUDA, plus the CPU),
+plain `onnxruntime` elsewhere. Install only one of them; they share the
+`onnxruntime` module.
+
+The device is chosen **once** and saved, never tried on each run:
+
+```bash
+python -m floorplan device detect [--file F]   # GPU when a real 512 px model run works on it, else CPU
+python -m floorplan device gpu|cpu [--file F]  # the user's choice (gpu is still checked to work)
+python -m floorplan device show [--file F]
+```
+
+- The Windows installer runs `device detect` after installing. The app and the
+  dev server detect once at first start if no file is saved yet.
+- The choice is saved in `floorplan-device.json` in the data folder
+  (`FLOORPLAN_DEVICE_FILE`).
+- Settings → *Floor-plan model device* shows the choice and can switch GPU / CPU
+  or detect again (`GET/POST /api/floorplan/device`).
+- Every job opens the model directly on the saved device.
+- `FLOORPLAN_DEVICE=gpu|cpu` overrides the file for one process.
+- If the saved GPU cannot start, or a GPU run fails (for example out of GPU
+  memory), that run goes on on the CPU. The result's `metrics.deviceFallback`
+  gives the reason, and the import wizard shows it next to "model on the GPU/CPU".
+
+Only the segmentation model uses the GPU. The rest of the pipeline (vectorising,
+rooms, openings, OCR) runs on the CPU.
 
 Run it directly:
 
@@ -174,6 +204,29 @@ at most 4) from a queue of 40; each job is its own process and can be
 cancelled. With the learned model ("auto" engine) one job peaks at about
 1.4 GB resident memory on a 46 x 30 m floor and about 2.9 GB on an A1 sheet
 rendered at 200 dpi (measured with `scripts/bench-multi-floor-import.mjs`).
+
+Learned model, GPU against CPU. The drawing was a 10348 × 5302 px plan
+(`img_005`, 46 × 23 m, "auto" engine). The machine had an RTX 5070 Ti with
+DirectML, 32 threads and 34 GB RAM. Both devices gave the same result: 732
+walls, 37 rooms, 107 openings.
+
+| | GPU | CPU |
+| --- | --- | --- |
+| model stage | 5.1 s | 20.5 s |
+| pipeline | 28.3 s | 43.6 s |
+| whole job | 48 s | 67 s |
+
+On one 1536² tile the model takes 0.053 s on the GPU and 0.62 s on the CPU,
+with identical labels. The "auto" engine makes three readings (classical,
+model, thin lines) and keeps the best one.
+
+- For drawings of at least 20 MP, when there is enough free memory, the two
+  readings that do not use the model run in parallel processes. On `img_005`
+  this cut the whole job from 48 s to 40 s.
+- Smaller drawings read one after another, because parallel processes were
+  slower on them.
+- `metrics.readingSeconds`, `readingsInParallel`, `device`, `modelProvider` and
+  `gpuName` record what happened.
 
 ## Limits and what is not done
 

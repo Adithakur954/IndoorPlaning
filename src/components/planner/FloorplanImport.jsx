@@ -375,7 +375,7 @@ export default function FloorplanImport({
           )}
           <small className="hint">
             Drawn wall width ≈ {formatLength(result.wallThickness.m, unit)} (the line on the drawing, not always the real wall) · scale {result.scale.source} ·
-            straightened by {result.image.deskewDeg}° · {m.totalSeconds}s on the CPU, peak{" "}
+            straightened by {result.image.deskewDeg}° · {m.totalSeconds}s, model on the {m.device === "gpu" ? `GPU${m.gpuName ? ` (${m.gpuName})` : ""}` : "CPU"}{m.deviceFallback ? ` (GPU not used: ${m.deviceFallback})` : ""}, peak{" "}
             {m.peakRamMB} MB RAM.
           </small>
           {result.warnings.map((w) => (

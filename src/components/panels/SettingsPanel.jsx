@@ -4,6 +4,7 @@
 import React from "react";
 import { PropertyOptions } from "../planner/PropertyMenu.jsx";
 import MaterialsEditor from "../planner/MaterialsEditor.jsx";
+import { getModelDevice, setModelDevice } from "../../services/floorplan.js";
 
 const KPI_STYLES = [
   {
@@ -17,6 +18,82 @@ const KPI_STYLES = [
     note: "One flat colour per range; the legend lists each range with its share of the floor.",
   },
 ];
+
+// The device the floor-plan model (image -> walls, rooms, openings) runs on. Chosen once at install
+// (or at the first start) and saved; every import uses it directly. Changing it here rewrites that choice.
+export function ModelDeviceSettings({ initial = null }) {
+  const [info, setInfo] = React.useState(initial);
+  const [busy, setBusy] = React.useState("");
+  const [error, setError] = React.useState("");
+  React.useEffect(() => {
+    if (initial) return;
+    getModelDevice().then(setInfo).catch((e) => setError(e.message));
+  }, [initial]);
+  const choose = async (device) => {
+    setBusy(device);
+    setError("");
+    try {
+      setInfo(await setModelDevice(device));
+    } catch (e) {
+      setError(e.message);
+      getModelDevice().then(setInfo).catch(() => {});
+    } finally {
+      setBusy("");
+    }
+  };
+  const current = info?.device || "";
+  const gpuName = info?.name || "The graphics card";
+  // the providers this onnxruntime build has (saved by the detection): no GPU one means the GPU cannot be chosen
+  const noGpu = Array.isArray(info?.available) && !info.available.some((p) => /CUDA|Dml/.test(p));
+  const choices = [
+    {
+      id: "gpu",
+      label: "GPU",
+      note: noGpu
+        ? "No GPU that can run the model was found on this computer."
+        : `${gpuName}${info?.runSeconds512 && current === "gpu" ? ` · test run ${Math.round(info.runSeconds512 * 1000)} ms` : ""}. Several times faster.`,
+      disabled: noGpu,
+    },
+    { id: "cpu", label: "CPU", note: "Works on every computer; slower on large drawings." },
+  ];
+  return (
+    <section className="panel" data-model-device-settings={current || "unknown"}>
+      <h2>Floor-plan model device</h2>
+      <p className="muted">
+        The model that reads walls, rooms, doors and windows from a drawing runs on the device chosen here. It
+        was chosen when the app was installed and is used for every import; nothing is tried again on each run.
+        {info?.chosenBy === "user" ? " You chose it here." : info ? " Chosen automatically." : ""}
+      </p>
+      {!info && !error && <p className="muted">Reading the saved choice…</p>}
+      {info && (
+        <div className="settings-choice" role="radiogroup" aria-label="Floor-plan model device">
+          {choices.map((c) => (
+            <label key={c.id} className={current === c.id ? "active" : ""} aria-disabled={c.disabled || undefined}>
+              <input
+                type="radio"
+                name="model-device"
+                value={c.id}
+                checked={current === c.id}
+                disabled={c.disabled || !!busy}
+                onChange={() => choose(c.id)}
+              />
+              <span>
+                <strong>{c.label}{busy === c.id ? " — checking…" : ""}</strong>
+                <small>{c.note}</small>
+              </span>
+            </label>
+          ))}
+        </div>
+      )}
+      <p>
+        <button type="button" className="secondary" disabled={!!busy} onClick={() => choose("detect")} data-detect-device>
+          {busy === "detect" ? "Detecting…" : "Detect again"}
+        </button>
+      </p>
+      {error && <p className="error" role="alert">{error}</p>}
+    </section>
+  );
+}
 
 export default function SettingsPanel({
   plan,
@@ -81,6 +158,7 @@ export default function SettingsPanel({
         <h2>Materials</h2>
           <MaterialsEditor plan={plan} mutate={mutate} workspace={workspace} />
       </section>
+      <ModelDeviceSettings />
       {workspace === "cellular" && cellular && (
         <section className="panel">
           <h2>KPI display</h2>

@@ -210,8 +210,10 @@ fn start(payload: &Path, data: &Path) -> Result<(Backends, String), Box<dyn std:
             )
             .env(
                 "FLOORPLAN_MODEL",
-                payload.join("worker/models/floorplan_unet_run5.onnx"),
+                payload.join("worker/models/floorplan_unet_run6.onnx"),
             )
+            // the GPU / CPU choice made at install (or at the first start), read by every worker run
+            .env("FLOORPLAN_DEVICE_FILE", data.join("floorplan-device.json"))
             .env("PROJECTS_FILE", data.join("projects.json"))
             .env("SIM_DATA_DIR", data.join("simulations"))
             .env("DESKTOP_READY_FILE", ready)

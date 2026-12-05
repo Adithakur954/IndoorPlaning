@@ -158,6 +158,8 @@ export function ReviewStage({ phase = "review", rows, setRows, patch, current, s
                 <img src={fileUrl(row.workerId, "overlay.png")} alt={`What the model found on ${row.name}`} className="max-h-[44vh] w-full rounded-card border border-border-soft bg-white object-contain" />
                 <figcaption className="text-ui-xs text-text-secondary">
                   Found <strong>{row.detected.walls}</strong> walls, <strong>{row.detected.rooms}</strong> rooms, <strong>{row.detected.openings}</strong> doors / windows, in pixels: set the scale to place them in metres.
+                  {row.detected.seconds != null && <span data-model-device={row.detected.device}> Read in {Math.round(row.detected.seconds)} s, model on the {row.detected.device === "gpu" ? `GPU${row.detected.gpuName ? ` (${row.detected.gpuName})` : ""}` : "CPU"}.</span>}
+                  {row.detected.deviceFallback && <span className="text-warning-strong"> GPU not used: {row.detected.deviceFallback}</span>}
                 </figcaption>
               </figure>
             ) : BUSY.has(row.status) || (row.queued && row.status === "waiting") ? (
@@ -178,6 +180,7 @@ export function ReviewStage({ phase = "review", rows, setRows, patch, current, s
                 <span><strong>{summary.furniture}</strong> furniture</span>
                 <span><strong>{summary.toReview}</strong> to review</span>
                 {summary.meanConfidence != null && <span>confidence <strong>{Math.round(summary.meanConfidence * 100)} %</strong></span>}
+                {row.detected?.seconds != null && <span data-model-device={row.detected.device}>read in {Math.round(row.detected.seconds)} s, model on the {row.detected.device === "gpu" ? "GPU" : "CPU"}</span>}
                 <span>room area {formatArea(summary.areaM2, unit)}</span>
               </div>
             )}

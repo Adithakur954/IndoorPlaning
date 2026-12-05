@@ -4,7 +4,10 @@ import {
   cleanOldJobs,
   createPageUpload,
   createUpload,
+  ensureDevice,
+  getDevice,
   jobFile,
+  setDevice,
   jobStatus,
   removeJob,
   startJob,
@@ -12,11 +15,29 @@ import {
 
 export const floorplanRouter = Router();
 cleanOldJobs().catch(() => {});
+// the model's device is chosen once (when nothing is saved yet), in the background at start
+if (!process.env.NODE_TEST_CONTEXT) ensureDevice();
 
 const fail = (res, error) =>
   res
     .status(error.status || 500)
     .json({ error: error.message || "Floor-plan service error" });
+
+// the device the learned model runs on (GPU or CPU), chosen once and saved
+floorplanRouter.get("/device", async (_req, res) => {
+  try {
+    res.json(await getDevice());
+  } catch (error) {
+    fail(res, error);
+  }
+});
+floorplanRouter.post("/device", async (req, res) => {
+  try {
+    res.json(await setDevice(req.body?.device));
+  } catch (error) {
+    fail(res, error);
+  }
+});
 
 // 1. upload the image or PDF; the reply carries a preview for scale calibration
 floorplanRouter.post("/uploads", async (req, res) => {

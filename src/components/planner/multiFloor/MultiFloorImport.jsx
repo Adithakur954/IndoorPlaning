@@ -241,7 +241,11 @@ export default function MultiFloorImport({ open = true, plan, workspace = "wifi"
         await runReconstruction(id, { scale: workerScale(r.calibration), options: { ocr: true, engine: "auto", wall_style: "auto" } });
         const result = await waitForReconstruction(id, { signal: ac.signal });
         stopIfCancelled();
-        detected = { walls: (result.walls || []).length, openings: (result.openings || []).length, rooms: (result.rooms || []).length };
+        detected = {
+          walls: (result.walls || []).length, openings: (result.openings || []).length, rooms: (result.rooms || []).length,
+          seconds: result.metrics?.totalSeconds ?? null, device: result.metrics?.device || null, gpuName: result.metrics?.gpuName || null,
+          deviceFallback: result.metrics?.deviceFallback || null,
+        };
         const printed = result.scale?.printedLines || [];
         if (!result.scale?.pxPerM) {
           // read in pixels only: the scale is set on the drawing (Calibrate), then the model runs again with it
