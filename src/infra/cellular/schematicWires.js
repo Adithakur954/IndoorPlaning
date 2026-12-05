@@ -74,12 +74,21 @@ export const SHAFT_LANE_START = 24;
 
 // Run vertical feeders in distinct slots beside the source column. Their
 // schematic coordinates are independent of the cable path on the floor plan.
+// A cable to a part drawn below on another floor (a riser run) leaves the
+// bottom of its part: down / downIndex / downCount number those runs, the one
+// nearest straight below first. The other outputs leave the right side:
+// outputIndex / outputCount number those.
 export function schematicWireLanes(cables, positions, items) {
   const departures = indexWires(cables, "from");
   const crossByColumn = new Map();
   const wires = new Map();
   for (const outputs of departures.values()) {
-    const sorted = [...outputs].sort((a, b) => positions.get(a.to).y - positions.get(b.to).y);
+    const from = positions.get(outputs[0].from);
+    const isDown = (cable) => items.get(cable.from).floorId !== items.get(cable.to).floorId && positions.get(cable.to).y > from.y;
+    const downs = outputs.filter(isDown).sort((a, b) =>
+      Math.abs(positions.get(a.to).x - from.x) - Math.abs(positions.get(b.to).x - from.x) || positions.get(a.to).x - positions.get(b.to).x);
+    downs.forEach((cable, index) => wires.set(cable.id, { cross: true, down: true, downIndex: index, downCount: downs.length, outputIndex: 0, outputCount: 1 }));
+    const sorted = outputs.filter((cable) => !isDown(cable)).sort((a, b) => positions.get(a.to).y - positions.get(b.to).y);
     sorted.forEach((cable, index) => {
       const cross = items.get(cable.from).floorId !== items.get(cable.to).floorId;
       wires.set(cable.id, { cross, outputIndex: index, outputCount: sorted.length });

@@ -123,9 +123,25 @@ const typeName = (s) => (s.kind === "cellular" ? "Antenna" : DAS_TYPES[s.dasType
 const byTypeThenName = (a, b) =>
   (TYPE_ORDER[itemType(a)] ?? 9) - (TYPE_ORDER[itemType(b)] ?? 9) || String(a.name).localeCompare(String(b.name), undefined, { numeric: true });
 
-// The route of a cable between two boxes: out of the right side of the first,
-// into the left side of the second (round the back when the second is to the left).
-function edgePath(a, b, { lane, outputIndex, outputCount }) {
+// Where a riser run leaves and enters a box: under its symbol, clear of the
+// power figure printed under the middle of the box.
+const RISER_X = 24;
+
+// The route of a cable between two boxes. A riser run to a floor below leaves
+// the bottom of the first box and drops into the top of the second (a short
+// step across first when the second is in another column). Any other cable
+// leaves the right side of the first and enters the left side of the second
+// (round the back when the second is to the left).
+function edgePath(a, b, { lane, outputIndex, outputCount, down, downIndex = 0 }, fromHeight = NODE_H) {
+  if (down) {
+    const x1 = Math.min(a.x + RISER_X + downIndex * 14, a.x + NODE_W - 8);
+    const y1 = a.y + fromHeight;
+    const x2 = b.x + RISER_X;
+    const straight = Math.abs(x2 - x1) < 1;
+    const d = straight ? `M${x1},${y1} V${b.y}` : `M${x1},${y1} V${y1 + 10 + downIndex * 4} H${x2} V${b.y}`;
+    // the port and length beside the drop, below the power figure under the box
+    return { d, x1, y1, right: Math.max(x1, x2) + 60, label: { x: (straight ? x1 : x2) + 5, y: y1 + 28 + downIndex * 4 } };
+  }
   const x1 = a.x + NODE_W;
   const y1 = a.y + NODE_H * (outputIndex + 1) / (outputCount + 1);
   const x2 = b.x;
@@ -480,7 +496,7 @@ export default function DasSchematic({ plan, mutate, uid, carrier, budget, onOpe
   const autoArrange = () => {
     if (!Object.keys(plan.designPlan?.pos || {}).length) return;
     mutate((p) => ({ ...p, designPlan: { ...(p.designPlan || {}), pos: {} } }));
-    setMessage?.("Design plan arranged by floor again (floors and floor plan positions unchanged). Undo puts the parts back where you dragged them.");
+    setMessage?.("Design plan arranged as a riser: each run to a lower floor straight down, each floor's branch to the right (floors and floor plan positions unchanged). Undo puts the parts back where you dragged them.");
   };
 
   // a click on an empty spot of a floor's band: the next part is added there, on that floor
@@ -556,7 +572,10 @@ export default function DasSchematic({ plan, mutate, uid, carrier, budget, onOpe
       return;
     }
     const c = built.cable;
-    mutate((p) => withCable(p, c));
+    // the part fed by the new cable takes its place in the riser layout (straight
+    // under a part on a floor above, to the right on the same floor); drag it
+    // afterwards to put it anywhere else
+    mutate((p) => withSchematicPosition(withCable(p, c), c.to, null));
     setSelected({ type: "cable", id: c.id });
     if (built.check.warnings.length) setMessage?.(`Cable added. Check: ${built.check.warnings.slice(0, 2).join(" ")}`);
   };
@@ -689,7 +708,7 @@ export default function DasSchematic({ plan, mutate, uid, carrier, budget, onOpe
   const lanes = schematicWireLanes(edges, positions, itemsById);
   const drawings = edges.map((c) => {
     const lane = lanes.get(c.id);
-    const path = edgePath(positions.get(c.from), positions.get(c.to), lane);
+    const path = edgePath(positions.get(c.from), positions.get(c.to), lane, nodeHeight(itemsById.get(c.from)));
     const fedBy = cableFeeds.get(c.id);
     const on = selected?.type === "cable" && selected.id === c.id;
     const emphasized = on || Boolean(rf ? rf.cableIds.has(c.id) : activeFeed ? fedBy?.has(activeFeed) : trace?.wireIds.has(c.id));
@@ -778,7 +797,7 @@ export default function DasSchematic({ plan, mutate, uid, carrier, budget, onOpe
               : "Click the first end"
             : "Connect"}
         </button>
-        <button type="button" onClick={autoArrange} disabled={!hasDragged} title="Put every part back in its floor band (the floor plans are not changed)">
+        <button type="button" onClick={autoArrange} disabled={!hasDragged} title="Lay the Design plan out as a riser: runs to lower floors straight down, each floor's branch to the right (the floor plans are not changed)">
           ▦ Auto arrange
         </button>
         {onExportReports && <button type="button" onClick={onExportReports}>Export reports</button>}
@@ -920,7 +939,7 @@ export default function DasSchematic({ plan, mutate, uid, carrier, budget, onOpe
                 </g>
               </g>
             )}
-            {drawings.map(({ c, lane, path: { d, x1, y1 }, fedBy, on, emphasized, rfLabel }) => {
+            {drawings.map(({ c, lane, path: { d, x1, y1, label: at }, fedBy, on, emphasized, rfLabel }) => {
               const label = cablePortLabel(plan, c);
               const dim = (rf || activeFeed || trace) && !emphasized;
               const color = singleFeed(fedBy)?.color ?? TYPE_COLOR.cable;
@@ -943,14 +962,14 @@ export default function DasSchematic({ plan, mutate, uid, carrier, budget, onOpe
                   <path d={d} fill="none" stroke={color} strokeWidth={strokeWidth} strokeDasharray={lane.cross ? "7 4" : undefined} pointerEvents="none" />
                   {/* Keep labels for single runs and expose crowded outputs on hover or selection. */}
                   {(lane.outputCount === 1 || on) && label && label !== "Out" && (
-                    <text x={x1 + 5} y={y1 - 5} className="das-edge-port">
+                    <text x={at ? at.x : x1 + 5} y={at ? at.y : y1 - 5} className="das-edge-port">
                       {label}
                     </text>
                   )}
                   {rfLabel ? (
-                    <text x={x1 + 5} y={y1 + 13} className="das-edge-len">{rfLabel}</text>
+                    <text x={at ? at.x : x1 + 5} y={at ? at.y + 13 : y1 + 13} className="das-edge-len">{rfLabel}</text>
                   ) : (lane.outputCount === 1 || on) && (
-                    <text x={x1 + 5} y={y1 + 13} className="das-edge-len">{length}</text>
+                    <text x={at ? at.x : x1 + 5} y={at ? at.y + 13 : y1 + 13} className="das-edge-len">{length}</text>
                   )}
                 </g>
               );

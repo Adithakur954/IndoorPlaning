@@ -21,21 +21,29 @@ test("shaft feeds follow the upstream BTS even when only the lower branches are 
   assert.notEqual(feeds[0].color, feeds[1].color);
 });
 
-test("feeds that leave the same schematic column get distinct shaft lanes", () => {
+test("riser runs to lower floors leave the bottom, numbered nearest first; other outputs leave the right side", () => {
   const items = new Map([
     ["a", { floorId: "roof" }], ["b", { floorId: "roof" }],
-    ["c", { floorId: "ground" }], ["d", { floorId: "second" }], ["e", { floorId: "roof" }],
+    ["c", { floorId: "ground" }], ["d", { floorId: "second" }], ["e", { floorId: "roof" }], ["u", { floorId: "top" }],
   ]);
   const positions = new Map([
-    ["a", { x: 200, y: 10 }], ["b", { x: 200, y: 80 }], ["c", { x: 500, y: 400 }],
-    ["d", { x: 500, y: 250 }], ["e", { x: 500, y: 10 }],
+    ["a", { x: 200, y: 100 }], ["b", { x: 200, y: 180 }], ["c", { x: 900, y: 400 }],
+    ["d", { x: 200, y: 250 }], ["e", { x: 500, y: 100 }], ["u", { x: 500, y: 10 }],
   ]);
   const lanes = schematicWireLanes([
-    wire("same", "a", "e"), wire("cross1", "a", "c"), wire("cross2", "b", "d"),
+    wire("same", "a", "e"), wire("far", "a", "c"), wire("straight", "a", "d"), wire("up", "a", "u"), wire("other", "b", "c"),
   ], positions, items);
-  assert.notEqual(lanes.get("cross1").lane, lanes.get("cross2").lane);
+  assert.equal(lanes.get("straight").down, true);
+  assert.equal(lanes.get("straight").downIndex, 0, "the run straight below comes first");
+  assert.equal(lanes.get("far").downIndex, 1);
+  assert.equal(lanes.get("far").downCount, 2);
   assert.equal(lanes.get("same").cross, false);
-  assert.notEqual(lanes.get("same").outputIndex, lanes.get("cross1").outputIndex);
+  assert.equal(lanes.get("same").down, undefined);
+  // a cable to a floor drawn above still runs in a shaft lane beside the column
+  assert.equal(lanes.get("up").cross, true);
+  assert.ok(lanes.get("up").lane > 0);
+  assert.notEqual(lanes.get("same").outputIndex, lanes.get("up").outputIndex);
+  assert.equal(lanes.get("other").downIndex, 0);
 });
 
 test("tracing a shaft shows the feed and its branches without highlighting sibling shafts", () => {
