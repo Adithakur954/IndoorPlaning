@@ -85,6 +85,7 @@ import {
 import { migratePlan } from "../utils/planSchema.js";
 import { linkRadioUnitCarriers } from "../infra/cellular/radioUnitCarrierLink.js";
 import { cleanDesignPlan } from "../infra/cellular/designPlanView.js";
+import { misplacedItems, placementResolvedMessage } from "../infra/cellular/floorReassignment.js";
 import { parseThickness } from "../utils/wallSolids.js";
 import { applyWallConstraints, createWallConstraint } from "../utils/cadConstraints.js";
 import { copySelection, pasteClipboard } from "../utils/clipboard.js";
@@ -334,6 +335,14 @@ export default function PlannerPage() {
     HISTORY_GAP_MS = 500;
   const planRef = useRef(plan);
   planRef.current = plan;
+  // a part placed onto its floor: the "outside" warning about it becomes "resolved"
+  const misplacedRef = useRef(null);
+  useEffect(() => {
+    const after = misplacedItems(plan);
+    const before = misplacedRef.current;
+    misplacedRef.current = after;
+    if (before) setMessage((m) => placementResolvedMessage(plan, before, after, m));
+  }, [plan]);
   const history = useRef(createHistory({ limit: HISTORY_LIMIT, gapMs: HISTORY_GAP_MS }));
   const [historySize, setHistorySize] = useState({ past: 0, future: 0 });
   const syncHistory = () =>
