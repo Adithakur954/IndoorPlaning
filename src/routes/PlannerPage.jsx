@@ -49,6 +49,8 @@ import DasSchematic from "../components/planner/DasSchematic.jsx";
 import CellularReports from "../components/planner/CellularReports.jsx";
 import { createReportSnapshot } from "../infra/export/reportSnapshot.js";
 import AddFloorDialog from "../components/planner/AddFloorDialog.jsx";
+import MoveFloorDialog from "../components/planner/MoveFloorDialog.jsx";
+import { moveFloorContents, floorsInOrder } from "../utils/moveFloorContents.js";
 import MultiFloorImport from "../components/planner/multiFloor/MultiFloorImport.jsx";
 import { applyBatchImport } from "../utils/batchImport.js";
 import { duplicateFloor } from "../utils/duplicateFloor.js";
@@ -1411,6 +1413,17 @@ export default function PlannerPage() {
   // ＋ opens the Add floor window: an empty floor or a copy of one (rooms, walls, components)
   const [addFloorOpen, setAddFloorOpen] = useState(false);
   const addFloor = () => setAddFloorOpen(true);
+  // move a floor's contents to another floor (or swap two floors' contents); one undo step
+  const [moveFloorFrom, setMoveFloorFrom] = useState(null);
+  const moveFloor = (id = floorId) => setMoveFloorFrom(id);
+  const applyFloorMove = ({ from, to, parts }) => {
+    try {
+      mutate((p) => cleanDesignPlan(moveFloorContents(p, from, to, parts)));
+      setMoveFloorFrom(null);
+    } catch (e) {
+      setMessage(e.message);
+    }
+  };
   const createFloor = ({ name, elevation, copyFrom, building, components, image }) => {
     const id = uid();
     mutate((p) => {
@@ -3382,6 +3395,7 @@ Cancel: ${what} of the optimised design instead.`,
     floor,
     deleteFloor,
     clearFloor,
+    moveFloor,
     warnings,
     setHeatmap,
     coverage,
@@ -3664,15 +3678,19 @@ Cancel: ${what} of the optimised design instead.`,
                   <span aria-hidden="true">✎</span> Design plan
                 </button>
               )}
-              {plan.floors.map((f) => (
+              {floorsInOrder(plan.floors).map((f) => (
                 <button
                   key={f.id}
                   type="button"
                   role="tab"
                   aria-selected={!showPlan && floorId === f.id}
                   className={`floor-tab ${!showPlan && floorId === f.id ? "active" : ""}`}
-                  title={`${f.name} (double-click to rename)`}
+                  title={`${f.name} (double-click to rename, right-click to move its contents)`}
                   onClick={() => openFloor(f.id)}
+                  onContextMenu={(e) => {
+                    e.preventDefault();
+                    if (plan.floors.length > 1) moveFloor(f.id);
+                  }}
                   onDoubleClick={() => {
                     const name = window.prompt("Floor name", f.name);
                     if (name?.trim())
@@ -3782,6 +3800,9 @@ Cancel: ${what} of the optimised design instead.`,
           onApply={applyFloorBatch}
           onClose={() => setFloorBatch(null)}
         />
+      )}
+      {moveFloorFrom && (
+        <MoveFloorDialog plan={plan} currentFloorId={moveFloorFrom} onMove={applyFloorMove} onClose={() => setMoveFloorFrom(null)} />
       )}
       {addFloorOpen && (
         <AddFloorDialog plan={plan} currentFloorId={floorId} onAdd={createFloor} onClose={() => setAddFloorOpen(false)} />
