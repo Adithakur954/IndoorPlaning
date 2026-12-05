@@ -4,6 +4,8 @@ import Field from "../ui/Field.jsx";
 import { Badge, Button, Card, Dialog, Textarea } from "../ui/Controls.jsx";
 import OptionPicker from "./OptionPicker.jsx";
 import RadioUnitsEditor from "./RadioUnitsEditor.jsx";
+import { linkRadioUnitCarriers } from "../../infra/cellular/radioUnitCarrierLink.js";
+import { componentPorts } from "../../infra/cellular/physicalPorts.js";
 import { useRadioUnitOptions } from "../../services/radioUnitOptions.js";
 import {
   BTS_STATUSES,
@@ -18,10 +20,16 @@ import {
 export default function BtsConfigPanel({
   plan,
   part,
-  onChange,
+  onChange: replacePart,
   mutate,
   settingsContent = null,
 }) {
+  // every change of the BTS or a radio unit also links each radio unit that states its
+  // operator, technology and band to its Network & RF carrier (made if missing): one step, one undo
+  const onChange = (next) =>
+    mutate
+      ? mutate((p) => linkRadioUnitCarriers({ ...p, sources: p.sources.map((s) => (s.id === next.id ? next : s)) }))
+      : replacePart(next);
   const [open, setOpen] = useState(false);
   const saved = useRadioUnitOptions();
   const bts = btsOf(part);
@@ -68,7 +76,9 @@ export default function BtsConfigPanel({
         }
       >
         <div className="grid gap-4">
-          {settingsContent}
+          {/* the BTS-wide power per carrier only drives outputs that are not a radio unit's
+              (older designs); with radio units the power is set on each radio unit below */}
+          {(!units.length || componentPorts(plan, part).some((p) => !p.radioUnitId && p.direction !== "in" && p.cableIds.length)) && settingsContent}
           <details
             className="rounded-card border border-border-soft bg-panel"
             open
