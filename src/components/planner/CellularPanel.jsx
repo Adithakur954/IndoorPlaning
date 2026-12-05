@@ -220,6 +220,13 @@ export default function CellularPanel({ plan, mutate, cellular, floorId, selecte
   // the floors the prediction covers (null: all); unticking "All floors" starts
   // from the floor shown, or the first floor with rooms
   const runFloors = predictionFloorIds(plan);
+  // the floors ticked, as the user left them (none ticked is allowed: Run then
+  // says to tick one); null when "All floors" is ticked
+  const savedFloors = plan.cellular?.settings?.predictionFloorIds;
+  const tickedFloors = Array.isArray(savedFloors) && (runFloors || !savedFloors.length)
+    ? plan.floors.map((f) => f.id).filter((id) => savedFloors.includes(id))
+    : null;
+  const noFloorTicked = Boolean(tickedFloors) && tickedFloors.length === 0;
   const firstFloor = plan.floors.some((f) => f.id === plan.selectedFloorId)
     ? plan.selectedFloorId
     : (plan.floors.find((f) => (plan.rooms || []).some((r) => r.floorId === f.id)) || plan.floors[0])?.id;
@@ -370,18 +377,18 @@ export default function CellularPanel({ plan, mutate, cellular, floorId, selecte
           <fieldset className="prediction-floors">
             <legend>Floors to predict</legend>
             <label className="check" title="Predict every floor, or untick to choose the floors: only those are calculated and checked">
-              <input type="checkbox" checked={!runFloors} aria-label="Predict all floors"
+              <input type="checkbox" checked={!tickedFloors} aria-label="Predict all floors"
                 onChange={(e) => patchSettings({ predictionFloorIds: e.target.checked ? null : [firstFloor] })} />
               All floors
             </label>
-            {runFloors && plan.floors.map((f) => (
+            {tickedFloors && plan.floors.map((f) => (
               <label className="check" key={f.id}>
-                <input type="checkbox" checked={runFloors.includes(f.id)} aria-label={`Predict ${f.name}`}
-                  disabled={runFloors.length === 1 && runFloors.includes(f.id)}
-                  onChange={() => patchSettings({ predictionFloorIds: runFloors.includes(f.id) ? runFloors.filter((id) => id !== f.id) : [...runFloors, f.id] })} />
+                <input type="checkbox" checked={tickedFloors.includes(f.id)} aria-label={`Predict ${f.name}`}
+                  onChange={() => patchSettings({ predictionFloorIds: tickedFloors.includes(f.id) ? tickedFloors.filter((id) => id !== f.id) : [...tickedFloors, f.id] })} />
                 {f.name}
               </label>
             ))}
+            {noFloorTicked && <small className="warn" data-no-floor>Tick at least one floor, or All floors, to run the prediction.</small>}
           </fieldset>
         )}
         {cellular.problems.length > 0 && (
@@ -403,12 +410,12 @@ export default function CellularPanel({ plan, mutate, cellular, floorId, selecte
           className="primary"
           type="button"
           onClick={() => cellular.runPrediction()}
-          disabled={cellular.busy || !carrier || cellular.problems.length > 0 || Boolean(report?.blocking)}
-          title={report?.blocking ? "Fix the errors in the checks first" : undefined}
+          disabled={cellular.busy || !carrier || noFloorTicked || cellular.problems.length > 0 || Boolean(report?.blocking)}
+          title={noFloorTicked ? "Tick at least one floor to predict" : report?.blocking ? "Fix the errors in the checks first" : undefined}
         >
           {cellular.busy ? `${cellular.run.phase}…` : "Run prediction"}
         </button>
-        {!cellular.busy && <RunBlockers report={report} mutate={mutate} />}
+        {!cellular.busy && !noFloorTicked && <RunBlockers report={report} mutate={mutate} />}
         {cellular.busy && <button type="button" onClick={cellular.cancelPrediction}>Cancel run</button>}
         {cellular.run?.error && <p className="error">{cellular.run.error}</p>}
         {cellular.note && <p className="warn">{cellular.note}</p>}
