@@ -41,7 +41,9 @@ export function InstallationFloorField({ plan, item, mutate, label = "Installati
     const r = reassignFloor(plan, item.id, floorId);
     if (r.problem) return setNote(r.problem);
     mutate((p) => reassignFloor(p, item.id, floorId).plan);
-    setNote(r.changed ? `Moved to ${floors.find((f) => f.id === floorId)?.name}; cables kept, lengths and RF recalculated.${r.warnings.length ? ` Check: ${r.warnings.join(" ")}` : ""}` : "");
+    // where it now stands on the floor plan is shown live above, not in this note
+    const others = r.warnings.filter((w) => w !== r.placement?.text);
+    setNote(r.changed ? `Moved to ${floors.find((f) => f.id === floorId)?.name}; cables kept, lengths and RF recalculated.${others.length ? ` Check: ${others.join(" ")}` : ""}` : "");
   };
   return (
     <div className="grid gap-1">
