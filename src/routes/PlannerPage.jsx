@@ -83,6 +83,7 @@ import {
   topologyIssues,
 } from "../utils/geometryTopology.js";
 import { migratePlan } from "../utils/planSchema.js";
+import { linkRadioUnitCarriers } from "../infra/cellular/radioUnitCarrierLink.js";
 import { cleanDesignPlan } from "../infra/cellular/designPlanView.js";
 import { parseThickness } from "../utils/wallSolids.js";
 import { applyWallConstraints, createWallConstraint } from "../utils/cadConstraints.js";
@@ -560,7 +561,8 @@ export default function PlannerPage() {
       const item = await getProject(id);
       baseVersion.current = item.updatedAt;
       const migrated = migratePlan({ ...initialPlan(), ...item.plan });
-      const restored = migrated.plan;
+      // radio units that state operator, technology and band are linked to their carrier
+      const restored = linkRadioUnitCarriers(migrated.plan);
       const issues = topologyIssues(restored);
       if (issues.length)
         console.warn("Rooms that no longer match their walls:", issues);
