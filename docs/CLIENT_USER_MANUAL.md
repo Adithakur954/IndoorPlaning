@@ -77,7 +77,15 @@ Projects save automatically. Wait until the toolbar shows **Saved** before closi
 
 1. Click **＋** beside **FLOORS** to add a floor.
 2. Click a floor to work on it. Click the arrow at its right to list its rooms.
-3. With no object selected, the right panel shows **Floor properties**: **Floor name**, **Elevation (m)**, **Wall thickness (m)**, **Floor image rotation (°)** and **Clear this floor**.
+3. With no object selected, the right panel shows **Floor properties**: **Floor name**, **Elevation (m)**, **Wall thickness (m)**, **Floor image rotation (°)**, **Move contents to another floor…**, **Clear this floor** and **Delete floor**. Floor tabs are listed from the lowest floor to the highest; double-click a tab to rename it.
+4. **A drawing on the wrong floor** (for example, Level 1's drawing belongs on Level 2): right-click the floor's tab, or click **Move contents to another floor…**.
+   - Choose **To**. Empty floors are marked *(empty)*.
+   - Tick what to move: the building (rooms, walls, doors, windows, furniture, outline, measured logs), the floor picture, and the equipment (antennas, DAS parts and radio units with their cables).
+   - Click **Move to …**.
+   - The floors keep their names and elevations; only what is on them moves.
+   - If the other floor already has something of the chosen kind, the button reads **Swap with …** and that content comes back to the first floor. Nothing is deleted.
+   - Untick the equipment to move only the drawing. Antennas then stay on their floor, and a radio unit kept on another floor (such as the terrace) keeps its cables.
+   - One **Undo** puts everything back.
 
 ## 4. Build the floor plan
 

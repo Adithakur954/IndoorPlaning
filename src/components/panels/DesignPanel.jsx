@@ -109,6 +109,7 @@ export default function DesignPanel({
   deleteObj,
   floor,
   deleteFloor,
+  moveFloor,
   clearFloor,
   warnings,
   panelMode,
@@ -1193,6 +1194,11 @@ export default function DesignPanel({
                       }))
                     }
                   />
+                )}
+                {plan.floors.length > 1 && moveFloor && (
+                  <button type="button" className="secondary" onClick={() => moveFloor(floorId)} data-move-floor-open>
+                    Move contents to another floor…
+                  </button>
                 )}
                 <button className="delete-button" onClick={clearFloor}>
                   Clear this floor
