@@ -8,7 +8,7 @@ const room = (o) => ({
 const plan = (extra) => ({ rooms: [room({})], doors: [], windows: [], interiorWalls: [], images: {}, ...extra });
 
 test("a clean room passes", () => {
-  assert.deepEqual(validateBuilding(plan({}), "f"), { errors: [], warnings: [] });
+  assert.deepEqual(validateBuilding(plan({}), "f"), { errors: [], warnings: [], errorFixes: [] });
 });
 
 test("finds crossing outlines, duplicates, bad openings and drawn-twice walls", () => {

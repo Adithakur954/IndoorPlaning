@@ -13,6 +13,7 @@ import { predictionCacheKey, resultStatus } from "../../infra/prediction/jobs.js
 import { calibrationRequest, logsFromTable, measurementsFromLogs, parseMeasurementFile, predictedVsMeasured } from "../../infra/prediction/measurements.js";
 import { throughputAvailability } from "../../infra/prediction/capacityBridge.js";
 import { downloadBlob } from "../../utils/sceneExport.js";
+import RunBlockers from "./RunBlockers.jsx";
 
 const open = (v) =>
   v === null || v === undefined || !Number.isFinite(Number(v));
@@ -171,6 +172,7 @@ export default function PredictionPanel({
       >
         {busy ? `${run.phase}…` : "Run prediction"}
       </button>
+      {!busy && <RunBlockers report={report} mutate={mutate} />}
       {busy && prediction.cancelPrediction && (
         <button type="button" onClick={prediction.cancelPrediction}>
           Cancel run

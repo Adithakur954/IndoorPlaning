@@ -4900,3 +4900,26 @@ p.warn {
   font-size: 12px;
   font-weight: 600;
 }
+.run-blockers {
+  display: grid;
+  gap: 6px;
+  margin-top: 6px;
+  padding: 8px 10px;
+  border: 1px solid #f3c2a8;
+  border-radius: 6px;
+  background: #fff7f2;
+  color: #9a3412;
+  font-size: 12px;
+}
+.run-blockers ul {
+  display: grid;
+  gap: 4px;
+  margin: 0;
+  padding-left: 16px;
+}
+.run-blockers li button,
+.review-fix {
+  margin-left: 6px;
+  padding: 1px 6px;
+  font-size: 11px;
+}

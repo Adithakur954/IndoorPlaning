@@ -39,7 +39,7 @@ export function reviewItems(plan, floorId) {
   ].sort((a, b) => (a.confidence ?? 0) - (b.confidence ?? 0));
 }
 
-export default function ReviewPanel({ plan, floorId, onSelect, onConfirm }) {
+export default function ReviewPanel({ plan, floorId, onSelect, onConfirm, onFix }) {
   const items = reviewItems(plan, floorId);
   const checks = validateBuilding(plan, floorId);
   const problems = [...checks.errors, ...checks.warnings];
@@ -49,11 +49,22 @@ export default function ReviewPanel({ plan, floorId, onSelect, onConfirm }) {
       {problems.length > 0 && (
         <section className="review-panel">
           <strong>Geometry checks ({problems.length})</strong>
-          {checks.errors.map((e) => (
-            <small key={e} className="warn">
+          {checks.errors.map((e, i) => (
+            <small key={`${e}-${i}`} className="warn">
               ✖ {e}
+              {onFix && checks.errorFixes[i] && (
+                <button type="button" className="review-fix" data-geometry-fix onClick={() => onFix([checks.errorFixes[i]])}
+                  title="Remove it from the drawing (Undo brings it back)">
+                  {checks.errorFixes[i].label}
+                </button>
+              )}
             </small>
           ))}
+          {onFix && checks.errorFixes.filter(Boolean).length > 1 && (
+            <button type="button" data-geometry-fix-all onClick={() => onFix(checks.errorFixes.filter(Boolean))}>
+              Fix all {checks.errorFixes.filter(Boolean).length}
+            </button>
+          )}
           {checks.warnings.map((w) => (
             <small key={w}>⚠ {w}</small>
           ))}

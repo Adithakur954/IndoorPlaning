@@ -26,6 +26,7 @@ import DasOptimizer from "./DasOptimizer.jsx";
 import PredictionWorkspace from "./PredictionWorkspace.jsx";
 import EquipmentLibraryEditor from "./EquipmentLibraryEditor.jsx";
 import { usePredictionPreflight } from "../../hooks/usePredictionPreflight.js";
+import RunBlockers from "./RunBlockers.jsx";
 import { buildCellularRequest } from "../../infra/cellular/request.js";
 import { cellularContractRequest } from "../../infra/prediction/adapters.js";
 import { api } from "../../services/api.js";
@@ -407,6 +408,7 @@ export default function CellularPanel({ plan, mutate, cellular, floorId, selecte
         >
           {cellular.busy ? `${cellular.run.phase}…` : "Run prediction"}
         </button>
+        {!cellular.busy && <RunBlockers report={report} mutate={mutate} />}
         {cellular.busy && <button type="button" onClick={cellular.cancelPrediction}>Cancel run</button>}
         {cellular.run?.error && <p className="error">{cellular.run.error}</p>}
         {cellular.note && <p className="warn">{cellular.note}</p>}
