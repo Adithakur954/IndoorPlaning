@@ -29,6 +29,11 @@ export const FILES = new Set([
   "result.json",
 ]);
 
+// The learned model's device (GPU or CPU) is chosen ONCE and saved here; every
+// worker run reads it and opens the model directly on that device.
+export const deviceFile = process.env.FLOORPLAN_DEVICE_FILE || path.join(dataDir, "floorplan-device.json");
+const DEVICE_CHOICES = new Set(["detect", "gpu", "cpu"]);
+
 export function pythonPath() {
   if (process.env.WORKER_PYTHON) return process.env.WORKER_PYTHON;
   const win = path.join(workerDir, ".venv", "Scripts", "python.exe");
@@ -44,7 +49,7 @@ function run(args, { timeoutMs, onChild }) {
   return new Promise((resolve) => {
     const child = spawn(pythonPath(), ["-m", "floorplan", ...args], {
       cwd: workerDir,
-      env: { ...process.env, PYTHONIOENCODING: "utf-8" },
+      env: { ...process.env, PYTHONIOENCODING: "utf-8", FLOORPLAN_DEVICE_FILE: deviceFile },
       windowsHide: true,
     });
     let stdout = "";
@@ -107,6 +112,46 @@ async function renderPreview(dir, input, page, rotate) {
   if (result.code !== 0 || info?.status !== "done")
     throw badRequest(info?.error || "The file could not be read as a floor plan image.", 422);
   return info;
+}
+
+// ---- device -----------------------------------------------------------------------------------------------------
+let deviceChoice = null; // the one detection (or the saved file) for this service's lifetime
+
+const readDevice = async () => {
+  try {
+    const saved = JSON.parse(await readFile(deviceFile, "utf8"));
+    return ["gpu", "cpu"].includes(saved.device) ? saved : null;
+  } catch {
+    return null;
+  }
+};
+
+/** The saved device; when none is saved yet (first start), it is detected once and saved. */
+export function ensureDevice() {
+  deviceChoice ??= (async () => {
+    const saved = await readDevice();
+    if (saved) return saved;
+    const result = await run(["device", "detect", "--file", deviceFile], { timeoutMs: 120_000 });
+    return lastJson(result.stdout)?.status === "done" ? await readDevice() : null;
+  })().catch(() => null);
+  return deviceChoice;
+}
+
+/** What the model runs on: the saved choice, or null when it could not be chosen (the model then uses the CPU). */
+export async function getDevice() {
+  return { ...(await readDevice()), file: deviceFile };
+}
+
+/** Choose again: "detect" (GPU when a real run works on it, else CPU), "gpu" or "cpu". Saved for every later run. */
+export async function setDevice(choice) {
+  if (!DEVICE_CHOICES.has(choice)) throw badRequest('Choose "detect", "gpu" or "cpu".');
+  const result = await run(["device", choice, "--file", deviceFile], { timeoutMs: 120_000 });
+  const info = lastJson(result.stdout);
+  if (info?.status !== "done") throw badRequest(info?.error || "The device could not be checked.", 500);
+  deviceChoice = Promise.resolve(await readDevice());
+  if (choice === "gpu" && info.device !== "gpu")
+    throw badRequest(`The GPU cannot run the model here (${info.gpuError || "no GPU build of onnxruntime"}); the CPU is used.`, 422);
+  return getDevice();
 }
 
 export async function createUpload({ name, dataBase64 }) {
@@ -195,6 +240,7 @@ async function execute(id, entry) {
       options: job.options || {},
     };
     await writeFile(path.join(dir, "spec.json"), JSON.stringify(spec));
+    await ensureDevice(); // the first job after installing waits for the one detection; later ones find the file
     if (entry.status === "cancelled") return;
     const result = await run([path.join(dir, "spec.json")], {
       timeoutMs: JOB_TIMEOUT_MS,

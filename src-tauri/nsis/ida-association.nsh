@@ -9,6 +9,14 @@
   WriteRegStr SHCTX "Software\Classes\IndoorPlanner.Stracer\DefaultIcon" "" "$INSTDIR\resources\ida.ico"
   WriteRegStr SHCTX "Software\Classes\IndoorPlanner.Stracer\shell\open\command" "" '"$INSTDIR\Indoor Planner.exe" "%1"'
   System::Call 'shell32.dll::SHChangeNotify(i 0x08000000, i 0, i 0, i 0)'
+
+  ; The floor-plan model's device is chosen once, here: the GPU when a real model run works on it
+  ; (DirectML: integrated or dedicated), else the CPU. Saved in the data folder; every run uses it directly.
+  ; If this step cannot run, the app detects once at its first start instead.
+  CreateDirectory "$LOCALAPPDATA\com.indoorplanner.desktop"
+  DetailPrint "Choosing GPU or CPU for the floor-plan model..."
+  nsExec::ExecToLog '"$INSTDIR\payload\runtime\python\python.exe" -m floorplan device detect --file "$LOCALAPPDATA\com.indoorplanner.desktop\floorplan-device.json"'
+  Pop $0
 !macroend
 
 !macro NSIS_HOOK_PREUNINSTALL

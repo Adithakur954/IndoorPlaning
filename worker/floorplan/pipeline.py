@@ -59,8 +59,21 @@ class _Meter:
         return {"stagesSeconds": self.stages,
                 "totalSeconds": round(time.perf_counter() - self.t0, 3),
                 "peakRamMB": round(self.peak_mb, 1),
-                "peakVramMB": 0.0,
-                "device": "cpu"}
+                "peakVramMB": None,   # not measured (DirectML does not report it)
+                **_device_summary()}
+
+
+def _device_summary() -> dict:
+    """Where the learned model ran in this job ("cpu" when it was not used); the other stages run on the CPU."""
+    from . import model as _model
+
+    d = _model.device_info()
+    out = {"device": d.get("device", "cpu"), "modelProvider": d.get("provider")}
+    if d.get("name"):
+        out["gpuName"] = d["name"]
+    if d.get("fallback"):
+        out["deviceFallback"] = d["fallback"]
+    return out
 
 
 _FURNITURE_BGR = {"desk": (0, 190, 255), "chair": (230, 120, 20), "table": (0, 140, 255), "sofa": (180, 105, 255),
@@ -183,12 +196,36 @@ def reconstruct(image_path: str | Path, out_dir: str | Path, *, scale: dict | No
                 "thin lines": {"engine": "classical", "thin_lines": True}}
     if not net.available():
         variants.pop("model")
-    for name, extra in variants.items():
-        sub = out / f"_{name.replace(' ', '_')}"
+    started = time.perf_counter()
+    seconds: dict[str, float] = {}
+
+    def read(name: str) -> dict:
+        t = time.perf_counter()
         try:
-            runs[name] = _reconstruct(image_path, sub, scale=scale, options={**opts, **extra})
+            return _reconstruct(image_path, out / f"_{name.replace(' ', '_')}", scale=scale, options={**opts, **variants[name]})
         except Exception as error:   # one reading failing must not block the import
-            runs[name] = {"error": str(error)}
+            return {"error": str(error)}
+        finally:
+            seconds[name] = round(time.perf_counter() - t, 3)
+
+    # The CPU readings run in their own processes while this one runs the model reading (on the GPU when
+    # chosen), when there is memory for it; otherwise one after the other as before.
+    parallel = len(variants) > 1 and opts.get("parallel_readings", True) and _memory_for_parallel(image_path)
+    if parallel:
+        from concurrent.futures import ProcessPoolExecutor
+
+        others = [n for n in variants if n != "model"]
+        with ProcessPoolExecutor(max_workers=len(others)) as pool:
+            futures = {n: pool.submit(_read_in_process, str(image_path), str(out / f"_{n.replace(' ', '_')}"), scale,
+                                      {**opts, **variants[n]}) for n in others}
+            if "model" in variants:
+                runs["model"] = read("model")
+            for n, f in futures.items():
+                runs[n], seconds[n] = f.result()
+        runs = {n: runs[n] for n in variants}   # keep the tie order (classical first)
+    else:
+        for name in variants:
+            runs[name] = read(name)
     ok = {k: r for k, r in runs.items() if "error" not in r}
     if not ok:
         raise RuntimeError(next(iter(runs.values()))["error"])
@@ -231,6 +268,11 @@ def reconstruct(image_path: str | Path, out_dir: str | Path, *, scale: dict | No
     for name in runs:
         shutil.rmtree(out / f"_{name.replace(' ', '_')}", ignore_errors=True)
     result = ok[best]
+    # the job's real time: every reading and the choice, not only the reading that was kept
+    result.setdefault("metrics", {})["readingSeconds"] = seconds
+    result["metrics"]["readingsInParallel"] = bool(parallel)
+    result["metrics"]["keptReadingSeconds"] = result["metrics"].get("totalSeconds")
+    result["metrics"]["totalSeconds"] = round(time.perf_counter() - started, 3)
     result["engineChoice"] = {
         "used": best, "scores": scores,
         "closure": {k: round(v, 3) for k, v in closure.items()},
@@ -245,6 +287,53 @@ def reconstruct(image_path: str | Path, out_dir: str | Path, *, scale: dict | No
                                   f"({scores[best]:.2f}; {others})")
     (out / "result.json").write_text(json.dumps(result, indent=2), encoding="utf-8")
     return result
+
+
+def _read_in_process(image_path: str, out_dir: str, scale: dict | None, options: dict) -> tuple[dict, float]:
+    """One CPU reading in a worker process (auto engine): (result or {"error"}, seconds). It uses a quarter of the
+    CPU threads so the model reading next to it keeps most of them."""
+    import os
+
+    cv2.setNumThreads(max(1, (os.cpu_count() or 4) // 4))
+    t = time.perf_counter()
+    try:
+        result = _reconstruct(image_path, out_dir, scale=scale, options=options)
+    except Exception as error:
+        result = {"error": str(error)}
+    return result, round(time.perf_counter() - t, 3)
+
+
+PARALLEL_MIN_PIXELS = 20e6   # below this, starting two more processes costs more than it saves (measured)
+
+
+def _memory_for_parallel(image_path) -> bool:
+    """Run the two CPU readings beside the model reading only for a large drawing (at least PARALLEL_MIN_PIXELS:
+    a 10348 x 5302 plan went from 48 s to 40 s; a 1045 x 797 one from 16 s to 22 s, so small ones stay
+    sequential) and only when their memory is free: each works on the drawing scaled to at most 4000 px
+    (about 150 bytes per working pixel at its peak)."""
+    try:
+        import psutil
+
+        if Path(image_path).suffix.lower() == ".pdf":
+            import pypdfium2 as pdfium
+
+            pdf = pdfium.PdfDocument(str(image_path))
+            try:   # the largest page, rendered at 200 dpi
+                pixels = max(w * h for w, h in (pdf[i].get_size() for i in range(len(pdf)))) * (200 / 72) ** 2
+            finally:
+                pdf.close()
+        else:
+            img = cv2.imread(str(image_path), cv2.IMREAD_REDUCED_GRAYSCALE_8)
+            if img is None:
+                return False
+            pixels = img.shape[0] * img.shape[1] * 64.0
+        if pixels < PARALLEL_MIN_PIXELS:
+            return False
+        f = min(1.0, 4000 / pixels ** 0.5)
+        need = 2 * pixels * f * f * 150 + 1.5e9
+        return psutil.virtual_memory().available > need
+    except Exception:
+        return False
 
 
 def _reconstruct(image_path: str | Path, out_dir: str | Path, *, scale: dict | None = None,

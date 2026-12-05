@@ -2,7 +2,10 @@
 python -m floorplan preview <input> <out.png> [--page N] [--rotate R] [--max-side S]
                                                     normalised PNG of an image or one PDF page (N from 0)
 python -m floorplan thumbs <input> <out_dir> [--max-side S] [--limit L]
-                                                    thumb-<n>.png of every page and each page's size"""
+                                                    thumb-<n>.png of every page and each page's size
+python -m floorplan device detect|gpu|cpu|show [--file F]
+                                                    choose the model's device once (GPU when a real run works on
+                                                    it, else CPU) and save it; gpu / cpu save that choice; show reads it"""
 import json
 import sys
 
@@ -45,7 +48,34 @@ def _flags(args: list[str]) -> dict:
     return out
 
 
+def device(args: list[str]) -> int:
+    from pathlib import Path
+
+    from . import model
+
+    action = args[0] if args else "show"
+    out = Path(args[args.index("--file") + 1]) if "--file" in args else None
+    if action == "show":
+        if out:
+            model.DEVICE_FILE = out
+        print(json.dumps({"status": "done", **model.saved_device()}))
+        return 0
+    if action not in ("detect", "gpu", "cpu"):
+        raise ValueError(f"unknown device action {action!r}")
+    if not model.available():
+        raise RuntimeError("the floor-plan model or onnxruntime is missing")
+    record = model.detect(out, force=None if action == "detect" else action)
+    print(json.dumps({"status": "done", **record}))
+    return 0 if action != "gpu" or record["device"] == "gpu" else 1
+
+
 def main() -> int:
+    if len(sys.argv) >= 2 and sys.argv[1] == "device":
+        try:
+            return device(sys.argv[2:])
+        except Exception as error:  # reported to the caller
+            print(json.dumps({"status": "failed", "error": str(error)}))
+            return 1
     if len(sys.argv) >= 4 and sys.argv[1] in ("preview", "thumbs"):
         try:
             flags = _flags(sys.argv[4:])

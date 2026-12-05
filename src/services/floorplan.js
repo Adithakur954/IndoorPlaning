@@ -63,3 +63,10 @@ export async function fetchDataUrl(url) {
 
 export const removeReconstruction = (id) =>
   api(`/floorplan/jobs/${id}`, { method: "DELETE" }).catch(() => null);
+
+/** The device the floor-plan model runs on (GPU or CPU): chosen once and saved for every run. */
+export const getModelDevice = () => api("/floorplan/device");
+
+/** Choose again: "detect" (GPU when a real model run works on it, else CPU), "gpu" or "cpu". */
+export const setModelDevice = (device) =>
+  api("/floorplan/device", { method: "POST", body: JSON.stringify({ device }) });

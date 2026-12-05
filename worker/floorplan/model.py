@@ -5,12 +5,20 @@ symbol) and, from run5 on, 7 desk, 8 chair, 9 table, 10 sofa, 11 plant, 12 pod/b
 14 stairs and 15 void (hatched / filled areas that are not wall: shafts, risers, open to sky). Run4 had 7 classes;
 the file in use is chosen by MODEL_NAME below, and the wall/door/window/column/AP stage works with all of them (stairs
 and voids are never wall ink). Run6 was trained on the dataset_v6 mix (hard cases: dense CAD and RF exports, low
-resolution, hatched voids, overlays) with a connectivity loss; see train/README.md. It was trained from scratch on synthetic plans (see train/ and train/LICENSES.md) and runs on the CPU
+resolution, hatched voids, overlays) with a connectivity loss; see train/README.md. It was trained from scratch on synthetic plans (see train/ and train/LICENSES.md) and runs
 through onnxruntime, so the worker needs no PyTorch. Everything after the mask (wall lines, openings, rooms,
 scale) is the existing geometry code.
+
+Device: the GPU or the CPU is chosen ONCE (at install, or the first time the service starts) by
+`python -m floorplan device detect`, which tries the GPU with a real model run and saves the answer in the
+device file (FLOORPLAN_DEVICE_FILE, default worker/device.json). Every run then opens the model directly on
+the saved device: nothing is tried first. Only when the saved GPU really fails (driver change, out of memory)
+does that run go on on the CPU, and the result says so. FLOORPLAN_DEVICE=gpu|cpu overrides the file.
+GPU builds: onnxruntime-directml on Windows (integrated and dedicated GPUs), onnxruntime-gpu (CUDA) on Linux.
 """
 from __future__ import annotations
 
+import json
 import os
 import time
 from pathlib import Path
@@ -29,6 +37,46 @@ STAIRS, VOID = 14, 15
 MODEL_MAX_SIDE = 2400      # the network was trained on images up to this size; larger ones are scaled down
 
 _session = None
+_device: dict = {}
+GPU_PROVIDERS = ("CUDAExecutionProvider", "DmlExecutionProvider")   # in this order of preference
+CPU = "CPUExecutionProvider"
+DEVICE_FILE = Path(os.environ.get("FLOORPLAN_DEVICE_FILE", Path(__file__).resolve().parents[1] / "device.json"))
+
+
+def saved_device() -> dict:
+    """The device chosen at install / first start: {"device": "gpu"|"cpu", "provider", ...}, or {} if none yet."""
+    forced = os.environ.get("FLOORPLAN_DEVICE", "").strip().lower()
+    if forced in ("gpu", "cpu"):
+        return {"device": forced, "source": "FLOORPLAN_DEVICE"}
+    try:
+        data = json.loads(DEVICE_FILE.read_text(encoding="utf-8"))
+        return data if data.get("device") in ("gpu", "cpu") else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def _options(ort, provider: str):
+    options = ort.SessionOptions()
+    options.intra_op_num_threads = max(1, (os.cpu_count() or 4) - 2)
+    options.graph_optimization_level = ort.GraphOptimizationLevel.ORT_ENABLE_ALL
+    options.log_severity_level = 3          # no warnings about shape ops kept on the CPU
+    if provider == "DmlExecutionProvider":  # DirectML needs these
+        options.enable_mem_pattern = False
+        options.execution_mode = ort.ExecutionMode.ORT_SEQUENTIAL
+    return options
+
+
+def _open(ort, provider: str):
+    entry = (provider, {"performance_preference": "high_performance"}) if provider == "DmlExecutionProvider" else provider
+    providers = [entry] if provider == CPU else [entry, CPU]
+    return ort.InferenceSession(str(MODEL_PATH), _options(ort, provider), providers=providers)
+
+
+def _gpu_provider(ort, wanted: str | None = None) -> str | None:
+    have = ort.get_available_providers()
+    if wanted in have and wanted in GPU_PROVIDERS:
+        return wanted
+    return next((p for p in GPU_PROVIDERS if p in have), None)
 
 
 def available() -> bool:
@@ -42,16 +90,85 @@ def available() -> bool:
 
 
 def _get_session():
-    global _session
+    """The model on the saved device (no trial: the choice was made once, see saved_device)."""
+    global _session, _device
     if _session is None:
         import onnxruntime as ort
 
-        options = ort.SessionOptions()
-        options.intra_op_num_threads = max(1, (os.cpu_count() or 4) - 2)
-        options.graph_optimization_level = ort.GraphOptimizationLevel.ORT_ENABLE_ALL
-        providers = [p for p in ("CUDAExecutionProvider", "CPUExecutionProvider") if p in ort.get_available_providers()]
-        _session = ort.InferenceSession(str(MODEL_PATH), options, providers=providers)
+        saved = saved_device()
+        gpu = _gpu_provider(ort, saved.get("provider")) if saved.get("device", "gpu") == "gpu" else None
+        if saved and saved.get("device") == "gpu" and not gpu:
+            _device = {"device": "cpu", "provider": CPU, "fallback": "the saved GPU is not available in this onnxruntime build"}
+        if gpu:
+            try:
+                _session = _open(ort, gpu)
+                _device = {"device": "gpu", "provider": gpu, "name": saved.get("name")}
+            except Exception as error:  # the GPU went away (driver change): this run goes on on the CPU
+                _device = {"device": "cpu", "provider": CPU, "fallback": f"GPU could not start: {error}"[:300]}
+        if _session is None:
+            _session = _open(ort, CPU)
+            _device = {"device": "cpu", "provider": CPU, **{k: v for k, v in _device.items() if k == "fallback"}}
     return _session
+
+
+def device_info() -> dict:
+    """Which device ran the model in this process: {"device", "provider", "name"?, "fallback"?}."""
+    return dict(_device)
+
+
+def _to_cpu(reason: str):
+    """A GPU run failed (e.g. out of GPU memory on a huge drawing): the rest of this run uses the CPU."""
+    global _session, _device
+    import onnxruntime as ort
+
+    _session = _open(ort, CPU)
+    _device = {"device": "cpu", "provider": CPU, "fallback": reason[:300]}
+
+
+def detect(out: Path | None = None, *, force: str | None = None) -> dict:
+    """Choose the device once and save it: the GPU when a real model run works on it, else the CPU.
+    force="cpu" or "gpu" saves that choice (gpu still checked to work)."""
+    import onnxruntime as ort
+
+    out = Path(out) if out else DEVICE_FILE
+    x = np.zeros((1, 3, 512, 512), np.float32)
+    record = {"device": "cpu", "provider": CPU, "available": ort.get_available_providers(),
+              "onnxruntime": ort.__version__, "checkedAt": time.strftime("%Y-%m-%dT%H:%M:%S")}
+    gpu = _gpu_provider(ort) if force != "cpu" else None
+    if gpu:
+        try:
+            session = _open(ort, gpu)
+            if session.get_providers()[0] != gpu:
+                raise RuntimeError(f"{gpu} did not take the model")
+            session.run(None, {"image": x})
+            t = time.perf_counter()
+            session.run(None, {"image": x})
+            gpu_s = time.perf_counter() - t
+            record.update({"device": "gpu", "provider": gpu, "runSeconds512": round(gpu_s, 4), "name": _gpu_name()})
+        except Exception as error:
+            record["gpuError"] = str(error)[:300]
+    elif force == "gpu":
+        record["gpuError"] = "no GPU build of onnxruntime is installed (onnxruntime-directml or onnxruntime-gpu)"
+    if force:
+        record["chosenBy"] = "user"
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_text(json.dumps(record, indent=2), encoding="utf-8")
+    return record
+
+
+def _gpu_name() -> str | None:
+    """The display adapter's name (Windows), for the record only."""
+    if os.name != "nt":
+        return None
+    try:
+        import subprocess
+
+        text = subprocess.run(["powershell", "-NoProfile", "-Command",
+                               "(Get-CimInstance Win32_VideoController | Sort-Object AdapterRAM -Descending | Select-Object -First 1).Name"],
+                              capture_output=True, text=True, timeout=10, creationflags=0x08000000).stdout.strip()
+        return text or None
+    except Exception:
+        return None
 
 
 def _classes_in_model() -> int:
@@ -72,8 +189,15 @@ def _run(img: np.ndarray) -> np.ndarray:
     ph, pw = (-ih) % 32, (-iw) % 32
     if ph or pw:
         img = cv2.copyMakeBorder(img, 0, ph, 0, pw, cv2.BORDER_REPLICATE)
-    x = (img.astype(np.float32) / 127.5 - 1.0).transpose(2, 0, 1)[None]   # BGR, as in training
-    logits = _get_session().run(None, {"image": np.ascontiguousarray(x)})[0]
+    x = np.ascontiguousarray((img.astype(np.float32) / 127.5 - 1.0).transpose(2, 0, 1)[None])   # BGR, as in training
+    session = _get_session()
+    try:
+        logits = session.run(None, {"image": x})[0]
+    except Exception as error:
+        if _device.get("device") != "gpu":
+            raise
+        _to_cpu(f"GPU run failed: {error}")
+        logits = _get_session().run(None, {"image": x})[0]
     return logits[0].argmax(0).astype(np.uint8)[:ih, :iw]
 
 
@@ -120,6 +244,7 @@ def segment(bgr: np.ndarray, *, tiles: bool | None = None) -> tuple[np.ndarray, 
             labels = cv2.resize(labels, (w, h), interpolation=cv2.INTER_NEAREST)
         meta = {"inputSize": [img.shape[1], img.shape[0]], "scaledBy": round(f, 4)}
     meta["seconds"] = round(time.perf_counter() - t0, 3)
+    meta["device"] = device_info()
     _cache.append((key, labels.copy(), meta))
     del _cache[:-3]
     return labels, meta

@@ -139,6 +139,8 @@ Use this when you have one drawing per floor (pictures, or a PDF drawing set).
 
 The new floors appear as floor tabs, in 3D and in the Design Plan, each with its own drawing underneath; the editor opens the first new (or updated) floor. One **Undo** removes the whole import. Equipment is never created from drawings: place antennas, splitters and cables on the new floors afterwards. Existing floors, equipment and cables are not moved. Closing the import without importing leaves the project unchanged.
 
+**GPU or CPU.** The model runs on the GPU when the computer has one that works with it. This is checked once, when the app is installed, and used for every import. Under each result the wizard shows how long the reading took and whether the model ran on the GPU or the CPU. To change the choice, open **Settings → Floor-plan model device** and choose **GPU** or **CPU**, or click **Detect again**, for example after installing a new graphics card. You do not need to reinstall.
+
 ### 4.2 Import a building from Excel
 
 ![The Building plans and Network logs sections of Imports & logs.](manual-images/import_excel_logs.png)

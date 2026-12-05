@@ -293,6 +293,7 @@ at most 2400 px, quality 0.85) so a floor picture costs roughly 100–400 KB.
 | Preview for calibration | 1800 px long side |
 | Stored floor picture | 2400 px long side, JPEG 0.85 |
 | PDF render for reconstruction | 200 dpi (A1 → 6622 × 4677 px) |
+| Model device | saved once (installer / first start), changed in Settings; a failed GPU run finishes on the CPU |
 
 Full-resolution pictures are not kept in memory: thumbnails (220 px) for the
 lists, previews (1800 px) for calibration and alignment, and each picture is
