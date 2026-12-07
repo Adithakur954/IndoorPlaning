@@ -1,3 +1,4 @@
+import { wifiApLabels } from "../../utils/wifiApNames.js";
 import React, { useDeferredValue, useEffect, useId, useMemo, useRef, useState } from "react";
 import EquipmentSymbol from "./EquipmentSymbol.jsx";
 import {
@@ -274,7 +275,7 @@ export default function Plan2D({
   onMoveShapePart,
   onCurveEdit,
   predictions,
-  cellularMetric,
+  probeMetric,
   overlay,
   heatmap,
   heatmapOpacity = 0.8,
@@ -320,6 +321,8 @@ export default function Plan2D({
   onSplitWallCancel,
   // a drag of walls (or of a room found from walls) ended: commit its topology
   onDragEnd,
+  onWifiDrag,
+  wifiHeatmap,
   // snapping grid in metres (the Snap option turns all snapping on or off)
   snapGrid = 0.5,
   // several selected items ({ type, id }), Shift+click toggles, Shift+drag a box
@@ -360,8 +363,9 @@ export default function Plan2D({
     splitTarget = splitWallId ? walls.find((w) => w.id === splitWallId) : null,
     sources = plan.sources.filter((s) => s.floorId === floorId),
     furniture = plan.furniture.filter((f) => f.floorId === floorId);
+  const apLabels = wifiApLabels(plan.sources);
   const sourceLabels = new Map(sources.map((source) => [
-    source.id, source.kind === "wifi" ? String(source.name ?? "").replace(/^AP-detected-(\d+)$/, "AP$1") : source.name,
+    source.id, source.kind === "wifi" ? apLabels.get(source.id) : source.name,
   ]));
   const equipment = useMemo(() => dasCatalogue(plan), [plan]);
   const cableLabelText = (c) => [`${c.isTap ? "tap " : ""}${formatLength(c.lengthM, unit)}`, c.floorLink].filter(Boolean).join(" · ");
@@ -758,10 +762,12 @@ export default function Plan2D({
       id,
       origin: at,
       ...(src ? { anchor: { x: Number(src.x), z: Number(src.z) } } : {}),
+      ...(src?.kind === "wifi" ? { preview: e.currentTarget } : {}),
       applied: { x: 0, z: 0 },
       pointer: { x: e.clientX, y: e.clientY },
     };
     e.currentTarget.setPointerCapture(e.pointerId);
+    if (drag.current.preview) onWifiDrag?.(true);
   };
   // grab a vertex, or an edge (vertex index -> index + 1), of a room, a
   // boundary or a wall; Shift on an edge drags the whole shape instead
@@ -902,7 +908,9 @@ export default function Plan2D({
       dx = targetX - d.applied.x,
       dz = targetZ - d.applied.z;
     if (dx || dz) {
-      if (d.type === "shape-part")
+      if (d.preview) {
+        d.preview.setAttribute("transform", "translate(" + targetX + " " + targetZ + ")");
+      } else if (d.type === "shape-part")
         onMoveShapePart(d.partType, d.id, d.index, dx, dz, d.mode);
       else onMove(d.type, d.id, dx, dz);
       d.applied = { x: targetX, z: targetZ };
@@ -927,6 +935,12 @@ export default function Plan2D({
   const up = (e) => {
     const ended = drag.current;
     drag.current = null;
+    if (ended?.preview) {
+      onWifiDrag?.(false);
+      ended.preview.removeAttribute("transform");
+      const { x, z } = ended.applied;
+      if (e?.type !== "pointercancel" && (x || z)) onMove(ended.type, ended.id, x, z);
+    }
     if (ended?.moved) onDragEnd?.(ended.type === "shape-part" ? ended.partType : ended.type === "curve-control" ? "wall" : ended.type, ended.id);
     if (rectDraft) {
       const end = e && e.type !== "pointercancel" ? point(e, rectDraft.box ? false : snap) : rectDraft.end;
@@ -1384,6 +1398,7 @@ export default function Plan2D({
         onPointerMove={move}
         onPointerUp={up}
         onPointerCancel={up}
+        onLostPointerCapture={(event) => { if (drag.current?.preview) up({ type: "pointercancel", pointerId: event.pointerId }); }}
         onPointerLeave={() => {
           if (tool === "wall") setWallCursor(null);
           if (drawingCable) setCableCursor(null);
@@ -1447,6 +1462,8 @@ export default function Plan2D({
             rooms={heatAreas}
             opacity={heatmapOpacity}
             ranges={predictions[0]?.ranges}
+            asyncWifi={wifiHeatmap}
+            holdKey={floorId}
           />
         )}
         {(shown("rooms") ? rooms : []).map((r) => (
@@ -2187,16 +2204,16 @@ export default function Plan2D({
           </g>
         ))}
         {/* suggested APs: the same readable size as placed APs at any zoom, orange, numbered and labelled */}
-        {overlay?.recommended?.map((r) => (
+        {shown("sources") && overlay?.recommended?.map((r) => (
           <g key={r.candidateId} pointerEvents="none">
             <circle cx={r.planX} cy={r.planZ} r={apR * 1.25} fill="#fff7ed" stroke="#e8790a" strokeWidth={apStroke * 1.6} />
             <text x={r.planX} y={r.planZ} textAnchor="middle" dominantBaseline="central" fontSize={apFont * 0.95}
               fontWeight="700" fill="#b45309">
-              {r.rank}
+              {"AP"}
             </text>
             <text x={r.planX} y={+r.planZ - apR * 1.25 - apFont * 0.6} textAnchor="middle" fontSize={apFont}
               fontWeight="700" fill="#b45309" stroke="#fff" strokeWidth={apFont * 0.25} paintOrder="stroke">
-              {r.action === "move" ? `Move AP here (${r.rank})` : r.action === "keep" ? `Keep AP (${r.rank})` : `New AP ${r.rank}`}
+              {showWifiNames ? r.label : ""}
             </text>
           </g>
         ))}
@@ -2430,8 +2447,8 @@ export default function Plan2D({
           onClose={() => onCableUnpick?.()}
         />
       )}
-      {heatmap && cellularMetric && predictions.length > 0 && tool === "select" && !splitTarget && (
-        <PredictionTooltip key={floorId} svg={svg} cells={predictions} areas={heatAreas} metric={cellularMetric} />
+      {heatmap && probeMetric && predictions.length > 0 && tool === "select" && !splitTarget && (
+        <PredictionTooltip key={floorId} svg={svg} cells={predictions} areas={heatAreas} metric={probeMetric} />
       )}
     </div>
   );
