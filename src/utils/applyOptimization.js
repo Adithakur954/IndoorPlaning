@@ -1,12 +1,13 @@
 // Applying an optimisation result to a plan, and undoing it. Pure functions on
 // the plan so they can be tested without the editor.
+import { shortWifiApName, wifiApNameAllocator } from "./wifiApNames.js";
 import { uid } from "../models/plan.js";
 
 // A radio of another band within this distance of a new AP is the same physical (dual-band) AP: the new radio
 // is put exactly at its position instead of a second AP a metre or two away.
 export const DUAL_BAND_MERGE_M = 6;
 const bandOf = (s) => String(s?.band ?? "");
-const baseName = (name) => String(name || "").replace(/ ((?:2.4|5|6) GHz)$/, "");
+const baseName = shortWifiApName;
 const withBand = (name, band) => (band ? `${baseName(name)} (${band} GHz)` : baseName(name));
 
 // result: the optimiser's result; fields: radio fields for new APs (fields.band = the band that was optimised).
@@ -14,7 +15,7 @@ const withBand = (name, band) => (band ? `${baseName(name)} (${band} GHz)` : bas
 // Applying is repeatable: the optimiser's APs of this band from an earlier Apply (on the floors of this run) are
 // REPLACED by the new ones, never stacked on top of them, so pressing Apply twice changes nothing. A new radio
 // within DUAL_BAND_MERGE_M of an optimised AP of another band joins it as one dual-band AP: same position, same
-// device id, names "AP-opt-3 (2.4 GHz)" and "AP-opt-3 (5 GHz)".
+// device id, names "AP3 (2.4 GHz)" and "AP3 (5 GHz)".
 export function applyOptimization(plan, result, fields) {
   const band = bandOf(fields);
   let sources = [...plan.sources];
@@ -33,15 +34,7 @@ export function applyOptimization(plan, result, fields) {
   );
   sources = sources.filter((s) => !replaced.has(s.id));
 
-  // base names already taken by optimised APs that stay (another band, another floor)
-  const takenBase = new Set(sources.filter((s) => s.origin === "optimized").map((s) => baseName(s.name)));
-  let n = 0;
-  const nextName = () => {
-    do n += 1;
-    while (takenBase.has(`AP-opt-${n}`));
-    takenBase.add(`AP-opt-${n}`);
-    return `AP-opt-${n}`;
-  };
+  const nextName = wifiApNameAllocator(sources);
   const partnerUsed = new Set();
   for (const rec of result.recommendations || []) {
     if (rec.existingId && rec.action !== "new") {

@@ -45,8 +45,11 @@ import {
 } from "../utils/logOverlay.js";
 import { num } from "../utils/number.js";
 import DesignPanel from "../components/panels/DesignPanel.jsx";
+import { areaConfig, buildAreas } from "../infra/prediction/areas.js";
+import WifiDesignPlan from "../components/planner/WifiDesignPlan.jsx";
 import DasSchematic from "../components/planner/DasSchematic.jsx";
 import CellularReports from "../components/planner/CellularReports.jsx";
+import WifiReports, { WIFI_REPORT_PRESET } from "../components/planner/WifiReports.jsx";
 import { createReportSnapshot } from "../infra/export/reportSnapshot.js";
 import AddFloorDialog from "../components/planner/AddFloorDialog.jsx";
 import MoveFloorDialog from "../components/planner/MoveFloorDialog.jsx";
@@ -64,6 +67,7 @@ import CapacityPanel from "../components/panels/CapacityPanel.jsx";
 import { useRayTracedPrediction } from "../hooks/useRayTracedPrediction.js";
 import { useApOptimization } from "../hooks/useApOptimization.js";
 import { plotFileName, plotImageBlob } from "../utils/plotImage.js";
+import { wifiApLabels, wifiApNameAllocator } from "../utils/wifiApNames.js";
 import { downloadBlob } from "../utils/sceneExport.js";
 import {
   getMap as getRtMap,
@@ -71,7 +75,8 @@ import {
   uploadScene,
   waitForSimulation,
 } from "../services/simulation.js";
-import { COMPARED_BANDS, planForBand } from "../utils/bandVariants.js";
+import { COMPARED_BANDS, bandPlan, switchWifiBand, wifiBandKey } from "../utils/bandVariants.js";
+import { planStamp as wifiPlanStamp } from "../utils/savedResults.js";
 import { mergeSharedWall, snapCollidingWalls } from "../utils/wallMerge.js";
 import {
   addWalls,
@@ -650,6 +655,7 @@ export default function PlannerPage() {
       );
   }, [kpiOptions, metric, networkKind]);
   const [rt, setRt] = useState({ maps: {}, active: false });
+  const [draggingWifiAp, setDraggingWifiAp] = useState(false);
   // moving a room also moves what is inside it (furniture, APs, inner walls, inner rooms)
   const [moveWithContents, setMoveWithContents] = useState(true);
   // The prediction uses the same threshold bands as the measurement logs. It
@@ -658,10 +664,15 @@ export default function PlannerPage() {
     workspace === "cellular"
       ? metric === "sinr" ? "sinr" : "rsrp"
       : metric === "snr" ? "snr" : "rssi";
-  const predictionRanges = useMemo(
-    () => getMetricRanges(plan, predictionMetric),
-    [plan, predictionMetric],
+  const wifiRanges = useMemo(
+    () => getMetricRanges({ thresholds: plan.thresholds, wifiDisplay: plan.wifiDisplay }, predictionMetric),
+    [plan.thresholds, plan.wifiDisplay, predictionMetric],
   );
+  const cellularRanges = useMemo(
+    () => workspace === "cellular" ? getMetricRanges(plan, predictionMetric) : null,
+    [plan, predictionMetric, workspace],
+  );
+  const predictionRanges = workspace === "wifi" ? wifiRanges : cellularRanges;
   // "weak" always means weak signal strength in dBm, whichever KPI is shown
   const weakRanges = useMemo(
     () => getMetricRanges(plan, workspace === "cellular" ? "rsrp" : "rssi"),
@@ -675,6 +686,7 @@ export default function PlannerPage() {
     setRt,
     setHeatmap,
     heatmap,
+    editing: draggingWifiAp,
     showOnMap: () => setMapMode("prediction"),
     weakBelowDbm,
   });
@@ -725,6 +737,19 @@ export default function PlannerPage() {
       predictionRanges,
     ],
   );
+  // The Wi-Fi band switch in the legend: moves every AP to a band; a band whose kept prediction still fits the
+  // plan (✓) is shown at once, another one is predicted by the automatic re-run.
+  const wifiBand = useMemo(() => {
+    if (workspace !== "wifi" || !plan.sources.some((s) => s.kind === "wifi") || !rt.jobId) return null;
+    const current = wifiBandKey(plan);
+    const kept = Object.values(prediction.bandResults || {});
+    const bands = [...new Set([...COMPARED_BANDS, ...current.split("+")])].sort((a, b) => Number(a) - Number(b));
+    return {
+      current,
+      options: bands.map((band) => ({ band, ready: band !== current && kept.includes(wifiPlanStamp(switchWifiBand(plan, band))) })),
+      onSwitch: (band) => mutate((p) => switchWifiBand(p, band)),
+    };
+  }, [workspace, plan, rt.jobId, prediction.bandResults]); // eslint-disable-line react-hooks/exhaustive-deps
   const predictions = useMemo(() => {
       if (workspace === "cellular") return cellular.show ? cellular.cellsFor(floorId) : [];
       const optCells = optOnMap ? optimization.heatCells(floorId, {
@@ -761,9 +786,11 @@ export default function PlannerPage() {
                   },
             )
           : [];
-      return cells.map((cell) => ({ ...cell, ranges: predictionRanges }));
+      return cells.map((cell) => ({
+        ...cell,
+        ranges: predictionRanges,
+      }));
     }, [
-      plan,
       floorId,
       rt,
       weakBelowDbm,
@@ -1411,9 +1438,9 @@ export default function PlannerPage() {
     if (tab !== "design") setTab("design");
     setPanelMode(mode);
   };
-  // the floor tabs under the ribbon: a floor opens its plan; "Design plan" (cellular) the schematic of all floors
+  // Floor tabs open the editor for a floor or the building design view.
   const floorTabsRef = useRef(null);
-  const showPlan = workspace === "cellular" && planView && tab === "design";
+  const showPlan = planView && tab === "design";
   const openFloor = (id) => {
     setPlanView(false);
     mutate((p) => ({ ...p, selectedFloorId: id }));
@@ -1769,7 +1796,7 @@ export default function PlannerPage() {
     if (kind === "cellular" || kind === "wifi") {
       const s = {
         ...defaultSource(kind, p, floorId, plan.rf),
-        ...(kind === "cellular" ? { ...newAntennaFields(plan), name: nextEquipmentName(plan, { kind }) } : {}),
+        ...(kind === "cellular" ? { ...newAntennaFields(plan), name: nextEquipmentName(plan, { kind }) } : { name: wifiApNameAllocator(plan.sources)() }),
       };
       mutate((old) => ({ ...old, sources: [...old.sources, s] }));
       selectEntity({ type: "source", id: s.id });
@@ -2804,6 +2831,8 @@ export default function PlannerPage() {
   };
   const [imageBusy, setImageBusy] = useState(false);
   const [cellularReportsOpen, setCellularReportsOpen] = useState(false);
+  const [wifiReportsOpen, setWifiReportsOpen] = useState(false);
+  const [wifiReportsSelected, setWifiReportsSelected] = useState([]);
   const [catalogueDialogOpen, setCatalogueDialogOpen] = useState(false);
   const captureReportProject = async () => {
     clearTimeout(saveTimer.current);
@@ -2835,228 +2864,120 @@ export default function PlannerPage() {
       setImageBusy(false);
     }
   };
-  const [reportBusy, setReportBusy] = useState(false);
-  // ---- reports of the optimiser's design (not applied to the plan) ---------------------------------------
-  // The plan as Apply would leave it, predicted on that band, then the usual report. Used when the plan has no
-  // APs, or when you choose the optimised design; with your own APs and no choice, the reports are as before.
-  const preferOptimised = (what) =>
-    !window.confirm(
-      `Your plan has access points and there is also an optimiser result.
-
-OK: ${what} of your current access points (as before).
-Cancel: ${what} of the optimised design instead.`,
-    );
-  const predictOnBand = async (somePlan, band, label) => {
+  const predictWifiBandForReport = async (reportPlan, band, label, progress) => {
+    progress(label + " ? preparing " + band + " GHz");
     const { buildSceneZip } = await import("../utils/sceneExport.js");
-    setMessage(`${label}: preparing the ${band} GHz prediction of the optimised design…`);
-    const { blob } = await buildSceneZip(planForBand(somePlan, band), {});
+    // every AP on the band, with its own settings there (else its profile's radio): bandVariants.js bandPlan
+    const { blob } = await buildSceneZip(bandPlan(reportPlan, band), {
+      wifiReceiverAreas: buildAreas(reportPlan, areaConfig(reportPlan), null),
+    });
     const { sceneId } = await uploadScene(blob);
     const job = await submitSimulation(sceneId, {
       ...prediction.rtSettings,
-      receiverGainDbi: Number(plan.rf?.rxGainDbi) || 0,
+      receiverGainDbi: Number(reportPlan.rf?.rxGainDbi) || 0,
     });
     const status = await waitForSimulation(job.id, {
-      onStatus: (phase) => setMessage(`${label}: ${band} GHz prediction of the optimised design · ${phase}…`),
+      onStatus: (phase) => progress(label + " ? " + band + " GHz ? " + phase),
     });
     return { jobId: job.id, result: status.result, finishedAt: new Date().toISOString() };
   };
-  const optimisedLabel = (run) =>
-    `Optimised ${run.settingsUsed.band} GHz design from the optimiser run of ${run.finishedAt ? new Date(run.finishedAt).toLocaleString() : "the saved run"} (not applied to the plan)`;
-  const downloadOptimisedReport = async () => {
-    const run = optimization.opt;
-    setReportBusy(true);
-    try {
-      const band = run.settingsUsed.band;
-      const designed = optimization.optimisedPlan(band);
-      if (!designed) throw Error("The optimiser result could not be loaded: run the optimiser again.");
-      const rtRun = await predictOnBand(designed, band, "Report");
-      const { buildReport } = await import("../utils/reportBuilder.js");
-      const { loadReportLogos } = await import("../utils/reportLogos.js");
-      const snapshot = createReportSnapshot({
-        project: { ...project, name: projectName, plan: designed }, wifiRun: rtRun,
-        reportConfig: { type: "wifi-optimized-design", band, thresholdDbm: weakBelowDbm, ranges: weakRanges, designLabel: optimisedLabel(run), metadata: plan.reportCentre?.metadata || null },
-      });
-      const blob = await buildReport({
-        snapshot,
-        logos: await loadReportLogos(),
-        snrRanges: getMetricRanges(plan, "snr"),
-        projectName,
-        rt: rtRun,
-        opt: run,
-        ranges: weakRanges,
-        thresholdDbm: weakBelowDbm,
-        getMap: (jobId, file) => getRtMap(jobId, file),
-        onProgress: (text) => setMessage(`Building report of the optimised design: ${text}…`),
-        designLabel: optimisedLabel(run),
-      });
-      downloadBlob(blob, `${(projectName || "plan").replace(/[^\w.-]+/g, "_")}-optimised-${band}GHz-wifi-report.docx`);
-      setMessage("Report of the optimised design downloaded.");
-    } catch (error) {
-      setMessage(error.message);
-    } finally {
-      setReportBusy(false);
-    }
-  };
-  const downloadOptimisedComparison = async () => {
-    setCompareBusy(true);
-    try {
-      const planByBand = {};
-      const runs = {};
-      for (const band of COMPARED_BANDS) {
-        planByBand[band] = optimization.optimisedPlan(band);
-        if (!planByBand[band]) throw Error(`The ${band} GHz optimiser result could not be loaded: run the optimiser again.`);
-        runs[band] = await predictOnBand(planByBand[band], band, "Comparison");
+  const wifiHasAps = plan.sources.some((s) => s.kind === "wifi");
+  const wifiHasOptimisedDesign = optimization.opt?.result?.recommendations?.length > 0;
+  const wifiHasOptimisedComparison = COMPARED_BANDS.every((band) =>
+    optimization.altRuns?.[band]?.result?.recommendations?.length > 0);
+  // The bands a Wi-Fi export can hold, and those the optimiser has a result for.
+  const wifiExportBands = [...new Set([...COMPARED_BANDS, ...wifiBandKey(plan).split("+").filter(Boolean)])].sort((a, b) => Number(a) - Number(b));
+  const wifiOptimisedBands = wifiExportBands.filter((b) =>
+    optimization.altRuns?.[b]?.result?.recommendations || optimization.opt?.settingsUsed.band === b);
+  // One Wi-Fi run per chosen band: the kept prediction of that band when it still fits the plan, else a new
+  // prediction for the export; and, when asked, the optimised design of the band, predicted the same way.
+  const wifiExportRuns = async (reportPlan, bands, optimisedBands, progress) => {
+    const runs = [];
+    const designs = [];
+    for (const band of bands) {
+      const stamp = wifiPlanStamp(switchWifiBand(reportPlan, band));
+      const kept = Object.values(rt.library || {}).find((e) => e.planStamp === stamp)
+        || (rt.jobId && rt.planStamp === stamp ? rt : null);
+      const run = kept ? { jobId: kept.jobId, result: kept.result, finishedAt: kept.finishedAt }
+        : await predictWifiBandForReport(reportPlan, band, "Export", progress);
+      runs.push({ run, band, variant: "current" });
+      if (optimisedBands.includes(band)) {
+        const design = optimization.optimisedPlan(band);
+        if (!design) throw Error("The " + band + " GHz optimised design is unavailable. Run the optimiser again.");
+        const onBand = bandPlan(design, band);
+        runs.push({ run: await predictWifiBandForReport(onBand, band, "Optimised design", progress), band, variant: "optimised" });
+        designs.push({ band, sources: onBand.sources.filter((src) => src.kind === "wifi") });
       }
-      const { buildBandComparisonReport } = await import("../utils/reportCompare.js");
-      const { loadReportLogos } = await import("../utils/reportLogos.js");
-      const when = optimization.altRuns[COMPARED_BANDS[0]]?.finishedAt;
-      const blob = await buildBandComparisonReport({
-        logos: await loadReportLogos(),
-        snrRanges: getMetricRanges(plan, "snr"),
-        plan,
-        planByBand,
-        projectName,
-        runs,
-        ranges: weakRanges,
-        designThr: Number.isFinite(optimization.opt?.threshold) ? optimization.opt.threshold : weakBelowDbm,
-        getMap: (jobId, file) => getRtMap(jobId, file),
-        onProgress: (text) => setMessage(`Building comparison of the optimised designs: ${text}…`),
-        designLabel: `Optimised designs from the optimiser run of ${when ? new Date(when).toLocaleString() : "the saved run"} (not applied to the plan)`,
-      });
-      downloadBlob(blob, `${(projectName || "plan").replace(/[^\w.-]+/g, "_")}-optimised-2.4-vs-5GHz-report.docx`);
-      setMessage("Comparison of the optimised designs downloaded.");
-    } catch (error) {
-      setMessage(error.message);
-    } finally {
-      setCompareBusy(false);
     }
+    return { runs, designs };
   };
-
-  const downloadReport = async () => {
-    {
-      const hasWifiAps = plan.sources.some((s) => s.kind === "wifi");
-      const proposes = optimization.opt?.result?.recommendations?.length > 0;
-      if (proposes && (!hasWifiAps || preferOptimised("the report"))) return downloadOptimisedReport();
+  const downloadSelectedWifiReports = async ({ selected, includeWifiRoutes, bundle, optimisedWord, optimisedComparison, progress, bands = null, optimisedBands = [] }) => {
+    const snapshot = createReportSnapshot({
+      project: { ...project, name: projectName, plan: planRef.current }, wifiRun: rt,
+      reportConfig: { type: "wifi-reports", documents: selected, metadata: planRef.current.reportCentre?.metadata || null },
+    });
+    const reportPlan = snapshot.project.plan;
+    const { exportWifiPackage, wifiCablingExportData } = await import("../infra/export/wifiPackage.js");
+    const has = (id) => selected.includes(id);
+    if ((has("word") || has("comparison")) && (has("cabling") || has("boq") || (has("3d") && includeWifiRoutes))) {
+      progress("Checking Wi-Fi cable routes");
+      await wifiCablingExportData(snapshot);
     }
-    setReportBusy(true);
-    try {
-      const { buildReport } = await import("../utils/reportBuilder.js");
+    const ranges = getMetricRanges(reportPlan, "rssi");
+    const snrRanges = getMetricRanges(reportPlan, "snr");
+    const thresholdDbm = Number(ranges[0]?.max ?? -100);
+    let docx;
+    let comparisonDocx;
+    let wordPrediction;
+    if (has("word") || has("comparison")) {
       const { loadReportLogos } = await import("../utils/reportLogos.js");
-      const snapshot = createReportSnapshot({
-        project: { ...project, name: projectName, plan }, wifiRun: rt,
-        reportConfig: { type: "wifi-design", thresholdDbm: weakBelowDbm, ranges: weakRanges, snrRanges: getMetricRanges(plan, "snr"), metadata: plan.reportCentre?.metadata || null },
-      });
-      const blob = await buildReport({
-        snapshot,
-        logos: await loadReportLogos(),
-        snrRanges: getMetricRanges(plan, "snr"),
-        projectName,
-        rt,
-        opt: optimization.opt,
-        ranges: weakRanges, // signal-strength bands (dBm), whatever KPI the legend shows
-        thresholdDbm: weakBelowDbm,
-        getMap: (jobId, file) => getRtMap(jobId, file),
-        onProgress: (text) => setMessage(`Building report: ${text}…`),
-      });
-      downloadBlob(
-        blob,
-        `${(projectName || "plan").replace(/[^\w.-]+/g, "_")}-wifi-report.docx`,
-      );
-      setMessage("Report downloaded.");
-    } catch (error) {
-      setMessage(error.message);
-    } finally {
-      setReportBusy(false);
-    }
-  };
-  // The Wi-Fi report package (ZIP): the Word report, the customer 3D model with
-  // the saved RSSI / SNR maps, the offline viewer and statistics, all from one
-  // frozen snapshot (src/infra/export/wifiPackage.js).
-  const downloadReportPackage = async () => {
-    setReportBusy(true);
-    try {
-      if (!rt?.jobId) throw Error("Run a Wi-Fi prediction first: the package is built from its saved result.");
-      const { buildReport } = await import("../utils/reportBuilder.js");
-      const { loadReportLogos } = await import("../utils/reportLogos.js");
-      const { exportWifiPackage } = await import("../infra/export/wifiPackage.js");
-      const snapshot = createReportSnapshot({
-        project: { ...project, name: projectName, plan }, wifiRun: rt,
-        reportConfig: { type: "wifi-package", thresholdDbm: weakBelowDbm, ranges: weakRanges, snrRanges: getMetricRanges(plan, "snr"), metadata: plan.reportCentre?.metadata || null },
-      });
-      const docx = await buildReport({
-        snapshot, logos: await loadReportLogos(), snrRanges: getMetricRanges(plan, "snr"), projectName, rt, opt: optimization.opt,
-        ranges: weakRanges, thresholdDbm: weakBelowDbm, getMap: (jobId, file) => getRtMap(jobId, file),
-        onProgress: (text) => setMessage(`Building report package: ${text}…`),
-      });
-      const { blob, name } = await exportWifiPackage({
-        snapshot, docx, getMap: (jobId, file) => getRtMap(jobId, file), ranges: weakRanges, snrRanges: getMetricRanges(plan, "snr"),
-        thresholdDbm: weakBelowDbm, progress: (text) => setMessage(`Building report package: ${text}…`),
-      });
-      downloadBlob(blob, name);
-      setMessage("Report package downloaded.");
-    } catch (error) {
-      setMessage(error.message);
-    } finally {
-      setReportBusy(false);
-    }
-  };
-  // 2.4 GHz vs 5 GHz report: the same APs predicted on each band (two runs, the
-  // service reuses saved ones), then one Word report that compares them.
-  const [compareBusy, setCompareBusy] = useState(false);
-  const downloadComparison = async () => {
-    const hasWifiAps = plan.sources.some((s) => s.kind === "wifi");
-    const bothRuns = COMPARED_BANDS.every((b) => optimization.altRuns?.[b]?.result?.recommendations?.length > 0);
-    if (!hasWifiAps && !bothRuns) {
-      setMessage("Place Wi-Fi access points first, or run the optimiser for 2.4 and 5 GHz: the comparison uses them.");
-      return;
-    }
-    if (bothRuns && (!hasWifiAps || preferOptimised("the comparison"))) return downloadOptimisedComparison();
-    setCompareBusy(true);
-    try {
-      const [{ buildSceneZip }, { buildBandComparisonReport }] =
-        await Promise.all([
-          import("../utils/sceneExport.js"),
-          import("../utils/reportCompare.js"),
-        ]);
-      const runs = {};
-      for (const band of COMPARED_BANDS) {
-        setMessage(`Comparison: preparing the ${band} GHz prediction…`);
-        const { blob } = await buildSceneZip(planForBand(plan, band), {});
-        const { sceneId } = await uploadScene(blob);
-        const job = await submitSimulation(sceneId, {
-          ...prediction.rtSettings,
-          receiverGainDbi: Number(plan.rf?.rxGainDbi) || 0,
+      const logos = await loadReportLogos();
+      if (has("word")) {
+        const { buildReport } = await import("../utils/reportBuilder.js");
+        let wordSnapshot = snapshot;
+        let designLabel;
+        if (optimisedWord) {
+          const band = optimization.opt.settingsUsed.band;
+          const design = optimization.optimisedPlan(band);
+          if (!design) throw Error("The optimised design is unavailable. Run the optimiser again.");
+          const wifiRun = await predictWifiBandForReport(design, band, "Optimised Word report", progress);
+          designLabel = "Optimised " + band + " GHz design from the saved optimiser run";
+          wordSnapshot = createReportSnapshot({ project: { ...snapshot.project, plan: design }, wifiRun, reportConfig: snapshot.reportConfig });
+        }
+        const wordRun = wordSnapshot.predictions.wifiRun;
+        wordPrediction = { jobId: wordRun?.jobId, finishedAt: wordRun?.finishedAt, design: optimisedWord ? "optimised" : "current" };
+        docx = await buildReport({
+          snapshot: wordSnapshot, designLabel, opt: optimization.opt, logos, ranges, snrRanges,
+          thresholdDbm, getMap: getRtMap, onProgress: progress,
         });
-        const status = await waitForSimulation(job.id, {
-          onStatus: (phase) =>
-            setMessage(`Comparison: ${band} GHz prediction · ${phase}…`),
-        });
-        runs[band] = { jobId: job.id, result: status.result };
       }
-      const { loadReportLogos } = await import("../utils/reportLogos.js");
-      const blob = await buildBandComparisonReport({
-        logos: await loadReportLogos(),
-        snrRanges: getMetricRanges(plan, "snr"),
-        plan,
-        projectName,
-        runs,
-        ranges: weakRanges, // signal-strength bands (dBm), whatever KPI the legend shows
-        designThr: Number.isFinite(optimization.opt?.threshold)
-          ? optimization.opt.threshold
-          : weakBelowDbm,
-        getMap: (jobId, file) => getRtMap(jobId, file),
-        onProgress: (text) => setMessage(`Building comparison report: ${text}…`),
-      });
-      downloadBlob(
-        blob,
-        `${(projectName || "plan").replace(/[^\w.-]+/g, "_")}-2.4-vs-5GHz-report.docx`,
-      );
-      setMessage("Comparison report downloaded.");
-    } catch (error) {
-      setMessage(error.message);
-    } finally {
-      setCompareBusy(false);
+      if (has("comparison")) {
+        const { buildBandComparisonReport } = await import("../utils/reportCompare.js");
+        const planByBand = {};
+        const runs = {};
+        for (const band of COMPARED_BANDS) {
+          const design = optimisedComparison ? optimization.optimisedPlan(band) : reportPlan;
+          if (!design) throw Error("The " + band + " GHz optimised design is unavailable.");
+          planByBand[band] = design;
+          runs[band] = await predictWifiBandForReport(design, band, "Band comparison", progress);
+        }
+        comparisonDocx = await buildBandComparisonReport({
+          logos, snrRanges, plan: reportPlan, planByBand: optimisedComparison ? planByBand : null, projectName, runs, ranges,
+          designThr: Number.isFinite(optimization.opt?.threshold) ? optimization.opt.threshold : thresholdDbm,
+          designLabel: optimisedComparison ? "Optimised designs from the saved optimiser runs" : undefined,
+          getMap: getRtMap, onProgress: progress,
+        });
+      }
     }
+    const chosen = bands?.length ? await wifiExportRuns(reportPlan, bands, optimisedBands, progress) : null;
+    const { blob, name } = await exportWifiPackage({
+      wifiRuns: chosen?.runs || null, wifiDesigns: chosen?.designs || [],
+      snapshot, docx, comparisonDocx, wordPrediction, getMap: getRtMap, ranges, snrRanges, thresholdDbm,
+      includeBoq: has("boq"), includeCabling: has("cabling"), includePredictions: has("prediction"),
+      include3d: has("3d"), includeStatistics: has("statistics"), includeWifiRoutes, bundle, progress,
+    });
+    downloadBlob(blob, name);
+    setMessage("Wi-Fi export downloaded.");
   };
   const setSelectedFloor = (id) => {
     mutate((p) => ({ ...p, selectedFloorId: id }));
@@ -3064,10 +2985,14 @@ Cancel: ${what} of the optimised design instead.`,
   };
   const overlay = useMemo(() => {
     const o = optimization;
-    const shown = o.opt && o.show !== "off" && optOnMap;
+    const shown = workspace === "wifi" && o.opt && o.show !== "off" && optOnMap;
+    const existing = wifiApLabels(plan.sources);
+    const next = wifiApNameAllocator(plan.sources.concat([...existing.values()].map((name) => ({ kind: "wifi", name }))));
     return {
       recommended: shown
-        ? o.opt.result.recommendations.filter((r) => r.floorId === floorId)
+        ? o.opt.result.recommendations
+            .map((r) => ({ ...r, label: existing.get(r.existingId) || next() }))
+            .filter((r) => r.floorId === floorId)
         : [],
       weakZones: shown
         ? o.opt.result.weakZones.filter((z) => z.floorId === floorId)
@@ -3091,8 +3016,11 @@ Cancel: ${what} of the optimised design instead.`,
     optimization.candidates,
     floorId,
     collisionFocus,
+    plan.sources,
+    workspace,
   ]);
-  const cableDesign = useCableOverlay(plan, showCables);
+  const wifiCablingState = useCableOverlay(plan, workspace === "wifi" && tab === "design" && (showCables || showPlan));
+  const cableDesign = wifiCablingState.design;
   useEffect(() => {
     if (tool !== "dascable") draftCable({ type: "cancel" });
   }, [tool]);
@@ -3355,6 +3283,7 @@ Cancel: ${what} of the optimised design instead.`,
     onShowWifiNamesChange: setShowWifiNames,
     place,
     move,
+    onWifiDrag: setDraggingWifiAp,
     moveShapePart,
     editCurve,
     addConstraint,
@@ -3386,6 +3315,7 @@ Cancel: ${what} of the optimised design instead.`,
         : optOnMap
           ? Boolean(optimization.opt) && optimization.show !== "off"
           : heatmap,
+    wifiBand,
     // an out-of-date prediction is shown faded until the new one is in
     heatmapOpacity:
       (workspace === "cellular" ? cellular.stale : prediction.stale && mapMode !== "optimise")
@@ -3500,7 +3430,10 @@ Cancel: ${what} of the optimised design instead.`,
               <div className="legend-menu-popover" role="menu">
                 <button type="button" disabled={saveState === "Saving…"} onClick={() => shareProject("complete")}>Share complete project…</button>
                 <button type="button" disabled={saveState === "Saving…"} onClick={() => shareProject("design-only")}>Share design only…</button>
-                <button type="button" disabled={reportBusy} onClick={() => downloadReportPackage()}>Customer review package…</button>
+                {workspace === "wifi" && <button type="button" onClick={() => {
+                  setWifiReportsSelected(WIFI_REPORT_PRESET);
+                  setWifiReportsOpen(true);
+                }}>Customer review package?</button>}
               </div>
             </details>
           </div>
@@ -3665,16 +3598,11 @@ Cancel: ${what} of the optimised design instead.`,
               onDownloadImage={downloadPlot}
               onCellularReports={() => setCellularReportsOpen(true)}
               imageBusy={imageBusy}
-              onReport={downloadReport}
-              onReportPackage={downloadReportPackage}
-              reportBusy={reportBusy}
-              onCompare={downloadComparison}
-              compareBusy={compareBusy}
+              onWifiReports={() => setWifiReportsOpen(true)}
             />
           )}
           {!(tab === "settings" || tab === "network" || cellularReportsOpen || (tab === "design" && !showPlan && catalogueDialogOpen)) && <div className="floor-tabs" role="tablist" aria-label="Floors">
             <div className="floor-tabs-scroll" ref={floorTabsRef}>
-              {workspace === "cellular" && (
                 <button
                   type="button"
                   role="tab"
@@ -3684,11 +3612,10 @@ Cancel: ${what} of the optimised design instead.`,
                     setPlanView(true);
                     if (tab !== "design") setTab("design");
                   }}
-                  title="Design plan: how the floors are joined (BTS, couplers, splitters, risers)"
+                  title={workspace === "cellular" ? "Cellular equipment and floor connections" : "Wi-Fi floor layouts, rack connections and risers"}
                 >
                   <span aria-hidden="true">✎</span> Design plan
                 </button>
-              )}
               {floorsInOrder(plan.floors).map((f) => (
                 <button
                   key={f.id}
@@ -3739,7 +3666,18 @@ Cancel: ${what} of the optimised design instead.`,
             <div className="main-editor-content" hidden={tab !== "design" || showPlan}>
               <DesignPanel {...panelProps} onCatalogueDialogChange={setCatalogueDialogOpen} />
             </div>
-            <div className="main-editor-content" hidden={!showPlan}>
+            {workspace === "wifi" && showPlan && (
+              <WifiDesignPlan
+                plan={plan}
+                floorId={floorId}
+                projectName={projectName}
+                cablingState={wifiCablingState}
+                onOpenCabling={() => setTab("cabling")}
+                onExport={() => setWifiReportsOpen(true)}
+                onOpenFloor={(id, sourceId) => { openFloor(id); selectEntity({ type: "source", id: sourceId }); }}
+              />
+            )}
+            {workspace === "cellular" && <div className="main-editor-content" hidden={!showPlan}>
               <DasSchematic
                 plan={plan}
                 mutate={mutate}
@@ -3754,7 +3692,7 @@ Cancel: ${what} of the optimised design instead.`,
                   if (sourceId) selectEntity({ type: "source", id: sourceId });
                 }}
               />
-            </div>
+            </div>}
             {tab === "network" && <NetworkPanel {...panelProps} />}
             {/* kept mounted while hidden: a floor-plan reading carries on when another tab is opened */}
             <div hidden={tab !== "data"}>
@@ -3817,6 +3755,22 @@ Cancel: ${what} of the optimised design instead.`,
       )}
       {addFloorOpen && (
         <AddFloorDialog plan={plan} currentFloorId={floorId} onAdd={createFloor} onClose={() => setAddFloorOpen(false)} />
+      )}
+      {wifiReportsOpen && workspace === "wifi" && (
+        <WifiReports
+          plan={plan}
+          selected={wifiReportsSelected}
+          setSelected={setWifiReportsSelected}
+          hasPrediction={Boolean(rt.jobId && rt.result?.floors?.length)}
+          hasAps={wifiHasAps}
+          hasOptimisedDesign={wifiHasOptimisedDesign}
+          hasOptimisedComparison={wifiHasOptimisedComparison}
+          onClose={() => setWifiReportsOpen(false)}
+          onOpenCabling={() => { setWifiReportsOpen(false); setTab("cabling"); }}
+          onExport={downloadSelectedWifiReports}
+          wifiBands={wifiExportBands}
+          optimisedBands={wifiOptimisedBands}
+        />
       )}
       {cellularReportsOpen && workspace === "cellular" && (
         <CellularReports

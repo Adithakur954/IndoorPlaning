@@ -274,6 +274,22 @@ test("direction, self-connection, connectors and loops are checked", () => {
   assert.ok(networkIssues(looped).some((i) => i.code === "loop"), JSON.stringify(networkIssues(looped).map((i) => i.code + " " + i.text)));
 });
 
+test("each fitted cable end must mate with its equipment port", () => {
+  const plan = connect(base(), ep("bts1", "ru1-p1", "ru1"), ep("sp", "in"), "jumper");
+  const setEnds = (fromConnector, toConnector) => ({
+    ...plan, cellular: { ...plan.cellular,
+      cables: plan.cellular.cables.map((cable) => ({ ...cable, fromConnector, toConnector })),
+    },
+  });
+  const warnings = (p) => networkIssues(p).filter((i) => i.cableId === "jumper" && i.level === "warning").map((i) => i.text);
+  assert.ok(warnings(setEnds("4.3-10 male", undefined)).some((text) => text.includes("Connectors differ")));
+  const matched = setEnds("4.3/10 male", "N male");
+  assert.deepEqual(warnings(matched), []);
+  assert.ok(warnings(setEnds("4.3-10 female", "N male")).some((text) => text.includes("does not mate")));
+  assert.ok(warnings(setEnds("4.3-10 male", "4.3-10 male")).some((text) => text.includes("does not mate")));
+  assert.deepEqual(rfCables(matched), rfCables(plan));
+});
+
 test("legacy cables resolve deterministically and keep their RF results", () => {
   const plan = legacy();
   const ends = cableEndpoints(plan, "c2");

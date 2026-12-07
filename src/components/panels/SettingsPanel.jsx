@@ -159,25 +159,31 @@ export default function SettingsPanel({
           <MaterialsEditor plan={plan} mutate={mutate} workspace={workspace} />
       </section>
       <ModelDeviceSettings />
-      {workspace === "cellular" && cellular && (
+      {(workspace === "wifi" || (workspace === "cellular" && cellular)) && (
         <section className="panel">
           <h2>KPI display</h2>
           <div className="settings-choice" role="radiogroup" aria-label="KPI display">
-            {KPI_STYLES.map((s) => (
-              <label key={s.id} className={cellular.mapStyle === s.id ? "active" : ""}>
-                <input
-                  type="radio"
-                  name="kpi-display"
-                  value={s.id}
-                  checked={cellular.mapStyle === s.id}
-                  onChange={() => cellular.setMapStyle(s.id)}
-                />
-                <span>
-                  <strong>{s.label}</strong>
-                  <small>{s.note}</small>
-                </span>
-              </label>
-            ))}
+            {KPI_STYLES.map((s) => {
+              const wifi = workspace === "wifi";
+              const style = wifi ? plan.wifiDisplay?.mapStyle || "bands" : cellular.mapStyle;
+              return (
+                <label key={s.id} className={style === s.id ? "active" : ""}>
+                  <input
+                    type="radio"
+                    name="kpi-display"
+                    value={s.id}
+                    checked={style === s.id}
+                    onChange={() => wifi
+                      ? mutate((p) => ({ ...p, wifiDisplay: { ...p.wifiDisplay, mapStyle: s.id } }))
+                      : cellular.setMapStyle(s.id)}
+                  />
+                  <span>
+                    <strong>{s.label}</strong>
+                    <small>{wifi && s.id === "bands" ? "One colour per range, with the share of samples at or above its lower threshold." : s.note}</small>
+                  </span>
+                </label>
+              );
+            })}
           </div>
         </section>
       )}

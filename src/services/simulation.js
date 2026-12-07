@@ -70,8 +70,12 @@ export function mapToCells(map, rooms, thresholdDbm, skip = []) {
   const cells = [];
   map.zCentersM.forEach((z, iy) =>
     map.xCentersM.forEach((x, ix) => {
-      if (!rooms.some((room) => inside(x, z, room))) return;
-      if (skip.some((room) => inside(x, z, room))) return;
+      if (map.receiverMask) {
+        if (!map.receiverMask[iy]?.[ix]) return;
+      } else {
+        if (!rooms.some((room) => inside(x, z, room))) return;
+        if (skip.some((room) => inside(x, z, room))) return;
+      }
       const value = map.bestDbm[iy][ix];
       const dbm = value === null ? -150 : value;
       // SNR (dB) of the same cell; null when the run predates the SNR map or
@@ -88,6 +92,7 @@ export function mapToCells(map, rooms, thresholdDbm, skip = []) {
         hasSnrMap: Boolean(map.bestSnrDb),
         thresholdDbm,
         covered: dbm >= thresholdDbm,
+        sourceId: map.accessPoints[map.bestApIndex[iy][ix]]?.id,
         sourceName: map.accessPoints[map.bestApIndex[iy][ix]]?.name,
       });
     }),

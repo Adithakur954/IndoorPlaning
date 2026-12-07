@@ -7,7 +7,7 @@ import { RSRP_VIEWS, receiverLegend, receiverShare } from "../../infra/cellular/
 
 // Vertical colour bar of the smooth map, highest value on top, with a tick and
 // "> edge (share above it)" at every band edge, as the design tool's legend.
-function GradientBar({ ranges, share }) {
+export function GradientBar({ ranges, share }) {
   const stops = ranges
     .filter((b) => Number.isFinite(b.min))
     .map((b) => ({ value: b.min, color: b.color }))

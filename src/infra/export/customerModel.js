@@ -11,7 +11,7 @@ import { cableLengthM, cableRoute3D, dasCatalogue } from "../cellular/das.js";
 import { floorTrays } from "../core/pathway.js";
 import { schematicFeeds } from "../cellular/schematicWires.js";
 
-const COLORS = { slab: "#d9dfdc", wall: "#b9c4c0", glass: "#9fd3e6", wifi: "#7c3aed", cellular: "#0891b2", das: "#ea580c", cable: "#334155", estimated: "#94a3b8" };
+const COLORS = { slab: "#d9dfdc", wall: "#b9c4c0", glass: "#9fd3e6", wifi: "#7c3aed", wifiOptimised: "#ea580c", cellular: "#0891b2", das: "#ea580c", cable: "#334155", estimated: "#94a3b8" };
 const WALL_T = 0.12;
 const DEVICE_COLORS = { source: "#a0492d", splitter: "#137363", coupler: "#225192", combiner: "#643b96", riser: "#3c5559", omni: "#263a68", panel: "#1d4ed8" };
 
@@ -88,11 +88,83 @@ function heatmapPlane(heatmap, elevation) {
     note: heatmap.note || "Saved prediction result; colours per cell, not interpolated.",
     jobId: heatmap.jobId || null,
     modelVersion: heatmap.modelVersion || null,
+    // Wi-Fi: which band and which design (current or optimised) the map belongs to, for the viewer's side by side
+    band: heatmap.band ?? null,
+    variant: heatmap.variant ?? null,
+    metric: heatmap.metric ?? null,
+    // Wi-Fi: the bands the map is coloured with, and its raw values (row by row) with each cell's evaluated share in
+    // 16ths, so the viewer can re-colour it with other thresholds and recount the area of each band
+    ranges: heatmap.ranges || null,
+    grid: heatmap.grid || null,
   };
   return mesh;
 }
 
+// A Wi-Fi AP: a ceiling-mounted disc, large enough to see from a whole-building view.
+const WIFI_AP_GEOMETRY = () => new THREE.CylinderGeometry(0.45, 0.45, 0.1, 40);
+
+// Symbols drawn on the equipment, so an AP or a rack reads as what it is from any distance and over any heatmap
+// colour, with or without its name label. Canvas textures exist only in a browser; elsewhere (tests) the parts
+// keep a plain colour.
+function iconTexture(size, draw) {
+  if (typeof document === "undefined") return null;
+  const canvas = document.createElement("canvas");
+  canvas.width = canvas.height = size;
+  draw(canvas.getContext("2d"), size);
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  texture.anisotropy = 4;
+  return texture;
+}
+const iconCache = new Map();
+// the AP's face: a white disc with a coloured ring and the Wi-Fi fan
+function wifiFace(color) {
+  if (!iconCache.has(color)) iconCache.set(color, iconTexture(256, (ctx, n) => {
+    const c = n / 2;
+    ctx.fillStyle = "#ffffff";
+    ctx.beginPath(); ctx.arc(c, c, c - 2, 0, Math.PI * 2); ctx.fill();
+    ctx.lineWidth = n * 0.09; ctx.strokeStyle = color;
+    ctx.beginPath(); ctx.arc(c, c, c - n * 0.06, 0, Math.PI * 2); ctx.stroke();
+    ctx.lineCap = "round"; ctx.lineWidth = n * 0.065;
+    const base = c + n * 0.17;
+    for (const r of [0.13, 0.25, 0.37]) {
+      ctx.beginPath(); ctx.arc(c, base, n * r, Math.PI * 1.25, Math.PI * 1.75); ctx.stroke();
+    }
+    ctx.fillStyle = color;
+    ctx.beginPath(); ctx.arc(c, base, n * 0.05, 0, Math.PI * 2); ctx.fill();
+  }));
+  return iconCache.get(color);
+}
+function wifiApMaterials(color) {
+  const face = wifiFace(color);
+  if (!face) return material(color, { emissive: "#000000" });
+  // unlit faces keep the symbol's colours true under the viewer's lights; the rim is the AP's colour
+  const icon = new THREE.MeshBasicMaterial({ map: face, transparent: true });
+  return [material(color, { emissive: "#000000" }), icon, icon];
+}
+// a rack: dark cabinet with rack-unit lines on its sides and "RACK" on its top
+function rackMaterials() {
+  const side = iconTexture(128, (ctx, n) => {
+    ctx.fillStyle = "#1f2937"; ctx.fillRect(0, 0, n, n);
+    ctx.strokeStyle = "#9ca3af"; ctx.lineWidth = 3;
+    ctx.strokeRect(6, 6, n - 12, n - 12);
+    for (let y = 20; y < n - 12; y += 14) { ctx.beginPath(); ctx.moveTo(16, y); ctx.lineTo(n - 16, y); ctx.stroke(); }
+  });
+  const top = iconTexture(256, (ctx, n) => {
+    ctx.fillStyle = "#1f2937"; ctx.fillRect(0, 0, n, n);
+    ctx.strokeStyle = "#f59e0b"; ctx.lineWidth = 14; ctx.strokeRect(7, 7, n - 14, n - 14);
+    ctx.fillStyle = "#ffffff"; ctx.font = `bold ${n * 0.26}px Arial, sans-serif`;
+    ctx.textAlign = "center"; ctx.textBaseline = "middle"; ctx.fillText("RACK", n / 2, n / 2);
+  });
+  if (!side || !top) return material("#1f2937", { emissive: "#000000" });
+  const sideMat = new THREE.MeshBasicMaterial({ map: side });
+  const topMat = new THREE.MeshBasicMaterial({ map: top });
+  // BoxGeometry faces: +x, -x, +y (top), -y, +z, -z
+  return [sideMat, sideMat, topMat, sideMat, sideMat, sideMat];
+}
+
 function rfGeometry(node, catalogue) {
+  if (node.kind === "wifi") return WIFI_AP_GEOMETRY();
   if (node.kind === "cellular") {
     const model = catalogue.antennas?.[node.antennaModelId];
     return model?.type === "panel" ? new THREE.BoxGeometry(0.16, 0.46, 0.12) : new THREE.CylinderGeometry(0.06, 0.06, 0.38, 8);
@@ -113,15 +185,24 @@ function rfGeometry(node, catalogue) {
  * colorOf(v) -> [r,g,b], legend, legendStats?, mask?, jobId?, modelVersion? }] }.
  * Returns { group, summary }.
  */
-export function buildCustomerModel(plan, { name = "Building", snapshotKey = null, heatmaps = [], floorIds = null, antennaPowers = new Map(), engineering = true } = {}) {
+// wifiDesigns: the optimiser's designs, [{ band, sources }]: their APs are added as a design of their own
+// (userData.variant "optimised" + band), next to the current APs (variant "current").
+// network: "wifi" | "cellular" keeps the model to one network (a Wi-Fi export has no antennas or DAS parts, a
+// cellular one no access points or Wi-Fi racks); null keeps everything.
+export function buildCustomerModel(plan, { name = "Building", snapshotKey = null, heatmaps = [], wifiRoutes = [], wifiDesigns = [], floorIds = null, antennaPowers = new Map(), engineering = true, network = null } = {}) {
+  const wifiOn = network !== "cellular";
+  const cellularOn = network !== "wifi";
   const root = new THREE.Group();
   root.name = name;
   root.userData = {
     kind: "building",
     name,
     units: "metres",
+    // how areas are shown first (the project unit); the viewer can switch
+    areaUnit: plan.property?.unit === "ft" ? "ft" : "m",
     axes: "x east, y up, z south (building coordinates)",
     snapshotKey,
+    network,
     note: "Customer model for viewing. It is not the RF solver scene; heatmaps are saved prediction results.",
   };
   const summary = { floors: 0, walls: 0, slabs: 0, equipment: 0, cables: 0, heatmaps: 0 };
@@ -169,12 +250,14 @@ export function buildCustomerModel(plan, { name = "Building", snapshotKey = null
         summary.walls++;
       }
     }
-    for (const s of (plan.sources || []).filter((x) => x.floorId === floor.id && ["wifi", "cellular", "das"].includes(x.kind))) {
+    const kinds = [...(wifiOn ? ["wifi"] : []), ...(cellularOn ? ["cellular", "das"] : [])];
+    for (const s of (plan.sources || []).filter((x) => x.floorId === floor.id && kinds.includes(x.kind))) {
       const h = Number(s.heightM) || (s.kind === "das" ? 1.5 : 2.8);
       const antenna = s.kind === "cellular" ? catalogue.antennas?.[s.antennaModelId] : null;
-      const deviceType = s.kind === "cellular" ? (antenna?.type === "panel" ? "panel-antenna" : "antenna") : s.kind === "wifi" ? "active-equipment" : s.dasType || "other-passive";
-      const mesh = new THREE.Mesh(rfGeometry(s, catalogue), material(s.kind === "cellular" ? DEVICE_COLORS[antenna?.type === "panel" ? "panel" : "omni"] : DEVICE_COLORS[s.dasType] || COLORS.das, { emissive: "#000000" }));
-      mesh.position.set(Number(s.x), y + h, Number(s.z));
+      const deviceType = s.kind === "cellular" ? (antenna?.type === "panel" ? "panel-antenna" : "antenna") : s.kind === "wifi" ? "access-point" : s.dasType || "other-passive";
+      const mesh = new THREE.Mesh(rfGeometry(s, catalogue), s.kind === "wifi" ? wifiApMaterials(COLORS.wifi) : material(s.kind === "cellular" ? DEVICE_COLORS[antenna?.type === "panel" ? "panel" : "omni"] : DEVICE_COLORS[s.dasType] || COLORS.das, { emissive: "#000000" }));
+      // a Wi-Fi AP hangs just under its mounting height (the disc's top at the ceiling)
+      mesh.position.set(Number(s.x), y + h - (s.kind === "wifi" ? 0.04 : 0), Number(s.z));
       if (antenna?.type === "panel") mesh.rotation.y = Number(s.rotation) || 0;
       mesh.name = s.name || s.id;
       const model = antenna?.name || (s.kind === "cellular" ? s.antennaModelId : s.model || s.partId || null);
@@ -215,7 +298,7 @@ export function buildCustomerModel(plan, { name = "Building", snapshotKey = null
         portConnections: engineering ? portConnections : null,
         connectedEquipment: engineering ? (connectedEquipment.get(s.id) || []).map((id) => plan.sources.find((item) => item.id === id)?.name || id).join(", ") : null,
         feedColor: feeds.nodeFeeds.get(s.id)?.size === 1 ? feedPalette[feeds.feeds.findIndex((f) => f.id === [...feeds.nodeFeeds.get(s.id)][0]) % feedPalette.length] : null,
-        ...(s.kind === "wifi" ? { band: s.band ?? null, channel: s.channel ?? null, txPowerDbm: s.txPowerDbm ?? null } : {}),
+        ...(s.kind === "wifi" ? { wifi: true, variant: "current", band: s.band ?? null, channel: s.channel ?? null, txPowerDbm: s.txPowerDbm ?? null } : {}),
         ...(s.kind === "cellular" && engineering ? {
           enteredPortPowerDbm: !connected.has(s.id) && Number.isFinite(s.inputPowerDbm) ? s.inputPowerDbm : null,
           sector: s.sectorId ?? null, antennaPowers: antennaPowers.get(s.id) || [],
@@ -224,17 +307,40 @@ export function buildCustomerModel(plan, { name = "Building", snapshotKey = null
       group.add(mesh);
       summary.equipment++;
     }
-    for (const rack of (plan.cabling?.racks || []).filter((item) => item.floorId === floor.id)) {
+    // the optimiser's design of each band: its APs (kept and new), shown with that band's optimised heatmap
+    for (const design of wifiDesigns) {
+      for (const s of (design.sources || []).filter((x) => x.kind === "wifi" && x.floorId === floor.id)) {
+        const h = Number(s.heightM) || 2.8;
+        const added = s.origin === "optimized";
+        const mesh = new THREE.Mesh(WIFI_AP_GEOMETRY(), wifiApMaterials(added ? COLORS.wifiOptimised : COLORS.wifi));
+        mesh.position.set(Number(s.x), y + h - 0.04, Number(s.z));
+        mesh.name = s.name || s.id;
+        mesh.userData = {
+          layer: "equipment", deviceType: "access-point", kind: "equipment", id: `${s.id}@${design.band}`,
+          name: s.name || s.id, type: added ? "Wi-Fi access point (added by the optimiser)" : "Wi-Fi access point",
+          floor: floor.name || floor.id, floorId: floor.id, heightAboveFloorM: h,
+          wifi: true, variant: "optimised", band: String(design.band), channel: s.channel ?? null, txPowerDbm: s.txPowerDbm ?? null,
+        };
+        group.add(mesh);
+      }
+    }
+    // Wi-Fi cabling (racks, trays): not part of a cellular model
+    for (const rack of (wifiOn ? plan.cabling?.racks || [] : []).filter((item) => item.floorId === floor.id)) {
       if (![rack.x, rack.z].every(Number.isFinite)) continue;
       const height = rack.heightM > 0 ? rack.heightM : 1.5;
-      const mesh = new THREE.Mesh(new THREE.BoxGeometry(rack.widthM || 0.6, height, rack.depthM || 0.6), material(COLORS.das));
+      // at least 0.8 m across, so the rack symbol reads from a whole-floor view
+      const mesh = new THREE.Mesh(new THREE.BoxGeometry(Math.max(0.8, rack.widthM || 0.6), height, Math.max(0.8, rack.depthM || 0.6)), rackMaterials());
       mesh.position.set(rack.x, y + height / 2, rack.z);
       mesh.name = rack.name || rack.id;
-      mesh.userData = { kind: "equipment", layer: "equipment", deviceType: "other-passive", type: "Equipment rack", name: mesh.name, floor: floor.name || floor.id };
+      const served = wifiRoutes.filter((run) => run.rackId === rack.id).map((run) => run.apName);
+      mesh.userData = { kind: "equipment", layer: "equipment", deviceType: "rack", type: "Equipment rack", name: mesh.name, floor: floor.name || floor.id,
+        floorId: floor.id, positionM: `x ${Number(rack.x).toFixed(2)}, z ${Number(rack.z).toFixed(2)}`, room: rack.roomName || null,
+        accessPointsServed: served.length ? served.join(", ") : null, cablesM: served.length
+          ? Math.round(wifiRoutes.filter((run) => run.rackId === rack.id).reduce((sum, run) => sum + (run.permanentLinkM || 0), 0) * 10) / 10 : null };
       group.add(mesh);
       summary.equipment++;
     }
-    for (const tray of floorTrays(plan.cabling?.pathway, floor.id)) {
+    for (const tray of wifiOn ? floorTrays(plan.cabling?.pathway, floor.id) : []) {
       if (!tray.points.every((p) => [p.x, p.z].every(Number.isFinite))) continue;
       const height = tray.heightM ?? plan.cabling.pathway.trayHeightsM?.[floor.id];
       const level = Number.isFinite(height) ? height : 2.7;
@@ -252,8 +358,28 @@ export function buildCustomerModel(plan, { name = "Building", snapshotKey = null
     root.add(group);
     summary.floors++;
   }
+  for (const run of wifiOn ? wifiRoutes || [] : []) {
+    const points = run.route3d?.points || [];
+    if (points.length < 2 || !included.has(run.floorId)) continue;
+    const geometry = new THREE.BufferGeometry().setFromPoints(points.map((p) => new THREE.Vector3(p.x, p.y, p.z)));
+    const line = new THREE.Line(geometry, new THREE.LineBasicMaterial({ color: run.check === "ok" ? "#1f8a4c" : "#b45309" }));
+    const rack = plan.cabling?.racks?.find((r) => r.id === run.rackId);
+    line.name = run.apName + " to " + (rack?.name || run.rackId);
+    line.userData = {
+      layer: "cables", kind: "cable", deviceType: "ethernet-cable", id: run.apId, variant: "current",
+      name: line.name, reportCableId: run.apName, wifiCable: true,
+      from: run.apName, to: rack?.name || run.rackId,
+      cable: run.cableName, routeLengthM: run.permanentLinkM,
+      horizontalM: run.horizontalM ?? null, verticalM: run.verticalM ?? null, slackM: run.slackM ?? null,
+      check: run.check ?? null, lengthBasis: run.lengthBasis ?? null,
+      heights: run.lengthBasis, estimated: run.route3d.estimated,
+    };
+    const group = root.children.find((g) => g.userData.floorId === run.floorId) || root;
+    group.add(line);
+    summary.cables++;
+  }
   // cables: between floors, so kept on the floor of their source part
-  for (const cable of plan.cellular?.cables || []) {
+  for (const cable of cellularOn ? plan.cellular?.cables || [] : []) {
     const from = plan.sources.find((s) => s.id === cable.from), to = plan.sources.find((s) => s.id === cable.to);
     if (!included.has(from?.floorId) || !included.has(to?.floorId)) continue;
     const route = cableRoute3D(plan, cable);

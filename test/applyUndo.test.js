@@ -52,7 +52,7 @@ test("applying the same result twice does not stack copies: it replaces that ban
   const once = applyOptimization({ sources: [] }, r5, { band: "5" });
   const twice = applyOptimization(once, r5, { band: "5" });
   assert.equal(twice.sources.length, 3);
-  assert.deepEqual(twice.sources.map((s) => s.name).sort(), ["AP-opt-1", "AP-opt-2", "AP-opt-3"]);
+  assert.deepEqual(twice.sources.map((s) => s.name).sort(), ["AP1", "AP2", "AP3"]);
   // undo still goes back to before the first Apply
   assert.equal(undoOptimization(twice).sources.length, 0);
 });
@@ -65,11 +65,11 @@ test("a 5 GHz radio next to a 2.4 GHz optimised AP joins it as one dual-band AP"
   const a5 = both.sources.find((s) => s.band === "5" && s.deviceId === a24.deviceId);
   assert.ok(a5, "the 5 GHz radio shares the device");
   assert.deepEqual([a5.x, a5.z], [a24.x, a24.z]);
-  assert.equal(a24.name, "AP-opt-1 (2.4 GHz)");
-  assert.equal(a5.name, "AP-opt-1 (5 GHz)");
+  assert.equal(a24.name, "AP1 (2.4 GHz)");
+  assert.equal(a5.name, "AP1 (5 GHz)");
   // the far one stays a separate AP with its own number
   const lone = both.sources.find((s) => s.x === 160);
-  assert.equal(lone.name, "AP-opt-3");
+  assert.equal(lone.name, "AP3");
 });
 
 test("a band's result stays valid when another band's APs, or its own applied APs, are added", async () => {

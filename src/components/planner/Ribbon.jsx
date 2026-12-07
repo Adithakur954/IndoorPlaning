@@ -211,11 +211,7 @@ export default function Ribbon(props) {
     onDownloadImage,
     onCellularReports,
     imageBusy,
-    onReport,
-    onReportPackage,
-    reportBusy,
-    onCompare,
-    compareBusy,
+    onWifiReports,
   } = props;
   const [tab, setTab] = useState(() => {
     try {
@@ -479,29 +475,7 @@ export default function Ribbon(props) {
               )}
               {!cellular && (
                 <Group label="Reports">
-                  <Big
-                    icon="report"
-                    label={reportBusy ? "Building…" : "Word report"}
-                    disabled={reportBusy}
-                    title="Each AP's prediction, the combined prediction, optimised APs and the APs needed for full coverage (.docx)"
-                    onClick={onReport}
-                  />
-                  {onReportPackage && (
-                    <Big
-                      icon="report"
-                      label={reportBusy ? "Building…" : "Report package"}
-                      disabled={reportBusy}
-                      title="ZIP: the Word report, the 3D model with an offline viewer, coverage statistics and a checksummed manifest"
-                      onClick={onReportPackage}
-                    />
-                  )}
-                  <Big
-                    icon="compare"
-                    label={compareBusy ? "Building…" : "2.4 vs 5 GHz"}
-                    disabled={compareBusy || reportBusy}
-                    title="The 2.4 GHz vs 5 GHz comparison report (.docx)"
-                    onClick={onCompare}
-                  />
+                  <Big icon="report" label="Export reports" onClick={onWifiReports} />
                 </Group>
               )}
             </>

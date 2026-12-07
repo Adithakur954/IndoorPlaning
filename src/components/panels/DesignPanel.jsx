@@ -38,6 +38,7 @@ import { distanceAlongWall, mergeableWalls, roomOutlineFromWalls } from "../../u
 import { applyGeometryFixes } from "../../utils/buildingValidation.js";
 
 export default function DesignPanel({
+  wifiBand,
   zoom,
   setZoom,
   tool,
@@ -49,6 +50,7 @@ export default function DesignPanel({
   setSnap,
   snapGrid,
   endDrag,
+  onWifiDrag,
   multi = [],
   moveDimensionPoint,
   selectionActions = null,
@@ -157,6 +159,9 @@ export default function DesignPanel({
   onCatalogueDialogChange,
 }) {
   const unit = useMeasurementUnit();
+  const wifiHoverMetric = workspace === "wifi" && ["rssi", "snr"].includes(metric)
+    ? mapMode === "optimise" && optimization?.view === "coverage" && optimization?.show !== "off" ? "rssi" : metric
+    : null;
   // the Splitter, Coupler, Combiner and Riser tools open the "Select part" window;
   // the Cable tool starts drawing at once (its cable type is in the tool bar: Change…)
   const [partDialog, setPartDialog] = useState(false);
@@ -357,6 +362,7 @@ export default function DesignPanel({
             heatmap={heatmap}
             predictionMetric={predictionMetric}
             predictionRanges={heatRanges}
+            predictions={predictions}
             overlay={overlay}
             provenance={
               optimization.opt && optimization.show !== "off" && mapMode === "optimise"
@@ -371,6 +377,9 @@ export default function DesignPanel({
               (logsVisible && plan.logs.some((l) => l.floorId === floorId))
             }
             hasBoundary={(plan.boundaries || []).some((b) => b.floorId === floorId)}
+            wifiBand={wifiBand}
+            plan={plan}
+            mutate={mutate}
           />
           )}
           {mapMode === "prediction" && (prediction.busy || prediction.run?.error) && (
@@ -394,6 +403,8 @@ export default function DesignPanel({
                 snap,
                 snapGrid,
                 onDragEnd: endDrag,
+                onWifiDrag,
+                wifiHeatmap: workspace === "wifi",
                 multi,
                 onToggleMulti: toggleMulti,
                 onDimensionPoint: moveDimensionPoint,
@@ -416,7 +427,7 @@ export default function DesignPanel({
                 onMoveShapePart: moveShapePart,
                 onCurveEdit: editCurve,
                 predictions,
-                cellularMetric: workspace === "cellular" ? cellular.metric : null,
+                probeMetric: workspace === "cellular" ? cellular.metric : wifiHoverMetric,
                 overlay,
                 heatmap,
                 heatmapOpacity,
@@ -459,6 +470,8 @@ export default function DesignPanel({
                 snapGrid,
                 onMoveShapePart: moveShapePart,
                 onDragEnd: endDrag,
+                onWifiDrag,
+                wifiHeatmap: workspace === "wifi",
                 isStatic,
                 showRoomNames,
                 showFurnitureNames,
@@ -475,6 +488,7 @@ export default function DesignPanel({
                 cableStartPort,
                 onMove: move,
                 predictions,
+                wifiProbeMetric: wifiHoverMetric,
                 overlay,
                 heatmap,
                 heatmapOpacity,

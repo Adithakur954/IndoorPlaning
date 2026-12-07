@@ -16,10 +16,13 @@ export const planStamp = (plan) =>
     plan.doors,
     plan.windows,
     plan.interiorWalls,
-    (plan.sources || []).filter((s) => s.kind !== "cellular" && s.kind !== "das"),
+    // `radios` only remembers an AP's settings on the bands it is not on now (bandVariants.js switchWifiBand)
+    (plan.sources || []).filter((s) => s.kind !== "cellular" && s.kind !== "das").map(({ radios, ...s }) => s), // eslint-disable-line no-unused-vars
     plan.wallTypes,
     plan.wallThickness,
     plan.materialOverrides,
+    ...(plan.rf?.predictionArea ? [plan.rf.predictionArea,
+      plan.rf.predictionArea.scope === "current" ? plan.selectedFloorId : null] : []),
   ]);
 
 // The building only (no access points): what every band's result depends on.

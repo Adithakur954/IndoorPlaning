@@ -67,3 +67,45 @@ test("viewer page: inline script and model, strict CSP, no external URL", async 
   assert.match(viewerHtml({ viewerScript: "x", glb: null }), /id="model-data"><\/script>/, "companion-file variant");
   assert.throws(() => viewerHtml({ viewerScript: "" }), /viewer script is missing/);
 });
+
+test("customer model: Wi-Fi APs are visible discs; each band's optimised design is its own set, tagged for side by side", () => {
+  const plan = dasPlan();
+  plan.sources = [
+    ...plan.sources,
+    { id: "w1", kind: "wifi", name: "AP1", floorId: "f0", x: 4, z: 4, heightM: 3, band: "5", freqMHz: 5180 },
+  ];
+  const { group } = buildCustomerModel(plan, {
+    wifiDesigns: [{ band: "2.4", sources: [
+      { id: "w1", kind: "wifi", name: "AP1", floorId: "f0", x: 4, z: 4, heightM: 3, band: "2.4" },
+      { id: "n1", kind: "wifi", name: "AP5", floorId: "f0", x: 9, z: 9, heightM: 3, band: "2.4", origin: "optimized" },
+    ] }],
+  });
+  const parts = [];
+  group.traverse((o) => parts.push(o));
+  const current = parts.filter((o) => o.userData.wifi && o.userData.variant === "current");
+  const optimised = parts.filter((o) => o.userData.wifi && o.userData.variant === "optimised");
+  assert.deepEqual(current.map((o) => o.userData.name), ["AP1"]);
+  assert.deepEqual(optimised.map((o) => [o.userData.name, o.userData.band]), [["AP1", "2.4"], ["AP5", "2.4"]]);
+  assert.match(optimised[1].userData.type, /added by the optimiser/);
+  // a 60 cm disc just under the ceiling, not a 22 cm box
+  current[0].geometry.computeBoundingBox();
+  const size = current[0].geometry.boundingBox.getSize(current[0].position.clone());
+  assert.ok(size.x >= 0.5);
+});
+
+test("customer model: a Wi-Fi export holds no cellular or DAS parts, a cellular one no Wi-Fi APs or racks", () => {
+  const plan = dasPlan();
+  plan.sources = [...plan.sources, { id: "w1", kind: "wifi", name: "AP1", floorId: "f0", x: 4, z: 4, heightM: 3 }];
+  plan.cabling = { racks: [{ id: "rk", name: "Rack 1", floorId: "f0", x: 1, z: 1 }] };
+  const kinds = (network) => {
+    const out = new Set();
+    buildCustomerModel(plan, { network }).group.traverse((o) => o.userData.deviceType && out.add(o.userData.deviceType));
+    return out;
+  };
+  const wifi = kinds("wifi");
+  assert.ok(wifi.has("access-point") && wifi.has("rack"));
+  assert.ok(![...wifi].some((t) => ["antenna", "panel-antenna", "splitter", "coupler", "source", "feeder-cable", "riser-cable", "jumper"].includes(t)), [...wifi].join());
+  const cellular = kinds("cellular");
+  assert.ok(cellular.has("antenna"));
+  assert.ok(!cellular.has("access-point") && !cellular.has("rack"));
+});

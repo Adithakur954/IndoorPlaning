@@ -6,7 +6,6 @@ import {
   ACCURACY_PRESETS,
   AP_ROLES,
   THRESHOLD_PRESETS,
-  bandOfMHz,
   handlingOf,
   roleOf,
   stringentWarning,
@@ -110,18 +109,12 @@ export default function OptimizationPanel({
               </label>
             ))}
           <small className="hint">
-            Each ticked band is planned on its own with its own APs, then
-            compared. {wifiAps.length === 0 &&
+            Each ticked band is planned on its own, then compared. Your APs
+            count on every band (same places, each with its radio for that
+            band), so the bands start from the same design. {wifiAps.length === 0 &&
               "Your plan has no APs yet, so each band shows where to place new ones and the coverage they give."}
           </small>
         </div>
-        {wifiAps.some((s) => !settings.bands.includes(bandOfMHz(s.freqMHz))) && (
-          <small className="warn">
-            ⚠ Some of your existing APs are on a band you did not tick. They
-            are left out of the run, so removing them from the plan is not
-            part of the result.
-          </small>
-        )}
         <div className="button-row">
           <button type="button" onClick={() => setTab("network")}>
             Edit Wi-Fi AP properties in Network &amp; RF

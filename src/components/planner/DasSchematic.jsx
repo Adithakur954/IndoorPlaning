@@ -325,7 +325,55 @@ export function ImportDialog({ plan, shown, shownCables, catalogue, budget, star
   );
 }
 
+const DEFAULT_INSPECTOR_WIDTH = 340;
+const INSPECTOR_WIDTH_KEY = "planner.designInspectorWidth";
+
+function DesignInspectorDivider({ setWidth }) {
+  const drag = useRef(null);
+  const widthOf = (handle) => handle.nextElementSibling.getBoundingClientRect().width;
+  const resize = (handle, value) => {
+    const max = Math.min(760, Math.floor(handle.parentElement.clientWidth * 0.65));
+    setWidth(Math.round(Math.max(Math.min(220, max), Math.min(max, value))));
+  };
+  return (
+    <div className="panel-resizer das-inspector-resizer" role="separator" aria-orientation="vertical"
+      tabIndex={0} aria-label="Resize Design Plan properties"
+      title="Drag to resize or double-click to reset"
+      onPointerDown={(e) => {
+        if (e.button !== 0) return;
+        const handle = e.currentTarget;
+        handle.setPointerCapture(e.pointerId);
+        drag.current = { x: e.clientX, width: widthOf(handle) };
+      }}
+      onPointerMove={(e) => {
+        if (drag.current) resize(e.currentTarget, drag.current.width + drag.current.x - e.clientX);
+      }}
+      onLostPointerCapture={() => { drag.current = null; }}
+      onDoubleClick={() => setWidth(DEFAULT_INSPECTOR_WIDTH)}
+      onKeyDown={(e) => {
+        if (e.key === "Home") setWidth(DEFAULT_INSPECTOR_WIDTH);
+        else if (e.key === "ArrowLeft" || e.key === "ArrowRight")
+          resize(e.currentTarget, widthOf(e.currentTarget) + (e.key === "ArrowLeft" ? 24 : -24));
+        else return;
+        e.preventDefault();
+      }}
+    />
+  );
+}
+
 export default function DasSchematic({ plan, mutate, uid, carrier, budget, onOpenFloor, setMessage, onExportReports, projectName = "Indoor Planner" }) {
+  const [inspectorWidth, setInspectorWidth] = useState(() => {
+    try {
+      const saved = Number(localStorage.getItem(INSPECTOR_WIDTH_KEY));
+      return saved > 0 && saved <= 760 ? saved : DEFAULT_INSPECTOR_WIDTH;
+    } catch {
+      return DEFAULT_INSPECTOR_WIDTH;
+    }
+  });
+  useEffect(() => {
+    try { localStorage.setItem(INSPECTOR_WIDTH_KEY, String(inspectorWidth)); }
+    catch { /* storage unavailable */ }
+  }, [inspectorWidth]);
   const [addFloorId, setAddFloorId] = useState(plan.selectedFloorId || plan.floors[0]?.id);
   // where the next added part goes: the spot last clicked on a floor's band ({ floorId, x, y } in drawing units)
   const [addPlace, setAddPlace] = useState(null);
@@ -897,7 +945,7 @@ export default function DasSchematic({ plan, mutate, uid, carrier, budget, onOpe
         </div>
       )}
 
-      <div className="das-schematic-body">
+      <div className="das-schematic-body" style={{ "--das-inspector-width": `${inspectorWidth}px` }}>
         <div
           className="das-schematic-canvas"
           role="region"
@@ -1071,6 +1119,7 @@ export default function DasSchematic({ plan, mutate, uid, carrier, budget, onOpe
           )}
         </div>
 
+        {((connect && pick) || part || cable) && <DesignInspectorDivider setWidth={setInspectorWidth} />}
         {connect && pick && (
           <aside className="das-schematic-inspector" aria-label="Choose a port">
             <h4>{nameOf(pick.componentId)}</h4>

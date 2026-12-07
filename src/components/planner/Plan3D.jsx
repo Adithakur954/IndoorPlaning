@@ -99,7 +99,7 @@ function RoomFloorsBatch({ rooms, tool, onSelect, onPlace, showRoomNames }) {
           if (hit) onSelect({ type: "room", id: hit.owner.id });
         }}
       >
-        <meshStandardMaterial color="#afdcd1" side={THREE.DoubleSide} polygonOffset polygonOffsetFactor={2} polygonOffsetUnits={2} />
+        <meshStandardMaterial color="#afdcd1" side={THREE.DoubleSide} polygonOffset polygonOffsetFactor={12} polygonOffsetUnits={42} />
       </mesh>
       {labels &&
         rooms.map((r) => {
@@ -754,14 +754,15 @@ function ShapeRoom({
       {/* Room floors lie on top of each other (an imported "Floor" with the rooms inside it), all at the same
           height: the depth buffer cannot decide between them and they took turns while the view moved. A room
           inside another (smaller) is pulled forward in the depth test by its layer, so it always draws over the
-          room around it; the heatmap is pulled further still (SmoothHeatmap.jsx). */}
+          room around it. All room offsets are positive (pushed away), so no room floor is ever pulled in front of a
+          wall or of the heatmap above it (SmoothHeatmap.jsx). */}
       <mesh geometry={geometry} renderOrder={1}>
         <meshStandardMaterial
           color={selected ? "#76cdb7" : "#afdcd1"}
           side={THREE.DoubleSide}
           polygonOffset
-          polygonOffsetFactor={2 - Math.min(layer, 20) * 0.5}
-          polygonOffsetUnits={2 - Math.min(layer, 20) * 2}
+          polygonOffsetFactor={12 - Math.min(layer, 20) * 0.5}
+          polygonOffsetUnits={42 - Math.min(layer, 20) * 2}
         />
       </mesh>
       {showRoomNames && (

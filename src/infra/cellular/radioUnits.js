@@ -38,7 +38,7 @@ export const RU_TECHNOLOGIES = ["GSM", "UMTS", "LTE", "NR"];
 export const PREDICTION_TECHNOLOGIES = Object.keys(BANDS);
 export const DUPLEX_MODES = ["FDD", "TDD"];
 export const RU_MIMO = ["SISO", "2x2 MIMO", "4x4 MIMO", "8x8 MIMO"];
-export const RU_CONNECTORS = ["N female", "4.3-10 female", "7/16 DIN female"];
+export const RU_CONNECTORS = ["N", "4.3-10", "7/16 DIN"].flatMap((family) => [`${family} female`, `${family} male`]);
 export const POWER_UNITS = ["dBm", "W"];
 export const POWER_BASES = { total: "Total radio output", carrier: "Per carrier", port: "Per RF port" };
 export const BTS_STATUSES = ["Planned", "Installed", "In service", "Out of service", "Decommissioned"];

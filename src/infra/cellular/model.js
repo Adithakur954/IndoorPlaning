@@ -222,7 +222,7 @@ export function newCarrier(technology = "NR", band = "n78") {
 }
 
 export function newSector(existing) {
-  const n = existing.length + 1;
+  const n = Math.max(0, ...existing.map((sector) => Number(/^Sector\s+(\d+)$/i.exec(sector.name?.trim())?.[1]) || 0)) + 1;
   return { id: uid(), name: `Sector ${n}` };
 }
 

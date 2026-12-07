@@ -46,3 +46,51 @@ test("Wi-Fi package refuses a snapshot without a saved run or with changed conte
   const tampered = Object.freeze({ ...structuredClone(good), snapshotKey: "00000000000000" });
   await assert.rejects(exportWifiPackage({ snapshot: tampered, include3d: false, getMap: async () => wifiWorkerMap() }), /snapshot is invalid/);
 });
+
+test("Wi-Fi BOQ uses one physical drop for a dual-band AP and changes when the AP moves", async () => {
+  const { wifiCablingExportData, wifiCablingWorkbook } = await import("../src/infra/export/wifiPackage.js");
+  const source = { id: "ap1", name: "AP1 (2.4 GHz)", kind: "wifi", floorId: "f0", deviceId: "ap1", x: 2, z: 2, heightM: 2.7 };
+  const project = (x) => createReportSnapshot({ project: { id: "p", name: "Wi-Fi BOQ", plan: {
+    ...plan(),
+    rooms: [{ ...plan().rooms[0], width: 12, depth: 6 }],
+    sources: [{ ...source, x }, { ...source, x, id: "radio2", name: "AP1 (5 GHz)" }],
+    cabling: { racks: [{ id: "rack", name: "Rack 1", floorId: "f0", x: 1, z: 2 }] },
+  } } });
+  const before = project(2);
+  const after = project(8);
+  const first = await wifiCablingExportData(before);
+  const second = await wifiCablingExportData(after);
+  assert.equal(first.design.runs.length, 1);
+  assert.equal(first.design.runs[0].apName, "AP1");
+  assert.ok(second.design.runs[0].permanentLinkM > first.design.runs[0].permanentLinkM);
+  const wb = await JSZip.loadAsync(await wifiCablingWorkbook(after, second));
+  assert.ok(wb.file("xl/workbook.xml"));
+});
+
+test("Wi-Fi export requires a placed rack for cabling and reports floors with unrouted APs", async () => {
+  const { wifiCablingExportData } = await import("../src/infra/export/wifiPackage.js");
+  const source = { id: "ap1", name: "AP1", kind: "wifi", floorId: "f0", x: 1.5, z: 1, heightM: 2.7 };
+  const makeSnapshot = (cabling) => createReportSnapshot({ project: { name: "Demo", plan: {
+    ...plan(), floors: [...plan().floors, { id: "f1", name: "Upper", elevation: 3 }],
+    sources: [source], cabling,
+  } } });
+  await assert.rejects(wifiCablingExportData(makeSnapshot({ racks: [] })), /No Wi-Fi rack is placed/);
+  await assert.rejects(wifiCablingExportData(makeSnapshot({
+    racks: [{ id: "rack", name: "Rack 1", floorId: "f1", x: 0.5, z: 1 }],
+  })), /no cable route to a rack.*Ground \(AP1\)/);
+});
+
+test("Wi-Fi export generates a selected standalone BOQ without prediction maps", async () => {
+  const source = { id: "ap1", name: "AP1", kind: "wifi", floorId: "f0", x: 1.5, z: 1, heightM: 2.7 };
+  const snapshot = createReportSnapshot({ project: { name: "Demo", plan: {
+    ...plan(), sources: [source], cabling: { racks: [{ id: "rack", name: "Rack 1", floorId: "f0", x: 0.5, z: 1 }] },
+  } } });
+  const { blob, name } = await exportWifiPackage({
+    snapshot, include3d: false, includeBoq: true, includeStatistics: false, bundle: false,
+    getMap: async () => assert.fail("The BOQ must not read prediction maps"),
+  });
+  assert.equal(name, "Wi-Fi_BOQ.xlsx");
+  const zip = await JSZip.loadAsync(await blob.arrayBuffer());
+  assert.ok(zip.file("xl/workbook.xml"));
+  assert.equal(zip.file("Report_Manifest.json"), null);
+});

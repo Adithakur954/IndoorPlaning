@@ -40,19 +40,23 @@ export default function PredictionWorkspace({
     }
   };
   const advanced = mode === "advanced";
-  const profile = matchProfile(settings);
+  const adaptiveWifi = technology === "wifi";
+  const profile = adaptiveWifi
+    ? QUALITY_PROFILES.find((item) => item.resolutionM === settings.resolutionM && item.maxDepth === settings.maxDepth)?.id || "custom"
+    : matchProfile(settings);
   const [clampNotes, setClampNotes] = useState([]);
   const area = areaConfig(plan);
   const setArea = (patch) => mutate((p) => ({ ...p, rf: { ...(p.rf || {}), predictionArea: { ...areaConfig(p), ...patch } } }));
   const worker = workerFor(caps, technology);
-  const metrics = metricsFor(technology, caps);
+  const metrics = adaptiveWifi ? [] : metricsFor(technology, caps);
   const est = report?.estimate
-    ? runSizeEstimate({ cells: report.estimate.cells, transmitters: report.estimate.transmitters, samplesPerTx: Number(settings.samplesPerTx), maxDepth: Number(settings.maxDepth) })
+    ? runSizeEstimate({ cells: report.estimate.cells, transmitters: report.estimate.transmitters, samplesPerTx: adaptiveWifi ? 0 : Number(settings.samplesPerTx), maxDepth: Number(settings.maxDepth) })
     : null;
   const floorRooms = (plan.rooms || []).filter((r) => r.floorId === floorId);
   const toggle = (list, id) => (list.includes(id) ? list.filter((x) => x !== id) : [...list, id]);
   const counts = { error: 0, warning: 0, info: 0 };
   for (const f of report?.findings || []) counts[f.severity]++;
+  const showChecks = report && (!adaptiveWifi || counts.error > 0 || counts.warning > 0);
 
   return (
     <div className="prediction-workspace">
@@ -71,12 +75,14 @@ export default function PredictionWorkspace({
             label="Profile"
             value={profile}
             options={[...QUALITY_PROFILES.map((p) => p.id), "custom"]}
-            optionLabels={{ ...Object.fromEntries(QUALITY_PROFILES.map((p) => [p.id, `${p.name} (${p.resolutionM} m, depth ${p.maxDepth}, ${(p.samplesPerTx / 1e6).toLocaleString("en")} M rays)`])), custom: "Custom" }}
+            optionLabels={{ ...Object.fromEntries(QUALITY_PROFILES.map((p) => [p.id, `${p.name} (${p.resolutionM} m, depth ${p.maxDepth}${adaptiveWifi ? "" : ", " + (p.samplesPerTx / 1e6).toLocaleString("en") + " M rays"})`])), custom: "Custom" }}
             onChange={(id) => {
               if (id === "custom") return;
               const { patch, clamped } = profileSettings(id, caps);
-              setClampNotes(clamped);
-              onSettings(patch);
+              setClampNotes(adaptiveWifi ? clamped.filter((note) => !note.startsWith("Samples")) : clamped);
+              if (adaptiveWifi) {
+                onSettings({ resolutionM: patch.resolutionM, maxDepth: patch.maxDepth });
+              } else onSettings(patch);
             }}
           />
         </div>
@@ -86,7 +92,8 @@ export default function PredictionWorkspace({
         ))}
         {est && (
           <small className="hint">
-            {est.cells.toLocaleString("en")} receiver cells × {est.transmitters} transmitter(s) · {(est.raySamples / 1e6).toLocaleString("en")} M rays · about{" "}
+            {est.cells.toLocaleString("en")} receiver cells ? {est.transmitters} transmitter(s) ? {adaptiveWifi
+              ? "adaptive ray sampling" : (est.raySamples / 1e6).toLocaleString("en") + " M rays"} ? about{" "}
             {est.gridMemoryMb.toLocaleString("en")} MB of per-transmitter grids
           </small>
         )}
@@ -162,7 +169,9 @@ export default function PredictionWorkspace({
           <summary>Solver</summary>
           <div className="inspector-fields">
             <Field label="Ray depth" type="number" min={0} value={settings.maxDepth} onChange={(v) => onSettings({ maxDepth: Number(v) })} />
-            <Field label="Rays per transmitter" type="number" min={10000} value={settings.samplesPerTx} onChange={(v) => onSettings({ samplesPerTx: Number(v) })} />
+            {!adaptiveWifi && (
+              <Field label="Rays per transmitter" type="number" min={10000} value={settings.samplesPerTx} onChange={(v) => onSettings({ samplesPerTx: Number(v) })} />
+            )}
           </div>
           <label className="check">
             <input type="checkbox" checked={Boolean(settings.diffraction)} disabled={!worker?.propagation?.diffraction} onChange={(e) => onSettings({ diffraction: e.target.checked })} /> Diffraction
@@ -178,32 +187,34 @@ export default function PredictionWorkspace({
         </details>
       )}
 
-      <details className="inspector-section" open={advanced}>
-        <summary>Metrics</summary>
-        <ul className="metric-list">
-          {metrics
-            .filter((m) => advanced || m.available)
-            .map((m) => (
-              <li key={m.id} className={m.available ? "" : "unavailable"} title={m.reason || m.id}>
-                {m.available ? "✓" : "—"} {m.name} <small>({m.unit})</small>
-                {!m.available && advanced && <small className="hint"> {m.reason}</small>}
-              </li>
-            ))}
-        </ul>
-        <small className="hint">
-          Worker: {worker?.name || "none"} · capabilities {caps?.source === "service" ? "reported by the service" : "built-in (service not reporting)"}
-          {caps?.compute?.known ? ` · GPU ${caps.compute.gpu ? "available" : "not available"}` : ""}
-        </small>
-      </details>
+      {!adaptiveWifi && (
+        <details className="inspector-section" open={advanced}>
+          <summary>Metrics</summary>
+          <ul className="metric-list">
+            {metrics
+              .filter((m) => advanced || m.available)
+              .map((m) => (
+                <li key={m.id} className={m.available ? "" : "unavailable"} title={m.reason || m.id}>
+                  {m.available ? "✓" : "—"} {m.name} <small>({m.unit})</small>
+                  {!m.available && advanced && <small className="hint"> {m.reason}</small>}
+                </li>
+              ))}
+          </ul>
+          <small className="hint">
+            Worker: {worker?.name || "none"} · capabilities {caps?.source === "service" ? "reported by the service" : "built-in (service not reporting)"}
+            {caps?.compute?.known ? ` · GPU ${caps.compute.gpu ? "available" : "not available"}` : ""}
+          </small>
+        </details>
+      )}
 
-      {report && (
+      {showChecks && (
         <details className="inspector-section preflight" open={counts.error > 0 || advanced}>
           <summary>
             Checks: {counts.error} error(s), {counts.warning} warning(s)
           </summary>
           <ul className="preflight-list">
             {report.findings
-              .filter((f) => advanced || f.severity !== "info")
+              .filter((f) => (!adaptiveWifi && advanced) || f.severity !== "info")
               .map((f, i) => (
                 <li key={`${f.code}-${i}`} className={`preflight-${f.severity}`}>
                   <strong>{f.severity === "error" ? "Error" : f.severity === "warning" ? "Warning" : "Info"}:</strong> {f.message}

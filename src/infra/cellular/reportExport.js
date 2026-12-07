@@ -199,7 +199,7 @@ async function customerModelFiles(data, selection) {
       });
     }
   }
-  const { bytes, summary } = await customerModelGlb(data.plan, { name: data.name, snapshotKey: data.snapshotKey, heatmaps: await reportHeatmaps(data),
+  const { bytes, summary } = await customerModelGlb(data.plan, { network: "cellular", name: data.name, snapshotKey: data.snapshotKey, heatmaps: await reportHeatmaps(data),
     floorIds: data.scope.floorIds, antennaPowers, engineering: selection.viewerEngineering !== false });
   const embed = !selection.viewerCompanion && bytes.length <= 30 * 1024 * 1024;
   data.model3d = { ...summary, glbBytes: bytes.length, embedded: embed,

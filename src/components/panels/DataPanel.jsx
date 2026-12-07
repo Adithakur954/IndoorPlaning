@@ -2,6 +2,7 @@ import React from "react";
 import Field from "../ui/Field.jsx";
 import { INDOOR_LOG_KPIS } from "../../utils/indoorLogKpis.js";
 import { num } from "../../utils/number.js";
+import WifiThresholdBands from "../planner/WifiThresholdBands.jsx";
 import LogManager from "../planner/LogManager.jsx";
 import FloorplanImport from "../planner/FloorplanImport.jsx";
 import { formatArea, useMeasurementUnit } from "../../utils/measurementUnits.jsx";
@@ -284,6 +285,10 @@ export default function DataPanel({
         {metric === "rsrp" && (
           <RsrpLegendSource plan={plan} mutate={mutate} />
         )}
+        {workspace === "wifi" ? (
+          <WifiThresholdBands key={metric} plan={plan} mutate={mutate} ranges={metricRanges} metric={metric} />
+        ) : (
+          <>
         {metricRanges.map((r, i) => (
           <div className="threshold" key={i}>
             <input
@@ -397,6 +402,8 @@ export default function DataPanel({
         >
           + Add row
         </button>
+          </>
+        )}
         <LogManager
           plan={plan}
           mutate={mutate}

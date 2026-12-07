@@ -542,6 +542,7 @@ export async function buildSceneFiles(plan, options = {}) {
         floorId: b.floorId,
         points: b.points.map((p) => ({ x: +p.x, z: +p.z })),
       })),
+    ...(options.wifiReceiverAreas ? { wifiSampling: "adaptive", wifiReceiverAreas: options.wifiReceiverAreas } : {}),
     accessPoints,
     meshes: meshEntries,
     stats: {

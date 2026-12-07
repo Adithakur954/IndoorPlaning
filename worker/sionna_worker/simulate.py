@@ -14,6 +14,7 @@ from pathlib import Path
 import numpy as np
 import psutil
 
+from .adaptive import solve_adaptive, trace_missing_cells
 from .job import MAX_CELLS_PER_MAP, JobError, JobSettings, band_of
 from .runtime import select_backend
 from .snr import ap_bandwidth_mhz, noise_floor_dbm, snr_grid
@@ -153,6 +154,8 @@ def run(settings: JobSettings) -> dict:
     process = psutil.Process()
     peak_rss_mb = process.memory_info().rss / 1e6
     summaries = []
+    adaptive = config.get("wifiSampling") == "adaptive"
+    areas = {area["floorId"]: area for area in config.get("wifiReceiverAreas", [])}
     material_report: list[dict] = []
     (out_dir / "maps").mkdir(parents=True, exist_ok=True)
 
@@ -165,6 +168,7 @@ def run(settings: JobSettings) -> dict:
             scene.add(rt.Transmitter(
                 name=f"ap{index}", position=ap["position"], power_dbm=_eirp_dbm(ap)
             ))
+        transmit_w = np.array([10 ** ((_eirp_dbm(ap) - 30) / 10) for ap in aps])
         for floor in floors:
             plane = floor["radioMapPlane"]
             cell = settings.resolution_m
@@ -178,22 +182,40 @@ def run(settings: JobSettings) -> dict:
                 if settings.receiver_height_m is not None else plane["heightM"]
             )
             t0 = time.time()
-            radio_map = rt.RadioMapSolver()(
-                scene,
-                center=[plane["center"][0], plane["center"][1], height],
-                orientation=[0, 0, 0],
-                size=plane["size"],
-                cell_size=[cell, cell],
-                samples_per_tx=settings.samples_per_tx,
-                max_depth=settings.max_depth,
-                los=True,
-                specular_reflection=True,
-                diffuse_reflection=settings.diffuse_reflection,
-                refraction=settings.refraction,
-                diffraction=settings.diffraction,
-                seed=settings.seed,
-            )
-            rss_w = np.array(radio_map.rss)  # (tx, ny, nx) in watts; forces evaluation
+            solver = rt.RadioMapSolver()
+
+            def trace(samples, seed):
+                radio_map = solver(
+                    scene,
+                    center=[plane["center"][0], plane["center"][1], height],
+                    orientation=[0, 0, 0],
+                    size=plane["size"],
+                    cell_size=[cell, cell],
+                    samples_per_tx=samples,
+                    max_depth=settings.max_depth,
+                    los=True,
+                    specular_reflection=True,
+                    diffuse_reflection=settings.diffuse_reflection,
+                    refraction=settings.refraction,
+                    diffraction=settings.diffraction,
+                    seed=seed,
+                )
+                return np.array(radio_map.rss), np.array(radio_map.cell_centers)
+
+            receiver_mask = None
+            if adaptive:
+                rss_w, centers, receiver_mask, sampling = solve_adaptive(
+                    trace, cells=nx * ny, access_points=len(aps), backend=backend["device"],
+                    map_count=len(floors) * len(by_frequency), area=areas.get(floor["id"]), seed=settings.seed,
+                )
+                checked, resolved = trace_missing_cells(
+                    rt, scene, settings, rss_w, centers, receiver_mask,
+                    backend=backend["device"], map_count=len(floors) * len(by_frequency), transmit_w=transmit_w,
+                )
+                sampling.update(pointChecks=checked, pointResolved=resolved)
+                rss_w[:, ~receiver_mask] = 0
+            else:
+                rss_w, centers = trace(settings.samples_per_tx, settings.seed)
             rss_w = rss_w * 10 ** (settings.receiver_gain_dbi / 10)
             dr.sync_thread()
             seconds = time.time() - t0
@@ -203,7 +225,8 @@ def run(settings: JobSettings) -> dict:
             total_dbm = _to_dbm(rss_w.sum(axis=0))
             best_index = rss_w.argmax(axis=0)
             best_dbm = np.take_along_axis(per_ap, best_index[None], 0)[0]
-            centers = np.array(radio_map.cell_centers)  # (ny, nx, 3) in scene coordinates
+            if adaptive:
+                sampling["unresolvedCells"] = int((receiver_mask & (best_dbm <= FLOOR_DBM)).sum())
             weak = best_dbm < settings.weak_threshold_dbm
             # SNR: the best AP's power minus the noise floor of its band and channel width
             band = band_of(freq_mhz)
@@ -244,15 +267,19 @@ def run(settings: JobSettings) -> dict:
                 "perApDbm": [_rounded(g) for g in per_ap],
                 "nullMeans": "no received power reached the cell",
             }
+            if adaptive:
+                payload.update(receiverMask=receiver_mask.tolist(), sampling=sampling)
             (out_dir / "maps" / file_name).write_text(json.dumps(payload), encoding="utf-8")
             covered = best_dbm[best_dbm > FLOOR_DBM]
+            evaluated_weak = weak if receiver_mask is None else weak[receiver_mask]
             summaries.append({
                 "floorId": floor["id"],
                 "frequencyMHz": freq_mhz,
                 "file": f"maps/{file_name}",
                 "cells": int(best_dbm.size),
-                "weakCells": int(weak.sum()),
-                "weakFraction": float(weak.mean()),
+                "weakCells": int(evaluated_weak.sum()),
+                "weakFraction": float(evaluated_weak.mean()) if evaluated_weak.size else 0.0,
+                **({"sampling": sampling} if adaptive else {}),
                 "bestDbmMin": float(covered.min()) if covered.size else None,
                 "bestDbmMedian": float(np.median(covered)) if covered.size else None,
                 "bestDbmMax": float(covered.max()) if covered.size else None,
@@ -289,6 +316,7 @@ def run(settings: JobSettings) -> dict:
             "Isotropic vertically polarised antennas; no small-scale fading, people or unmodelled furniture.",
             "ITU-R P.2040 material properties with assumed thicknesses; not calibrated to measurements.",
             "Doors are modelled closed.",
+            *(["Wi-Fi uses adaptive radio-map sampling and checks unresolved receiver centers with a point path solver. Cells with no usable result after these checks are recorded as unresolved."] if adaptive else []),
         ],
     }
     (out_dir / "result.json").write_text(json.dumps(result, indent=2), encoding="utf-8")

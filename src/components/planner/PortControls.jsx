@@ -349,6 +349,7 @@ export function CableEndpoints({ plan, cable, mutate, onLocate }) {
   const row = (which, label) => {
     const end = ends[which];
     const note = end && (endpointOk(end) ? STATUS_TEXT[end.status] : end.text);
+    const field = which === "from" ? "fromConnector" : "toConnector";
     return (
       <div className="grid gap-0.5">
         <div className="flex flex-wrap items-center gap-1.5 text-ui-sm text-text">
@@ -365,6 +366,21 @@ export function CableEndpoints({ plan, cable, mutate, onLocate }) {
           )}
         </div>
         {note && <span className="text-ui-xs text-muted">{note}</span>}
+        <label className={fieldLabel}>
+          {which === "from" ? "Cable start connector" : "Cable end connector"}
+          <Select value={cable[field] || ""} onChange={(e) => {
+            const value = e.target.value;
+            mutate((p) => ({ ...p, cellular: { ...p.cellular, cables: p.cellular.cables.map((item) =>
+              item.id === cable.id ? { ...item, [field]: value || undefined } : item,
+            ) } }));
+          }}>
+            <option value="">Not recorded</option>
+            {[...new Set([...RU_CONNECTORS, ...(cable[field] ? [cable[field]] : [])])].map((type) =>
+              <option key={type} value={type}>{type}</option>,
+            )}
+          </Select>
+          {end?.port?.connector && <span className="text-ui-xs font-normal text-muted">Equipment port: {end.port.connector}</span>}
+        </label>
       </div>
     );
   };

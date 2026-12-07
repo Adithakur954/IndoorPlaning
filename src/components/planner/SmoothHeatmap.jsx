@@ -19,7 +19,7 @@ function useHeatmap(cells, rooms, ranges, pxPerM, asyncWifi, holdKey) {
     if (!asyncWifi || !cells.length || !ranges?.length) return undefined;
     let worker;
     let timer;
-    const finish = (image) => setResult({ request, holdKey, heat: canvasFromHeatmap(image, rooms, { blur: false }) });
+    const finish = (image) => setResult({ request, holdKey, heat: canvasFromHeatmap(image, rooms) });
     const fallback = () => {
       worker?.terminate();
       timer = setTimeout(() => finish(interpolateHeatmap(cells, rangesColorFn(ranges), pxPerM, 2048, true)), 0);
@@ -91,7 +91,7 @@ export function Heatmap3D({
   cells,
   rooms,
   ranges,
-  y = 0.015,
+  y = 0.04,
   opacity = OPACITY,
   pxPerM,
   maxAnisotropy = 1,
@@ -126,10 +126,9 @@ export function Heatmap3D({
   useEffect(() => () => texture?.dispose(), [texture]);
   if (!heat) return null;
   return (
-    // Drawn after the floors and pulled towards the camera in the depth test (polygon offset): it lies only
-    // 1.5 cm above the room floors, and on a large building seen from far away the depth buffer cannot tell 1.5 cm
-    // apart, so without this the floor and the map took turns at every pixel while the view moved (flicker).
-    // The offset scales with the depth precision itself, so it works at any distance; walls still hide it.
+    // 4 cm above the room floors, which are pushed back in the depth test (Plan3D.jsx), so the floor and the map
+    // do not take turns while the view moves (flicker). Its own pull towards the camera is kept small: a large
+    // slope-scaled offset grows at low viewing angles until the map is drawn over the walls and the building looks flat.
     <>
       <mesh
         onPointerMove={probe ? onProbeMove : undefined}
@@ -147,8 +146,8 @@ export function Heatmap3D({
           opacity={opacity}
           depthWrite={false}
           polygonOffset
-          polygonOffsetFactor={-16}
-          polygonOffsetUnits={-64}
+          polygonOffsetFactor={-1}
+          polygonOffsetUnits={-4}
         />
       </mesh>
       {probe && hover?.probe === probe && (

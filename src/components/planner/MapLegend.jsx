@@ -2,7 +2,25 @@ import React, { useState } from "react";
 import { materialColors, materialLabels } from "../../config/materialColors.js";
 import { bandLabel } from "./PredictionPanel.jsx";
 import { INDOOR_LOG_KPIS } from "../../utils/indoorLogKpis.js";
+import { receiverLegend } from "../../infra/cellular/mapCells.js";
 import { openEndedBands } from "../../utils/logOverlay.js";
+import { AREA_DISPLAYS, badgeColors, bandRangeLabel, bandShares, formatBandArea } from "../../utils/thresholdBands.js";
+import { useMeasurementUnit } from "../../utils/measurementUnits.jsx";
+import WifiThresholdBands from "./WifiThresholdBands.jsx";
+
+// the legend's area display (percentage / + m² / + sq ft), kept for the next session on this computer
+const AREA_KEY = "wifiLegendArea";
+function useAreaDisplay(projectUnit) {
+  const [value, setValue] = useState(() => {
+    try { return localStorage.getItem(AREA_KEY) || null; } catch { return null; }
+  });
+  const shown = AREA_DISPLAYS.some(([id]) => id === value) ? value : projectUnit === "ft" ? "ft" : "m";
+  const set = (next) => {
+    setValue(next);
+    try { localStorage.setItem(AREA_KEY, next); } catch { /* private mode: this session only */ }
+  };
+  return [shown, set];
+}
 
 export const LEGEND_SECTIONS = [
   { id: "kpi", label: "KPI colour bands (while a prediction or logs are shown)" },
@@ -25,6 +43,7 @@ export default function MapLegend({
   heatmap,
   predictionMetric,
   predictionRanges,
+  predictions = [],
   hasBoundary,
   overlay,
   provenance = "none",
@@ -39,10 +58,17 @@ export default function MapLegend({
   metricRanges = [],
   optimization,
   workspace = "wifi",
+  // Wi-Fi prediction band switch: { current: "5" | "2.4" | "2.4+5", options: [{ band, ready }], onSwitch }
+  wifiBand = null,
+  // the plan and its update: the threshold editor in the legend (Wi-Fi RSSI / SNR) saves the bands to the plan
+  plan = null,
+  mutate = null,
 }) {
   const [open, setOpen] = useState(true);
+  const [editing, setEditing] = useState(false);
+  const [areaDisplay, setAreaDisplay] = useAreaDisplay(useMeasurementUnit());
   const isCellular = workspace === "cellular";
-  const coverageView = predictionRanges.length === 2 && provenance === "opt";
+  const coverageView = optimization?.view === "coverage" && provenance === "opt";
   const show = (id) =>
     sections.includes(id) && (id !== "kpi" || kpiOnMap) && (id !== "measured" || hasLogs);
   // the predicted heatmap's KPIs: RSSI (dBm) and SNR (dB) for Wi-Fi, RSRP (dBm)
@@ -50,7 +76,23 @@ export default function MapLegend({
   const mapKpis = isCellular ? ["rsrp", "sinr"] : ["rssi", "snr"];
   const dbmKpi = mapKpis.includes(metric);
   const kpi = INDOOR_LOG_KPIS.find((k) => k.key === metric);
-  const bands = openEndedBands(dbmKpi ? predictionRanges : metricRanges);
+  const bands = React.useMemo(() => openEndedBands(dbmKpi ? predictionRanges : metricRanges), [dbmKpi, predictionRanges, metricRanges]);
+  const showWifiStats = !isCellular && heatmap && dbmKpi && !coverageView && predictions.length > 0;
+  const stats = React.useMemo(() => {
+    if (!showWifiStats) return null;
+    const measured = predictions.filter((cell) => !cell.noSignal && (metric !== "snr" || Number.isFinite(cell.snr)));
+    return { ...receiverLegend(measured, predictionRanges), total: predictions.length, unresolved: predictions.length - measured.length };
+  }, [showWifiStats, predictions, predictionRanges, metric]);
+  // the share of the evaluated area in each band, and the area itself (cell area = grid step²)
+  const shares = React.useMemo(() => {
+    if (!showWifiStats) return null;
+    const samples = predictions.map((cell) => ({
+      value: cell.noSignal ? NaN : Number(cell.dbm),
+      areaM2: (Number(cell.step) || 1) ** 2,
+    }));
+    return bandShares(samples, bands);
+  }, [showWifiStats, predictions, bands]);
+  const canEdit = showWifiStats && plan && mutate && !coverageView && provenance !== "none";
   if (!LEGEND_SECTIONS.some((s) => show(s.id)) && !(provenance === "opt" && optimization?.opt))
     return null;
   return (
@@ -61,7 +103,7 @@ export default function MapLegend({
         aria-expanded={open}
         onClick={() => setOpen(!open)}
       >
-        Legend <span aria-hidden="true">{open ? "−" : "+"}</span>
+        Legend <span aria-hidden="true">{open ? "\u2212" : "+"}</span>
       </button>
       {open && (
         <div className="map-legend-body">
@@ -71,6 +113,32 @@ export default function MapLegend({
               <small className="hint">{optimization.opt.profileUsed?.freqMHz} MHz</small>
               {metric === "snr" && !coverageView && !Object.values(optimization.opt.maps).every((m) => m.afterSnrDb) && (
                 <small className="warn">SNR unavailable in this older result. Run optimisation again.</small>
+              )}
+            </section>
+          )}
+          {!isCellular && provenance === "rt" && wifiBand?.options.length > 0 && (
+            <section aria-label="Wi-Fi band of the prediction">
+              <h4>Band</h4>
+              <div className="map-legend-bands" role="group" aria-label="Show the prediction for band">
+                {wifiBand.options.map(({ band, ready }) => (
+                  <button
+                    key={band}
+                    type="button"
+                    className={wifiBand.current === band ? "active" : ""}
+                    aria-pressed={wifiBand.current === band}
+                    title={wifiBand.current === band
+                      ? `All access points are on ${band} GHz`
+                      : ready
+                        ? `Moves every access point to ${band} GHz; its saved prediction is shown at once`
+                        : `Moves every access point to ${band} GHz and runs the prediction for it`}
+                    onClick={() => wifiBand.current !== band && wifiBand.onSwitch(band)}
+                  >
+                    {band} GHz{wifiBand.current !== band && ready ? " ✓" : ""}
+                  </button>
+                ))}
+              </div>
+              {wifiBand.current.includes("+") && (
+                <small className="hint">The access points are on mixed bands ({wifiBand.current.replace("+", " + ")} GHz).</small>
               )}
             </section>
           )}
@@ -92,7 +160,55 @@ export default function MapLegend({
                   ))}
                 </select>
               )}
-              {[...bands].reverse().map((band, i) => (
+              {shares ? (
+                <>
+                  <div className="map-legend-tools">
+                    <select aria-label="Show in the legend" value={areaDisplay} onChange={(e) => setAreaDisplay(e.target.value)}>
+                      {AREA_DISPLAYS.map(([id, label]) => <option key={id} value={id}>{label}</option>)}
+                    </select>
+                    {canEdit && (
+                      <button type="button" className={editing ? "active" : ""} aria-expanded={editing} onClick={() => setEditing(!editing)}>
+                        Edit thresholds
+                      </button>
+                    )}
+                  </div>
+                  {editing && canEdit ? (
+                    <WifiThresholdBands key={metric} compact plan={plan} mutate={mutate} ranges={bands} metric={metric} onDone={() => setEditing(false)} />
+                  ) : (
+                    <div className="band-shares">
+                      {[...shares.bands].reverse().map((band, i) => (
+                        <div key={`${band.color}-${i}`} className="band-share">
+                          <div className="band-share-head">
+                            <span className="band-share-range">
+                              <i style={{ background: band.color }} />
+                              {bandRangeLabel(band, metric === "snr" ? "dB" : "dBm")}
+                            </span>
+                            {band.name && <span className="band-share-name" style={badgeColors(band.color)}>{band.name}</span>}
+                            <span className="band-share-value">
+                              {band.pct.toFixed(1)}%{areaDisplay !== "pct" ? ` · ${formatBandArea(band.areaM2, areaDisplay)}` : ""}
+                            </span>
+                          </div>
+                          <div className="band-share-bar"><span style={{ width: `${Math.min(100, band.pct)}%`, background: band.color }} /></div>
+                        </div>
+                      ))}
+                      {shares.noSignalM2 > 0 && (
+                        <div className="band-share">
+                          <div className="band-share-head">
+                            <span className="band-share-range"><i style={{ background: "#828f96" }} />No signal</span>
+                            <span className="band-share-value">
+                              {shares.noSignalPct.toFixed(1)}%{areaDisplay !== "pct" ? ` · ${formatBandArea(shares.noSignalM2, areaDisplay)}` : ""}
+                            </span>
+                          </div>
+                          <div className="band-share-bar"><span style={{ width: `${Math.min(100, shares.noSignalPct)}%`, background: "#828f96" }} /></div>
+                        </div>
+                      )}
+                      <small className="map-legend-note">
+                        Share of the predicted area in each band; total {formatBandArea(shares.evaluatedM2, areaDisplay === "ft" ? "ft" : "m")}.
+                      </small>
+                    </div>
+                  )}
+                </>
+              ) : [...bands].reverse().map((band, i) => (
                 <div key={`${band.color}-${i}`} className="map-legend-row">
                   <i style={{ background: band.color }} />
                   {coverageView
@@ -101,9 +217,15 @@ export default function MapLegend({
                       : "Not covered"
                     : dbmKpi
                       ? bandLabel(band, metric === "snr" || metric === "sinr" ? "dB" : "dBm")
-                      : bandLabel(band, kpi?.unit)}
+                      : bandLabel(band, kpi?.unit)}{band.name ? ` · ${band.name}` : ""}
                 </div>
               ))}
+
+              {stats?.sampleCount > 0 && (
+                <small className="map-legend-note">
+                  Sample average {(stats.sum / stats.sampleCount).toFixed(2)} {kpi?.unit}
+                </small>
+              )}
               {heatmap && (
                 <small className="map-legend-note">
                   {dbmKpi || coverageView
