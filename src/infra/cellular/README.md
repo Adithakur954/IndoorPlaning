@@ -39,6 +39,12 @@ Start the application using the [main developer setup](../../../README.md#develo
 
 The worker reports model/capability information through the Rust service. Only claim metrics supported by the current capability response. Cellular SINR uses its defined interference/loading/noise assumptions; it is not a physical survey measurement. Equipment catalogue defaults and imported patterns require engineering review against the intended components.
 
+## Physical shaft identity
+
+A riser node is a floor entry, not an additional physical shaft. The riser inspector can create/name a shaft, assign an entry to an existing shaft, or confirm a suggested group. Entries store `shaftId`/`shaftName` as ordinary project data; assignment preserves positions, ports, cables and RF calculations. Renaming updates every entry sharing that identity.
+
+Legacy projects can show unconfirmed spatial suggestions using separated groups of riser nodes on different floors. No fixed count or project name is used. Ambiguous locations remain unassigned; nearby entries on the same floor cannot be automatically combined. Suggestions need review against drawings, especially where floor alignment is uncertain. Explicit identities take precedence over spatial suggestions. Estimated cross-floor cable geometry is never evidence of a new physical shaft. Route warnings remain available in the offline viewer.
+
 ## Checks
 
 From the repository root:

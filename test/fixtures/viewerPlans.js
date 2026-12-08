@@ -24,6 +24,7 @@ export function viewerFixture(network) {
     material: "drywall",
   }));
   if (network === "cellular") {
+    plan.sources.push(...["f0","f2"].map((floorId,i)=>({id:`riser-${i}`,kind:"das",dasType:"riser",name:`R${i+1}`,floorId,x:2,z:2,shaftId:"shaft-a",shaftName:"Shaft A"})));
     const antenna = plan.sources.find((s) => s.id === "a1");
     antenna.floorId = "f2";
     antenna.x = 2;
@@ -52,6 +53,7 @@ export function viewerFixture(network) {
       },
     ];
     plan.cabling = {
+      risers: [{id:"riser-a",name:"Riser A",x:2,z:2}],
       racks: [{ id: "rack", name: "Rack 1", floorId: "f0", x: 2, z: 2 }],
     };
   }
@@ -151,6 +153,7 @@ export function viewerFixture(network) {
             apName: "AP1",
             floorId: "f2",
             rackId: "rack",
+            riserId: "riser-a",
             permanentLinkM: 12,
             route3d: {
               points: [

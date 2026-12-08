@@ -33,7 +33,7 @@ const DEVICE_TYPES = [
   ["antenna", "Omni antennas"], ["panel-antenna", "Panel antennas"], ["splitter", "Splitters"],
   ["coupler", "Couplers"], ["combiner", "Combiners"], ["source", "BTS sources"],
   ["other-passive", "Other passive equipment"], ["active-equipment", "Active equipment"],
-  ["cable-tray", "Cable trays"], ["ethernet-cable", "Ethernet cables"], ["feeder-cable", "Feeder cables"], ["jumper", "Jumpers"], ["riser", "Risers"], ["riser-cable", "Riser cables"],
+  ["cable-tray", "Cable trays"], ["ethernet-cable", "Ethernet cables"], ["feeder-cable", "Feeder cables"], ["jumper", "Jumpers"], ["riser", "Riser floor entries"], ["riser-cable", "Riser cables"],
   ["wifi-riser-path", "Wi-Fi cable risers"], ["wifi-floor-entry", "Wi-Fi riser floor entries"],
   ["rf-shaft-path", "DAS feeder shaft paths"], ["rf-floor-entry", "DAS shaft floor entries"],
 ];
@@ -714,6 +714,7 @@ export function startViewer(container = document.getElementById("viewer")) {
     const rows = Object.entries(object.userData).filter(([k, v]) => !HIDDEN_KEYS.has(k) && !k.startsWith("__") && v !== null && v !== "" && typeof v !== "object");
     info.replaceChildren(el("strong", { text: object.userData.name || object.name || "Item" }),
       el("table", {}, ...rows.map(([k, v]) => el("tr", {}, el("th", { text: k }), el("td", { text: String(v) })))));
+    for(const warning of object.userData.routeWarnings||[])info.append(el("p",{class:"note",text:warning}));
     if (object.userData.antennaPowers?.length) {
       const power = (value) => Number.isFinite(value) ? `${value.toFixed(2)} dBm` : "Unavailable";
       info.append(el("table", {}, el("tr", {}, ...["Carrier / sector", "Antenna input", "Peak EIRP"].map((label) => el("th", { text: label }))),
@@ -818,7 +819,9 @@ export function startViewer(container = document.getElementById("viewer")) {
         const checkbox=panel.querySelector('[data-layer="pathways"]');if(checkbox)checkbox.checked=true;
         apply();select(shaft);const center=new THREE.Box3().setFromObject(shaft).getCenter(new THREE.Vector3());const delta=center.clone().sub(controls.target);controls.target.copy(center);camera.position.add(delta);controls.update();}}}),
       el("small",{text:`${shaft.userData.floors} · ${shaft.userData.positionM}${shaft.userData.estimated?" · Estimated route":" · As-designed route"}`}));
-    pathways.append(el("small",{class:"note",text:shafts.length?"Markers locate routed floor crossings. Shaft symbols are schematic; they do not state surveyed opening dimensions. Select a floor to see its connections.":"No inter-floor shaft route is included. Define risers and routed floor connections in the project, then export again."}));
+    const shaftSummary=state.root.userData.shaftSummary||{};
+    pathways.append(el("small",{class:"note",text:shafts.length?"Shafts use project identities. Suggested groups are inferred from floor entries and need confirmation in the project. Symbols do not state surveyed opening dimensions.":"No identified inter-floor shaft is included. Assign floor entries to a named shaft in the project, then export again."}));
+    if(!wifiModel&&(shaftSummary.unassignedEntries||shaftSummary.ambiguousRoutes))pathways.append(el("small",{class:"note",text:`${shaftSummary.unassignedEntries||0} unassigned floor entries; ${shaftSummary.ambiguousRoutes||0} ambiguous cable transitions. These do not create additional shafts. Select a cable to review its route warnings.`}));
     const shot = el("button", { type: "button", id: "screenshot", on: { click: () => {
       renderAll();
       const a = el("a", { href: renderer.domElement.toDataURL("image/png"), download: "Building_Model_view.png" });

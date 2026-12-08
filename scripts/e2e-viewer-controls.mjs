@@ -3,7 +3,7 @@
 // Uses generated synthetic GLBs and blocks all browser network traffic.
 // Run from the repository root: node scripts/e2e-viewer-controls.mjs
 import { spawn } from "node:child_process";
-import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, writeFileSync, readFileSync } from "node:fs";
 import { resolve, join } from "node:path";
 import { tmpdir } from "node:os";
 import { pathToFileURL } from "node:url";
@@ -106,8 +106,11 @@ try {
   });
   const fixture = await build({
     stdin: {
-      contents:
-        'import {viewerFixture} from "./test/fixtures/viewerPlans.js";import {customerModelGlb} from "./src/infra/export/customerModel.js";globalThis.makeFixture=async(network)=>{const {plan,options}=viewerFixture(network);const {bytes}=await customerModelGlb(plan,options);let s="";for(let i=0;i<bytes.length;i+=32768)s+=String.fromCharCode(...bytes.subarray(i,i+32768));return btoa(s);};',
+      contents: `import React from 'react';import {createRoot} from 'react-dom/client';import {ShaftIdentityField} from './src/components/planner/DasInspector.jsx';
+        import {viewerFixture} from './test/fixtures/viewerPlans.js';import {customerModelGlb} from './src/infra/export/customerModel.js';
+        globalThis.makeModel=async(plan,options)=>{const {bytes}=await customerModelGlb(plan,options);let s='';for(let i=0;i<bytes.length;i+=32768)s+=String.fromCharCode(...bytes.subarray(i,i+32768));return btoa(s);};
+        globalThis.makeFixture=async(network)=>{const {plan,options}=viewerFixture(network);return makeModel(plan,options);};
+        globalThis.mountShaftEditor=()=>{document.body.innerHTML='<div id="editor"></div>';const root=createRoot(document.getElementById('editor'));globalThis.editorPlan={sources:['f0','f1'].map((floorId,i)=>({id:'r'+i,kind:'das',dasType:'riser',floorId,x:2,z:2}))};const render=()=>root.render(React.createElement(ShaftIdentityField,{plan:editorPlan,part:editorPlan.sources[0],mutate:p=>{globalThis.editorPlan=p(editorPlan);render();}}));render();};`,
       resolveDir: process.cwd(),
     },
     bundle: true,
@@ -116,10 +119,33 @@ try {
     minify: true,
     logLevel: "silent",
   });
+  const bootstrap = join(OUT, "test-bootstrap.html");
+  writeFileSync(bootstrap, "<!doctype html><html><body></body></html>");
+  await send("Page.navigate", { url: pathToFileURL(bootstrap).href });
+  await waitFor("document.readyState==='complete'");
   await evaluate(fixture.outputFiles[0].text);
+  await evaluate("mountShaftEditor()");
+  await waitFor("document.querySelectorAll('#editor input').length>0");
+  await evaluate("document.querySelector('#editor input').focus()");
+  await send("Input.insertText", { text: "West shaft" });
+  await waitFor(
+    "[...document.querySelectorAll('#editor button')].some(b=>b.textContent.includes('Confirm suggested')&&!b.disabled)",
+  );
+  await evaluate(
+    "[...document.querySelectorAll('#editor button')].find(b=>b.textContent.includes('Confirm suggested')).click()",
+  );
+  check(
+    "Inspector: confirming a suggestion saves one identity for both floors",
+    await waitFor(
+      "editorPlan.sources.every(s=>s.shaftId&&s.shaftId===editorPlan.sources[0].shaftId&&s.shaftName==='West shaft')",
+    ),
+  );
   const models = {};
   for (const network of ["wifi", "cellular"])
     models[network] = await evaluate(`makeFixture(${JSON.stringify(network)})`);
+  const projectModel = process.env.VIEWER_GLB
+    ? readFileSync(process.env.VIEWER_GLB).toString("base64")
+    : null;
   const viewer = await bundleCustomerViewer();
   for (const network of ["wifi", "cellular"]) {
     const file = join(OUT, `${network}-viewer.html`);
@@ -235,6 +261,35 @@ try {
     await sleep(400);
     writeFileSync(
       join(OUT, `${network}-controls.png`),
+      Buffer.from(
+        (await send("Page.captureScreenshot", { format: "png" })).data,
+        "base64",
+      ),
+    );
+  }
+  if (projectModel) {
+    const file = join(OUT, "project-shaft-review.html");
+    writeFileSync(
+      file,
+      viewerHtml({
+        title: "Local project shaft review",
+        viewerScript: viewer,
+        glb: new Uint8Array(Buffer.from(projectModel, "base64")),
+      }),
+    );
+    await send("Page.navigate", { url: pathToFileURL(file).href });
+    await waitFor("window.__viewerReady===true");
+    const summary = await evaluate(
+      "(()=>{const s=window.__viewer.state;let shafts=0;s.root.traverse(o=>{if(o.userData.routeKind==='shaft')shafts++;});return {shafts,...s.root.userData.shaftSummary}})()",
+    );
+    check(
+      "Local project: expected shaft group count",
+      !process.env.EXPECTED_SHAFT_GROUPS ||
+        summary.shafts === Number(process.env.EXPECTED_SHAFT_GROUPS),
+      JSON.stringify(summary),
+    );
+    writeFileSync(
+      join(OUT, "project-shaft-review.png"),
       Buffer.from(
         (await send("Page.captureScreenshot", { format: "png" })).data,
         "base64",

@@ -40,7 +40,7 @@ The offline viewer uses shared rendering and panel mechanics with separate netwo
 
 Panel sections can be minimised or closed and restored. Saved grids/ranges enable threshold editing and independent surface/colour controls: receiver grid versus smooth surface, and discrete bands versus colour gradients. Wi-Fi threshold edits apply to the selected KPI across exported bands/designs; Cellular edits are scoped to the selected carrier and KPI. These are display changes: the original saved samples and coverage basis remain unchanged.
 
-Cross-floor route points carry floor anchors, so hiding the source floor does not hide a shaft serving another floor, and exploded floors keep their cable connections. Schematic shaft markers and floor-entry symbols derive from routed vertical segments; they do not assert surveyed opening dimensions. Wi-Fi risers belong to the current cabling design and are not shown as invented cabling for an optimised AP layout. Estimated routes remain identified as estimates. Rack/BTS positions are taken from the project, with no imposed terrace or one-rack-per-floor rule.
+Cross-floor route points carry floor anchors, so hiding the source floor does not hide a shaft serving another floor, and exploded floors keep their cable connections. Shaft symbols use project identities, never the number of vertical feeder segments. Cellular floor entries share `shaftId` and `shaftName`; legacy spatial groups are labelled inferred until confirmed in the riser inspector. Unassigned entries and ambiguous cable transitions do not manufacture physical shafts. Wi-Fi paths require the run's `riserId` to match a declared Wi-Fi riser. Symbols do not assert surveyed opening dimensions. Wi-Fi risers belong to the current cabling design and are not shown as invented cabling for an optimised AP layout. Rack/BTS positions are taken from the project, with no imposed terrace or one-rack-per-floor rule.
 
 Re-export existing GLB/HTML packages to include the new metadata and controls; old standalone files do not update themselves. Legacy models lacking saved values/ranges keep their original textures and show that editing requires re-export. Run `node scripts/e2e-viewer-controls.mjs` from the repository root for the synthetic offline browser checks (Chrome and its local rendering runtime are required).
 
@@ -55,7 +55,10 @@ From the repository root:
 ```powershell
 node --test test/reportSnapshot.test.js test/reportCentre.test.js test/wifiPackage.test.js
 node --test test/reportCompare.test.js test/reportSnr.test.js test/customerModel.test.js
+node --test test/shaftIdentity.test.js test/viewerPresentation.test.js
 node --test test/engineeringCellularReports.test.js test/cellularReportSnapshot.test.js
 ```
 
 Browser-dependent exports also need visual review in their target viewer. Automated structure/content checks do not prove Word/PDF layout or real-building RF accuracy. See [report implementation details](../../../docs/REPORT.md) and the [client manual](../../../docs/CLIENT_USER_MANUAL.md).
+
+The offline browser script also exercises shaft assignment in the inspector. To review an existing local model, set `VIEWER_GLB` to its path and optionally `EXPECTED_SHAFT_GROUPS` to the expected count before running it. Generated review files stay under the ignored `outputs/` directory.

@@ -8,12 +8,10 @@ import {
   vocabulary,
   frequencyLabel,
 } from "../src/viewer/presentation.js";
-import {
-  expandRouteFloors,
-  shaftPaths,
-} from "../src/infra/export/verticalRoutes.js";
+import { expandRouteFloors } from "../src/infra/export/verticalRoutes.js";
 import { buildCustomerModel } from "../src/infra/export/customerModel.js";
 import { dasPlan } from "./fixtures/predictionPlans.js";
+import { physicalShaftPaths } from "../src/infra/export/shaftPaths.js";
 
 test("viewer selections keep each half's KPI, band and design independently, including current/current", () => {
   const maps = [
@@ -132,48 +130,22 @@ const floors = [
   { id: "m", name: "Middle", elevation: 3 },
   { id: "t", name: "Terrace", elevation: 6 },
 ];
-test("routed shafts include intermediate floors and never join unconnected vertical gaps", () => {
+test("routes include intermediate floor anchors", () => {
   const route = [
     { x: 2, y: 2, z: 4, floorId: "g" },
     { x: 2, y: 8, z: 4, floorId: "t" },
   ];
   const expanded = expandRouteFloors(route, floors);
   assert.ok(expanded.some((p) => p.floorId === "m" && p.y === 3));
-  const paths = shaftPaths(
+  const paths = physicalShaftPaths(
+    { sources: [] },
     [{ network: "cellular", points: route, name: "Feeder", estimated: true }],
     floors,
   );
-  assert.equal(paths.length, 1);
-  assert.deepEqual(
-    paths[0].floors.map((f) => f.id),
-    ["g", "m", "t"],
-  );
-  assert.equal(paths[0].estimated, true);
-  const separate = shaftPaths(
-    [
-      {
-        network: "cellular",
-        points: [
-          { x: 2, z: 4, y: 0, floorId: "g" },
-          { x: 2, z: 4, y: 1, floorId: "m" },
-        ],
-        name: "one",
-      },
-      {
-        network: "cellular",
-        points: [
-          { x: 2, z: 4, y: 5, floorId: "m" },
-          { x: 2, z: 4, y: 6, floorId: "t" },
-        ],
-        name: "two",
-      },
-    ],
-    floors,
-  );
   assert.equal(
-    separate.length,
-    2,
-    "a shared x/z does not imply cable across an unrouted gap",
+    paths.paths.length,
+    0,
+    "a vertical cable alone cannot establish shaft identity",
   );
 });
 
@@ -190,6 +162,18 @@ test("customer export carries true cross-floor routes and separate Wi-Fi/Cellula
   const antenna = plan.sources.find((s) => s.id === "a1");
   antenna.x = from.x;
   antenna.z = from.z;
+  plan.sources.push(
+    ...["g", "t"].map((floorId, i) => ({
+      id: `r${i}`,
+      kind: "das",
+      dasType: "riser",
+      floorId,
+      x: from.x,
+      z: from.z,
+      shaftId: "shaft",
+      shaftName: "Shaft A",
+    })),
+  );
   const { group } = buildCustomerModel(plan, { network: "cellular" });
   const parts = [];
   group.traverse((o) => parts.push(o));
@@ -207,11 +191,15 @@ test("customer export carries true cross-floor routes and separate Wi-Fi/Cellula
     !parts.some((o) => String(o.userData.deviceType).startsWith("wifi-")),
   );
   const rack = { id: "rack", floorId: "g", x: 2, z: 4 };
-  plan.cabling = { racks: [rack] };
+  plan.cabling = {
+    racks: [rack],
+    risers: [{ id: "wifi-riser", name: "Riser A", x: 2, z: 4 }],
+  };
   const run = {
     apId: "ap",
     apName: "AP1",
     rackId: "rack",
+    riserId: "wifi-riser",
     floorId: "t",
     permanentLinkM: 12,
     route3d: {

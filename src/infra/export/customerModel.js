@@ -10,7 +10,8 @@ import { pointsOf } from "../../utils/geometry.js";
 import { cableLengthM, cableRoute3D, dasCatalogue } from "../cellular/das.js";
 import { floorTrays } from "../core/pathway.js";
 import { schematicFeeds } from "../cellular/schematicWires.js";
-import { expandRouteFloors, shaftPaths } from "./verticalRoutes.js";
+import { expandRouteFloors } from "./verticalRoutes.js";
+import { physicalShaftPaths } from "./shaftPaths.js";
 
 const COLORS = { slab: "#d9dfdc", wall: "#b9c4c0", glass: "#9fd3e6", wifi: "#7c3aed", wifiOptimised: "#ea580c", cellular: "#0891b2", das: "#ea580c", cable: "#334155", estimated: "#94a3b8" };
 const WALL_T = 0.12;
@@ -296,6 +297,7 @@ export function buildCustomerModel(plan, { name = "Building", snapshotKey = null
         floor: floor.name || floor.id,
         floorId: floor.id,
         heightAboveFloorM: h,
+        ...(s.kind==="das"&&s.dasType==="riser"?{shaft:s.shaftName||"Unassigned floor entry",shaftId:s.shaftId||null}:{}),
         model: engineering ? model || null : null,
         displayName: displayName || null,
         outputCount: s.dasType === "splitter" ? splitter?.ways ?? null : s.dasType === "combiner" ? combiner?.outputs ?? null : null,
@@ -383,7 +385,7 @@ export function buildCustomerModel(plan, { name = "Building", snapshotKey = null
       heights: run.lengthBasis, estimated: run.route3d.estimated,
       routePoints: points, servedFloorIds: [...new Set(points.map((p) => p.floorId))],
     };
-    verticalRoutes.push({ network: "wifi", points:run.route3d.points, name: line.name, estimated: run.route3d.estimated });
+    verticalRoutes.push({ network: "wifi", shaftId:run.riserId, points:run.route3d.points, name: line.name, estimated: run.route3d.estimated });
     const group = root.children.find((g) => g.userData.floorId === run.floorId) || root;
     group.add(line);
     summary.cables++;
@@ -422,45 +424,49 @@ export function buildCustomerModel(plan, { name = "Building", snapshotKey = null
       from: from?.name || cable.from,
       to: to?.name || cable.to,
       estimated: route.estimated,
+      routeWarnings: route.issues,
       routePoints: route.points, servedFloorIds: [...new Set(route.points.map((p) => p.floorId))],
     };
-    verticalRoutes.push({ network: "cellular", points:rawRoutePoints, name: line.name, estimated: route.estimated });
+    verticalRoutes.push({ network: "cellular", fromId:cable.from,toId:cable.to, points:rawRoutePoints, name: line.name, estimated: route.estimated,issues:route.issues });
     const group = root.children.find((g) => g.userData.floorId === from?.floorId) || root;
     group.add(line);
     summary.cables++;
   }
-  // Shaft symbols follow routed vertical segments, not a guessed terrace rack
-  // or an invented architectural shaft. All dimensions below are display symbols.
-  for (const [i, path] of shaftPaths(verticalRoutes, floors).entries()) {
+  const shaftResult=physicalShaftPaths(plan,verticalRoutes,floors);
+  root.userData.shaftSummary={unassignedEntries:cellularOn?shaftResult.unassigned:0,
+    inferredGroups:cellularOn?shaftResult.paths.filter(p=>p.network==="cellular"&&p.inferred).length:0,
+    ambiguousRoutes:verticalRoutes.filter(r=>r.issues?.some(i=>i.includes("changes floor"))).length};
+  // Identity comes from project risers, never the number of vertical segments.
+  for (const path of shaftResult.paths.filter(p=>p.network==="wifi"?wifiOn:cellularOn)) {
     if (!path.floors.length) continue;
     const wifi = path.network === "wifi", kind = wifi ? "wifi-riser-path" : "rf-shaft-path";
-    const name = `${wifi ? "Wi-Fi cable riser" : "DAS feeder shaft"} ${i + 1}`;
-    const bottom = path.floors[0], top = path.floors.at(-1);
-    const routePoints = expandRouteFloors([
-      { x:path.x,y:path.low,z:path.z,floorId:bottom.id },
-      { x:path.x,y:path.high,z:path.z,floorId:top.id },
-    ], floors);
+    const name = wifi ? `Wi-Fi riser · ${path.name}` : `${path.name}${path.inferred ? " (inferred)" : " · DAS feeder shaft"}`;
+    const bottom = path.floors[0];
+    const routePoints = path.routePoints;
     const curve = new THREE.CatmullRomCurve3(routePoints.map((p) => new THREE.Vector3(p.x,p.y,p.z)));
     const mesh = new THREE.Mesh(new THREE.TubeGeometry(curve, Math.max(2, routePoints.length*2), .16, 8, false),
       material(wifi ? "#0e7490" : "#b45309", { transparent:true,opacity:.35,depthWrite:false }));
     mesh.name = name;
     mesh.userData = { layer:"pathways",kind:"pathway",deviceType:kind,name,network:path.network,
       routeKind:"shaft",routePoints,servedFloorIds:[...new Set(routePoints.map((p)=>p.floorId))],
+      shaftId:path.id,assignmentBasis:path.inferred?"Inferred grouping — confirm in the project":"Project shaft identity",
       ...(wifi?{variant:"current"}:{}),
       floors:path.floors.map((f)=>f.name||f.id).join(" → "),
       positionM:`x ${path.x.toFixed(2)}, z ${path.z.toFixed(2)}`, estimated:Boolean(path.estimated),
-      routeStatus:path.estimated ? "Estimated route — confirm shaft and heights" : "As-designed cable route",
+      routeStatus:path.inferred ? "Unconfirmed shaft group; not a surveyed physical shaft" : path.estimated ? "Estimated route — confirm shaft and heights" : "As-designed cable route",
       symbolNote:"Schematic shaft-location marker; not measured shaft dimensions", cableCount:path.cables.length };
     const floorGroup = root.children.find((g)=>g.userData.floorId===bottom.id);
     floorGroup.add(mesh);
     for (const floor of path.floors) {
       const marker = new THREE.Mesh(new THREE.CylinderGeometry(.4,.4,.07,24),material(wifi ? "#0e7490" : "#b45309"));
-      marker.position.set(path.x,floor.elevation+.08,path.z);
+      const entry=path.entries.find(e=>e.floorId===floor.id)||routePoints.find(p=>p.floorId===floor.id);
+      marker.position.set(entry.x,floor.elevation+.08,entry.z);
       marker.name = `${name} · ${floor.name||floor.id}`;
       marker.userData = { layer:"pathways",kind:"pathway",deviceType:wifi ? "wifi-floor-entry" : "rf-floor-entry",
         name:marker.name,floorId:floor.id,network:path.network,shaft:name,
+        shaftId:path.id,assignmentBasis:mesh.userData.assignmentBasis,
         ...(wifi?{variant:"current"}:{}),
-        positionM:`x ${path.x.toFixed(2)}, z ${path.z.toFixed(2)}`,estimated:Boolean(path.estimated),
+        positionM:`x ${entry.x.toFixed(2)}, z ${entry.z.toFixed(2)}`,estimated:Boolean(path.estimated),
         symbolNote:"Shaft location on this floor; opening dimensions not surveyed" };
       root.children.find((g)=>g.userData.floorId===floor.id).add(marker);
     }
