@@ -80,7 +80,7 @@ export function startViewer(container = document.getElementById("viewer")) {
     labelMode: "type", labelSize: 1, labelAntennas: true, labelWifi: true, labelRacks: true, labelPassive: true, labelBts: true, labelRisers: true, labelCables: false, labelSprites: [],
     compare: false, compareRight: null, sideTitles: [], areaDisplay: "m", editing: null, collapsed: new Set(),
     closed:new Set(),routes:[],surface:"smooth",colouring:"project",
-    equipmentObjects:[],equipmentSprites:[],symbolTextures:new Map(),showSymbols:true,symbolSize:42,powerMatchIds:new Set(),
+    equipmentObjects:[],equipmentSprites:[],symbolTextures:new Map(),showSymbols:true,symbolSize:26,powerMatchIds:new Set(),
     powerFilter:{metric:"eirpDbm",carrier:"",sector:"all",operator:"all",low:"",high:""},powerHighlights:true };
   const network = () => state.root?.userData.network === "wifi" ? "wifi" : "cellular";
   const words = () => vocabulary(network());
@@ -269,7 +269,7 @@ export function startViewer(container = document.getElementById("viewer")) {
       const x = (projected.x + 1) * rect.width / 2, y = (1 - projected.y) * rect.height / 2;
       // the label's screen box (a label drawn above its point has its centre below it: sprite.center)
       const base = data.kind==="equipment"&&!data.wifi&&data.deviceType!=="rack"&&state.showSymbols
-        ? -(state.symbolSize*(object===selected?1.4:1)/2+8)/height : (sprite.userData.baseCy ??= sprite.center.y);
+        ? -(state.symbolSize*(object===selected?1.25:1)/2+6)/height : (sprite.userData.baseCy ??= sprite.center.y);
       const boxAt = (cy) => ({ x1: x - width / 2, x2: x + width / 2, y1: y - (1 - cy) * height, y2: y + cy * height });
       const collides = (box) => occupied.some((b) => box.x1 < b.x2 + 5 && box.x2 + 5 > b.x1 && box.y1 < b.y2 + 3 && box.y2 + 3 > b.y1);
       // Wi-Fi labels (APs, racks, Ethernet lengths) are few and all wanted: one that would overlap another is
@@ -317,7 +317,7 @@ export function startViewer(container = document.getElementById("viewer")) {
       const projected=world.clone().project(camera);
       sprite.visible=projected.z>-1&&projected.z<1;
       const px=camera.position.distanceTo(world)*2*Math.tan(THREE.MathUtils.degToRad(camera.fov/2))/Math.max(1,height);
-      const diameter=state.symbolSize*(selected?1.4:matched?1.15:1);
+      const diameter=state.symbolSize*(selected?1.25:matched?1.1:1);
       sprite.scale.set(px*diameter,px*diameter,1);sprite.renderOrder=selected?110:matched?105:90;
     }
   }

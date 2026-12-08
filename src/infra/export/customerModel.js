@@ -440,7 +440,13 @@ export function buildCustomerModel(plan, { name = "Building", snapshotKey = null
     inferredGroups:cellularOn?shaftResult.paths.filter(p=>p.network==="cellular"&&p.inferred).length:0,
     ambiguousRoutes:verticalRoutes.filter(r=>r.issues?.some(i=>i.includes("changes floor"))).length};
   // Identity comes from project risers, never the number of vertical segments.
-  for (const path of shaftResult.paths.filter(p=>p.network==="wifi"?wifiOn:cellularOn)) {
+  // Once a project has declared shaft identities, inferred groupings remain
+  // diagnostics only. Legacy projects with no identities still get their
+  // suggestions rendered so they can be reviewed and assigned.
+  const hasDeclaredCellularShaft = shaftResult.paths.some((p) => p.network === "cellular" && !p.inferred);
+  for (const path of shaftResult.paths.filter(p =>
+    (p.network === "wifi" ? wifiOn : cellularOn) &&
+    (p.network !== "cellular" || !hasDeclaredCellularShaft || !p.inferred))) {
     if (!path.floors.length) continue;
     const wifi = path.network === "wifi", kind = wifi ? "wifi-riser-path" : "rf-shaft-path";
     const name = `${path.name}${path.inferred ? " (inferred)" : ""}`;
