@@ -440,7 +440,7 @@ export function buildCustomerModel(plan, { name = "Building", snapshotKey = null
   for (const path of shaftResult.paths.filter(p=>p.network==="wifi"?wifiOn:cellularOn)) {
     if (!path.floors.length) continue;
     const wifi = path.network === "wifi", kind = wifi ? "wifi-riser-path" : "rf-shaft-path";
-    const name = wifi ? `Wi-Fi riser · ${path.name}` : `${path.name}${path.inferred ? " (inferred)" : " · DAS feeder shaft"}`;
+    const name = `${path.name}${path.inferred ? " (inferred)" : ""}`;
     const bottom = path.floors[0];
     const routePoints = path.routePoints;
     const curve = new THREE.CatmullRomCurve3(routePoints.map((p) => new THREE.Vector3(p.x,p.y,p.z)));

@@ -115,6 +115,16 @@ test("confirmed identities survive shifts, overlapping coordinates and custom na
   );
 });
 
+test("viewer uses the saved shaft name exactly and adds floor names only to entry markers",()=>{
+  const plan={floors,sources:entries([0]).map(e=>({...e,shaftId:"shaft-west",shaftName:"Shaft West"})),rooms:[],cellular:{cables:[]}};
+  const {group}=buildCustomerModel(plan,{network:"cellular"});
+  const paths=[],markers=[];
+  group.traverse(o=>{if(o.userData.routeKind==="shaft")paths.push(o);if(o.userData.deviceType==="rf-floor-entry")markers.push(o);});
+  assert.deepEqual(paths.map(o=>o.name),["Shaft West"]);
+  assert.ok(markers.every(o=>o.name===`Shaft West · ${floors.find(f=>f.id===o.userData.floorId).name}`));
+  assert.ok(paths.every(o=>o.userData.assignmentBasis==="Project shaft identity"));
+});
+
 test("estimated vertical feeder segments never manufacture shaft identities", () => {
   const points = [
     { x: 1, y: 2, z: 1, floorId: "f0" },
