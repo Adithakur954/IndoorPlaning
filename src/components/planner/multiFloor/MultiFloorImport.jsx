@@ -1,8 +1,7 @@
 // Import several floor drawings (pictures, PDF pages) as a building in one go:
-// Select files -> Configure -> Reconstruct -> Calibrate -> Review -> Align -> Import.
-// The model reads each drawing first (it finds the scale itself when sizes are
-// printed on it); a drawing without a scale is then calibrated by A-B / C-D on
-// the drawing, and the model runs again with that scale before the review.
+// Drawings and destination -> Dimensions and review -> Confirm import.
+// Set dimensions before reconstruction; processing and results share one screen.
+// Alignment is optional, and final confirmation replaces per-drawing approval.
 //
 // Everything stays in this dialog until Import: drafts, pictures and scales are
 // batch state, not plan state. Import is one plan change (one Undo); closing the
@@ -23,15 +22,13 @@ import {
 import { ACCEPT, LIMITS, isPdf, parsePageRange, raster, readPictureFile, screenFiles } from "../../../services/drawingFiles.js";
 import CalibrateStage from "./CalibrateStage.jsx";
 import { AlignStage, ImportStage, ReviewStage } from "./ReviewStages.jsx";
+import DestinationStage from "./DestinationStage.jsx";
+import {defaultImportDestination,importRowAction,importRowReady} from "../../../utils/floorImportFlow.js";
 
 export const STAGES = [
-  ["files", "Select files"],
-  ["configure", "Configure"],
-  ["process", "Reconstruct"],
-  ["calibrate", "Calibrate"],
-  ["review", "Review"],
-  ["align", "Align"],
-  ["import", "Import"],
+  ["files", "Drawings and destination"],
+  ["review", "Dimensions and review"],
+  ["import", "Confirm import"],
 ];
 
 const STATUS_VARIANT = {
@@ -56,8 +53,8 @@ export class ImportStageBoundary extends React.Component {
   render(){
     if(this.state.error)return <div role="alert" className="grid gap-2 p-4">
       <strong>This import step could not be displayed.</strong>
-      <p>Your drawings remain in this import. Return to Configure and open the step again; a full page refresh is not needed.</p>
-      <Button onClick={this.props.onReturn}>Return to Configure</Button>
+      <p>Your drawings remain in this import. Return to drawings and open the step again; a full page refresh is not needed.</p>
+      <Button onClick={this.props.onReturn}>Return to drawings</Button>
     </div>;
     return this.props.children;
   }
@@ -65,12 +62,17 @@ export class ImportStageBoundary extends React.Component {
 
 export default function MultiFloorImport({ open = true, plan, workspace = "wifi", onApply, onClose, initialFiles = null }) {
   const [stage, setStage] = useState("files");
+  const stepRoot=useRef(null);
+  useEffect(()=>{stepRoot.current?.closest("dialog")?.querySelector("[data-dialog-content]")?.scrollTo({top:0});},[stage]);
   const [files, setFiles] = useState([]); // { key, file, name, kind, status, error, upload, pages: [{ page, selected, thumbUrl }], pixelWidth, pixelHeight, thumbUrl }
   const [rows, setRows] = useState([]);
-  const [settings, setSettings] = useState(DEFAULT_LEVELS);
+  const settings = DEFAULT_LEVELS;
   const [paused, setPaused] = useState(false);
   const [current, setCurrent] = useState(null);
   const [notice, setNotice] = useState("");
+  const [editingKey,setEditingKey]=useState(null);
+  const [alignmentOpen,setAlignmentOpen]=useState(false);
+  const selectionVersion=useRef("");
   const [dragOver, setDragOver] = useState(false);
   const batchId = useMemo(() => `b${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`, []);
   const rowsRef = useRef(rows);
@@ -148,9 +150,9 @@ export default function MultiFloorImport({ open = true, plan, workspace = "wifi"
         });
       }
     }
-    const ordered = suggestTargets(dedupeNames(orderFloors(made), plan), plan);
+    const ordered = suggestTargets(dedupeNames(orderFloors(made), plan), plan).map((row,i)=>defaultImportDestination(row,plan,i));
     setRows(ordered);
-    setStage("configure");
+
     // other PDF pages are opened as drawings of their own (their size and calibration preview)
     for (const r of ordered.filter((x) => x.status === "reading" && !x.pageUpload)) {
       try {
@@ -162,11 +164,19 @@ export default function MultiFloorImport({ open = true, plan, workspace = "wifi"
       }
     }
   };
+  useEffect(()=>{
+    if(stage!=="files"||files.some(f=>["reading","uploading"].includes(f.status)))return;
+    const version=JSON.stringify(files.map(f=>[f.key,f.status,f.pages?.filter(p=>p.selected).map(p=>p.page)]));
+    if(selectionVersion.current===version)return;
+    selectionVersion.current=version;
+    makeRows();
+  },[files,stage]); // eslint-disable-line react-hooks/exhaustive-deps
   const statusUpdate = (r) => ({ ...r, status: r.status === "reading" ? (drawingSize(r) ? "calibrated" : "calibration-required") : statusAfterCalibration(r) });
 
   // ---- rotation: the drawing's pixels change, so its scale is asked for again ---------------------------------------
   const setRotation = async (r, rotate) => {
-    const reset = { rotate, calibration: { status: "uncalibrated", source: null, xPxPerM: null, yPxPerM: null }, calibrationDraft:null,calibrationPending:false,draft: null, image: null, review: "pending" };
+    if(BUSY.has(r.status)||r.queued){setNotice("Wait for this drawing to finish processing before rotating it.");return;}
+    const reset = { rotate, workerId:null,queued:false,detected:null,printed:null,calibration: { status: "uncalibrated", source: null, xPxPerM: null, yPxPerM: null }, calibrationDraft:null,calibrationPending:false,draft: null, image: null, review: "pending" };
     previews.current.delete(r.key);
     if (r.fileType === "pdf") {
       patch(r.key, { ...reset, status: "reading" });
@@ -289,7 +299,7 @@ export default function MultiFloorImport({ open = true, plan, workspace = "wifi"
         ...(suggestedCalibration?{calibration:suggestedCalibration}:{}),
       }));
     } catch (err) {
-      if(err.cancelled)patch(r.key,{status:"cancelled"});else finish({status:"failed",error:err.message});
+      if(err.cancelled)patch(r.key,cur=>cur.status==="skipped"?{}:{status:"cancelled"});else finish({status:"failed",error:err.message});
     } finally {
       controllers.current.delete(r.key);
     }
@@ -332,46 +342,37 @@ export default function MultiFloorImport({ open = true, plan, workspace = "wifi"
   };
 
   // ---- stages ------------------------------------------------------------------------------------------------------
-  const active = rows.filter((r) => !["skipped", "cancelled"].includes(r.status));
-  const imageOnly = active.length > 0 && active.every((r) => r.importMode === "image");
-  const stages = STAGES.filter(([id]) => !(imageOnly && (id === "process" || id === "review")));
-  const at = stages.findIndex(([id]) => id === stage);
-  const aligned = useMemo(
-    () => rows.map((r) => (r.draft || r.image ? { ...r, ...moveDraft(r.draft || {}, r.image, r.alignment) } : r)),
-    [rows],
-  );
-  const issues = useMemo(() => batchIssues(rows, settings, plan), [rows, settings, plan]);
-  const progress = batchProgress(rows);
-  const go = (id) => {
-    if (id === "process") {
-      // Reconstruction reads every drawing, with or without a scale.
-      setRows((list) => list.map((r) => (
-        r.importMode !== "image" && r.status === "calibration-required" && !r.detected && r.review !== "rejected"
-          ? { ...r, status: "waiting", queued: true } : r)));
+  const stages=STAGES;
+  const at=stages.findIndex(([id])=>id===stage);
+  const aligned=useMemo(()=>rows.map(r=>r.draft||r.image?{...r,...moveDraft(r.draft||{},r.image,r.alignment)}:r),[rows]);
+  const issues=useMemo(()=>batchIssues(rows,settings,plan),[rows,settings,plan]);
+  const progress=batchProgress(rows);
+  const selectedFiles=files.filter(f=>f.status==="ready").reduce((n,f)=>n+f.pages.filter(p=>p.selected).length,0);
+  const destinationErrors=issues.filter(i=>i.level==="error"&&!/scale|calibrate|engineering/.test(i.text));
+  const candidates=rows.filter(r=>!["skipped","cancelled","imported"].includes(r.status)&&r.review!=="rejected");
+  const blocked=candidates.find(r=>r.key===editingKey||!importRowReady(r));
+  const next=()=>{
+    setNotice("");
+    if(stage==="files"){
+      if(!rows.length||destinationErrors.length)return;
+      setCurrent(rows[0].key);setStage("review");return;
     }
-    setStage(id);
+    if(blocked){
+      setCurrent(blocked.key);
+      if(importRowAction(blocked)==="Set dimensions")setEditingKey(blocked.key);
+      setNotice(`${blocked.name}: ${blocked.key===editingKey?"apply dimensions and process":importRowAction(blocked).toLowerCase()}. Complete this floor or explicitly exclude it before continuing.`);
+      return;
+    }
+    if(!candidates.length){setNotice("No drawings are ready. Add or restore a drawing before continuing.");return;}
+    setRows(list=>list.map(r=>candidates.some(c=>c.key===r.key)?{...r,review:"approved",status:"ready"}:r));
+    setStage("import");
   };
-  // after Configure, a drawing that has its scale and no result yet is read (again) at once:
-  // a scale set in Calibrate runs the model again with it
-  useEffect(() => {
-    if (["files", "configure"].includes(stage)) return;
-    const keys = rows.filter((r) => r.status === "calibrated" && !r.queued && !r.image && r.review !== "rejected").map((r) => r.key);
-    if (keys.length) queue(keys);
-  }, [rows, stage]); // eslint-disable-line react-hooks/exhaustive-deps
-  const selectedFiles = files.filter((f) => f.status === "ready").reduce((n, f) => n + f.pages.filter((p) => p.selected).length, 0);
-  const canNext = {
-    files: selectedFiles > 0 && !files.some((f) => ["reading", "uploading"].includes(f.status)),
-    configure: rows.length > 0 && !issues.some((i) => i.level === "error" && !/scale|calibrate|engineering/.test(i.text)),
-    calibrate: true,
-    process: true,
-    review: true,
-    align: true,
-  };
-  const next = async () => {
-    if (stage === "files") return makeRows();
-    const following = stages[at + 1]?.[0];
-    if (following) go(following);
-  };
+  const go=(id)=>{if(id==="import"||id==="review"&&stage==="files"){next();return;}setNotice("");setStage(id);};
+  useEffect(()=>{
+    if(stage!=="review")return;
+    const keys=rows.filter(r=>r.status==="calibrated"&&!r.queued&&!r.image&&r.review!=="rejected").map(r=>r.key);
+    if(keys.length)queue(keys);
+  },[rows,stage]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const apply = () => {
     const result = onApply?.(aligned, settings, batchId);
@@ -389,8 +390,8 @@ export default function MultiFloorImport({ open = true, plan, workspace = "wifi"
       <Button variant="ghost" onClick={close}>Cancel</Button>
       {at > 0 && <Button onClick={() => setStage(stages[at - 1][0])}>Back</Button>}
       {stage !== "import" ? (
-        <Button variant="primary" disabled={!canNext[stage]} onClick={next} data-next-stage>
-          Next: {stages[at + 1]?.[1]}
+        <Button variant="primary" disabled={stage==="files"&&(!selectedFiles||rows.length!==selectedFiles||files.some(f=>["reading","uploading"].includes(f.status))||destinationErrors.length>0)} onClick={next} data-next-stage>
+          {stage==="files"?"Set dimensions and review":blocked?importRowAction(blocked)==="Processing"?"Processing drawings…":`Complete ${blocked.name}`:"Review import"}
         </Button>
       ) : null}
     </>
@@ -405,12 +406,13 @@ export default function MultiFloorImport({ open = true, plan, workspace = "wifi"
       className="w-[min(1240px,calc(100vw-2rem))]"
       footer={footer}
     >
+      <div ref={stepRoot}>
       <nav aria-label="Import steps" className="mb-3 flex flex-wrap items-center gap-1">
         {stages.map(([id, label], i) => (
           <button
             key={id}
             type="button"
-            disabled={i > at && !(rows.length && i <= stages.length)}
+            disabled={id!=="files"&&!rows.length}
             onClick={() => (rows.length || id === "files" ? go(id) : null)}
             aria-current={id === stage ? "step" : undefined}
             className={`rounded-full border px-2.5 py-0.5 text-ui-xs font-semibold ${id === stage ? "border-primary bg-primary text-white" : i < at ? "border-border-soft bg-success-soft text-success" : "border-border bg-panel text-text-secondary"} disabled:opacity-50`}
@@ -421,7 +423,7 @@ export default function MultiFloorImport({ open = true, plan, workspace = "wifi"
       </nav>
       {notice && <p className="m-0 mb-2 rounded-control bg-warning-soft px-2 py-1 text-ui-sm text-warning-strong">{notice}</p>}
 
-      <ImportStageBoundary key={stage} onReturn={()=>setStage("configure")}>
+      <ImportStageBoundary key={stage} onReturn={()=>setStage("files")}>
       {stage === "files" && (
         <FilesStage
           files={files} dragOver={dragOver} setDragOver={setDragOver} addFiles={addFiles}
@@ -437,25 +439,22 @@ export default function MultiFloorImport({ open = true, plan, workspace = "wifi"
           }}
         />
       )}
-      {stage === "configure" && (
-        <ConfigureStage plan={plan} rows={rows} setRows={setRows} patch={patch} settings={settings} setSettings={setSettings}
-          floorsByRow={floorsByRow} issues={issues} setRotation={setRotation} workspace={workspace} />
-      )}
-      {stage === "calibrate" && (
-        <CalibrateStage rows={rows} setRows={setRows} patch={patch} current={current} setCurrent={setCurrent} previewOf={previewOf}
-          created={created} />
-      )}
-      {(stage === "process" || stage === "review") && (
-        <ReviewStage phase={stage} rows={rows} setRows={setRows} patch={patch} current={current} setCurrent={setCurrent} paused={paused} setPaused={setPaused}
-          queue={queue} cancel={cancel} retry={retry} progress={progress} floorsByRow={floorsByRow} onRecalibrate={(key) => { setCurrent(key); setStage("calibrate"); }} />
-      )}
-      {stage === "align" && (
-        <AlignStage plan={plan} rows={rows} aligned={aligned} patch={patch} current={current} setCurrent={setCurrent} />
-      )}
+      {stage==="files"&&rows.length>0&&<DestinationStage plan={plan} rows={rows} patch={patch} settings={settings} setRotation={setRotation} issues={issues} floorsByRow={floorsByRow}/>}
+      {stage==="review"&&<>
+        <ReviewStage simple phase="review" rows={rows} setRows={setRows} patch={patch} current={current} setCurrent={key=>{setCurrent(key);setEditingKey(null);}}
+          paused={paused} setPaused={setPaused} queue={queue} cancel={cancel} retry={retry} progress={progress} floorsByRow={floorsByRow}
+          editingKey={editingKey} onRecalibrate={key=>{setCurrent(key);setEditingKey(key);}}
+          renderCalibration={row=><CalibrateStage embedded rows={[row]} setRows={setRows} patch={patch} current={row.key} setCurrent={setCurrent} previewOf={previewOf} created={created} onApplied={()=>setEditingKey(null)}/>}/>
+        {rows.some(r=>r.image)&&<details open={alignmentOpen} onToggle={e=>setAlignmentOpen(e.currentTarget.open)}>
+          <summary className="cursor-pointer">Optional: align this drawing to another floor</summary>
+          {alignmentOpen&&<AlignStage plan={plan} rows={rows} aligned={aligned} patch={patch} current={current} setCurrent={setCurrent}/>}
+        </details>}
+      </>}
       {stage === "import" && (
-        <ImportStage plan={plan} rows={aligned} settings={settings} issues={issues} onImport={apply} />
+        <ImportStage simple plan={plan} rows={aligned} settings={settings} issues={issues} onImport={apply} />
       )}
       </ImportStageBoundary>
+      </div>
     </Dialog>
   );
 }

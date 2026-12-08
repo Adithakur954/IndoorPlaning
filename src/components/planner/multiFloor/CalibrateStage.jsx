@@ -14,13 +14,14 @@ import { CalibrationBadge, StatusBadge, Thumb } from "./MultiFloorImport.jsx";
 const KEYS = ["A", "B", "C", "D"];
 const COLOURS = { A: "#0d7662", B: "#0d7662", C: "#a66112", D: "#a66112" };
 
-export default function CalibrateStage({ rows, setRows, patch, current, setCurrent, previewOf, created }) {
+export default function CalibrateStage({ rows, setRows, patch, current, setCurrent, previewOf, created,embedded=false,onApplied }) {
   const usable = rows.filter((r) => !["skipped", "cancelled"].includes(r.status));
   const row = usable.find((r) => r.key === current) || usable[0];
   useEffect(() => {
     if (row && row.key !== current) setCurrent(row.key);
   }, [row?.key]); // eslint-disable-line react-hooks/exhaustive-deps
   if (!row) return <p className="text-ui-sm text-text-secondary">No drawings to calibrate.</p>;
+  if(embedded)return <Calibrator key={`${row.key}:${row.rotate}:${row.pixelWidth}`} row={row} rows={rows} setRows={setRows} patch={patch} previewOf={previewOf} created={created} embedded onApplied={onApplied}/>;
   return (
     <div className="grid min-h-[60vh] grid-cols-[230px_1fr] gap-3">
       <ul className="m-0 grid max-h-[64vh] list-none content-start gap-1 overflow-y-auto p-0" aria-label="Drawings to calibrate">
@@ -42,7 +43,7 @@ export default function CalibrateStage({ rows, setRows, patch, current, setCurre
   );
 }
 
-function Calibrator({ row, rows, setRows, patch, previewOf, created }) {
+function Calibrator({ row, rows, setRows, patch, previewOf, created,embedded=false,onApplied }) {
   const unit = useMeasurementUnit();
   const [preview, setPreview] = useState(null);
   const [error, setError] = useState("");
@@ -93,13 +94,15 @@ function Calibrator({ row, rows, setRows, patch, previewOf, created }) {
     if (!c) return setError(notStretched ? "Place A-B and type its real length." : "Place A-B across and C-D up-down, and type both real lengths.");
     setError("");
     patch(row.key, cur=>applyDrawingCalibration(cur,{...c,status,points:pts,lengths}));
-    setNote("Scale applied. Reconstruction will use these lengths; approve it after the updated reading finishes.");
+    setNote(embedded?"Dimensions saved. Processing the drawing; the result will appear here.":"Scale applied. Reconstruction will use these lengths; approve it after the updated reading finishes.");
+    onApplied?.();
   };
   const applyTyped = () => {
     const k = scaleFromSize(row, metres(typed.w), metres(typed.h));
     if (!k) return setError("Type the sheet width (and height) in " + unit + ".");
     setError("");
     patch(row.key,cur=>applyDrawingCalibration(cur,{status:typed.checked?"verified":"estimated",source:typed.checked?"sheet size checked by you":"typed sheet size",...k}));
+    onApplied?.();
   };
   // A-B / C-D on sizes printed on the drawing (original pixels, k: preview pixels per original pixel)
   function placePrinted(lines, k) { // eslint-disable-line no-inner-declarations
@@ -142,13 +145,13 @@ function Calibrator({ row, rows, setRows, patch, previewOf, created }) {
 
   return (
     <div className="grid content-start gap-2">
-      <div className="flex flex-wrap items-center gap-2">
+      {!embedded&&<div className="flex flex-wrap items-center gap-2">
         <strong className="text-ui-base">{row.name}</strong>
         <span className="text-ui-xs text-text-secondary">{row.fileName}{row.pageCount > 1 ? `, page ${row.page + 1}` : ""} · {row.pixelWidth} × {row.pixelHeight} px</span>
         <CalibrationBadge calibration={row.calibration} />
         <StatusBadge status={row.status} />
         {size && <span className="text-ui-xs text-text-secondary">Sheet {formatLength(size.widthM, unit)} × {formatLength(size.heightM, unit)}{row.calibration?.stretchPct > 1 ? ` · stretched ${row.calibration.stretchPct.toFixed(1)} %, corrected` : ""}</span>}
-      </div>
+      </div>}
       {row.detected && !row.draft && row.status !== "reconstructing" && (
         <p className="m-0 rounded-control bg-success-soft px-2 py-1 text-ui-xs text-success" data-detected-before-scale>
           The model has read this drawing: {row.detected.walls} walls, {row.detected.rooms} rooms, {row.detected.openings} doors / windows.
@@ -192,11 +195,12 @@ function Calibrator({ row, rows, setRows, patch, previewOf, created }) {
           <Input className="min-w-24 max-w-24" type="number" step="0.01" disabled={notStretched} value={lengths.cd} onChange={(e) => setLengths((l) => ({ ...l, cd: e.target.value }))} aria-label="Length C-D" />
         </label>
         <label className="flex items-center gap-1 pb-1 text-ui-xs"><Checkbox checked={notStretched} onChange={(e) => setNotStretched(e.target.checked)} /> not stretched (A-B only)</label>
-        <Button size="sm" variant="primary" disabled={!previewReady} onClick={() => applyPoints("verified")} data-apply-points>Use as verified scale</Button>
+        <Button size="sm" variant="primary" disabled={!previewReady} onClick={() => applyPoints("verified")} data-apply-points>{embedded?"Apply dimensions and process":"Use as verified scale"}</Button>
         <Button size="sm" onClick={() => setPts({})}>Clear points</Button>
         <Button size="sm" disabled={!previewReady || ["uploading","reconstructing","reading"].includes(row.status)} onClick={readPrinted} loading={Boolean(busy)} title="The worker reads dimension text on the drawing (OCR)">Read printed sizes</Button>
         {two && <span className="pb-1 text-ui-xs text-text-secondary">{two.stretchPct > 1 ? `Stretched by ${two.stretchPct.toFixed(1)} %: corrected.` : "Not stretched."}</span>}
       </div>
+      <details open={!embedded}><summary className="cursor-pointer text-ui-sm">Alternative: use the whole drawing size</summary>
       <div className="flex flex-wrap items-end gap-2 rounded-control bg-app p-2">
         <span className="pb-1 text-ui-xs font-semibold text-text-secondary">Or the whole sheet:</span>
         <label className="grid gap-0.5 text-ui-xs font-semibold text-text-secondary">Width ({unit})
@@ -206,7 +210,7 @@ function Calibrator({ row, rows, setRows, patch, previewOf, created }) {
           <Input className="min-w-24 max-w-24" type="number" step="0.1" value={typed.h} onChange={(e) => setTyped((t) => ({ ...t, h: e.target.value }))} aria-label="Sheet height" />
         </label>
         <label className="flex items-center gap-1 pb-1 text-ui-xs"><Checkbox checked={typed.checked} onChange={(e) => setTyped((t) => ({ ...t, checked: e.target.checked }))} /> I checked this size on the drawing</label>
-        <Button size="sm" onClick={applyTyped} data-apply-size>Use size</Button>
+        <Button size="sm" onClick={applyTyped} data-apply-size>{embedded?"Apply sheet size and process":"Use size"}</Button>
         {row.calibration?.status === "suggested" && (
           <Button size="sm" variant="primary" onClick={() => patch(row.key, (cur) => ({ calibration: { ...cur.calibration, status: "verified", source: `${cur.calibration.source}, checked by you` } }))}>Confirm suggested scale</Button>
         )}
@@ -216,6 +220,7 @@ function Calibrator({ row, rows, setRows, patch, previewOf, created }) {
           </Button>
         )}
       </div>
+      </details>
       {busy && <p className="m-0 text-ui-xs text-text-secondary">{busy}</p>}
       {note && <p className="m-0 text-ui-xs text-text-secondary">{note}</p>}
       {error && <p className="m-0 text-ui-xs text-error-strong" role="alert">{error}</p>}

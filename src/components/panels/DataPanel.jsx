@@ -4,7 +4,6 @@ import { INDOOR_LOG_KPIS } from "../../utils/indoorLogKpis.js";
 import { num } from "../../utils/number.js";
 import WifiThresholdBands from "../planner/WifiThresholdBands.jsx";
 import LogManager from "../planner/LogManager.jsx";
-import FloorplanImport from "../planner/FloorplanImport.jsx";
 import { formatArea, useMeasurementUnit } from "../../utils/measurementUnits.jsx";
 import { rsrpLogCarrier } from "../../utils/logOverlay.js";
 import { carrierLabel } from "../../infra/cellular/bands.js";
@@ -59,19 +58,6 @@ export default function DataPanel({
   return (
     <div className="panel-grid">
       <MultiFloorEntry openFloorBatch={openFloorBatch} />
-      <FloorplanImport
-        openFloorBatch={openFloorBatch}
-        workspace={workspace}
-        onBusyChange={onFloorplanBusy}
-        onFinished={onFloorplanFinished}
-        plan={plan}
-        floorId={floorId}
-        mutate={mutate}
-        setMessage={setMessage}
-        setTab={setTab}
-        hideImage={() => setHiddenLayers?.((l) => (l.includes("image") ? l : [...l, "image"]))}
-        showImage={() => setHiddenLayers?.((l) => l.filter((x) => x !== "image"))}
-      />
       <section className="panel">
         <h2>Building plans</h2>
         <p>
@@ -446,18 +432,17 @@ function MultiFloorEntry({ openFloorBatch }) {
       }}
       data-multi-floor-entry
     >
-      <h2>Building from floor drawings</h2>
+      <h2>Import floor drawings</h2>
       <p className="m-0 text-ui-sm text-text-secondary">
-        Drop several pictures or PDFs here (or choose them) to make one floor per drawing or PDF page: names and levels
-        are suggested from the file names, each drawing gets its own scale, then you review, align and import them in one step.
+        Choose one drawing or several PDF pages. Select the destination, set dimensions and review, then confirm the import.
       </p>
       <label className="upload">
-        ⇪ Import several floors (PNG / JPG / PDF)
+        ⇪ Import floor drawings (PNG / JPG / PDF)
         <input
           type="file"
           multiple
           accept="image/png,image/jpeg,application/pdf,.pdf"
-          aria-label="Floor drawings for several floors"
+          aria-label="Floor drawings"
           onChange={(e) => {
             if (e.target.files.length) openFloorBatch(e.target.files);
             e.target.value = "";

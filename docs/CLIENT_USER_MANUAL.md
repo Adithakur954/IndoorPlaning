@@ -98,56 +98,22 @@ There are three ways to get a building into the project. Importing a floor-plan 
 | Import building Excel | You have room sizes and positions in a spreadsheet |
 | Draw by hand | You have no drawing, or need small corrections |
 
-### 4.1 Import a floor-plan image
+### 4.1 Import floor drawings
 
-1. Click **Imports & logs** in the sidebar.
+Open **Imports & logs** and choose **Import floor drawings (PNG / JPG / PDF)**, or drop drawings onto the import area. The same flow handles one drawing or several. Each selected picture or PDF page becomes a floor. For PDFs, select the floor-plan pages and leave out cover sheets, schedules and legends.
 
-![The Imports & logs page. The floor-plan importer is at the top; Excel import and network logs are below.](manual-images/imports.png)
+1. **Drawings and destination.** Choose where each drawing belongs: use an empty floor in a new project, **Add above an existing floor**, **Add below an existing floor**, or **Replace an existing floor's plan**. Select the reference floor and check the suggested name. Replacement lists its impact and requires an explicit confirmation. Floor spacing, clear height, rotation and background-only tracing are under optional settings.
+2. **Dimensions and review.** Click A and B at the ends of a known length across the drawing, then C and D on a known length in the other direction. Enter the two real distances and click **Apply dimensions and process**. For example, use 90 m and 40 m only when those are the lengths between the selected endpoints. A single length requires confirmation that the image is not stretched. You can instead open **Alternative: use the whole drawing size**, enter its dimensions, check them and apply.
+   The model runs locally and shows its result on this same screen. Check the walls, rooms and openings against the drawing. Use **Edit dimensions** or **Re-run** to correct a result. For multiple drawings, choose each from the list. Continue opens an unfinished drawing instead of silently leaving it out. To leave one out deliberately, click **Exclude this drawing**; it can be restored before import. Alignment to a reference floor is optional.
+3. **Confirm import.** Check the action for every included drawing, elevations, building preview and the explicit list of excluded drawings. Click **Import N floors**. There is no additional per-floor Approve button.
 
-2. Click **Choose floor plan (PNG / JPG / PDF)** and pick your drawing. Detection starts immediately and runs only on your computer.
-3. Wait for the **Result**. It shows how many walls, rooms and doors/windows were found, and how many items need review.
+Adding above or below leaves existing floors and their planning in place. Several drawings added above the same reference are stacked successively upward; below the same reference they are stacked successively downward. The importer flags elevations that overlap existing floors so you can choose another reference or change spacing.
 
-![Detection result for the sample office: 12 walls, 9 rooms, 16 doors and windows.](manual-images/import_result.png)
+Replacing a plan removes its old rooms, walls, openings, furniture and background. It preserves existing equipment and cables: check their positions against the new plan. Background-only replacement keeps geometry too. Drawings never create Wi-Fi APs or Cellular equipment automatically. One **Undo** reverses the whole import. Closing without importing leaves the project unchanged.
 
-4. Check the overlay. Walls are green when confident, orange when unsure and red when doubtful. Blue marks doors and cyan marks windows. Use **Wall mask** and **Original (straightened)** to compare with the drawing.
-5. Set the scale in the **Scale** section. If the drawing prints enough room sizes, the app finds the scale itself. Otherwise do one of these:
-    - Click one end of a length you know (point A), then the other end (point B), and type the **Real distance between A and B (m)**.
-    - Or type the **real width of the whole image (m)**.
-6. Click **Apply this scale**.
+Reconstructed geometry is approximate. Compare it with the drawing and correct uncertain geometry in the editor before engineering use. The trained model is the standard reconstruction engine; model failures report an error instead of switching methods.
 
-![The Scale section. Here the real image width of 46 m is entered. Detection settings are open below.](manual-images/import_scale.png)
-
-7. Optional: open **Detection settings** to change the **Wall drawing** style or the **Method** (Learned model, Hybrid or Classical), then click **Detect again**.
-8. Leave **Replace what is already on this floor** ticked for a new floor.
-9. Click **Use in the editor**.
-
-The app returns to the Editor with rooms, doors, windows and columns added, and the drawing shown underneath.
-
-![The imported office in the Editor. A message confirms what was added.](manual-images/editor_imported.png)
-
-Image detection gives approximate geometry, not CAD-grade dimensions. Compare the result with the original drawing. Items marked with orange dashes are listed under **To review** in the floor properties.
-
-### 4.1.1 Import several floors at once
-
-Use this when you have one drawing per floor (pictures, or a PDF drawing set).
-
-1. In **Imports & logs**, drop the drawings on **Building from floor drawings**, or click **Import several floors (PNG / JPG / PDF)**. You can also pick several files in **Choose floor plan**. PNG, JPG and PDF files up to 60 MB each are accepted; anything else is refused with the reason.
-2. For a PDF, tick the pages that are floor plans (or type a range such as `2, 4` or `3-6`). Cover sheets, schedules and legends can be left out. Each ticked page becomes one floor.
-3. **Configure.** The names and levels are suggested from the file names (B1, GF, First Floor, Level 3, Floor_02, Terrace…). The rows are listed bottom to top. A drawing whose name gives no level (for example `img_008.png`) is suggested for an existing floor that has no drawing yet, or else as a new floor above the top floor. Check each row:
-    - the **floor name**;
-    - the **target**: a new floor, an existing floor (geometry added to it), *replace background only*, *reconstruct existing floor* (add or replace; replacing needs a ticked confirmation), or *typical floors* (one drawing for a range such as 3–6);
-    - the **elevation**, **floor-to-floor** and **clear height**. Elevations follow the ground floor elevation and spacing at the top; type a value to override it, and tick **split level** for two floors at the same height;
-    - **Reconstruct floor plan** (the standard: the trained U-Net reads walls, rooms, doors and windows), or *Background only* for manual tracing. There is no Quick scan or alternative reconstruction engine in the app.
-    Select several rows to change the mode, the heights or the size of all of them at once.
-4. **Reconstruct.** The model reads every drawing straight away, two at a time. If sizes are printed on the drawing, it takes the scale from them (marked *Suggested*). If not, it shows what it found and the drawing waits for a scale.
-5. **Calibrate** each drawing: click A and B on a length you know and type it, then C and D for the height (or tick *not stretched*), and click **Use as verified scale**. Printed sizes the model found are already placed as A-B / C-D: check them and confirm. You can also type the sheet width and height and tick *I checked this size on the drawing*. As soon as a scale is set, the model runs again with it. Tick other rows and click **Copy to N selected (to check)** to give drawings plotted at the same scale the same scale; they are marked *Suggested* until you check them.
-6. **Review.** Look at each result and click **Approve**, or **Reject**, **Re-run**, **Correct calibration** or **Skip**. **Approve all ready** approves every finished drawing. You can pause, continue or cancel the batch at any time.
-7. **Align** (optional): pick a reference floor and shift or turn the drawing until it lies on it, or click the same lift shaft, stair or corner on both and click **Align from the points**.
-8. **Import.** Check the building preview (floors by elevation, height, area) and click **Import N approved drawings**.
-
-The new floors appear as floor tabs, in 3D and in the Design Plan, each with its own drawing underneath; the editor opens the first new (or updated) floor. One **Undo** removes the whole import. Equipment is never created from drawings: place antennas, splitters and cables on the new floors afterwards. Existing floors, equipment and cables are not moved. Closing the import without importing leaves the project unchanged.
-
-**GPU or CPU.** The model runs on the GPU when the computer has one that works with it. This is checked once, when the app is installed, and used for every import. Under each result the wizard shows how long the reading took and whether the model ran on the GPU or the CPU. To change the choice, open **Settings → Floor-plan model device** and choose **GPU** or **CPU**, or click **Detect again**, for example after installing a new graphics card. You do not need to reinstall.
+**GPU or CPU.** Open **Settings / Floor-plan model device** to choose the model device or detect it again. A compatible GPU accelerates model inference; image preparation and geometry still have CPU work. Loading the first model and processing large drawings can take longer. See the [floor drawing import guide](MULTI_FLOOR_IMAGE_IMPORT.md).
 
 ### 4.2 Import a building from Excel
 

@@ -22,6 +22,8 @@ For image-to-floor reconstruction, see [runtime ownership and implementation rul
 
 Create a project in the intended workspace, import PNG/JPG/PDF drawings or a building workbook, or draw the building manually. Calibrate scale, review reconstructed geometry/materials and align floors. The linked 2D/3D editor and local reconstruction pipeline support both workspaces; a Wi-Fi AP layout and a Cellular RF network are then designed within their respective projects.
 
+Drawing imports use three steps: **Drawings and destination / Dimensions and review / Confirm import**. One or several drawings can be added above/below existing floors or replace a confirmed floor plan. See the [floor drawing import guide](docs/MULTI_FLOOR_IMAGE_IMPORT.md).
+
 ## Wi-Fi workflow
 
 1. Create a Wi-Fi project and import floor drawings (PNG/JPG/PDF), a building workbook, or draw the building manually.

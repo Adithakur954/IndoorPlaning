@@ -8,6 +8,7 @@ import { pointsOf } from "../../../utils/geometry.js";
 import { formatArea, formatLength, useMeasurementUnit } from "../../../utils/measurementUnits.jsx";
 import { fileUrl } from "../../../services/floorplan.js";
 import { CalibrationBadge, StatusBadge, Thumb } from "./MultiFloorImport.jsx";
+import {importDestinationText,importRowAction,importRowReady} from "../../../utils/floorImportFlow.js";
 
 // ---- a drawing and its geometry in metres (SVG) -------------------------------------------------------------------------
 function extentOf(items) {
@@ -100,7 +101,7 @@ function RowList({ rows, current, setCurrent, extra }) {
 }
 
 // ---- 3. Reconstruct (phase "process") and 5. Review (phase "review") -----------------------------------------------------
-export function ReviewStage({ phase = "review", rows, setRows, patch, current, setCurrent, paused, setPaused, queue, cancel, retry, progress, onRecalibrate, floorsByRow }) {
+export function ReviewStage({ phase = "review", rows, setRows, patch, current, setCurrent, paused, setPaused, queue, cancel, retry, progress, onRecalibrate, floorsByRow,simple=false,renderCalibration,editingKey }) {
   const unit = useMeasurementUnit();
   const list = rows;
   const row = list.find((r) => r.key === current) || list[0];
@@ -111,10 +112,12 @@ export function ReviewStage({ phase = "review", rows, setRows, patch, current, s
   const summary = row?.draft ? draftSummary(row.draft) : null;
   const level = row && floorsByRow?.get(row.key);
   const size = row && drawingSize(row);
+  const excludedRow=row&&(["skipped","cancelled"].includes(row.status)||row.review==="rejected");
+  const calibrating=simple&&row&&!excludedRow&&(editingKey===row.key||(!drawingSize(row)&&!BUSY.has(row.status)));
   const approvalReason=!row||row.importMode==="image"?"":row.calibrationPending?"Your scale was saved. The current reading will finish, then reconstruction will run with the new scale.":BUSY.has(row.status)?"Wait for reconstruction to finish before approving.":!row.image||!row.draft?"Apply a valid scale in Calibrate and finish the metric reconstruction before approving.":!engineeringReady(row)&&!row.acceptUnverified?"Verify the scale, or explicitly accept its estimated dimensions.":"";
   return (
     <div className="grid gap-2">
-      <div className="flex flex-wrap items-center gap-1.5 rounded-control bg-app p-1.5" data-queue-bar>
+      {!simple&&<div className="flex flex-wrap items-center gap-1.5 rounded-control bg-app p-1.5" data-queue-bar>
         <div className="h-2 w-40 overflow-hidden rounded-full bg-disabled" role="progressbar" aria-valuenow={Math.round(progress.fraction * 100)} aria-valuemin={0} aria-valuemax={100} aria-label="Batch progress">
           <div className={`h-full bg-primary ${progress.busy ? "animate-pulse" : ""}`} style={{ width: `${Math.max(progress.fraction * 100, progress.busy ? 8 : 0)}%` }} />
         </div>
@@ -125,25 +128,25 @@ export function ReviewStage({ phase = "review", rows, setRows, patch, current, s
         <span className="ml-auto" />
         {phase === "review" && <Button size="sm" onClick={() => approve(rows.filter((r) => r.selected).map((r) => r.key))}>Approve selected</Button>}
         {phase === "review" && <Button size="sm" variant="primary" onClick={() => approve(rows.map((r) => r.key))} data-approve-all>Approve all ready</Button>}
-      </div>
+      </div>}
       {rows.some((r) => r.status === "calibration-required" && r.detected) && (
         <p className="m-0 text-ui-xs text-warning-strong" data-needs-scale>
           {rows.filter((r) => r.status === "calibration-required" && r.detected).map((r) => r.name).join(", ")}: read by the model, but no size is
-          printed on the drawing. Set the scale in the Calibrate step; the model then runs again with it.
+          printed on the drawing. {simple?"Set dimensions here to process the drawing in metres.":"Set the scale in the Calibrate step; the model then runs again with it."}
         </p>
       )}
       {rows.some((r) => r.status === "calibration-required" && !r.detected) && (
         <p className="m-0 text-ui-xs text-text-secondary">
           {rows.filter((r) => r.status === "calibration-required" && !r.detected).map((r) => r.name).join(", ")}: {""}
-          {rows.some((r) => r.status === "calibration-required" && !r.detected && r.importMode === "image") ? "pictures that" : "drawings that"} need a scale (Calibrate step) before they are placed.
+          {simple?"set dimensions on this screen before processing.":`${rows.some((r) => r.status === "calibration-required" && !r.detected && r.importMode === "image") ? "pictures that" : "drawings that"} need a scale (Calibrate step) before they are placed.`}
         </p>
       )}
-      <div className="grid grid-cols-[230px_1fr] gap-3">
-        <RowList rows={list} current={row?.key} setCurrent={setCurrent}
-          extra={(r) => <Checkbox checked={r.selected} onChange={(e) => patch(r.key, { selected: e.target.checked })} aria-label={`Select ${r.name}`} />} />
+      <div className={simple&&list.length===1?"grid gap-3":"grid grid-cols-[230px_1fr] gap-3"}>
+        {(!simple||list.length>1)&&<RowList rows={list} current={row?.key} setCurrent={setCurrent}
+          extra={simple?null:(r) => <Checkbox checked={r.selected} onChange={(e) => patch(r.key, { selected: e.target.checked })} aria-label={`Select ${r.name}`} />} />}
         {row && (
           <div className="grid content-start gap-2" data-review={row.name}>
-            {approvalReason&&<p className="m-0 text-ui-xs text-warning-strong" role="status" data-approval-reason>{approvalReason}</p>}
+            {!calibrating&&!excludedRow&&approvalReason&&<p className="m-0 text-ui-xs text-warning-strong" role="status" data-approval-reason>{simple?approvalReason.replace("before approving","before continuing").replace("in Calibrate","below"):approvalReason}</p>}
             <div className="flex flex-wrap items-center gap-2">
               <strong className="text-ui-base">{row.name}</strong>
               <StatusBadge status={row.status} />
@@ -154,7 +157,8 @@ export function ReviewStage({ phase = "review", rows, setRows, patch, current, s
                 {isIdentity(row.alignment) ? "" : " · aligned"}
               </span>
             </div>
-            {row.image ? (
+            {simple&&<p className="m-0 text-ui-sm font-semibold" data-row-action>{importRowAction(row)}{importRowReady(row)?" — check the drawing, then continue to Confirm import.":""}</p>}
+            {calibrating?renderCalibration?.(row):row.image ? (
               <DrawingView label={`Detected geometry on ${row.name}`} layers={[{ image: row.image, geometry: row.draft, colour: "#0d7662", imageOpacity: 0.85 }]} />
             ) : row.detected && row.workerId ? (
               <figure className="m-0 grid gap-1" data-pixel-result>
@@ -189,16 +193,17 @@ export function ReviewStage({ phase = "review", rows, setRows, patch, current, s
             )}
             {(row.notes || []).slice(0, 6).map((n) => <p key={n} className="m-0 text-ui-xs text-warning-strong">⚠ {n}</p>)}
             <div className="flex flex-wrap items-center gap-1.5">
-              {phase === "review" && <Button size="sm" variant="primary" disabled={!approvable(row)} onClick={() => approve([row.key])} data-approve>Approve</Button>}
-              {phase === "review" && <Button size="sm" onClick={() => patch(row.key, { review: "rejected", status: row.status === "ready" ? "review-required" : row.status })}>Reject</Button>}
-              <Button size="sm" onClick={() => onRecalibrate(row.key)}>{row.status === "calibration-required" ? "Set the scale" : "Correct calibration"}</Button>
+              {simple&&excludedRow&&<Button size="sm" onClick={()=>patch(row.key,{status:drawingSize(row)?"calibrated":"calibration-required",review:"pending",queued:Boolean(drawingSize(row))})}>Restore drawing</Button>}
+              {!simple&&phase === "review" && <Button size="sm" variant="primary" disabled={!approvable(row)} onClick={() => approve([row.key])} data-approve>Approve</Button>}
+              {!simple&&phase === "review" && <Button size="sm" onClick={() => patch(row.key, { review: "rejected", status: row.status === "ready" ? "review-required" : row.status })}>Reject</Button>}
+              {!calibrating&&<Button size="sm" onClick={() => onRecalibrate(row.key)}>{simple?"Edit dimensions":row.status === "calibration-required" ? "Set the scale" : "Correct calibration"}</Button>}
               <Button size="sm" disabled={BUSY.has(row.status)} onClick={() => retry(row.key)}>{row.status === "failed" ? "Retry" : "Re-run"}</Button>
               {BUSY.has(row.status) || row.queued ? <Button size="sm" variant="danger" onClick={() => cancel(row.key)}>Cancel</Button> : null}
-              <Button size="sm" variant="ghost" onClick={() => patch(row.key, { status: "skipped", review: "pending", queued: false })}>Skip</Button>
-              <Select className="min-w-48 max-w-48" value={row.importMode} aria-label={`Import mode of ${row.name}`}
+              <Button size="sm" variant="ghost" onClick={() => {if(BUSY.has(row.status)||row.queued)cancel(row.key);patch(row.key, { status: "skipped", review: "pending", queued: false });}}>{simple?"Exclude this drawing":"Skip"}</Button>
+              {!simple&&<Select className="min-w-48 max-w-48" value={row.importMode} aria-label={`Import mode of ${row.name}`}
                 onChange={(e) => { patch(row.key, { importMode: e.target.value }); retry(row.key); }}>
                 {IMPORT_MODES.map(([id, label]) => <option key={id} value={id}>{label}</option>)}
-              </Select>
+              </Select>}
               {phase === "review" && row.importMode !== "image" && !engineeringReady(row) && drawingSize(row) && (
                 <label className="flex items-center gap-1 text-ui-xs text-warning-strong">
                   <Checkbox checked={row.acceptUnverified} onChange={(e) => patch(row.key, { acceptUnverified: e.target.checked })} />
@@ -347,14 +352,16 @@ export function AlignStage({ plan, rows, aligned, patch, current, setCurrent }) 
 }
 
 // ---- 6. Import -----------------------------------------------------------------------------------------------------------
-export function ImportStage({ plan, rows, settings, issues, onImport }) {
+export function ImportStage({ plan, rows, settings, issues, onImport,simple=false }) {
   const unit = useMeasurementUnit();
   const approved = rows.filter((r) => r.review === "approved" && !["imported", "skipped", "cancelled"].includes(r.status));
-  const preview = useMemo(() => buildingPreview(plan, approved, settings), [plan, approved, settings]);
+  const preview = useMemo(() => buildingPreview(plan, rows.map(r=>r.review==="approved"?r:{...r,status:"skipped"}), settings), [plan, rows, settings]);
   const blocking = issues.filter((i) => i.level === "error" && approved.some((r) => r.key === i.key));
   const left = rows.filter((r) => r.review !== "approved" && !["skipped", "cancelled"].includes(r.status));
+  const excluded=rows.filter(r=>["skipped","cancelled"].includes(r.status)||r.review==="rejected");
   return (
     <div className="grid gap-3" data-building-preview>
+      <div className="grid gap-2" data-import-actions>{approved.map(row=><p key={row.key} className="m-0 rounded-control bg-success-soft p-2 font-semibold">{importDestinationText(row,plan)}</p>)}</div>
       <div className="flex flex-wrap gap-4 rounded-card border border-border-soft bg-app p-2 text-ui-sm">
         <span><strong>{preview.total}</strong> floors ({preview.newFloors} new)</span>
         <span><strong>{preview.basements}</strong> basement{preview.basements === 1 ? "" : "s"}</span>
@@ -362,7 +369,7 @@ export function ImportStage({ plan, rows, settings, issues, onImport }) {
         {preview.footprint && <span>footprint {formatLength(preview.footprint.widthM, unit)} × {formatLength(preview.footprint.depthM, unit)}</span>}
         <span title="From the building outline where there is one, else the sum of the rooms (rooms that overlap are counted twice). A picture alone gives no area.">area {formatArea(preview.areaM2, unit)} on {preview.areaFloors} floor(s) with geometry</span>
       </div>
-      <div className="grid grid-cols-[1fr_320px] gap-3">
+      <div className="grid grid-cols-[1fr_320px] items-start gap-3">
         <table className="w-full border-collapse text-ui-sm">
           <thead>
             <tr className="border-b border-border text-left text-ui-xs text-text-secondary">
@@ -388,9 +395,10 @@ export function ImportStage({ plan, rows, settings, issues, onImport }) {
       {preview.warnings.map((w) => <p key={w} className="m-0 text-ui-xs text-warning-strong">⚠ {w}</p>)}
       {blocking.map((w) => <p key={w.text} className="m-0 text-ui-xs text-error-strong" role="alert">✕ {w.text}</p>)}
       {left.length > 0 && <p className="m-0 text-ui-xs text-text-secondary">Not imported (not approved): {left.map((r) => r.name).join(", ")}.</p>}
+      {excluded.length>0&&<p className="m-0 rounded-control bg-warning-soft p-2" data-excluded-drawings>Excluded from this import: {excluded.map(r=>r.name).join(", ")}.</p>}
       <div className="flex items-center gap-2">
         <Button variant="primary" disabled={!approved.length || blocking.length > 0} onClick={onImport} data-import>
-          Import {approved.length} approved drawing{approved.length === 1 ? "" : "s"}
+          {simple?`Import ${approved.length} floor${approved.length===1?"":"s"}`:<>Import {approved.length} approved drawing{approved.length === 1 ? "" : "s"}</>}
         </Button>
         <span className="text-ui-xs text-text-secondary">One step: Undo takes the whole import back. Existing floors, equipment and cables are not moved.</span>
       </div>

@@ -200,7 +200,7 @@ export function Dialog({
           <AppIcon name="close" size={16} />
         </IconButton>
       </header>
-      <div className="max-h-[calc(88vh-7rem)] overflow-auto p-4">
+        <div className="max-h-[calc(88vh-7rem)] overflow-auto p-4" data-dialog-content>
         {children}
       </div>
       {footer && (

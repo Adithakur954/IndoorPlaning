@@ -13,25 +13,15 @@ and what is not done" before relying on it.
 
 ## Where it is in the app
 
-**Imports & logs → Floor plan image → building**
+**Imports & logs / Import floor drawings (PNG / JPG / PDF)**
 
-1. **Choose floor plan** (PNG / JPG / PDF). Detection starts at once, with no
-   clicks (walls, openings, rooms, columns, markers, text).
-2. **Scale.** Review printed dimensions or mark A?B and C?D with known real lengths in different directions. One length may be used only after confirming the image is not stretched. Detection can run without scale, but applying it requires confirmed metric calibration.
-3. **Detect.** Runs in a background process (the page stays usable). Shows
-   walls, rooms, doors/windows found, how many items are uncertain, an overlay
-   of what was detected (green = confident, orange = unsure, red = doubtful;
-   blue door, cyan window, purple unclear; red circles = wall ends that join
-   nothing), the wall mask, timings and peak RAM, warnings, and the list of
-   assumptions.
-4. **Use in the editor.** Adds the rooms, doors, windows, loose partition
-   walls and columns to the chosen floor (optionally replacing what is on it),
-   sets the wall thickness, and puts the straightened drawing under the plan as
-   the floor image. Items read with low confidence are marked with orange
-   dashes and listed under **To review** (least certain first) in the floor
-   properties; each can be confirmed or corrected with the normal editor tools.
-   **Geometry checks** list invalid outlines, duplicates, openings that do not
-   fit their wall, and rooms that lie off the drawing.
+One drawing and multiple drawings use the same flow:
+
+1. **Drawings and destination:** select files/PDF pages and choose an empty floor, add above/below, or confirm replacement of an existing plan.
+2. **Dimensions and review:** set A-B/C-D reference lengths or a checked whole-drawing size, then apply dimensions and process. Review the model geometry on the same screen; edit dimensions, re-run, explicitly exclude drawings or optionally align floors here.
+3. **Confirm import:** review destinations, elevations and exclusions, then import in one undoable edit. Adding floors preserves existing planning. Replacement retains equipment and cables for position checks.
+
+Dimensions are set before normal reconstruction, avoiding an unnecessary initial unscaled model pass. The same trained model and metric conversion pipeline remain in use. The lower-level worker still supports pixel-only results for inspection, but those cannot be imported as metric geometry. See the [floor drawing import guide](MULTI_FLOOR_IMAGE_IMPORT.md).
 
 Rooms can be marked **receiver grid: excluded** (room properties); they are then
 left out of the prediction map/statistics and of the optimiser's coverage target.

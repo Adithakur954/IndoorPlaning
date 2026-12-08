@@ -12,6 +12,7 @@ import { duplicateFloor } from "./duplicateFloor.js";
 import { stackElevations, elevationIssues } from "./floorElevations.js";
 import { parseFloorName, typicalRange, uniqueName } from "./floorNaming.js";
 import { twoLengthScale } from "./scaleCalibration.js";
+import { relativeImportRows } from "./floorImportFlow.js";
 
 // ---- queue states -------------------------------------------------------------------------------------------
 export const STATUS = {
@@ -158,6 +159,7 @@ export function applyDrawingCalibration(row, calibration) {
 
 /** Never let an old pixel-only reading overwrite calibration entered while it ran. */
 export function finishDrawingReading(row, submittedScale, change) {
+  if(["skipped","cancelled","imported"].includes(row.status))return row;
   if (JSON.stringify(workerScale(row.calibration))!==JSON.stringify(submittedScale)) {
     return {...row,draft:null,image:null,review:"pending",error:null,calibrationPending:false,
       status:drawingSize(row)?"calibrated":"calibration-required",queued:Boolean(drawingSize(row))};
@@ -211,7 +213,7 @@ export function typicalFloors(d) {
 export function batchFloors(drawings, settings, plan) {
   const floors = plan?.floors || [];
   const entries = [];
-  for (const d of drawings.filter(activeRow)) {
+  for (const d of relativeImportRows(drawings,settings,plan).filter(activeRow)) {
     if (d.target === "typical") {
       typicalFloors(d).forEach((t, i) =>
         entries.push({
@@ -234,6 +236,7 @@ export function batchFloors(drawings, settings, plan) {
       });
     }
   }
+  if(drawings.some(d=>["above","below"].includes(d.placement)))entries.sort((a,b)=>(a.elevationM??0)-(b.elevationM??0));
   // A batch with no ground floor and no existing floor of its own (upper floors added later, or
   // pages of a set) stacks on the project's floor whose name gives the nearest level below.
   const context = contextFloor(entries, floors);
@@ -271,6 +274,16 @@ export function batchIssues(drawings, settings, plan) {
     floors.map((f) => ({ ...f, targetFloorId: f.isNew ? null : f.floorId })),
     plan?.floors || [],
   );
+  for(const row of drawings.filter(activeRow)){
+    if(["above","below"].includes(row.placement)){
+      if(!(plan.floors||[]).some(f=>f.id===row.relativeTo))issues.push({level:"error",key:row.key,text:`${row.name}: choose the floor to add ${row.placement}.`});
+      const level=floors.find(f=>f.rowKey===row.key);
+      const collision=(plan.floors||[]).find(f=>Math.abs((Number(f.elevation)||0)-level?.elevationM)<1e-6);
+      if(collision)issues.push({level:"error",key:row.key,text:`${row.name} would overlap ${collision.name}. Choose another reference floor or adjust the floor spacing.`});
+      const other=floors.find(f=>f.rowKey!==row.key&&Math.abs(f.elevationM-level?.elevationM)<1e-6);
+      if(other)issues.push({level:"error",key:row.key,text:`${row.name} and ${other.name} would use the same elevation. Choose another reference floor or adjust the floor spacing.`});
+    }
+  }
   const names = new Map();
   for (const f of plan?.floors || []) names.set(String(f.name).trim().toLowerCase(), "existing");
   for (const f of floors.filter((x) => x.isNew)) {
@@ -395,7 +408,10 @@ export function applyBatchImport(plan, drawings, { settings = {}, newId, now = n
     if (done.has(`${batchId}:${d.key}`)) out.skipped.push(d.key);
     return !done.has(`${batchId}:${d.key}`);
   });
-  const errors = batchIssues(approved, settings, plan).filter((i) => i.level === "error");
+  // Keep excluded positions in relative stacks during validation, matching the preview.
+  const approvedKeys = new Set(approved.map(d=>d.key));
+  const validationRows = drawings.map(d=>approvedKeys.has(d.key)?d:{...d,status:"skipped"});
+  const errors = batchIssues(validationRows, settings, plan).filter((i) => i.level === "error");
   if (errors.length) throw new Error(errors.map((e) => e.text).join(" "));
   // levels as shown in the batch (all its drawings), so leaving one out does not move the others
   const levels = new Map(batchFloors(drawings, settings, plan).map((f) => [f.key, f]));
@@ -436,7 +452,7 @@ export function applyBatchImport(plan, drawings, { settings = {}, newId, now = n
     } else {
       const floorId = d.targetFloorId;
       const floor = plan.floors.find((f) => f.id === floorId);
-      const replace = d.target === "reconstruct" && d.reconstructMode === "replace";
+      const replace = d.target === "reconstruct" && d.reconstructMode === "replace" && d.importMode !== "image";
       const impact = replace ? replacementImpact(next, floorId) : null;
       const g = geometryOn(floorId);
       if (g) next = placeGeometry(next, g, floorId, replace);

@@ -33,12 +33,12 @@ export function buildingPreview(plan, drawings, settings, { minOverlap = 0.5 } =
   const usedExisting = new Set(fromBatch.filter((f) => !f.isNew).map((f) => f.floorId));
   const existing = (plan.floors || []).map((f) => {
     const geometry = { rooms: on(plan.rooms, f.id), interiorWalls: on(plan.interiorWalls, f.id), boundaries: on(plan.boundaries, f.id) };
-    const tallest = Math.max(0, ...geometry.rooms.map((r) => Number(r.height) || 0));
     const pending = fromBatch.find((x) => !x.isNew && x.floorId === f.id);
     const d = pending && byRow.get(pending.rowKey);
     const replaced = d && d.target === "reconstruct" && d.reconstructMode === "replace" && d.draft;
     const added = d && d.draft && d.importMode !== "image" && d.target !== "background";
     const g = replaced ? d.draft : added ? merge(geometry, d.draft) : geometry;
+    const tallest = Math.max(0, ...(g.rooms || []).map((r) => Number(r.height) || 0));
     return {
       id: f.id, name: f.name, elevationM: Number(f.elevation) || 0, clearHeightM: Number(f.clearHeightM) || tallest || null,
       isNew: false, changed: usedExisting.has(f.id), extent: geometryExtent(g), ...floorArea(g), source: pending ? d?.fileName : null,
@@ -64,7 +64,7 @@ export function buildingPreview(plan, drawings, settings, { minOverlap = 0.5 } =
     if (f === reference || !f.changed) continue;
     const overlap = extentOverlap(f.extent, reference.extent);
     if (overlap != null && overlap < minOverlap)
-      warnings.push(`${f.name} overlaps ${reference.name} by ${Math.round(overlap * 100)} % only: align it (Align step) before importing.`);
+      warnings.push(`${f.name} overlaps ${reference.name} by ${Math.round(overlap * 100)} % only: use optional alignment before importing.`);
   }
   const stack = { floors: floors.map((f) => ({ id: f.id || f.key, name: f.name, elevation: f.elevationM })), rooms: [], boundaries: [], interiorWalls: [] };
   for (const issue of floorStackIssues(stack)) warnings.push(issue);

@@ -34,16 +34,18 @@ The model's bounded label cache reuses segmentation only when the processed imag
 
 ## Calibration and navigation correctness
 
-Entering lengths preserves an editable `calibrationDraft` in the batch, including points, both lengths, the stretch choice and typed sheet sizes. **Use as verified scale** applies that draft. Calibration calculations wait for the preview's pixel transform; remounting the screen before its preview resolves must not read a null `previewScale`.
+Entering lengths preserves an editable `calibrationDraft` in the batch, including points, both lengths, the stretch choice and typed sheet sizes. **Apply dimensions and process** applies that draft and queues metric reconstruction. The product uses three steps: Drawings and destination, Dimensions and review, Confirm import. Dimensions are normally supplied before the first reconstruction; the preview and result share the second screen. Calibration calculations wait for the preview's pixel transform; remounting the screen before its preview resolves must not read a null `previewScale`.
 
-When calibration is applied during a running request, it is marked pending. The old request may finish, but its output cannot overwrite the latest scale: `finishDrawingReading` compares the submitted scale with the current one, discards stale geometry and queues a reading with the latest dimensions. Only the matching metric result enters Review. Approve requires completed geometry with a usable scale and either verification or explicit acceptance of estimated dimensions. The acceptance checkbox is not offered when no metric scale exists. Review explains why approval is unavailable.
+When calibration is applied during a running request, it is marked pending. The old request may finish, but its output cannot overwrite the latest scale: `finishDrawingReading` compares the submitted scale with the current one, discards stale geometry and queues a reading with the latest dimensions. Only the matching metric result becomes ready. Continuing requires completed geometry with a usable scale and either verification or explicit acceptance of estimated dimensions. The acceptance checkbox is not offered when no metric scale exists. There is no separate Approve action: final import confirmation approves the included results internally. Continuing opens an unfinished drawing with an explanation; exclusion is explicit. An open dimensions editor must be applied before continuing, even if a previous result exists.
 
-A step error boundary offers a return to Configure while leaving batch state mounted. Closing the import still discards its drafts; a full application reload is not batch persistence. Navigation regression checks must cover Review/Back during processing, delayed previews, edited-but-unapplied lengths, calibration during a job, stale completion and final approval.
+A step error boundary offers a return to Drawings and destination while leaving batch state mounted. Closing the import still discards its drafts; a full application reload is not batch persistence. Navigation regression checks must cover Review/Back during processing, delayed previews, edited-but-unapplied lengths, calibration during a job, stale completion and final import confirmation. Excluded/cancelled drawings cannot be revived by late job completion. Adding floors calculates relative elevations without moving existing floors; replacement requires confirmation and preserves equipment and cables.
 
 ## Validation and performance evidence
 
 ```powershell
 node --test test/multiFloorImport.test.js test/multiFloorImportUi.test.js test/floorplanWorkerPool.test.js test/floorplanApi.test.js test/floorplanBatchApi.test.js
+node --test test/simpleFloorImport.test.js
+node scripts/e2e-simple-floor-import.mjs
 node scripts/e2e-viewer-controls.mjs
 Push-Location worker
 ./.venv/Scripts/python.exe -m unittest tests.test_native_floorplan tests.test_floorplan_model
