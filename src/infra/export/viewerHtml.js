@@ -84,6 +84,10 @@ export function viewerHtml({ title = "Building model", viewerScript, glb = null,
   .swatch { width: 14px; height: 8px; flex: none; border-radius: 2px; }
   .rf-legend-item { font-size: 12px; cursor: pointer; }
   .rf-legend-item input { margin-right: 3px; }
+  .equipment-key-icon { width:28px;height:28px;vertical-align:middle;margin-right:4px; }
+  #panel [data-section="antenna-power"] input[type="number"] { width:100%;box-sizing:border-box; }
+  #power-count { display:block;margin:8px 0; }
+  .power-error { color:#b42318;display:block; }
   .rf-legend-item.is-off { color: #84938e; }
   .info table { border-collapse: collapse; font-size: 12px; width: 100%; }
   .info th { text-align: left; color: #50645e; font-weight: 500; padding-right: 6px; vertical-align: top; }

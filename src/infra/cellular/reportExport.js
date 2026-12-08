@@ -203,7 +203,7 @@ async function customerModelFiles(data, selection) {
     for (const { carrier, rows } of data.budgets) for (const row of rows) {
       if (!antennaPowers.has(row.node.id)) antennaPowers.set(row.node.id, []);
       antennaPowers.get(row.node.id).push({
-        carrier: carrierHeading(carrier), sector: row.sector ?? null, portDbm: row.power ?? null, eirpDbm: row.eirp ?? null,
+        carrierId:carrier.id, carrier: carrierHeading(carrier), sector: row.sector ?? null, portDbm: row.power ?? null, eirpDbm: row.eirp ?? null,
       });
     }
   }

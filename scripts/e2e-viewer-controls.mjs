@@ -109,7 +109,7 @@ try {
       contents: `import React from 'react';import {createRoot} from 'react-dom/client';import {ShaftIdentityField} from './src/components/planner/DasInspector.jsx';
         import {viewerFixture} from './test/fixtures/viewerPlans.js';import {customerModelGlb} from './src/infra/export/customerModel.js';
         globalThis.makeModel=async(plan,options)=>{const {bytes}=await customerModelGlb(plan,options);let s='';for(let i=0;i<bytes.length;i+=32768)s+=String.fromCharCode(...bytes.subarray(i,i+32768));return btoa(s);};
-        globalThis.makeFixture=async(network)=>{const {plan,options}=viewerFixture(network);return makeModel(plan,options);};
+        globalThis.makeFixture=async(network,engineering=true)=>{const {plan,options}=viewerFixture(network);return makeModel(plan,{...options,engineering});};
         globalThis.mountShaftEditor=()=>{document.body.innerHTML='<div id="editor"></div>';const root=createRoot(document.getElementById('editor'));globalThis.editorPlan={sources:['f0','f1'].map((floorId,i)=>({id:'r'+i,kind:'das',dasType:'riser',floorId,x:2,z:2}))};const render=()=>root.render(React.createElement(ShaftIdentityField,{plan:editorPlan,part:editorPlan.sources[0],mutate:p=>{globalThis.editorPlan=p(editorPlan);render();}}));render();};`,
       resolveDir: process.cwd(),
     },
@@ -147,6 +147,7 @@ try {
     ? readFileSync(process.env.VIEWER_GLB).toString("base64")
     : null;
   const viewer = await bundleCustomerViewer();
+  const hiddenPowerModel = await evaluate("makeFixture('cellular',false)");
   for (const network of ["wifi", "cellular"]) {
     const file = join(OUT, `${network}-viewer.html`);
     writeFileSync(
@@ -258,6 +259,87 @@ try {
         `(()=>{const {state,camera,THREE}=window.__viewer;state.root.updateMatrixWorld(true);let inside=true;state.root.traverse(o=>{if(!o.isMesh||o.userData.layer!=='walls')return;o.geometry.computeBoundingBox();const b=o.geometry.boundingBox;for(const x of[b.min.x,b.max.x])for(const y of[b.min.y,b.max.y])for(const z of[b.min.z,b.max.z]){const p=new THREE.Vector3(x,y,z).applyMatrix4(o.matrixWorld).project(camera);if(Math.abs(p.x)>1.001||Math.abs(p.y)>1.001)inside=false;}});return inside})()`,
       ),
     );
+    check(
+      `${network}: shafts stay straight when exploded`,
+      await evaluate(
+        `(()=>{const s=window.__viewer.state;const shafts=s.routes.filter(o=>o.userData.routeKind==='shaft');return shafts.length>0&&shafts.every(o=>o.userData.routePoints.every(p=>p.x===o.userData.routePoints[0].x&&p.z===o.userData.routePoints[0].z))})()`,
+      ),
+    );
+    if (network === "wifi")
+      check(
+        "Wi-Fi: Cellular power controls remain absent",
+        await evaluate(
+          "!document.getElementById('power-metric')&&!document.getElementById('equipment-symbols')",
+        ),
+      );
+    if (network === "cellular") {
+      check(
+        "Cellular: power filter counts exclude unavailable results",
+        await evaluate(
+          `(()=>{const op=document.getElementById('power-operator');op.value='below';op.dispatchEvent(new Event('change'));const n=document.getElementById('power-low');n.value='10';n.dispatchEvent(new Event('input'));const options=[...document.getElementById('power-antenna').options];return options.length===2&&options[1].value==='a1'&&document.getElementById('power-count').innerText.includes('1 unavailable')})()`,
+        ),
+      );
+      check(
+        "Cellular: antenna selection focuses the right exploded floor",
+        await evaluate(
+          `(()=>{const select=document.getElementById('power-antenna');select.value='a1';select.dispatchEvent(new Event('change'));const {state,controls,THREE}=window.__viewer;const selected=state.selected;return selected.userData.id==='a1'&&controls.target.distanceTo(selected.getWorldPosition(new THREE.Vector3()))<.01&&selected.parent.position.y>0})()`,
+        ),
+      );
+      await sleep(100);
+      const iconPoint = await evaluate(
+        `(()=>{const {state,camera,renderer,THREE}=window.__viewer;const o=state.equipmentObjects.find(o=>o.userData.id==='a1');const p=o.getWorldPosition(new THREE.Vector3()).project(camera);const r=renderer.domElement.getBoundingClientRect();state.selected=null;return {x:r.left+(p.x+1)*r.width/(state.compare?4:2)+18,y:r.top+(1-p.y)*r.height/2}})()`,
+      );
+      await send("Input.dispatchMouseEvent", {
+        type: "mousePressed",
+        ...iconPoint,
+        button: "left",
+        clickCount: 1,
+      });
+      await send("Input.dispatchMouseEvent", {
+        type: "mouseReleased",
+        ...iconPoint,
+        button: "left",
+        clickCount: 1,
+      });
+      check(
+        "Cellular: enlarged equipment symbol can be clicked",
+        await evaluate("window.__viewer.state.selected?.userData.id==='a1'"),
+        await evaluate(
+          "JSON.stringify({selected:window.__viewer.state.selected?.name})",
+        ),
+      );
+      check(
+        "Cellular: port-power and editable range filters use distinct saved values",
+        await evaluate(
+          `(()=>{const metric=document.getElementById('power-metric');metric.value='portDbm';metric.dispatchEvent(new Event('change'));const two=document.getElementById('power-antenna').options.length===3;const op=document.getElementById('power-operator');op.value='between';op.dispatchEvent(new Event('change'));const low=document.getElementById('power-low'),high=document.getElementById('power-high');low.value='8';low.dispatchEvent(new Event('input'));high.value='9';high.dispatchEvent(new Event('input'));return two&&document.getElementById('power-antenna').options.length===2&&document.getElementById('power-antenna').options[1].value==='a2'})()`,
+        ),
+      );
+      check(
+        "Cellular: changing carrier changes matches independently of map selection",
+        await evaluate(
+          `(()=>{const s=window.__viewer.state,map=s.heatmap;document.getElementById('power-metric').value='eirpDbm';document.getElementById('power-metric').dispatchEvent(new Event('change'));const op=document.getElementById('power-operator');op.value='below';op.dispatchEvent(new Event('change'));const n=document.getElementById('power-low');n.value='10';n.dispatchEvent(new Event('input'));const carrier=document.getElementById('power-carrier');carrier.value='nr';carrier.dispatchEvent(new Event('change'));return document.getElementById('power-antenna').options[1].value==='a2'&&s.heatmap===map})()`,
+        ),
+      );
+      await sleep(100);
+      check(
+        "Cellular: shared floor-plan symbols and highlight are visible",
+        await evaluate(
+          `(()=>{const s=window.__viewer.state;return s.equipmentSprites.length===s.equipmentObjects.length&&s.equipmentSprites.some(o=>o.visible&&o.userData.symbolFor.userData.id==='a2'&&o.renderOrder===105)&&document.querySelectorAll('.equipment-key-icon').length>=6})()`,
+        ),
+      );
+      check(
+        "Cellular: floor filter updates antenna counts",
+        await evaluate(
+          `(()=>{const f=document.getElementById('floor');f.value='f2';f.dispatchEvent(new Event('change'));const ok=document.getElementById('power-count').innerText.startsWith('0 of 1');f.value='all';f.dispatchEvent(new Event('change'));document.getElementById('power-operator').value='all';document.getElementById('power-operator').dispatchEvent(new Event('change'));return ok})()`,
+        ),
+      );
+      check(
+        "Cellular: locating an antenna also works in combined view",
+        await evaluate(
+          `(()=>{document.getElementById('exploded').click();const list=document.getElementById('power-antenna');list.value='a2';list.dispatchEvent(new Event('change'));const {state,controls,THREE}=window.__viewer;const ok=!state.exploded&&state.selected.userData.id==='a2'&&controls.target.distanceTo(state.selected.getWorldPosition(new THREE.Vector3()))<.01;document.getElementById('exploded').click();return ok})()`,
+        ),
+      );
+    }
     await sleep(400);
     writeFileSync(
       join(OUT, `${network}-controls.png`),
@@ -288,6 +370,13 @@ try {
         summary.shafts === Number(process.env.EXPECTED_SHAFT_GROUPS),
       JSON.stringify(summary),
     );
+    await evaluate("document.getElementById('exploded').click()");
+    check(
+      "Local project: exploded shaft axes remain straight",
+      await evaluate(
+        "window.__viewer.state.routes.filter(o=>o.userData.routeKind==='shaft').every(o=>o.userData.routePoints.every(p=>p.x===o.userData.routePoints[0].x&&p.z===o.userData.routePoints[0].z))",
+      ),
+    );
     writeFileSync(
       join(OUT, "project-shaft-review.png"),
       Buffer.from(
@@ -296,6 +385,23 @@ try {
       ),
     );
   }
+  const hiddenFile = join(OUT, "hidden-power-viewer.html");
+  writeFileSync(
+    hiddenFile,
+    viewerHtml({
+      title: "Engineering values omitted",
+      viewerScript: viewer,
+      glb: new Uint8Array(Buffer.from(hiddenPowerModel, "base64")),
+    }),
+  );
+  await send("Page.navigate", { url: pathToFileURL(hiddenFile).href });
+  await waitFor("window.__viewerReady===true");
+  check(
+    "Cellular: omitted engineering values cannot become numeric power matches",
+    await evaluate(
+      "document.getElementById('power-operator').disabled&&document.getElementById('power-count').innerText.includes('3 unavailable')",
+    ),
+  );
   check("No viewer runtime errors", errors.length === 0, errors.join(" | "));
 } catch (e) {
   check("Browser regression", false, e.stack || e.message);

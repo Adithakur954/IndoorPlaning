@@ -24,7 +24,9 @@ export function viewerFixture(network) {
     material: "drywall",
   }));
   if (network === "cellular") {
-    plan.sources.push(...["f0","f2"].map((floorId,i)=>({id:`riser-${i}`,kind:"das",dasType:"riser",name:`R${i+1}`,floorId,x:2,z:2,shaftId:"shaft-a",shaftName:"Shaft A"})));
+    plan.sources.push({id:"cp",kind:"das",dasType:"coupler",name:"CP1",partId:"c10",floorId:"f0",x:1,z:1,heightM:2.7},
+      {id:"cb",kind:"das",dasType:"combiner",name:"CB1",partId:"cm21",floorId:"f0",x:5,z:1,heightM:2.7});
+    plan.sources.push(...["f0","f2"].map((floorId,i)=>({id:`riser-${i}`,kind:"das",dasType:"riser",name:`R${i+1}`,floorId,x:2+i*.4,z:2+i*.1,shaftId:"shaft-a",shaftName:"Shaft A"})));
     const antenna = plan.sources.find((s) => s.id === "a1");
     antenna.floorId = "f2";
     antenna.x = 2;
@@ -189,6 +191,11 @@ export function viewerFixture(network) {
       heatmaps,
       wifiRoutes,
       wifiDesigns,
+      antennaPowers:network==="cellular"?new Map([
+        ["a1",[{carrierId:"lte",carrier:"Operator A LTE B3",sector:"S1",portDbm:3,eirpDbm:8},{carrierId:"nr",carrier:"Operator B NR n78",sector:"S2",portDbm:13,eirpDbm:18}]],
+        ["a2",[{carrierId:"lte",carrier:"Operator A LTE B3",sector:"S1",portDbm:9,eirpDbm:12},{carrierId:"nr",carrier:"Operator B NR n78",sector:"S2",portDbm:-3,eirpDbm:2}]],
+        ["a3",[{carrierId:"lte",carrier:"Operator A LTE B3",sector:"S1",portDbm:null,eirpDbm:null}]],
+      ]):new Map(),
     },
   };
 }

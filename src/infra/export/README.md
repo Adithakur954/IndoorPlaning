@@ -40,9 +40,15 @@ The offline viewer uses shared rendering and panel mechanics with separate netwo
 
 Panel sections can be minimised or closed and restored. Saved grids/ranges enable threshold editing and independent surface/colour controls: receiver grid versus smooth surface, and discrete bands versus colour gradients. Wi-Fi threshold edits apply to the selected KPI across exported bands/designs; Cellular edits are scoped to the selected carrier and KPI. These are display changes: the original saved samples and coverage basis remain unchanged.
 
+The Cellular viewer also offers **Antenna EIRP / port power**. Choose the metric, carrier/band and sector, then use below/above/exact or an inclusive range with user-entered dBm values. Counts follow the floor selector and count each antenna once. Unavailable results are identified and excluded from numeric matches. The antenna list shows ID, floor and power; selecting an entry highlights it and focuses the camera in combined or exploded view. These controls use exported engineering results, independently of the heatmap comparison choices. Exports with engineering values omitted cannot enable numeric filtering.
+
+Cellular equipment overlays use the floor editor's `drawSymbolCanvas` renderer, including BTS, splitter output fans, combiner ports and coupler ratings. Symbols face the camera, retain an adjustable screen size and can be clicked or hidden. The equipment legend shows the same pictograms. Matching antennas use yellow outlines; selection uses orange. The symbols supplement the physical meshes without changing equipment dimensions or engineering data.
+
 Cross-floor route points carry floor anchors, so hiding the source floor does not hide a shaft serving another floor, and exploded floors keep their cable connections. Shaft symbols use project identities, never the number of vertical feeder segments. Cellular floor entries share `shaftId` and `shaftName`; legacy spatial groups are labelled inferred until confirmed in the riser inspector. Unassigned entries and ambiguous cable transitions do not manufacture physical shafts. Wi-Fi paths require the run's `riserId` to match a declared Wi-Fi riser. Symbols do not assert surveyed opening dimensions. Wi-Fi risers belong to the current cabling design and are not shown as invented cabling for an optimised AP layout. Rack/BTS positions are taken from the project, with no imposed terrace or one-rack-per-floor rule.
 
 Re-export existing GLB/HTML packages to include the new metadata and controls; old standalone files do not update themselves. Legacy models lacking saved values/ranges keep their original textures and show that editing requires re-export. Run `node scripts/e2e-viewer-controls.mjs` from the repository root for the synthetic offline browser checks (Chrome and its local rendering runtime are required).
+
+Shaft overlays use a straight schematic axis (the declared Wi-Fi riser location or the median Cellular entry location). Recorded floor entries remain at their original coordinates; separate floor-level guides indicate offsets. These guides are not cable routes, surveyed shaft bends or additional shafts. Tubes use piecewise straight geometry in both export and exploded view, with no spline interpolation. Cable geometry, lengths and RF calculations are unchanged.
 
 A report ZIP and GLB/HTML viewer are review deliverables, not editable project backups. The `.ida` archive workflow is implemented in the Node API; see [portable project format](../../../docs/PORTABLE_PROJECT_FORMAT.md). A viewer can be opened offline, but its exported geometry, names and results remain part of that file. Review selected project content before sharing it.
 
@@ -55,7 +61,7 @@ From the repository root:
 ```powershell
 node --test test/reportSnapshot.test.js test/reportCentre.test.js test/wifiPackage.test.js
 node --test test/reportCompare.test.js test/reportSnr.test.js test/customerModel.test.js
-node --test test/shaftIdentity.test.js test/viewerPresentation.test.js
+node --test test/shaftIdentity.test.js test/viewerPresentation.test.js test/viewerPower.test.js
 node --test test/engineeringCellularReports.test.js test/cellularReportSnapshot.test.js
 ```
 

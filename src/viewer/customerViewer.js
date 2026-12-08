@@ -19,6 +19,9 @@ import { receiverShare } from "../infra/cellular/mapCells.js";
 import { AREA_DISPLAYS, badgeColors, bandIndexOf, bandRangeLabel, formatBandArea } from "../utils/thresholdBands.js";
 import { splitDraftBand, thresholdDraft, validateThresholdDraft } from "../utils/thresholdDraft.js";
 import { chooseHeatmap, designOf, frequencyKey, frequencyLabel, metricUnit, rasteriseGrid, thresholdScope, vocabulary } from "./presentation.js";
+import { shaftTubeGeometry } from "../infra/export/shaftGeometry.js";
+import { equipmentIconCanvas, equipmentSymbolDescriptor } from "./equipmentIcons.js";
+import { isAntenna, powerCarrierKey, powerCarriers, powerFilterResults } from "./powerFilter.js";
 
 const LAYERS = [
   ["slabs", "Floor slabs"],
@@ -76,7 +79,9 @@ export function startViewer(container = document.getElementById("viewer")) {
   const state = { root: null, floors: [], heatmaps: [], floor: "all", exploded: false, gap: 6, layers: new Set(LAYERS.map(([id]) => id)), deviceTypes: new Set(DEVICE_TYPES.map(([id]) => id)), heatmap: null, selected: null,
     labelMode: "type", labelSize: 1, labelAntennas: true, labelWifi: true, labelRacks: true, labelPassive: true, labelBts: true, labelRisers: true, labelCables: false, labelSprites: [],
     compare: false, compareRight: null, sideTitles: [], areaDisplay: "m", editing: null, collapsed: new Set(),
-    closed:new Set(),routes:[],surface:"smooth",colouring:"project" };
+    closed:new Set(),routes:[],surface:"smooth",colouring:"project",
+    equipmentObjects:[],equipmentSprites:[],symbolTextures:new Map(),showSymbols:true,symbolSize:42,powerMatchIds:new Set(),
+    powerFilter:{metric:"eirpDbm",carrier:"",sector:"all",operator:"all",low:"",high:""},powerHighlights:true };
   const network = () => state.root?.userData.network === "wifi" ? "wifi" : "cellular";
   const words = () => vocabulary(network());
   window.__viewer = { state, scene, camera, controls, renderer, THREE };
@@ -106,6 +111,7 @@ export function startViewer(container = document.getElementById("viewer")) {
       camera.aspect = ports[0].width / ports[0].height;
       camera.updateProjectionMatrix();
       updateLabels(ports[0]);
+      updateEquipmentSymbols(ports[0]);
       renderer.render(scene, camera);
       return;
     }
@@ -117,6 +123,7 @@ export function startViewer(container = document.getElementById("viewer")) {
       camera.aspect = port.width / port.height;
       camera.updateProjectionMatrix();
       updateLabels(port);
+      updateEquipmentSymbols(port);
       renderer.render(scene, camera);
     }
     renderer.setScissorTest(false);
@@ -198,6 +205,7 @@ export function startViewer(container = document.getElementById("viewer")) {
   }
   function addObjectLabel(object) {
     const data = object.userData || {};
+    if(data.offsetGuide)return;
     if (!["equipment", "cable", "pathway"].includes(data.kind)) return;
     // a part with several materials (an AP symbol, a rack) is loaded as a group of meshes, one per material
     const shape = object.geometry ? object : object.children.find((c) => c.geometry);
@@ -260,12 +268,13 @@ export function startViewer(container = document.getElementById("viewer")) {
       const projected = world.project(camera);
       const x = (projected.x + 1) * rect.width / 2, y = (1 - projected.y) * rect.height / 2;
       // the label's screen box (a label drawn above its point has its centre below it: sprite.center)
-      const base = sprite.userData.baseCy ??= sprite.center.y;
+      const base = data.kind==="equipment"&&!data.wifi&&data.deviceType!=="rack"&&state.showSymbols
+        ? -(state.symbolSize*(object===selected?1.4:1)/2+8)/height : (sprite.userData.baseCy ??= sprite.center.y);
       const boxAt = (cy) => ({ x1: x - width / 2, x2: x + width / 2, y1: y - (1 - cy) * height, y2: y + cy * height });
       const collides = (box) => occupied.some((b) => box.x1 < b.x2 + 5 && box.x2 + 5 > b.x1 && box.y1 < b.y2 + 3 && box.y2 + 3 > b.y1);
       // Wi-Fi labels (APs, racks, Ethernet lengths) are few and all wanted: one that would overlap another is
       // moved up or down beside it instead of being hidden; other labels are hidden on overlap, as before
-      const keep = data.wifi || data.wifiCable || data.deviceType === "rack";
+      const keep = object===selected || data.wifi || data.wifiCable || data.deviceType === "rack";
       const shifts = keep ? [0, 1, -1, 2, -2, 3, -3, 4, -4] : [0];
       let cy = base;
       let free = false;
@@ -277,6 +286,39 @@ export function startViewer(container = document.getElementById("viewer")) {
       sprite.center.y = cy;
       sprite.visible = projected.z > -1 && projected.z < 1 && (free || keep);
       if (sprite.visible) occupied.push(boxAt(cy));
+    }
+  }
+
+  function addEquipmentSymbol(object){
+    const data=object.userData;
+    if(data.kind!=="equipment"||data.wifi||data.deviceType==="rack")return;
+    const shape=object.geometry?object:object.children.find(c=>c.geometry);
+    if(!shape)return;
+    shape.geometry.computeBoundingBox();
+    const sprite=new THREE.Sprite(new THREE.SpriteMaterial({transparent:true,depthTest:false,depthWrite:false}));
+    sprite.position.copy(shape.geometry.boundingBox.getCenter(new THREE.Vector3()));
+    sprite.userData={symbolFor:object};sprite.renderOrder=90;
+    object.add(sprite);state.equipmentSprites.push(sprite);
+  }
+  function updateEquipmentSymbols(port){
+    const height=port?.height||size().h;
+    for(const sprite of state.equipmentSprites){
+      const object=sprite.userData.symbolFor,data=object.userData;
+      let visible=state.showSymbols;for(let p=object;p;p=p.parent)visible=visible&&p.visible;
+      sprite.visible=visible;if(!visible)continue;
+      const selected=state.selected===object,matched=state.powerHighlights&&state.powerFilter.operator!=="all"&&state.powerMatchIds.has(data.id);
+      const key=JSON.stringify([equipmentSymbolDescriptor(data),selected,matched]);
+      if(sprite.userData.iconKey!==key){
+        let texture=state.symbolTextures.get(key);
+        if(!texture){texture=new THREE.CanvasTexture(equipmentIconCanvas(data,{selected,matched}));texture.colorSpace=THREE.SRGBColorSpace;state.symbolTextures.set(key,texture);}
+        sprite.material.map=texture;sprite.material.needsUpdate=true;sprite.userData.iconKey=key;
+      }
+      const world=sprite.getWorldPosition(new THREE.Vector3());
+      const projected=world.clone().project(camera);
+      sprite.visible=projected.z>-1&&projected.z<1;
+      const px=camera.position.distanceTo(world)*2*Math.tan(THREE.MathUtils.degToRad(camera.fov/2))/Math.max(1,height);
+      const diameter=state.symbolSize*(selected?1.4:matched?1.15:1);
+      sprite.scale.set(px*diameter,px*diameter,1);sprite.renderOrder=selected?110:matched?105:90;
     }
   }
 
@@ -306,6 +348,7 @@ export function startViewer(container = document.getElementById("viewer")) {
       if (o.userData.servedFloorIds?.length && state.floor !== "all") on = on && o.userData.servedFloorIds.includes(state.floor);
       if (layer === "heatmap") on = on && o.userData.heatmapKey === side.heatmapKey;
       if (o.userData?.deviceType) on = on && state.deviceTypes.has(o.userData.deviceType);
+      if (o.userData?.pathDeviceType) on = on && state.deviceTypes.has(o.userData.pathDeviceType);
       // Wi-Fi APs and their cables: the design of this view only
       if (layer !== "heatmap" && o.userData.variant === "optimised") on = on && side.variant === "optimised" && o.userData.band === side.band;
       else if (layer !== "heatmap" && o.userData.variant === "current") on = on && side.variant !== "optimised";
@@ -322,7 +365,7 @@ export function startViewer(container = document.getElementById("viewer")) {
     for (const object of state.routes) {
       const points = object.userData.routePoints.map((p)=>new THREE.Vector3(p.x,p.y+(offsets.get(p.floorId)||0),p.z));
       const geometry = object.userData.routeKind === "shaft"
-        ? new THREE.TubeGeometry(new THREE.CatmullRomCurve3(points),Math.max(2,points.length*2),.16,8,false)
+        ? shaftTubeGeometry(points)
         : new THREE.BufferGeometry().setFromPoints(points);
       object.geometry.dispose();object.geometry=geometry;geometry.computeBoundingSphere();
       for (const sprite of object.children.filter((c)=>c.isSprite)) sprite.position.copy(object.userData.routeKind === "shaft"
@@ -350,6 +393,7 @@ export function startViewer(container = document.getElementById("viewer")) {
     compareControl();
     syncHeatmapChoices();
     restoreControl();
+    updatePowerResults();
   }
 
   function fit() {
@@ -381,6 +425,75 @@ export function startViewer(container = document.getElementById("viewer")) {
   const info = el("div", { class: "info", id: "info" });
   const legendBox = el("div", { class: "legend", id: "legend", "data-section":"legend" });
   const rfLegendBox = el("div", { class: "rf-legend", id: "rf-legend" });
+  let powerControls=null;
+  function focusEquipment(object){
+    if(!object)return;
+    const data=object.userData;
+    if(state.floor!=="all"&&state.floor!==data.floorId){state.floor=data.floorId;document.getElementById("floor").value=state.floor;}
+    state.layers.add("equipment");state.deviceTypes.add(data.deviceType);
+    const layer=panel.querySelector('[data-layer="equipment"]');if(layer)layer.checked=true;
+    apply();state.root.updateMatrixWorld(true);select(object);
+    const center=object.getWorldPosition(new THREE.Vector3());
+    const direction=camera.position.clone().sub(controls.target).normalize();
+    if(!direction.lengthSq())direction.set(.55,.6,.75).normalize();
+    controls.target.copy(center);camera.position.copy(center).addScaledVector(direction,6);
+    camera.near=.02;camera.updateProjectionMatrix();controls.update();
+  }
+  function updatePowerResults(){
+    if(!powerControls){state.powerMatchIds.clear();return;}
+    const filter=state.powerFilter;
+    const antennas=state.equipmentObjects.filter(o=>isAntenna(o.userData));
+    const sectors=uniq(antennas.flatMap(o=>(o.userData.antennaPowers||[]).filter(r=>powerCarrierKey(r)===filter.carrier).map(r=>String(r.sector??"")))).filter(Boolean).sort();
+    if(filter.sector!=="all"&&!sectors.includes(filter.sector))filter.sector="all";
+    powerControls.sector.replaceChildren(el("option",{value:"all",text:"All sectors"}),...sectors.map(s=>el("option",{value:s,text:s})));
+    powerControls.sector.value=filter.sector;
+    const result=powerFilterResults(antennas.map(o=>o.userData),filter,state.floor);
+    state.powerMatchIds=new Set(result.matches.map(r=>r.antenna.id));
+    powerControls.status.textContent=result.error||`${result.matches.length} of ${result.total} antennas match · ${result.unavailable} unavailable`;
+    powerControls.status.className=result.error?"power-error":"note";
+    const previous=powerControls.antenna.value;
+    powerControls.antenna.replaceChildren(el("option",{value:"",text:"Select an antenna to locate…"}),...result.matches
+      .sort((a,b)=>String(a.antenna.name).localeCompare(String(b.antenna.name),undefined,{numeric:true}))
+      .map(({antenna:a,values})=>el("option",{value:a.id,text:`${a.name||a.id} · ${a.floor||a.floorId} · ${values.length?values.map(v=>v.toFixed(2)).join(" / ")+" dBm":"Unavailable"}`})));
+    powerControls.antenna.value=state.powerMatchIds.has(previous)?previous:"";
+    powerControls.antenna.disabled=!result.matches.length;
+    powerControls.low.disabled=filter.operator==="all";
+    powerControls.lowLabel.firstChild.textContent=filter.operator==="between"?"Minimum (dBm)":"Value (dBm)";
+    powerControls.low.setAttribute("aria-label",filter.operator==="between"?"Minimum (dBm)":"Value (dBm)");
+    powerControls.highLabel.hidden=filter.operator!=="between";
+  }
+  function powerPanel(){
+    powerControls=null;
+    if(network()==="wifi")return null;
+    const antennas=state.equipmentObjects.filter(o=>isAntenna(o.userData));
+    if(!antennas.length)return null;
+    const carriers=powerCarriers(antennas.map(o=>o.userData));
+    const filter=state.powerFilter;
+    if(!carriers.some(c=>c.id===filter.carrier))filter.carrier=carriers[0]?.id||"";
+    const box=el("fieldset",{"data-section":"antenna-power"},el("legend",{text:"Antenna EIRP / port power"}));
+    const choose=(id,label,values,value,change)=>{
+      const s=el("select",{id,"aria-label":label,on:{change:e=>{change(e.target.value);updatePowerResults();}}},...values.map(([v,t])=>el("option",{value:v,text:t})));
+      s.value=value;box.append(el("label",{},label,s));return s;
+    };
+    choose("power-metric","Metric",[["eirpDbm","Peak EIRP (dBm)"],["portDbm","Antenna input / port power (dBm)"]],filter.metric,v=>filter.metric=v);
+    const carrier=choose("power-carrier","Carrier / band",carriers.map(c=>[c.id,c.label]),filter.carrier,v=>{filter.carrier=v;filter.sector="all";});
+    carrier.disabled=!carriers.length;
+    const sector=choose("power-sector","Sector",[["all","All sectors"]],filter.sector,v=>filter.sector=v);
+    const operator=choose("power-operator","Filter",[["all","All antennas"],["below","Below (<)"],["above","Above (>)"],["between","Between (inclusive)"],["equal","Exactly (=)"]],filter.operator,v=>filter.operator=v);
+    operator.disabled=!carriers.length;
+    const number=(id,label,key)=>{
+      const input=el("input",{id,type:"number",step:"any",value:filter[key],"aria-label":label,on:{input:e=>{filter[key]=e.target.value;updatePowerResults();}}});
+      const wrapper=el("label",{},label,input);box.append(wrapper);return [input,wrapper];
+    };
+    const [low,lowLabel]=number("power-low","Value (dBm)","low"),[high,highLabel]=number("power-high","Maximum (dBm)","high");
+    const status=el("small",{id:"power-count",role:"status"});
+    const antenna=el("select",{id:"power-antenna","aria-label":"Locate antenna",on:{change:e=>focusEquipment(state.equipmentObjects.find(o=>o.userData.id===e.target.value))}});
+    const highlight=el("input",{type:"checkbox",checked:state.powerHighlights?"":null,on:{change:e=>state.powerHighlights=e.target.checked}});
+    box.append(status,el("label",{},"Antenna",antenna),el("label",{},highlight," Highlight filter matches"),
+      el("small",{class:"note",text:carriers.length?"Matches are yellow; the selected antenna is orange. Values use this carrier/sector's exported results. Counts follow the floor selector.":"Power results are unavailable in this export. Re-export with engineering values and evaluated carrier budgets to enable filtering."}));
+    powerControls={sector,status,antenna,low,lowLabel,highLabel};
+    return box;
+  }
   function legend() {
     legendBox.replaceChildren();
     legendBox.hidden = true;
@@ -606,6 +719,8 @@ export function startViewer(container = document.getElementById("viewer")) {
       const control = el("input", { type: "checkbox", checked: state.deviceTypes.has(id) ? "" : null, "aria-label": `Show ${label.toLowerCase()}`,
         on: { change: (e) => { if (e.target.checked) state.deviceTypes.add(id); else state.deviceTypes.delete(id); apply(); } } });
       const item = el("label", { class: `rf-legend-item${state.deviceTypes.has(id) ? "" : " is-off"}`, title: `Show or hide ${label.toLowerCase()}` }, control, ` ${label} (${present.length})`);
+      const example=present.find(o=>o.userData.kind==="equipment"&&!o.userData.wifi&&o.userData.deviceType!=="rack");
+      if(example){const icon=equipmentIconCanvas(example.userData);icon.className="equipment-key-icon";icon.setAttribute("aria-hidden","true");item.insertBefore(icon,control.nextSibling);}
       rfLegendBox.append(item);
     }
   }
@@ -835,7 +950,10 @@ export function startViewer(container = document.getElementById("viewer")) {
       el("button",{type:"button",id:"restore-panels",hidden:"",on:{click:()=>{state.closed.clear();savePanels();buildPanel();apply();}}}),
       el("fieldset",{"data-section":"floors"},el("legend",{text:"Building floors"}),el("label", {}, "Floor ", floorSel),el("label", {}, explode, " Exploded floors")),
       el("fieldset", {}, el("legend", { text: "Layers" }), ...layers),
-      el("fieldset", {}, el("legend", { text: "Equipment labels" }), el("label", {}, "Labels ", labelMode), el("label", {}, "Size ", labelSize), ...labelChecks),
+      powerPanel(),
+      el("fieldset", {}, el("legend", { text: "Equipment labels" }), el("label", {}, "Labels ", labelMode), el("label", {}, "Size ", labelSize), ...labelChecks,
+        ...(wifiModel?[]:[el("label",{},el("input",{id:"equipment-symbols",type:"checkbox",checked:state.showSymbols?"":null,on:{change:e=>state.showSymbols=e.target.checked}})," Show floor-plan equipment symbols"),
+          el("label",{},"Symbol size",el("input",{id:"equipment-symbol-size",type:"range",min:"20",max:"56",step:"2",value:state.symbolSize,"aria-label":"Equipment symbol size",on:{input:e=>state.symbolSize=Number(e.target.value)}}))])),
       el("fieldset", {}, el("legend", { text: wifiModel ? "Wi-Fi equipment" : "RF Equipment Legend" }), rfLegendBox),
       split ? heatChoices : el("label", {}, "Heatmap ", heat),
       ...(split ? [heat] : []),
@@ -869,12 +987,14 @@ export function startViewer(container = document.getElementById("viewer")) {
       camera.updateProjectionMatrix();
     }
     ray.setFromCamera(new THREE.Vector2(((e.clientX - r.left - port.x) / port.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1), camera);
-    const partOf = (o) => { for (let p = o; p; p = p.parent) if (p.userData?.layer) return p; return o; };
-    const hit = ray.intersectObject(state.root, true).find((h) => {
+    const partOf = (o) => {if(o.userData.symbolFor)return o.userData.symbolFor; for (let p = o; p; p = p.parent) if (p.userData?.layer) return p; return o; };
+    const hits = ray.intersectObject(state.root, true).filter((h) => {
       let o = h.object, visible = true;
       for (let p = o; p; p = p.parent) visible = visible && p.visible;
-      return visible && !h.object.isSprite && ["equipment", "cables", "pathways"].includes(partOf(o).userData.layer);
+      return visible && (!h.object.isSprite||h.object.userData.symbolFor) && ["equipment", "cables", "pathways"].includes(partOf(o).userData.layer);
     });
+    // Symbols render over geometry: pick them before a nearer feeder or shaft.
+    const hit = hits.filter(h=>h.object.userData.symbolFor).sort((a,b)=>b.object.renderOrder-a.object.renderOrder||a.distance-b.distance)[0]||hits[0];
     select(hit ? partOf(hit.object) : null);
   });
 
@@ -889,6 +1009,9 @@ export function startViewer(container = document.getElementById("viewer")) {
       state.floors = [];
       state.heatmaps = [];
       state.labelSprites = [];
+      for(const texture of state.symbolTextures.values())texture.dispose();
+      state.symbolTextures=new Map();state.equipmentSprites=[];state.equipmentObjects=[];
+      state.powerFilter={metric:"eirpDbm",carrier:"",sector:"all",operator:"all",low:"",high:""};state.powerMatchIds=new Set();powerControls=null;
       state.routes=[];state.floor="all";state.exploded=false;state.compare=false;state.selected=null;
       state.closed=new Set();state.collapsed=new Set();
       try {const saved=JSON.parse(localStorage.getItem(`viewerPanels:${network()}`)||"{}");state.closed=new Set(saved.closed||[]);state.collapsed=new Set(saved.collapsed||[]);}catch{/* no stored preferences */}
@@ -911,6 +1034,7 @@ export function startViewer(container = document.getElementById("viewer")) {
         }
         if (o.userData.routePoints?.length>1 && o.userData.servedFloorIds?.length>1 && o.geometry) state.routes.push(o);
         if (["equipment","cable","pathway"].includes(o.userData.kind)) addObjectLabel(o);
+        if(o.userData.kind==="equipment"){state.equipmentObjects.push(o);addEquipmentSymbol(o);}
       });
       // Cross-floor routes must not inherit the visibility/offset of their
       // source floor. Their points carry their own floor anchors instead.

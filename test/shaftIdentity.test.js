@@ -115,14 +115,38 @@ test("confirmed identities survive shifts, overlapping coordinates and custom na
   );
 });
 
-test("viewer uses the saved shaft name exactly and adds floor names only to entry markers",()=>{
-  const plan={floors,sources:entries([0]).map(e=>({...e,shaftId:"shaft-west",shaftName:"Shaft West"})),rooms:[],cellular:{cables:[]}};
-  const {group}=buildCustomerModel(plan,{network:"cellular"});
-  const paths=[],markers=[];
-  group.traverse(o=>{if(o.userData.routeKind==="shaft")paths.push(o);if(o.userData.deviceType==="rf-floor-entry")markers.push(o);});
-  assert.deepEqual(paths.map(o=>o.name),["Shaft West"]);
-  assert.ok(markers.every(o=>o.name===`Shaft West · ${floors.find(f=>f.id===o.userData.floorId).name}`));
-  assert.ok(paths.every(o=>o.userData.assignmentBasis==="Project shaft identity"));
+test("viewer uses the saved shaft name exactly and adds floor names only to entry markers", () => {
+  const plan = {
+    floors,
+    sources: entries([0]).map((e) => ({
+      ...e,
+      shaftId: "shaft-west",
+      shaftName: "Shaft West",
+    })),
+    rooms: [],
+    cellular: { cables: [] },
+  };
+  const { group } = buildCustomerModel(plan, { network: "cellular" });
+  const paths = [],
+    markers = [];
+  group.traverse((o) => {
+    if (o.userData.routeKind === "shaft") paths.push(o);
+    if (o.userData.deviceType === "rf-floor-entry") markers.push(o);
+  });
+  assert.deepEqual(
+    paths.map((o) => o.name),
+    ["Shaft West"],
+  );
+  assert.ok(
+    markers.every(
+      (o) =>
+        o.name ===
+        `Shaft West · ${floors.find((f) => f.id === o.userData.floorId).name}`,
+    ),
+  );
+  assert.ok(
+    paths.every((o) => o.userData.assignmentBasis === "Project shaft identity"),
+  );
 });
 
 test("estimated vertical feeder segments never manufacture shaft identities", () => {
@@ -182,11 +206,15 @@ test("Cellular grouping is independent of RF sources and preserves per-floor ent
   for (const path of result.paths) {
     assert.equal(path.routePoints.length, 5);
     assert.ok(path.inferred);
-    for (const p of path.routePoints)
-      assert.ok(
-        path.entries.some(
-          (e) => e.floorId === p.floorId && e.x === p.x && e.z === p.z,
-        ),
+    assert.ok(
+      path.routePoints.every((p) => p.x === path.x && p.z === path.z),
+      "shaft is straight despite differing entry coordinates",
+    );
+    for (const entry of path.entries)
+      assert.deepEqual(
+        entry,
+        sources.find((s) => s.id === entry.id),
+        "floor entry stays in its recorded position",
       );
   }
 });

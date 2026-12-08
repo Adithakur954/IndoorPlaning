@@ -67,9 +67,32 @@ export function physicalShaftPaths(plan, routes, floors) {
       }
     const points = [...anchors.values()].sort((a, b) => a.y - b.y);
     if (points.length < 2) continue;
-    const routePoints = expandRouteFloors(points, floors);
+    const median = (values) => {
+      const sorted = [...values].sort((a, b) => a - b),
+        i = Math.floor(sorted.length / 2);
+      return sorted.length % 2 ? sorted[i] : (sorted[i - 1] + sorted[i]) / 2;
+    };
+    // A floor entry is a cable connection, not a surveyed shaft centre-line.
+    // Show one straight schematic column; keep entry offsets at their real
+    // locations instead of bending the shaft through them.
+    const locations = group.entries.length ? group.entries : points;
+    const axis =
+      group.position &&
+      Number.isFinite(group.position.x) &&
+      Number.isFinite(group.position.z)
+        ? group.position
+        : {
+            x: median(locations.map((e) => e.x)),
+            z: median(locations.map((e) => e.z)),
+          };
+    const routePoints = expandRouteFloors(
+      points.map((p) => ({ ...p, x: axis.x, z: axis.z })),
+      floors,
+    );
     const served = floors
-      .filter((f) => routePoints.some((p) => p.floorId === f.id))
+      // Intermediate anchors keep exploded geometry straight, but do not
+      // establish a shaft opening on floors without a recorded connection.
+      .filter((f) => anchors.has(f.id))
       .sort((a, b) => a.elevation - b.elevation);
     paths.push({
       id: group.id,
@@ -78,6 +101,7 @@ export function physicalShaftPaths(plan, routes, floors) {
       inferred: group.inferred,
       estimated:
         group.inferred ||
+        points.some((p) => Math.hypot(p.x - axis.x, p.z - axis.z) > 0.001) ||
         runs.some((r) => r.estimated) ||
         group.entries.some((e) => !Number.isFinite(e.heightM)),
       routePoints,
@@ -86,8 +110,12 @@ export function physicalShaftPaths(plan, routes, floors) {
       entries: group.entries.filter((e) =>
         floors.some((f) => f.id === e.floorId),
       ),
-      x: points[0].x,
-      z: points[0].z,
+      x: axis.x,
+      z: axis.z,
+      centrelineBasis:
+        group.network === "wifi"
+          ? "Declared Wi-Fi riser axis"
+          : "Straight schematic axis; floor-entry offsets are not surveyed shaft bends",
     });
   }
   return { paths, unassigned: cellular.unassigned.length };

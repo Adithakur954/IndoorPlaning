@@ -184,7 +184,7 @@ test("customer export carries true cross-floor routes and separate Wi-Fi/Cellula
     parts.some(
       (o) =>
         o.userData.deviceType === "rf-floor-entry" &&
-        o.userData.floorId === "m",
+        o.userData.floorId === "t",
     ),
   );
   assert.ok(

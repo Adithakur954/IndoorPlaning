@@ -12,6 +12,7 @@ import { floorTrays } from "../core/pathway.js";
 import { schematicFeeds } from "../cellular/schematicWires.js";
 import { expandRouteFloors } from "./verticalRoutes.js";
 import { physicalShaftPaths } from "./shaftPaths.js";
+import { shaftTubeGeometry } from "./shaftGeometry.js";
 
 const COLORS = { slab: "#d9dfdc", wall: "#b9c4c0", glass: "#9fd3e6", wifi: "#7c3aed", wifiOptimised: "#ea580c", cellular: "#0891b2", das: "#ea580c", cable: "#334155", estimated: "#94a3b8" };
 const WALL_T = 0.12;
@@ -297,6 +298,8 @@ export function buildCustomerModel(plan, { name = "Building", snapshotKey = null
         floor: floor.name || floor.id,
         floorId: floor.id,
         heightAboveFloorM: h,
+        ...(s.kind!=="wifi"?{editorSymbol:{item:{kind:s.kind,dasType:s.dasType,mount:s.mount,azimuthDeg:s.azimuthDeg},
+          part:{ways:splitter?.ways,inputs:combiner?.inputs,outputs:combiner?.outputs,couplingDb:coupler?.couplingDb}}}:{}),
         ...(s.kind==="das"&&s.dasType==="riser"?{shaft:s.shaftName||"Unassigned floor entry",shaftId:s.shaftId||null}:{}),
         model: engineering ? model || null : null,
         displayName: displayName || null,
@@ -443,13 +446,13 @@ export function buildCustomerModel(plan, { name = "Building", snapshotKey = null
     const name = `${path.name}${path.inferred ? " (inferred)" : ""}`;
     const bottom = path.floors[0];
     const routePoints = path.routePoints;
-    const curve = new THREE.CatmullRomCurve3(routePoints.map((p) => new THREE.Vector3(p.x,p.y,p.z)));
-    const mesh = new THREE.Mesh(new THREE.TubeGeometry(curve, Math.max(2, routePoints.length*2), .16, 8, false),
+    const mesh = new THREE.Mesh(shaftTubeGeometry(routePoints),
       material(wifi ? "#0e7490" : "#b45309", { transparent:true,opacity:.35,depthWrite:false }));
     mesh.name = name;
     mesh.userData = { layer:"pathways",kind:"pathway",deviceType:kind,name,network:path.network,
       routeKind:"shaft",routePoints,servedFloorIds:[...new Set(routePoints.map((p)=>p.floorId))],
       shaftId:path.id,assignmentBasis:path.inferred?"Inferred grouping — confirm in the project":"Project shaft identity",
+      centrelineBasis:path.centrelineBasis,
       ...(wifi?{variant:"current"}:{}),
       floors:path.floors.map((f)=>f.name||f.id).join(" → "),
       positionM:`x ${path.x.toFixed(2)}, z ${path.z.toFixed(2)}`, estimated:Boolean(path.estimated),
@@ -469,6 +472,16 @@ export function buildCustomerModel(plan, { name = "Building", snapshotKey = null
         positionM:`x ${entry.x.toFixed(2)}, z ${entry.z.toFixed(2)}`,estimated:Boolean(path.estimated),
         symbolNote:"Shaft location on this floor; opening dimensions not surveyed" };
       root.children.find((g)=>g.userData.floorId===floor.id).add(marker);
+      if(Math.hypot(entry.x-path.x,entry.z-path.z)>.001){
+        const y=floor.elevation+.08;
+        const guide=new THREE.Line(new THREE.BufferGeometry().setFromPoints([
+          new THREE.Vector3(path.x,y,path.z),new THREE.Vector3(entry.x,y,path.z),new THREE.Vector3(entry.x,y,entry.z)
+        ]),new THREE.LineBasicMaterial({color:wifi?"#0e7490":"#b45309",transparent:true,opacity:.45}));
+        guide.name=`${name} · ${floor.name||floor.id} entry location guide`;
+        guide.userData={layer:"pathways",kind:"pathway",pathDeviceType:kind,floorId:floor.id,offsetGuide:true,
+          ...(wifi?{variant:"current"}:{}),name:guide.name,symbolNote:"Schematic guide to the floor entry; not a cable route or surveyed shaft bend"};
+        root.children.find(g=>g.userData.floorId===floor.id).add(guide);
+      }
     }
   }
   return { group: root, summary };
