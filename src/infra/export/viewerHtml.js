@@ -33,20 +33,31 @@ export function viewerHtml({ title = "Building model", viewerScript, glb = null,
   #panel h2 { font-size: 16px; margin: 0 0 10px; }
   #panel label { display: block; margin: 6px 0; }
   #panel select { width: 100%; }
-  #panel fieldset { border: 1px solid #d5dfdb; margin: 8px 0; }
+  #panel fieldset { position: relative; border: 1px solid #d5dfdb; margin: 8px 0; }
+  #panel fieldset > legend { width:100%;box-sizing:border-box;display:flex;align-items:center;gap:6px; }
+  .section-heading { min-width:0;flex:1; }
+  #panel fieldset > legend .section-actions { position:static;flex:none; }
+  .workspace-title { display:block;color:#50645e;margin-bottom:8px; }
+  #restore-panels { width:100%;padding:6px;margin-bottom:8px; }
+  .section-actions { display:flex;gap:3px;position:absolute;right:3px;top:0;background:#fff; }
+  .section-actions button { width:22px;height:22px;line-height:18px;padding:0;border:1px solid #d5dfdb;border-radius:3px;cursor:pointer;background:#fff; }
+  .shaft-focus { display:block;margin:7px 0 2px;width:100%;text-align:left;cursor:pointer; }
+  .shaft-focus + small { display:block;color:#50645e;font-size:11px; }
   #panel .heatmap-choices { display: grid; gap: 6px; padding: 6px 10px 10px; }
   #panel .heatmap-choice { display: grid; grid-template-columns: 52px minmax(0, 1fr); align-items: center; gap: 8px; margin: 0; }
   #panel .heatmap-choice span { color: #50645e; font-size: 12px; font-weight: 600; }
   #panel .heatmap-choice select { min-height: 26px; }
   .buttons { display: flex; gap: 6px; margin: 10px 0; }
   .buttons button { flex: 1; }
-  .legend { padding: 8px 10px; border: 1px solid #d5dfdb; border-radius: 8px; }
+  .legend { position:relative;padding: 8px 10px; border: 1px solid #d5dfdb; border-radius: 8px; }
+  .legend > button.section-toggle { padding-right:48px; }
+  .legend > .section-actions { top:7px;right:7px; }
   .legend strong, .legend small { display: block; }
   .legend small { margin: 3px 0; color: #50645e; }
   .legend-row { display: flex; align-items: center; gap: 6px; font-size: 12px; }
   .legend .legend-average { margin-top: 7px; }
   .legend .legend-title { margin-top: 8px; font-weight: 700; color: #183e3a; }
-  .legend-tools { display: flex; gap: 6px; margin: 6px 0; }
+  .legend-tools { display: flex; flex-wrap:wrap;gap: 6px; margin: 6px 0; }
   .legend-tools select { flex: 1; min-width: 0; }
   .legend-tools button.active { background: #e7f4ef; border-color: #2f8f6b; }
   .band-share { margin: 6px 0; font-size: 12px; }
@@ -66,7 +77,7 @@ export function viewerHtml({ title = "Building model", viewerScript, glb = null,
   .section-toggle { cursor: pointer; user-select: none; }
   legend.section-toggle::after, button.section-toggle::after { content: "▾"; margin-left: 6px; font-size: 14px; line-height: 1; color: #50645e; display: inline-block; transition: transform .15s; }
   fieldset.collapsed > legend.section-toggle::after, .legend.collapsed button.section-toggle::after { transform: rotate(-90deg); }
-  fieldset.collapsed > :not(legend) { display: none !important; }
+  fieldset.collapsed > :not(legend):not(.section-actions) { display: none !important; }
   fieldset.collapsed { padding-bottom: 0; }
   button.section-toggle { display: block; width: 100%; text-align: left; padding: 0; border: 0; background: none; font: inherit; font-weight: 700; color: inherit; }
   .threshold-error { color: #b42318; font-size: 11px; margin: 4px 0; }

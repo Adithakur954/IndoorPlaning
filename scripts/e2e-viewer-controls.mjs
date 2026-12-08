@@ -1,0 +1,252 @@
+// Offline browser regression for shared viewer controls, network terminology,
+// editable legends, independent comparisons, masks and cross-floor shaft routes.
+// Uses generated synthetic GLBs and blocks all browser network traffic.
+// Run from the repository root: node scripts/e2e-viewer-controls.mjs
+import { spawn } from "node:child_process";
+import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { resolve, join } from "node:path";
+import { tmpdir } from "node:os";
+import { pathToFileURL } from "node:url";
+import { build } from "esbuild";
+import { bundleCustomerViewer } from "./customer-viewer-plugin.mjs";
+import { viewerHtml } from "../src/infra/export/viewerHtml.js";
+const OUT = resolve(process.argv[2] || "outputs/viewer-controls-e2e");
+mkdirSync(OUT, { recursive: true });
+const PORT = 9354,
+  profile = mkdtempSync(join(tmpdir(), "viewer-controls-"));
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const checks = [];
+const check = (name, ok, detail = "") => {
+  checks.push({ name, ok: Boolean(ok), detail });
+  console.log(`${ok ? "PASS" : "FAIL"} ${name} ${detail}`);
+};
+const chrome = spawn(
+  process.env.CHROME || "C:/Program Files/Google/Chrome/Application/chrome.exe",
+  [
+    "--headless=new",
+    `--remote-debugging-port=${PORT}`,
+    `--user-data-dir=${profile}`,
+    "--no-first-run",
+    "--no-default-browser-check",
+    "--remote-allow-origins=*",
+    "--disable-gpu",
+    "--use-angle=swiftshader",
+    "--enable-unsafe-swiftshader",
+    "--proxy-server=http://127.0.0.1:9",
+    "--proxy-bypass-list=<-loopback>",
+    "--host-resolver-rules=MAP * ~NOTFOUND",
+    "about:blank",
+  ],
+  { stdio: "ignore", windowsHide: true },
+);
+let ws;
+try {
+  let target;
+  for (let i = 0; i < 60 && !target; i++) {
+    await sleep(200);
+    try {
+      target = (
+        await (await fetch(`http://127.0.0.1:${PORT}/json/list`)).json()
+      ).find((t) => t.type === "page");
+    } catch {}
+  }
+  if (!target) throw Error("Chrome did not start");
+  ws = new WebSocket(target.webSocketDebuggerUrl);
+  await new Promise((r) => ws.addEventListener("open", r, { once: true }));
+  let seq = 0;
+  const pending = new Map(),
+    errors = [];
+  ws.addEventListener("message", (e) => {
+    const m = JSON.parse(e.data);
+    if (m.id && pending.has(m.id)) {
+      pending.get(m.id)(m);
+      pending.delete(m.id);
+    } else if (m.method === "Runtime.exceptionThrown")
+      errors.push(
+        m.params.exceptionDetails?.exception?.description ||
+          m.params.exceptionDetails?.text,
+      );
+  });
+  const send = (method, params = {}) =>
+    new Promise((ok, bad) => {
+      const id = ++seq,
+        t = setTimeout(() => bad(Error(method + " timeout")), 30000);
+      pending.set(id, (m) => {
+        clearTimeout(t);
+        m.error ? bad(Error(m.error.message)) : ok(m.result);
+      });
+      ws.send(JSON.stringify({ id, method, params }));
+    });
+  const evaluate = async (expression) => {
+    const r = await send("Runtime.evaluate", {
+      expression,
+      awaitPromise: true,
+      returnByValue: true,
+    });
+    if (r.exceptionDetails)
+      throw Error(
+        r.exceptionDetails.exception?.description || r.exceptionDetails.text,
+      );
+    return r.result?.value;
+  };
+  const waitFor = async (expression) => {
+    for (let i = 0; i < 100; i++) {
+      if (await evaluate(expression).catch(() => false)) return true;
+      await sleep(150);
+    }
+    return false;
+  };
+  await send("Runtime.enable");
+  await send("Page.enable");
+  await send("Emulation.setDeviceMetricsOverride", {
+    width: 1600,
+    height: 1000,
+    deviceScaleFactor: 1,
+    mobile: false,
+  });
+  const fixture = await build({
+    stdin: {
+      contents:
+        'import {viewerFixture} from "./test/fixtures/viewerPlans.js";import {customerModelGlb} from "./src/infra/export/customerModel.js";globalThis.makeFixture=async(network)=>{const {plan,options}=viewerFixture(network);const {bytes}=await customerModelGlb(plan,options);let s="";for(let i=0;i<bytes.length;i+=32768)s+=String.fromCharCode(...bytes.subarray(i,i+32768));return btoa(s);};',
+      resolveDir: process.cwd(),
+    },
+    bundle: true,
+    format: "iife",
+    write: false,
+    minify: true,
+    logLevel: "silent",
+  });
+  await evaluate(fixture.outputFiles[0].text);
+  const models = {};
+  for (const network of ["wifi", "cellular"])
+    models[network] = await evaluate(`makeFixture(${JSON.stringify(network)})`);
+  const viewer = await bundleCustomerViewer();
+  for (const network of ["wifi", "cellular"]) {
+    const file = join(OUT, `${network}-viewer.html`);
+    writeFileSync(
+      file,
+      viewerHtml({
+        title: network,
+        viewerScript: viewer,
+        glb: new Uint8Array(Buffer.from(models[network], "base64")),
+      }),
+    );
+    await send("Page.navigate", { url: pathToFileURL(file).href });
+    check(
+      `${network}: loads offline`,
+      await waitFor("window.__viewerReady===true"),
+    );
+    const terms = await evaluate(
+      `({text:document.getElementById('panel').innerText,keys:window.__viewer.state.heatmaps.map(h=>h.key)})`,
+    );
+    check(
+      `${network}: separate terminology`,
+      network === "wifi"
+        ? !/BTS|DAS|RF feeder|Omni antenna/.test(terms.text)
+        : !/Wi-Fi|PoE|Ethernet|GHz/.test(terms.text),
+    );
+    check(
+      `${network}: smooth surface created from saved grid`,
+      await evaluate(
+        `(()=>{const m=window.__viewer.state.heatmaps[0].meshes[0];return m.material.map.image.width>m.userData.grid.nx})()`,
+      ),
+    );
+    check(
+      `${network}: close and restore section`,
+      await evaluate(
+        `(()=>{document.querySelector('[aria-label="Close appearance"]').click();const closed=document.querySelector('[data-section="appearance"]').hidden;document.getElementById('restore-panels').click();return closed&&!document.querySelector('[data-section="appearance"]').hidden})()`,
+      ),
+    );
+    check(
+      `${network}: minimise and expand section`,
+      await evaluate(
+        `(()=>{const b=document.querySelector('[aria-label="Minimise or expand appearance"]');b.click();const c=document.querySelector('[data-section="appearance"]').classList.contains('collapsed');b.click();return c&&!document.querySelector('[data-section="appearance"]').classList.contains('collapsed')})()`,
+      ),
+    );
+    check(
+      `${network}: independent same-current comparison`,
+      await evaluate(
+        `(()=>{document.getElementById('compare').click();const s=window.__viewer.state;const left=s.heatmap;document.getElementById('right-design').value='current';document.getElementById('right-design').dispatchEvent(new Event('change'));return s.compare&&s.heatmap===left&&s.heatmaps.find(h=>h.key===s.compareRight).variant==='current'})()`,
+      ),
+    );
+    check(
+      `${network}: two current bands/carriers can differ`,
+      await evaluate(
+        `(()=>{const s=window.__viewer.state;const left=s.heatmap;const select=document.getElementById('right-band');select.value=[...select.options].find(o=>o.value!==document.getElementById('heatmap-band').value).value;select.dispatchEvent(new Event('change'));return s.heatmap===left&&s.compareRight!==left})()`,
+      ),
+    );
+    if (network === "wifi")
+      check(
+        "Wi-Fi: optimised right design has its own APs and no current cabling",
+        await evaluate(
+          `(async()=>{const select=document.getElementById('right-design');select.value='optimised';select.dispatchEvent(new Event('change'));await new Promise(requestAnimationFrame);const s=window.__viewer.state;const map=s.heatmaps.find(h=>h.key===s.compareRight);let right=0,current=0,shaft=0;s.root.traverse(o=>{if(o.userData.wifi&&o.visible){if(o.userData.variant==='optimised'&&o.userData.band===map.band)right++;else current++;}if(o.userData.routeKind==='shaft'&&o.visible)shaft++;});select.value='current';select.dispatchEvent(new Event('change'));return right>0&&current===0&&shaft===0})()`,
+        ),
+      );
+    check(
+      `${network}: threshold editor has correct units and scope`,
+      await evaluate(
+        `(()=>{document.getElementById('edit-thresholds').click();const t=document.querySelector('.threshold-editor').innerText;return t.includes('dBm')&&${network === "wifi" ? "t.includes('Wi-Fi')" : "t.includes('Operator A')&&!t.includes('Wi-Fi')"}})()`,
+      ),
+    );
+    check(
+      `${network}: add threshold and apply without changing samples`,
+      await evaluate(
+        `(()=>{const s=window.__viewer.state;window.__originalValues=JSON.stringify(s.heatmaps.map(h=>h.maps.map(m=>m.grid.values)));window.__otherCarrierLegend=JSON.stringify(s.heatmaps.filter(h=>h.carrierId==='nr').map(h=>h.maps.map(m=>m.legend)));const before=document.querySelectorAll('.threshold-row').length;document.querySelector('[aria-label^="Add a band above"]').click();const added=document.querySelectorAll('.threshold-row').length===before+1;document.getElementById('apply-thresholds').click();return added&&!document.querySelector('.threshold-error')&&window.__originalValues===JSON.stringify(s.heatmaps.map(h=>h.maps.map(m=>m.grid.values)))})()`,
+      ),
+    );
+    if (network === "cellular")
+      check(
+        "Cellular: threshold edits do not change another carrier",
+        await evaluate(
+          `window.__otherCarrierLegend===JSON.stringify(window.__viewer.state.heatmaps.filter(h=>h.carrierId==='nr').map(h=>h.maps.map(m=>m.legend)))`,
+        ),
+      );
+    if (network === "cellular")
+      check(
+        "Cellular: right threshold editor uses the right carrier",
+        await evaluate(
+          `(()=>{document.getElementById('edit-right-thresholds').click();const text=document.querySelector('.threshold-editor').innerText;const ok=text.includes('Operator B')&&!text.includes('Operator A');document.getElementById('apply-thresholds').click();return ok})()`,
+        ),
+      );
+    check(
+      `${network}: grid and gradient controls`,
+      await evaluate(
+        `(()=>{const s=document.getElementById('heatmap-surface');s.value='grid';s.dispatchEvent(new Event('change'));const h=window.__viewer.state.heatmaps.find(h=>h.key===window.__viewer.state.heatmap);const grid=h.meshes[0].material.map.image.width===h.maps[0].grid.nx;s.value='smooth';s.dispatchEvent(new Event('change'));const c=document.getElementById('heatmap-colouring');c.value='gradient';c.dispatchEvent(new Event('change'));return grid&&h.meshes[0].material.map.image.width>h.maps[0].grid.nx})()`,
+      ),
+    );
+    check(
+      `${network}: shaft survives source-floor hiding`,
+      await evaluate(
+        `(()=>{const s=document.getElementById('floor');s.value='f1';s.dispatchEvent(new Event('change'));const state=window.__viewer.state;return state.routes.length>0&&state.routes.every(o=>o.parent===state.root)&&state.routes.some(o=>o.userData.routeKind==='shaft'&&o.visible)})()`,
+      ),
+    );
+    check(
+      `${network}: exploded cables follow each floor anchor`,
+      await evaluate(
+        `(()=>{const s=document.getElementById('floor');s.value='all';s.dispatchEvent(new Event('change'));document.getElementById('exploded').click();const state=window.__viewer.state;const line=state.routes.find(o=>o.isLine);return line.userData.routePoints.every((p,i)=>Math.abs(line.geometry.attributes.position.getY(i)-p.y-state.floors.find(f=>f.id===p.floorId).object.position.y)<.001)})()`,
+      ),
+    );
+    check(
+      `${network}: fit contains the exploded building in each viewport`,
+      await evaluate(
+        `(()=>{const {state,camera,THREE}=window.__viewer;state.root.updateMatrixWorld(true);let inside=true;state.root.traverse(o=>{if(!o.isMesh||o.userData.layer!=='walls')return;o.geometry.computeBoundingBox();const b=o.geometry.boundingBox;for(const x of[b.min.x,b.max.x])for(const y of[b.min.y,b.max.y])for(const z of[b.min.z,b.max.z]){const p=new THREE.Vector3(x,y,z).applyMatrix4(o.matrixWorld).project(camera);if(Math.abs(p.x)>1.001||Math.abs(p.y)>1.001)inside=false;}});return inside})()`,
+      ),
+    );
+    await sleep(400);
+    writeFileSync(
+      join(OUT, `${network}-controls.png`),
+      Buffer.from(
+        (await send("Page.captureScreenshot", { format: "png" })).data,
+        "base64",
+      ),
+    );
+  }
+  check("No viewer runtime errors", errors.length === 0, errors.join(" | "));
+} catch (e) {
+  check("Browser regression", false, e.stack || e.message);
+} finally {
+  ws?.close();
+  chrome.kill();
+  writeFileSync(join(OUT, "results.json"), JSON.stringify(checks, null, 2));
+}
+if (checks.some((c) => !c.ok)) process.exitCode = 1;

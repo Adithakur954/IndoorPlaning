@@ -106,7 +106,12 @@ test("3D exports the editor's cumulative receiver counts, strongest band first",
       const heatmap = heatmaps.find((map) => map.key === `c1/${item.metric}` && map.floorId === page.floor.id);
       const values = page.cells.map((cell) => cell.dbm);
       assert.deepEqual(heatmap.legendStats, { sampleCount: values.length, sum: values.reduce((a, b) => a + b, 0),
-        unit: item.unit, target: item.threshold });
+        unit: item.unit, target: item.threshold,cumulative:true,smooth:!item.flat });
+      assert.equal(heatmap.carrierId,item.carrier.id);
+      assert.equal(heatmap.metric,item.metric);
+      assert.equal(heatmap.variant,"current");
+      assert.equal(heatmap.grid.values.length,heatmap.grid.weights.length);
+      assert.ok(heatmap.ranges.length>=2,"Cellular exports editable colour ranges and original cells");
       assert.deepEqual(heatmap.legend.map(({ label, countAtOrAbove }) => [label, countAtOrAbove]),
         item.ranges.toReversed().map(({ label, min }) => [label, Number.isFinite(min) ? values.filter((value) => value >= min).length : null]));
     }

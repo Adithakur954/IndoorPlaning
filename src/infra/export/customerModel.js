@@ -10,6 +10,7 @@ import { pointsOf } from "../../utils/geometry.js";
 import { cableLengthM, cableRoute3D, dasCatalogue } from "../cellular/das.js";
 import { floorTrays } from "../core/pathway.js";
 import { schematicFeeds } from "../cellular/schematicWires.js";
+import { expandRouteFloors, shaftPaths } from "./verticalRoutes.js";
 
 const COLORS = { slab: "#d9dfdc", wall: "#b9c4c0", glass: "#9fd3e6", wifi: "#7c3aed", wifiOptimised: "#ea580c", cellular: "#0891b2", das: "#ea580c", cable: "#334155", estimated: "#94a3b8" };
 const WALL_T = 0.12;
@@ -85,17 +86,23 @@ function heatmapPlane(heatmap, elevation) {
     floorId: heatmap.floorId,
     legend: heatmap.legend || [],
     legendStats: heatmap.legendStats || null,
-    note: heatmap.note || "Saved prediction result; colours per cell, not interpolated.",
+    note: heatmap.note || "Saved prediction values. Viewer smoothing changes presentation only.",
     jobId: heatmap.jobId || null,
     modelVersion: heatmap.modelVersion || null,
     // Wi-Fi: which band and which design (current or optimised) the map belongs to, for the viewer's side by side
     band: heatmap.band ?? null,
     variant: heatmap.variant ?? null,
     metric: heatmap.metric ?? null,
+    carrierId: heatmap.carrierId ?? null,
+    carrierLabel: heatmap.carrierLabel ?? null,
+    frequencyMHz: heatmap.frequencyMHz ?? null,
     // Wi-Fi: the bands the map is coloured with, and its raw values (row by row) with each cell's evaluated share in
     // 16ths, so the viewer can re-colour it with other thresholds and recount the area of each band
     ranges: heatmap.ranges || null,
-    grid: heatmap.grid || null,
+    grid: { ...(heatmap.grid || {
+      nx: xs.length, values: heatmap.values.flat().map((v) => Number.isFinite(v) ? v : null),
+      weights: heatmap.values.flat().map((_, i) => !heatmap.mask || heatmap.mask[i] ? 16 : 0), cellSizeM: c,
+    }), ...(heatmap.mask ? { mask: heatmap.mask } : {}) },
   };
   return mesh;
 }
@@ -210,6 +217,7 @@ export function buildCustomerModel(plan, { name = "Building", snapshotKey = null
   const floors = (plan.floors || []).filter((floor) => !floorIds || floorIds.includes(floor.id))
     .sort((a, b) => (Number(a.elevation) || 0) - (Number(b.elevation) || 0));
   const included = new Set(floors.map((floor) => floor.id));
+  const verticalRoutes = [];
   const connected = new Set((plan.cellular?.cables || []).map((cable) => cable.to));
   const feeds = schematicFeeds((plan.sources || []).filter((node) => node.kind === "das" || node.kind === "cellular"), plan.cellular?.cables || []);
   const feedPalette = ["#1d4ed8", "#b45309", "#047857", "#7e22ce", "#be123c", "#0e7490"];
@@ -359,7 +367,7 @@ export function buildCustomerModel(plan, { name = "Building", snapshotKey = null
     summary.floors++;
   }
   for (const run of wifiOn ? wifiRoutes || [] : []) {
-    const points = run.route3d?.points || [];
+    const points = expandRouteFloors(run.route3d?.points || [], floors);
     if (points.length < 2 || !included.has(run.floorId)) continue;
     const geometry = new THREE.BufferGeometry().setFromPoints(points.map((p) => new THREE.Vector3(p.x, p.y, p.z)));
     const line = new THREE.Line(geometry, new THREE.LineBasicMaterial({ color: run.check === "ok" ? "#1f8a4c" : "#b45309" }));
@@ -373,7 +381,9 @@ export function buildCustomerModel(plan, { name = "Building", snapshotKey = null
       horizontalM: run.horizontalM ?? null, verticalM: run.verticalM ?? null, slackM: run.slackM ?? null,
       check: run.check ?? null, lengthBasis: run.lengthBasis ?? null,
       heights: run.lengthBasis, estimated: run.route3d.estimated,
+      routePoints: points, servedFloorIds: [...new Set(points.map((p) => p.floorId))],
     };
+    verticalRoutes.push({ network: "wifi", points:run.route3d.points, name: line.name, estimated: run.route3d.estimated });
     const group = root.children.find((g) => g.userData.floorId === run.floorId) || root;
     group.add(line);
     summary.cables++;
@@ -384,6 +394,8 @@ export function buildCustomerModel(plan, { name = "Building", snapshotKey = null
     if (!included.has(from?.floorId) || !included.has(to?.floorId)) continue;
     const route = cableRoute3D(plan, cable);
     if (route.points.length < 2) continue;
+    const rawRoutePoints=route.points;
+    route.points = expandRouteFloors(route.points, floors);
     const geometry = new THREE.BufferGeometry().setFromPoints(route.points.map((p) => new THREE.Vector3(p.x, p.y, p.z)));
     const feedIds = feeds.cableFeeds.get(cable.id) || new Set();
     const feedIndex = feeds.feeds.findIndex((feed) => feedIds.size === 1 && feed.id === [...feedIds][0]);
@@ -410,10 +422,48 @@ export function buildCustomerModel(plan, { name = "Building", snapshotKey = null
       from: from?.name || cable.from,
       to: to?.name || cable.to,
       estimated: route.estimated,
+      routePoints: route.points, servedFloorIds: [...new Set(route.points.map((p) => p.floorId))],
     };
+    verticalRoutes.push({ network: "cellular", points:rawRoutePoints, name: line.name, estimated: route.estimated });
     const group = root.children.find((g) => g.userData.floorId === from?.floorId) || root;
     group.add(line);
     summary.cables++;
+  }
+  // Shaft symbols follow routed vertical segments, not a guessed terrace rack
+  // or an invented architectural shaft. All dimensions below are display symbols.
+  for (const [i, path] of shaftPaths(verticalRoutes, floors).entries()) {
+    if (!path.floors.length) continue;
+    const wifi = path.network === "wifi", kind = wifi ? "wifi-riser-path" : "rf-shaft-path";
+    const name = `${wifi ? "Wi-Fi cable riser" : "DAS feeder shaft"} ${i + 1}`;
+    const bottom = path.floors[0], top = path.floors.at(-1);
+    const routePoints = expandRouteFloors([
+      { x:path.x,y:path.low,z:path.z,floorId:bottom.id },
+      { x:path.x,y:path.high,z:path.z,floorId:top.id },
+    ], floors);
+    const curve = new THREE.CatmullRomCurve3(routePoints.map((p) => new THREE.Vector3(p.x,p.y,p.z)));
+    const mesh = new THREE.Mesh(new THREE.TubeGeometry(curve, Math.max(2, routePoints.length*2), .16, 8, false),
+      material(wifi ? "#0e7490" : "#b45309", { transparent:true,opacity:.35,depthWrite:false }));
+    mesh.name = name;
+    mesh.userData = { layer:"pathways",kind:"pathway",deviceType:kind,name,network:path.network,
+      routeKind:"shaft",routePoints,servedFloorIds:[...new Set(routePoints.map((p)=>p.floorId))],
+      ...(wifi?{variant:"current"}:{}),
+      floors:path.floors.map((f)=>f.name||f.id).join(" → "),
+      positionM:`x ${path.x.toFixed(2)}, z ${path.z.toFixed(2)}`, estimated:Boolean(path.estimated),
+      routeStatus:path.estimated ? "Estimated route — confirm shaft and heights" : "As-designed cable route",
+      symbolNote:"Schematic shaft-location marker; not measured shaft dimensions", cableCount:path.cables.length };
+    const floorGroup = root.children.find((g)=>g.userData.floorId===bottom.id);
+    floorGroup.add(mesh);
+    for (const floor of path.floors) {
+      const marker = new THREE.Mesh(new THREE.CylinderGeometry(.4,.4,.07,24),material(wifi ? "#0e7490" : "#b45309"));
+      marker.position.set(path.x,floor.elevation+.08,path.z);
+      marker.name = `${name} · ${floor.name||floor.id}`;
+      marker.userData = { layer:"pathways",kind:"pathway",deviceType:wifi ? "wifi-floor-entry" : "rf-floor-entry",
+        name:marker.name,floorId:floor.id,network:path.network,shaft:name,
+        ...(wifi?{variant:"current"}:{}),
+        positionM:`x ${path.x.toFixed(2)}, z ${path.z.toFixed(2)}`,estimated:Boolean(path.estimated),
+        symbolNote:"Shaft location on this floor; opening dimensions not surveyed" };
+      root.children.find((g)=>g.userData.floorId===floor.id).add(marker);
+    }
   }
   return { group: root, summary };
 }

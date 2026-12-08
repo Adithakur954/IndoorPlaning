@@ -162,6 +162,7 @@ async function feasibility(data) {
 export async function reportHeatmaps(data) {
   const { rangesColorFn } = await import("../../utils/heatmapImage.js");
   const { areaMask } = await import("../prediction/areas.js");
+  const { cellWeights } = await import("../prediction/statistics.js");
   const out = [];
   for (const item of data.coverage || []) {
     const colorOf = rangesColorFn(item.ranges);
@@ -170,14 +171,21 @@ export async function reportHeatmaps(data) {
       const grid = metricGridOf(map, item.metric);
       if (!grid) continue;
       const { bands: legend, sampleCount, sum } = receiverLegend(cells, item.ranges);
+      const samples = grid.flatMap((row, iz) => row.map((value, ix) => ({ x:map.xCentersM[ix],z:map.zCentersM[iz],step:map.cellSizeM,value })));
+      const weights = cellWeights(samples,floor.predictionArea);
       out.push({
         key: `${item.carrier.id}/${item.metric}`,
         label: `${carrierLabel(item.carrier)} - ${item.label?.short || item.metric}`,
+        carrierId:item.carrier.id,carrierLabel:carrierHeading(item.carrier),frequencyMHz:map.frequencyMHz||item.carrier.freqMHz,
+        band:String(item.carrier.id),metric:item.metric,variant:"current",
         floorId: floor.id, xCentersM: map.xCentersM, zCentersM: map.zCentersM, cellSizeM: map.cellSizeM, values: grid, colorOf, legend,
-        legendStats: { sampleCount, sum, unit: item.unit, target: item.threshold },
+        legendStats: { sampleCount, sum, unit: item.unit, target: item.threshold, cumulative:true, smooth:!item.flat },
+        ranges:item.ranges.map((r)=>({...r,min:Number.isFinite(r.min)?r.min:null,max:Number.isFinite(r.max)?r.max:null,smooth:!item.flat})),
+        grid:{nx:map.xCentersM.length,values:samples.map((s,i)=>weights[i].weight>0&&Number.isFinite(s.value)?s.value:null),
+          weights:weights.map((w)=>Math.round(w.weight*16)),cellSizeM:map.cellSizeM},
         mask: [...areaMask({ nx: map.xCentersM.length, nz: map.zCentersM.length, xCentersM: map.xCentersM, zCentersM: map.zCentersM }, floor.predictionArea)].map((v) => v === 1),
         jobId: item.run.jobId, modelVersion: item.model,
-        note: `${item.label?.long || item.metric}. Saved prediction (${item.run.jobId}); colours per grid cell, not interpolated.`,
+        note: `${item.label?.long || item.metric}. Saved carrier prediction; viewer smoothing changes presentation only.`,
       });
     }
   }

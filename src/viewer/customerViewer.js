@@ -17,7 +17,8 @@ import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { receiverShare } from "../infra/cellular/mapCells.js";
 import { AREA_DISPLAYS, badgeColors, bandIndexOf, bandRangeLabel, formatBandArea } from "../utils/thresholdBands.js";
-import { splitDraftBand, thresholdDraft, validateThresholdDraft } from "../infra/wifi/thresholdDraft.js";
+import { splitDraftBand, thresholdDraft, validateThresholdDraft } from "../utils/thresholdDraft.js";
+import { chooseHeatmap, designOf, frequencyKey, frequencyLabel, metricUnit, rasteriseGrid, thresholdScope, vocabulary } from "./presentation.js";
 
 const LAYERS = [
   ["slabs", "Floor slabs"],
@@ -25,6 +26,7 @@ const LAYERS = [
   ["equipment", "Equipment"],
   ["cables", "Cables"],
   ["heatmap", "Heatmap"],
+  ["pathways", "Vertical pathways"],
 ];
 const DEVICE_TYPES = [
   ["access-point", "Wi-Fi access points"], ["rack", "Equipment racks"],
@@ -32,6 +34,8 @@ const DEVICE_TYPES = [
   ["coupler", "Couplers"], ["combiner", "Combiners"], ["source", "BTS sources"],
   ["other-passive", "Other passive equipment"], ["active-equipment", "Active equipment"],
   ["cable-tray", "Cable trays"], ["ethernet-cable", "Ethernet cables"], ["feeder-cable", "Feeder cables"], ["jumper", "Jumpers"], ["riser", "Risers"], ["riser-cable", "Riser cables"],
+  ["wifi-riser-path", "Wi-Fi cable risers"], ["wifi-floor-entry", "Wi-Fi riser floor entries"],
+  ["rf-shaft-path", "DAS feeder shaft paths"], ["rf-floor-entry", "DAS shaft floor entries"],
 ];
 const HIDDEN_KEYS = new Set(["kind", "layer", "heatmapKey", "legend", "floorId"]);
 
@@ -71,7 +75,10 @@ export function startViewer(container = document.getElementById("viewer")) {
   controls.enableDamping = true;
   const state = { root: null, floors: [], heatmaps: [], floor: "all", exploded: false, gap: 6, layers: new Set(LAYERS.map(([id]) => id)), deviceTypes: new Set(DEVICE_TYPES.map(([id]) => id)), heatmap: null, selected: null,
     labelMode: "type", labelSize: 1, labelAntennas: true, labelWifi: true, labelRacks: true, labelPassive: true, labelBts: true, labelRisers: true, labelCables: false, labelSprites: [],
-    compare: false, compareRight: null, sideTitles: [], areaDisplay: "m", editing: null, collapsed: new Set() };
+    compare: false, compareRight: null, sideTitles: [], areaDisplay: "m", editing: null, collapsed: new Set(),
+    closed:new Set(),routes:[],surface:"smooth",colouring:"project" };
+  const network = () => state.root?.userData.network === "wifi" ? "wifi" : "cellular";
+  const words = () => vocabulary(network());
   window.__viewer = { state, scene, camera, controls, renderer, THREE };
 
   const size = () => ({ w: container.clientWidth || 800, h: container.clientHeight || 600 });
@@ -122,6 +129,7 @@ export function startViewer(container = document.getElementById("viewer")) {
   // Which "Show … labels" switch a label belongs to. Only the switches for what the model holds are offered, so a
   // Wi-Fi model shows Wi-Fi terms (APs, racks, cables) and a cellular one antennas, DAS parts, BTS and risers.
   function labelGroup(data) {
+    if (data.kind === "pathway") return "labelRisers";
     if (data.kind === "cable") return "labelCables";
     if (data.wifi) return "labelWifi";
     if (data.deviceType === "rack") return "labelRacks";
@@ -190,7 +198,7 @@ export function startViewer(container = document.getElementById("viewer")) {
   }
   function addObjectLabel(object) {
     const data = object.userData || {};
-    if (!(data.kind === "equipment" || data.kind === "cable")) return;
+    if (!["equipment", "cable", "pathway"].includes(data.kind)) return;
     // a part with several materials (an AP symbol, a rack) is loaded as a group of meshes, one per material
     const shape = object.geometry ? object : object.children.find((c) => c.geometry);
     if (!shape) return;
@@ -203,7 +211,9 @@ export function startViewer(container = document.getElementById("viewer")) {
     object.add(sprite);
     const center = bounds.getCenter(new THREE.Vector3());
     const size = bounds.getSize(new THREE.Vector3());
-    if (data.kind === "cable" && object.geometry?.attributes?.position) {
+    if (data.routeKind === "shaft") {
+      sprite.position.copy(new THREE.Box3().setFromBufferAttribute(object.geometry.attributes.position).getCenter(new THREE.Vector3()));
+    } else if (data.kind === "cable" && object.geometry?.attributes?.position) {
       // a cable's label sits on the cable (a bend's box centre can be off the line): half-way along an RF cable; an
       // Ethernet run starts at its AP and its routes share the trunk to the rack, so its label goes on the AP's own
       // stretch (a fifth of the way), where it does not land on the other runs' labels
@@ -241,7 +251,7 @@ export function startViewer(container = document.getElementById("viewer")) {
       const world = sprite.getWorldPosition(new THREE.Vector3());
       const distance = camera.position.distanceTo(world);
       // far away, only the Wi-Fi APs keep their labels (the few things a customer looks for); the rest would crowd
-      if (state.floor === "all" && distance > size * 0.42 && object !== selected && !data.wifi && !data.wifiCable && data.deviceType !== "rack") { sprite.visible = false; continue; }
+      if (state.floor === "all" && distance > size * 0.42 && object !== selected && !data.wifi && !data.wifiCable && data.kind !== "pathway" && data.deviceType !== "rack") { sprite.visible = false; continue; }
       const px = distance * 2 * Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)) / Math.max(1, rect.height);
       // the label keeps its canvas's shape: 24 px high, as wide as its text
       const height = 24 * state.labelSize;
@@ -275,13 +285,13 @@ export function startViewer(container = document.getElementById("viewer")) {
   const sideFor = (heat) => ({ heatmapKey: heat?.key ?? null, variant: heat?.variant === "optimised" ? "optimised" : "current", band: heat?.band ?? null, heat });
   // Compare: the left half shows the main choice, the right half its own choice (any KPI, band or design the model
   // holds: current 2.4 vs optimised 5 GHz, 2.4 vs 5 GHz of one design, ...). Offered when there are two maps or more.
-  const canCompare = () => state.heatmaps.length > 1;
+  const canCompare = () => state.heatmaps.length > 0;
   // the right half's first map: the optimised design of the same band and KPI, else the other band, else any other map
   function defaultRight() {
     const h = heatOf(state.heatmap);
     const others = state.heatmaps.filter((x) => x.key !== h?.key);
     const score = (x) => (x.metric === h?.metric ? 4 : 0) + (x.band === h?.band && x.variant === "optimised" ? 2 : 0) + (x.variant !== "optimised" ? 1 : 0);
-    return [...others].sort((a, b) => score(b) - score(a))[0]?.key ?? null;
+    return [...others].sort((a, b) => score(b) - score(a))[0]?.key ?? h?.key ?? null;
   }
   function viewSides() {
     const left = heatOf(state.heatmap);
@@ -293,11 +303,12 @@ export function startViewer(container = document.getElementById("viewer")) {
       const layer = o.userData?.layer;
       if (!layer || o.userData.kind === "floor") return;
       let on = state.layers.has(layer);
+      if (o.userData.servedFloorIds?.length && state.floor !== "all") on = on && o.userData.servedFloorIds.includes(state.floor);
       if (layer === "heatmap") on = on && o.userData.heatmapKey === side.heatmapKey;
       if (o.userData?.deviceType) on = on && state.deviceTypes.has(o.userData.deviceType);
       // Wi-Fi APs and their cables: the design of this view only
-      if (o.userData.variant === "optimised") on = on && side.variant === "optimised" && o.userData.band === side.band;
-      else if (o.userData.variant === "current") on = on && side.variant !== "optimised";
+      if (layer !== "heatmap" && o.userData.variant === "optimised") on = on && side.variant === "optimised" && o.userData.band === side.band;
+      else if (layer !== "heatmap" && o.userData.variant === "current") on = on && side.variant !== "optimised";
       o.visible = on;
     });
   }
@@ -307,7 +318,19 @@ export function startViewer(container = document.getElementById("viewer")) {
       f.object.visible = state.floor === "all" || state.floor === f.id;
       f.object.position.y = state.exploded && state.floor === "all" ? i * state.gap : 0;
     });
+    const offsets = new Map(state.floors.map((f)=>[f.id,f.object.position.y]));
+    for (const object of state.routes) {
+      const points = object.userData.routePoints.map((p)=>new THREE.Vector3(p.x,p.y+(offsets.get(p.floorId)||0),p.z));
+      const geometry = object.userData.routeKind === "shaft"
+        ? new THREE.TubeGeometry(new THREE.CatmullRomCurve3(points),Math.max(2,points.length*2),.16,8,false)
+        : new THREE.BufferGeometry().setFromPoints(points);
+      object.geometry.dispose();object.geometry=geometry;geometry.computeBoundingSphere();
+      for (const sprite of object.children.filter((c)=>c.isSprite)) sprite.position.copy(object.userData.routeKind === "shaft"
+        ? new THREE.Box3().setFromBufferAttribute(geometry.attributes.position).getCenter(new THREE.Vector3())
+        : pointHalfway(geometry.attributes.position,object.userData.wifiCable ? .2 : .5));
+    }
     const sides = viewSides();
+    for (const side of sides) if (side.heat) renderHeatmap(side.heat);
     showSide(sides[0]);
     // the titles over the two halves
     for (const t of state.sideTitles) t.remove();
@@ -326,29 +349,37 @@ export function startViewer(container = document.getElementById("viewer")) {
     rfLegend();
     compareControl();
     syncHeatmapChoices();
+    restoreControl();
   }
 
   function fit() {
     if (!state.root) return;
+    state.root.updateMatrixWorld(true);
     const box = new THREE.Box3();
     state.root.traverse((o) => {
-      if (o.isMesh && o.visible && o.parent?.visible !== false) box.expandByObject(o);
+      let visible=o.visible;for(let p=o.parent;p;p=p.parent)visible=visible&&p.visible;
+      if ((o.isMesh||o.isLine) && visible && o.geometry) {
+        o.geometry.computeBoundingBox();box.union(o.geometry.boundingBox.clone().applyMatrix4(o.matrixWorld));
+      }
     });
     if (box.isEmpty()) box.setFromObject(state.root);
     const centre = box.getCenter(new THREE.Vector3());
-    const size = box.getSize(new THREE.Vector3()).length() || 10;
+    const span = box.getSize(new THREE.Vector3()).length() || 10;
     controls.target.copy(centre);
-    camera.position.copy(centre).add(new THREE.Vector3(size * 0.55, size * 0.6, size * 0.75));
-    camera.near = size / 500;
-    camera.far = size * 20;
+    const aspect=(sizeOfView=>sizeOfView.w/(viewSides().length*sizeOfView.h))(size());
+    const halfFov=Math.min(THREE.MathUtils.degToRad(camera.fov/2),Math.atan(Math.tan(THREE.MathUtils.degToRad(camera.fov/2))*aspect));
+    const distance=(span/2)/Math.sin(halfFov)*1.12;
+    camera.position.copy(centre).add(new THREE.Vector3(.55,.6,.75).normalize().multiplyScalar(distance));
+    camera.near = span / 500;
+    camera.far = span * 20;
     camera.updateProjectionMatrix();
     controls.update();
   }
 
   // ---- side panel ----------------------------------------------------------------------------
   const panel = document.getElementById("panel");
-  const info = el("div", { class: "info", id: "info", text: "Click equipment or a cable for its details." });
-  const legendBox = el("div", { class: "legend", id: "legend" });
+  const info = el("div", { class: "info", id: "info" });
+  const legendBox = el("div", { class: "legend", id: "legend", "data-section":"legend" });
   const rfLegendBox = el("div", { class: "rf-legend", id: "rf-legend" });
   function legend() {
     legendBox.replaceChildren();
@@ -356,10 +387,12 @@ export function startViewer(container = document.getElementById("viewer")) {
     const sides = viewSides();
     if (!sides[0].heat || !state.layers.has("heatmap")) return;
     legendBox.hidden = false;
+    if (state.closed.has("legend")) { legendBox.hidden=true;return; }
     const closed = state.collapsed.has("legend");
     legendBox.classList.toggle("collapsed", closed);
     legendBox.append(el("button", { type: "button", class: "section-toggle", "aria-expanded": String(!closed), title: closed ? "Show the legend" : "Hide the legend",
       text: "Legend", on: { click: () => { toggleSection("legend"); legend(); } } }));
+    legendBox.append(sectionActions("legend",()=>legend()));
     if (closed) return;
     const editable = sides[0].heat.maps.some((map) => map.grid && map.ranges);
     const withArea = sides.some((side) => side.heat.maps.some((map) => map.legendStats && !map.legendStats.cumulative && Number.isFinite(map.legendStats.evaluatedAreaM2)));
@@ -370,10 +403,13 @@ export function startViewer(container = document.getElementById("viewer")) {
           ...AREA_DISPLAYS.map(([id, label]) => el("option", { value: id, text: label, selected: state.areaDisplay === id ? "" : null }))));
       }
       if (editable) {
-        const metric = sides[0].heat.metric;
+        const map = sides[0].heat;
         tools.append(el("button", { type: "button", id: "edit-thresholds", class: state.editing ? "active" : null, "aria-expanded": String(Boolean(state.editing)),
-          text: "Edit thresholds", on: { click: () => { state.editing = state.editing ? null : startDraft(metric); legend(); } } }));
+          text: sides.length>1?"Edit left thresholds":"Edit thresholds", on: { click: () => { state.editing = state.editing ? null : startDraft(map); legend(); } } }));
       }
+      const right=sides[1]?.heat;
+      if(right?.maps.some((m)=>m.grid&&m.ranges)&&thresholdScope(right,network())!==thresholdScope(sides[0].heat,network()))
+        tools.append(el("button",{type:"button",id:"edit-right-thresholds",text:"Edit right thresholds",on:{click:()=>{state.editing=startDraft(right);legend();}}}));
       legendBox.append(tools);
     }
     if (state.editing) {
@@ -405,7 +441,7 @@ export function startViewer(container = document.getElementById("viewer")) {
         : sampleCount ? "% of receiver samples at or above each threshold" : "No receiver samples in this view.";
       legendBox.append(el("small", { text: description }));
     }
-    if (stats[0]?.smooth) {
+    if (first.__gradient ?? stats[0]?.smooth) {
       const stops = (first.legend || []).filter((row) => Number.isFinite(row.min)).toReversed();
       if (stops.length > 1) {
         const min = stops[0].min;
@@ -463,57 +499,66 @@ export function startViewer(container = document.getElementById("viewer")) {
   }
   // ---- thresholds: the bands of one KPI, applied to every map of that KPI (all bands, designs and floors) ----
   const toRanges = (list) => (list || []).map((r) => ({ ...r, min: r.min ?? -Infinity, max: r.max ?? Infinity }));
-  const rangesOf = (metric) => state.thresholds?.[metric] || toRanges(state.heatmaps.find((h) => h.metric === metric)?.maps.find((m) => m.ranges)?.ranges);
-  function startDraft(metric) {
-    return { metric, error: "", ...thresholdDraft(rangesOf(metric)) };
+  const rangesOf = (map) => state.thresholds?.[thresholdScope(map,network())] || toRanges(map?.maps.find((m)=>m.ranges)?.ranges);
+  function startDraft(map) {
+    return { metric:map.metric,scope:thresholdScope(map,network()),mapKey:map.key,error:"",...thresholdDraft(rangesOf(map)) };
+  }
+  function renderHeatmap(heatmap) {
+    const ranges=rangesOf(heatmap);
+    if (!ranges?.length) return;
+    for (const mesh of heatmap.meshes) {
+      const data=mesh.userData;if(!data.grid)continue;
+      const colouring=state.colouring === "project" ? (data.legendStats?.smooth||data.ranges?.some((r)=>r.smooth) ? "gradient":"bands") : state.colouring;
+      const signature=JSON.stringify([state.surface,colouring,ranges]);
+      if(data.__renderKey===signature)continue;
+      const raster=rasteriseGrid(data.grid,ranges,{surface:state.surface,colouring});if(!raster)continue;
+      const canvas=document.createElement("canvas");canvas.width=raster.width;canvas.height=raster.height;
+      canvas.getContext("2d").putImageData(new ImageData(raster.data,raster.width,raster.height),0,0);
+      const texture=new THREE.CanvasTexture(canvas);
+      texture.magFilter=state.surface==="grid"?THREE.NearestFilter:THREE.LinearFilter;
+      texture.minFilter=texture.magFilter;texture.colorSpace=THREE.SRGBColorSpace;
+      mesh.material.map?.dispose();mesh.material.map=texture;mesh.material.needsUpdate=true;data.__renderKey=signature;
+      data.__gradient=colouring==="gradient";
+    }
   }
   // a map in other bands: its texture redrawn from the raw values, its legend recounted with the cells' area shares
   function recolour(heatmap, ranges) {
-    const hex = (c) => { const n = parseInt(String(c).replace("#", ""), 16); return [n >> 16, (n >> 8) & 255, n & 255]; };
-    const colours = ranges.map((r) => hex(r.color));
     for (const mesh of heatmap.meshes) {
       const data = mesh.userData;
       const { grid } = data;
       if (!grid) continue;
       const nx = grid.nx, nz = grid.values.length / nx, cell = grid.cellSizeM ** 2;
-      const canvas = document.createElement("canvas");
-      canvas.width = nx;
-      canvas.height = nz;
-      const ctx = canvas.getContext("2d");
-      const img = ctx.createImageData(nx, nz);
       const area = ranges.map(() => 0);
-      let evaluated = 0, noSignal = 0;
+      const counts=ranges.map(()=>0);
+      let evaluated = 0, noSignal = 0,sum=0,sampleCount=0;
       grid.values.forEach((v, i) => {
-        const a = ((grid.weights[i] || 0) / 16) * cell;
+        const a = ((grid.weights?.[i] ?? 16) / 16) * cell;
         if (a > 0) evaluated += a;
-        if (v == null) { if (a > 0) noSignal += a; return; }
+        if (!Number.isFinite(v)) { if (a > 0) noSignal += a; return; }
         const band = bandIndexOf(v, ranges);
-        if (a > 0) area[band] += a;
-        img.data.set([...colours[band], 215], i * 4);
+        if (a > 0) {area[band] += a;counts[band]++;sum+=v;sampleCount++;}
       });
-      ctx.putImageData(img, 0, 0);
-      const texture = new THREE.CanvasTexture(canvas);
-      texture.magFilter = THREE.NearestFilter;
-      texture.minFilter = THREE.NearestFilter;
-      texture.colorSpace = THREE.SRGBColorSpace;
-      mesh.material.map?.dispose();
-      mesh.material.map = texture;
-      mesh.material.needsUpdate = true;
       const unit = data.legendStats?.unit || "";
+      const cumulative=Boolean(data.legendStats?.cumulative);
       data.legend = ranges.map((r, i) => ({ color: r.color, min: Number.isFinite(r.min) ? r.min : null, max: Number.isFinite(r.max) ? r.max : null,
-        name: r.name || null, label: bandRangeLabel(r, unit), areaM2: area[i] })).reverse();
-      data.legendStats = { ...data.legendStats, evaluatedAreaM2: evaluated, noSignalAreaM2: noSignal, cumulative: false };
+        name: r.name || null, label: cumulative ? `≥ ${Number.isFinite(r.min)?r.min:"−∞"} ${unit}` : bandRangeLabel(r, unit),
+        areaM2:cumulative?area.slice(i).reduce((a,b)=>a+b,0):area[i],countAtOrAbove:Number.isFinite(r.min)?counts.slice(i).reduce((a,b)=>a+b,0):null })).reverse();
+      const original=data.legendStats||{};
+      data.legendStats = { ...original,...(!cumulative||Number.isFinite(original.evaluatedAreaM2)?{evaluatedAreaM2:evaluated,noSignalAreaM2:noSignal}:{}),cumulative,
+        sampleCount:Number.isFinite(original.sampleCount)?original.sampleCount:sampleCount,sum:Number.isFinite(original.sum)?original.sum:sum };
+      delete data.__renderKey;
     }
   }
-  function applyThresholds(metric, ranges) {
-    state.thresholds = { ...state.thresholds, [metric]: ranges };
-    for (const h of state.heatmaps.filter((x) => x.metric === metric)) recolour(h, ranges);
+  function applyThresholds(scope, ranges) {
+    state.thresholds = { ...state.thresholds, [scope]: ranges };
+    for (const h of state.heatmaps.filter((x) => thresholdScope(x,network()) === scope)) recolour(h, ranges);
   }
   // the editor: rows from the highest band down; "+" splits a band (the new one takes its upper part), "×" removes one
   function thresholdEditor() {
     const d = state.editing;
-    const unit = d.metric === "rssi" ? "dBm" : "dB";
-    const box = el("div", { class: "threshold-editor" }, el("small", { text: `${(KPI_NAMES[d.metric] || d.metric).replace(/ \(.*\)/, "")} bands (${unit}), highest first. They apply to every ${(KPI_NAMES[d.metric] || d.metric).replace(/ \(.*\)/, "")} map in this model.` }));
+    const unit = metricUnit(d.metric);
+    const scopeText=network()==="wifi"?"all Wi-Fi bands and exported designs":frequencyLabel(heatOf(d.mapKey),network());
+    const box = el("div", { class: "threshold-editor" }, el("small", { text: `${(KPI_NAMES[d.metric] || d.metric).replace(/ \(.*\)/, "")} thresholds (${unit}), highest first. Applies to ${scopeText}.` }));
     const set = (next) => { state.editing = { ...d, ...next, error: "" }; legend(); };
     const edge = (index, label) => index < 0 || index >= d.edges.length
       ? el("input", { disabled: "", "aria-label": label, placeholder: index < 0 ? "−∞" : "+∞" })
@@ -530,11 +575,11 @@ export function startViewer(container = document.getElementById("viewer")) {
           on: { click: () => set({ colors: d.colors.filter((_, k) => k !== i), names: d.names.filter((_, k) => k !== i), edges: d.edges.filter((_, k) => k !== Math.min(i, d.edges.length - 1)) }) } })));
     }
     if (d.error) box.append(el("p", { class: "threshold-error", role: "alert", text: d.error }));
-    const exported = () => toRanges(state.heatmaps.find((h) => h.metric === d.metric)?.maps.find((m) => m.ranges)?.ranges);
+    const exported = () => toRanges(heatOf(d.mapKey)?.maps.find((m) => m.ranges)?.ranges);
     box.append(el("div", { class: "buttons" },
       el("button", { type: "button", id: "apply-thresholds", text: "Apply", on: { click: () => {
         try {
-          applyThresholds(d.metric, validateThresholdDraft(d));
+          applyThresholds(d.scope, validateThresholdDraft(d));
           state.editing = null;
           apply();
         } catch (err) {
@@ -549,7 +594,7 @@ export function startViewer(container = document.getElementById("viewer")) {
   }
   function rfLegend() {
     rfLegendBox.replaceChildren();
-    rfLegendBox.append(el("strong", { text: state.root?.userData.network === "wifi" ? "Wi-Fi equipment legend" : "RF equipment legend" }));
+    rfLegendBox.append(el("strong", { text: network() === "wifi" ? "Wi-Fi equipment legend" : "Cellular RF equipment legend" }));
     // counted in the design on screen (current, or the band's optimised design), not both together
     const side = state.root ? viewSides()[0] : null;
     const inDesign = (o) => o.userData.variant === "optimised" ? side?.variant === "optimised" && o.userData.band === side.band
@@ -567,11 +612,10 @@ export function startViewer(container = document.getElementById("viewer")) {
   // The Wi-Fi map choice: KPI, band and design (current / optimised), each its own drop-down. A combination the
   // model does not have is not offered; changing one choice keeps the others where it can.
   const KPI_NAMES = { rssi: "RSSI (dBm)", snr: "SNR (dB)", rsrp: "RSRP (dBm)", sinr: "SINR (dB)" };
-  const DESIGN_NAMES = { current: "Current design", optimised: "Optimised design" };
-  const designOf = (h) => (h.variant === "optimised" ? "optimised" : "current");
+  const designName = (design) => design === "optimised" ? words().optimised : words().current;
   const uniq = (list) => [...new Set(list)];
   const sideName = (h) => !h ? "No heatmap" : h.band && h.metric
-    ? `${DESIGN_NAMES[designOf(h)]} · ${h.band} GHz · ${KPI_NAMES[h.metric] || h.metric.toUpperCase()}` : h.label;
+    ? `${designName(designOf(h))} · ${frequencyLabel(h,network())} · ${KPI_NAMES[h.metric] || h.metric.toUpperCase()}` : h.label;
   // two slots: "left" (the main map, also the only one without compare) and "right" (the right half in compare)
   const slotKey = { left: "heatmap", right: "compareRight" };
   const choiceSelects = { left: {}, right: {} };
@@ -588,12 +632,7 @@ export function startViewer(container = document.getElementById("viewer")) {
     };
     const pick = (want) => {
       const now = heatOf(state[slotKey[slot]]);
-      const base = { metric: now?.metric, band: now?.band, design: now ? designOf(now) : "current", ...want };
-      // the exact combination, else the closest one that keeps what was just chosen
-      const score = (h) => (h.metric === base.metric ? 4 : 0) + (h.band === base.band ? 2 : 0) + (designOf(h) === base.design ? 1 : 0);
-      const keep = Object.keys(want)[0];
-      const fits = state.heatmaps.filter((h) => keep === "design" ? designOf(h) === want.design : h[keep] === want[keep]);
-      const best = [...fits].sort((a, b) => score(b) - score(a))[0];
+      const best=chooseHeatmap(state.heatmaps,now,want,network());
       state[slotKey[slot]] = best?.key ?? null;
       apply();
     };
@@ -601,7 +640,7 @@ export function startViewer(container = document.getElementById("viewer")) {
       if (!e.target.value) { state[slotKey[slot]] = null; apply(); return; }
       pick({ metric: e.target.value });
     });
-    make("band", "Band", (e) => pick({ band: e.target.value }));
+    make("band", words().frequency, (e) => pick({ frequency: e.target.value }));
     make("design", "Design", (e) => pick({ design: e.target.value }));
     return box;
   }
@@ -618,10 +657,11 @@ export function startViewer(container = document.getElementById("viewer")) {
   // the drop-downs show the chosen map; each lists only what exists with the other two choices
   function syncHeatmapChoices() {
     const comparing = viewSides().length > 1;
-    if (choiceBoxes.left) choiceBoxes.left.querySelector("legend").textContent = comparing ? "Left view" : "Heatmap";
+    const sectionTitle=(box,text)=>{const heading=box.querySelector("legend .section-heading")||box.querySelector("legend");heading.textContent=text;};
+    if (choiceBoxes.left) sectionTitle(choiceBoxes.left,comparing ? "Left view" : "Heatmap");
     if (choiceBoxes.right) {
-      choiceBoxes.right.hidden = !comparing;
-      choiceBoxes.right.querySelector("legend").textContent = "Right view";
+      choiceBoxes.right.hidden = !comparing || state.closed.has("right-view");
+      sectionTitle(choiceBoxes.right,"Right view");
     }
     if (choiceSelects.right.list) {
       choiceSelects.right.list.replaceChildren(...state.heatmaps.map((h) => el("option", { value: h.key, text: h.label })));
@@ -638,10 +678,10 @@ export function startViewer(container = document.getElementById("viewer")) {
       };
       const all = state.heatmaps;
       fill(selects.kpi, uniq(all.map((x) => x.metric)), (v) => KPI_NAMES[v] || v.toUpperCase(), h?.metric, slot === "left" ? "No heatmap" : null);
-      const bands = uniq(all.filter((x) => !h || x.metric === h.metric).map((x) => x.band)).sort((a, b) => Number(a) - Number(b));
-      fill(selects.band, bands, (v) => v + " GHz", h?.band);
-      const designs = uniq(all.filter((x) => !h || (x.metric === h.metric && x.band === h.band)).map(designOf));
-      fill(selects.design, designs, (v) => DESIGN_NAMES[v], h ? designOf(h) : null);
+      const bands = uniq(all.filter((x) => !h || x.metric === h.metric).map((x) => frequencyKey(x,network()))).sort((a,b)=>String(a).localeCompare(String(b),undefined,{numeric:true}));
+      fill(selects.band, bands, (v) => frequencyLabel(all.find((m)=>frequencyKey(m,network())===v),network()), h ? frequencyKey(h,network()) : null);
+      const designs = uniq(all.filter((x) => !h || (x.metric === h.metric && frequencyKey(x,network()) === frequencyKey(h,network()))).map(designOf));
+      fill(selects.design, designs, designName, h ? designOf(h) : null);
       selects.band.disabled = !h || bands.length < 2;
       selects.design.disabled = !h || designs.length < 2;
     }
@@ -651,7 +691,7 @@ export function startViewer(container = document.getElementById("viewer")) {
   const compareInput = el("input", { type: "checkbox", id: "compare", on: { change: (e) => {
     state.compare = e.target.checked;
     if (state.compare && !heatOf(state.compareRight)) state.compareRight = defaultRight();
-    apply();
+    apply();fit();
   } } });
   compareBox.append(compareInput, " Compare (split view): left | right, each with its own map");
   function compareControl() {
@@ -664,7 +704,7 @@ export function startViewer(container = document.getElementById("viewer")) {
     if (lit(state.selected)) lit(state.selected).emissive.set(state.selected.userData.__emissive || "#000000");
     state.selected = object;
     if (!object) {
-      info.textContent = "Click equipment or a cable for its details.";
+      info.textContent = words().details;
       return;
     }
     if (lit(object)) {
@@ -683,14 +723,29 @@ export function startViewer(container = document.getElementById("viewer")) {
   }
 
   // Every panel section opens and closes from its title, so the part you need is in view without scrolling.
+  function savePanels() {
+    try { localStorage.setItem(`viewerPanels:${network()}`,JSON.stringify({collapsed:[...state.collapsed],closed:[...state.closed]})); } catch { /* offline storage may be unavailable */ }
+  }
+  function restoreControl() {
+    const control=document.getElementById("restore-panels");
+    if(control){control.hidden=!state.closed.size;control.textContent=`Restore closed sections (${state.closed.size})`;}
+  }
+  function sectionActions(id,onToggle) {
+    return el("span",{class:"section-actions"},
+      el("button",{type:"button",text:"−",title:"Minimise or expand this section","aria-label":`Minimise or expand ${id}`,
+        on:{click:(e)=>{e.stopPropagation();toggleSection(id);onToggle();}}}),
+      el("button",{type:"button",text:"×",title:"Close this section; restore it from Restore closed sections","aria-label":`Close ${id}`,
+        on:{click:(e)=>{e.stopPropagation();state.closed.add(id);savePanels();panel.querySelector(`[data-section="${id}"]`)?.setAttribute("hidden","");restoreControl();}}}));
+  }
   function toggleSection(id) {
     if (state.collapsed.has(id)) state.collapsed.delete(id);
     else state.collapsed.add(id);
-    try { localStorage.setItem("viewerCollapsed", JSON.stringify([...state.collapsed])); } catch { /* file:// without storage */ }
+    savePanels();
   }
   function collapsible(fieldset, id) {
     const title = fieldset.querySelector(":scope > legend");
     if (!title) return;
+    fieldset.dataset.section=id;
     const sync = () => {
       const closed = state.collapsed.has(id);
       fieldset.classList.toggle("collapsed", closed);
@@ -703,9 +758,11 @@ export function startViewer(container = document.getElementById("viewer")) {
     const flip = () => { toggleSection(id); sync(); };
     title.addEventListener("click", flip);
     title.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); flip(); } });
+    const text=title.textContent;
+    title.replaceChildren(el("span",{class:"section-heading",text}),sectionActions(id,sync));
+    if(state.closed.has(id))fieldset.hidden=true;
     sync();
   }
-  try { for (const id of JSON.parse(localStorage.getItem("viewerCollapsed") || "[]")) state.collapsed.add(id); } catch { /* none kept */ }
   function buildPanel() {
     panel.replaceChildren();
     choiceSelects.left = {};
@@ -715,6 +772,7 @@ export function startViewer(container = document.getElementById("viewer")) {
     const floorSel = el("select", { id: "floor", on: { change: (e) => { state.floor = e.target.value; apply(); fit(); } } },
       el("option", { value: "all", text: "All floors" }), ...state.floors.map((f) => el("option", { value: f.id, text: f.name })));
     const explode = el("input", { type: "checkbox", id: "exploded", on: { change: (e) => { state.exploded = e.target.checked; apply(); fit(); } } });
+    floorSel.value=state.floor;explode.checked=state.exploded;
     const heat = el("select", { id: "heatmap", on: { change: (e) => { state.heatmap = e.target.value || null; apply(); } } },
       el("option", { value: "", text: "No heatmap" }), ...state.heatmaps.map((h) => el("option", { value: h.key, text: h.label })));
     // Wi-Fi maps carry their band, design and KPI: three separate choices instead of one long mixed list
@@ -730,15 +788,37 @@ export function startViewer(container = document.getElementById("viewer")) {
     } } }, el("option", { value: "off", text: "Off" }), el("option", { value: "id", text: "Equipment ID" }),
       el("option", { value: "type", text: state.root.userData.network === "wifi" ? "ID + type" : "ID + type / rating", selected: "" }), el("option", { value: "model", text: "ID + model" }));
     const labelSize = el("input", { type: "range", min: "0.7", max: "1.5", step: "0.1", value: "1", "aria-label": "Label size", on: { input: (e) => { state.labelSize = Number(e.target.value); updateLabels(); } } });
+    labelMode.value=state.labelMode;labelSize.value=String(state.labelSize);
     const groups = new Set(state.labelSprites.map((sprite) => labelGroup(sprite.userData.labelFor.userData || {})));
     const wifiModel = state.root.userData.network === "wifi";
     const labelChecks = [["labelWifi", "Show Wi-Fi AP labels"], ["labelRacks", "Show rack labels"], ["labelAntennas", "Show antenna labels"],
-      ["labelPassive", "Show passive device labels"], ["labelBts", "Show BTS labels"], ["labelRisers", "Show riser labels"],
+      ["labelPassive", "Show passive device labels"], ["labelBts", "Show BTS labels"], ["labelRisers", wifiModel?"Show Wi-Fi riser labels":"Show DAS shaft/riser labels"],
       ["labelCables", wifiModel ? "Show cable lengths" : "Show cable labels"]]
       .filter(([key]) => groups.has(key))
       .map(([key, text]) => el("label", {}, el("input", { type: "checkbox", checked: state[key] ? "" : null, on: { change: (e) => { state[key] = e.target.checked; updateLabels(); } } }), ` ${text}`));
-    const layers = LAYERS.map(([id, label]) => el("label", {}, el("input", { type: "checkbox", checked: "", "data-layer": id,
-      on: { change: (e) => { if (e.target.checked) state.layers.add(id); else state.layers.delete(id); apply(); } } }), ` ${label}`));
+    const layers = LAYERS.map(([id, label]) => el("label", {}, el("input", { type: "checkbox", checked:state.layers.has(id)?"":null, "data-layer": id,
+      on: { change: (e) => { if (e.target.checked) state.layers.add(id); else state.layers.delete(id); apply(); } } }), ` ${id==="pathways"?words().pathway:id==="equipment"?words().equipment:id==="cables"?(wifiModel?"Ethernet cables":"RF feeders / jumpers"):label}`));
+    const canStyle=state.heatmaps.some((h)=>h.maps.some((m)=>m.grid&&m.ranges?.length));
+    const appearance=el("fieldset",{"data-section":"appearance"},el("legend",{text:"Prediction appearance"}));
+    const styleChoice=(id,label,choices,value,onChange)=>{
+      const s=el("select",{id,"aria-label":label,disabled:canStyle?null:"",on:{change:(e)=>{onChange(e.target.value);apply();}}},
+        ...choices.map(([v,text])=>el("option",{value:v,text})));s.value=value;
+      appearance.append(el("label",{},label,s));
+    };
+    styleChoice("heatmap-surface","Surface",[["smooth","Smooth surface"],["grid","Receiver grid"]],state.surface,(v)=>state.surface=v);
+    styleChoice("heatmap-colouring","Colouring",[["project","Exported project colours"],["gradient","Smooth gradient"],["bands","Discrete bands"]],state.colouring,(v)=>state.colouring=v);
+    appearance.append(el("small",{class:"note",text:canStyle?"Display only: saved samples, thresholds and coverage statistics remain authoritative.":"Re-export this model with saved values and colour ranges to enable appearance and threshold editing."}));
+    const pathways=el("fieldset",{"data-section":"pathways"},el("legend",{text:words().pathway}));
+    const shafts=[];state.root.traverse((o)=>{if(o.userData.routeKind==="shaft")shafts.push(o);});
+    for(const shaft of shafts)pathways.append(el("button",{type:"button",class:"shaft-focus",text:shaft.name,
+      on:{click:()=>{
+        if(wifiModel){const current=chooseHeatmap(state.heatmaps,heatOf(state.heatmap),{design:"current"},"wifi");if(current)state.heatmap=current.key;}
+        state.layers.add("pathways");state.deviceTypes.add(shaft.userData.deviceType);
+        if(state.floor!=="all"&&!shaft.userData.servedFloorIds.includes(state.floor)){state.floor=shaft.userData.servedFloorIds[0];floorSel.value=state.floor;}
+        const checkbox=panel.querySelector('[data-layer="pathways"]');if(checkbox)checkbox.checked=true;
+        apply();select(shaft);const center=new THREE.Box3().setFromObject(shaft).getCenter(new THREE.Vector3());const delta=center.clone().sub(controls.target);controls.target.copy(center);camera.position.add(delta);controls.update();}}}),
+      el("small",{text:`${shaft.userData.floors} · ${shaft.userData.positionM}${shaft.userData.estimated?" · Estimated route":" · As-designed route"}`}));
+    pathways.append(el("small",{class:"note",text:shafts.length?"Markers locate routed floor crossings. Shaft symbols are schematic; they do not state surveyed opening dimensions. Select a floor to see its connections.":"No inter-floor shaft route is included. Define risers and routed floor connections in the project, then export again."}));
     const shot = el("button", { type: "button", id: "screenshot", on: { click: () => {
       renderAll();
       const a = el("a", { href: renderer.domElement.toDataURL("image/png"), download: "Building_Model_view.png" });
@@ -748,8 +828,9 @@ export function startViewer(container = document.getElementById("viewer")) {
     } }, text: "Screenshot (PNG)" });
     panel.append(
       el("h2", { text: state.root.userData.name || "Building model" }),
-      el("label", {}, "Floor ", floorSel),
-      el("label", {}, explode, " Exploded floors"),
+      el("small",{class:"workspace-title",text:words().title}),
+      el("button",{type:"button",id:"restore-panels",hidden:"",on:{click:()=>{state.closed.clear();savePanels();buildPanel();apply();}}}),
+      el("fieldset",{"data-section":"floors"},el("legend",{text:"Building floors"}),el("label", {}, "Floor ", floorSel),el("label", {}, explode, " Exploded floors")),
       el("fieldset", {}, el("legend", { text: "Layers" }), ...layers),
       el("fieldset", {}, el("legend", { text: "Equipment labels" }), el("label", {}, "Labels ", labelMode), el("label", {}, "Size ", labelSize), ...labelChecks),
       el("fieldset", {}, el("legend", { text: wifiModel ? "Wi-Fi equipment" : "RF Equipment Legend" }), rfLegendBox),
@@ -757,13 +838,16 @@ export function startViewer(container = document.getElementById("viewer")) {
       ...(split ? [heat] : []),
       compareBox,
       rightChoices,
+      appearance,
+      pathways,
       legendBox,
       el("div", { class: "buttons" }, el("button", { type: "button", id: "fit", on: { click: fit }, text: "Fit view" }), shot),
-      info,
+      el("fieldset",{"data-section":"details"},el("legend",{text:"Selection details"}),info),
       el("small", { class: "note", text: state.root.userData.note || "" }),
     );
     for (const fieldset of panel.querySelectorAll("fieldset"))
       collapsible(fieldset, fieldset.dataset.section || fieldset.querySelector(":scope > legend")?.textContent.trim().toLowerCase() || "section");
+    restoreControl();
   }
 
   const ray = new THREE.Raycaster();
@@ -786,7 +870,7 @@ export function startViewer(container = document.getElementById("viewer")) {
     const hit = ray.intersectObject(state.root, true).find((h) => {
       let o = h.object, visible = true;
       for (let p = o; p; p = p.parent) visible = visible && p.visible;
-      return visible && !h.object.isSprite && ["equipment", "cables"].includes(partOf(o).userData.layer);
+      return visible && !h.object.isSprite && ["equipment", "cables", "pathways"].includes(partOf(o).userData.layer);
     });
     select(hit ? partOf(hit.object) : null);
   });
@@ -794,20 +878,25 @@ export function startViewer(container = document.getElementById("viewer")) {
   function load(buffer) {
     say("Loading model…");
     new GLTFLoader().parse(buffer, "", (gltf) => {
-      if (state.root) scene.remove(state.root);
+      if (state.sceneRoot) scene.remove(state.sceneRoot);
       const root = gltf.scene.children.length === 1 && gltf.scene.children[0].userData.kind === "building" ? gltf.scene.children[0] : gltf.scene;
       state.root = root;
+      state.sceneRoot=gltf.scene;
       scene.add(gltf.scene);
       state.floors = [];
       state.heatmaps = [];
       state.labelSprites = [];
+      state.routes=[];state.floor="all";state.exploded=false;state.compare=false;state.selected=null;
+      state.closed=new Set();state.collapsed=new Set();
+      try {const saved=JSON.parse(localStorage.getItem(`viewerPanels:${network()}`)||"{}");state.closed=new Set(saved.closed||[]);state.collapsed=new Set(saved.collapsed||[]);}catch{/* no stored preferences */}
+      root.updateMatrixWorld(true);
       root.traverse((o) => {
         if (o.userData.kind === "floor") state.floors.push({ id: o.userData.floorId, name: o.userData.name || o.name, elevation: o.userData.elevation || 0, object: o });
         if (o.userData.layer === "heatmap") {
-          const { heatmapKey: key, label, band = null, variant = null, metric = null } = o.userData;
+          const { heatmapKey: key, label, band = null, variant = null, metric = null,carrierId=null,carrierLabel=null,frequencyMHz=null } = o.userData;
           let heatmap = state.heatmaps.find((h) => h.key === key);
           if (!heatmap) {
-            heatmap = { key, label, band, variant, metric, maps: [], meshes: [] };
+            heatmap = { key, label, band, variant, metric,carrierId,carrierLabel,frequencyMHz, maps: [], meshes: [] };
             state.heatmaps.push(heatmap);
           }
           heatmap.maps.push(o.userData);
@@ -817,8 +906,12 @@ export function startViewer(container = document.getElementById("viewer")) {
             o.material.depthWrite = false;
           }
         }
-        if (o.userData.kind === "equipment" || o.userData.kind === "cable") addObjectLabel(o);
+        if (o.userData.routePoints?.length>1 && o.userData.servedFloorIds?.length>1 && o.geometry) state.routes.push(o);
+        if (["equipment","cable","pathway"].includes(o.userData.kind)) addObjectLabel(o);
       });
+      // Cross-floor routes must not inherit the visibility/offset of their
+      // source floor. Their points carry their own floor anchors instead.
+      for(const object of state.routes)root.attach(object);
       state.floors.sort((a, b) => a.elevation - b.elevation);
       // a Wi-Fi model has few cables: their lengths are shown from the start
       state.labelCables = root.userData.network === "wifi";
@@ -827,6 +920,7 @@ export function startViewer(container = document.getElementById("viewer")) {
       state.areaDisplay = root.userData.areaUnit === "ft" ? "ft" : "m";
       state.thresholds = {};
       state.editing = null;
+      info.textContent=words().details;
       buildPanel();
       rfLegend();
       const heat = document.getElementById("heatmap");
