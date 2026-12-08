@@ -176,6 +176,7 @@ await copyFile(
   path.join(build, "service-target/release/indoor-sim-service.exe"),
   path.join(payload, "runtime/indoor-sim-service.exe"),
 );
+await copyFile(path.join(build,"service-target/release/floorplan-geometry.exe"),path.join(payload,"runtime/floorplan-geometry.exe"));
 await mkdir(path.join(payload, "THIRD_PARTY_NOTICES"), { recursive: true });
 for (const [name, url] of [
   [

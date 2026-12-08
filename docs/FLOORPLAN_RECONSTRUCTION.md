@@ -108,6 +108,8 @@ Restart `npm run dev` (the API changed) after pulling.
 
 ## Standard reconstruction
 
+See [runtime and implementation rules](FLOORPLAN_RUNTIME.md) for worker reuse, Rust/Python ownership, calibration races, performance measurements and parity checks.
+
 All application image-to-floor reconstruction uses the trained U-Net (`engine: "model"`), enforced by the API. Quick scan and the Auto/Hybrid/Classical method selector are removed. A missing model or failed inference is an explicit error. GPU-to-CPU fallback may still run the same model. Background-only import is for manual tracing and does not reconstruct geometry. Direct Python Auto/Hybrid/Classical engines remain available for offline evaluation, not as app fallbacks.
 
 ## How it works

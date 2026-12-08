@@ -149,6 +149,22 @@ export function workerScale(c) {
   return { pointA: [0, 0], pointB: [c.xPxPerM * 10, 0], lengthM: 10, pointC: [0, 0], pointD: [0, c.yPxPerM * 10], heightM: 10 };
 }
 
+/** Apply scale atomically; an active reading finishes before the new one starts. */
+export function applyDrawingCalibration(row, calibration) {
+  const next={...row,calibration,draft:null,image:null,review:"pending",error:null};
+  return {...next,status:BUSY.has(row.status)?row.status:statusAfterCalibration({...next,status:"calibrated"}),
+    calibrationPending:BUSY.has(row.status),queued:!BUSY.has(row.status)&&Boolean(drawingSize(next))};
+}
+
+/** Never let an old pixel-only reading overwrite calibration entered while it ran. */
+export function finishDrawingReading(row, submittedScale, change) {
+  if (JSON.stringify(workerScale(row.calibration))!==JSON.stringify(submittedScale)) {
+    return {...row,draft:null,image:null,review:"pending",error:null,calibrationPending:false,
+      status:drawingSize(row)?"calibrated":"calibration-required",queued:Boolean(drawingSize(row))};
+  }
+  return {...row,...change,calibrationPending:false};
+}
+
 /**
  * A verified scale copied onto other drawings (sheets plotted at the same scale
  * and resolution). The copies are "suggested" until checked on each drawing.

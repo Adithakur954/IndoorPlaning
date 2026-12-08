@@ -131,3 +131,14 @@ test("file screening and page ranges", () => {
   assert.throws(() => parsePageRange("5-9", 8), /not in this document/);
   assert.throws(() => parsePageRange("a", 8), /not a page/);
 });
+
+
+test("returning to calibration restores points safely before its preview loads",async()=>{
+  const React=await import("react");
+  const Calibrate=(await import("../src/components/planner/multiFloor/CalibrateStage.jsx")).default;
+  const drawing=row("saved","drawing.png",{status:"reconstructing",calibration:{status:"verified",points:{A:[0,0],B:[100,0],C:[0,0],D:[0,100]},lengths:{ab:"90",cd:"40"}}});
+  const html=await render(React.createElement(Calibrate,{rows:[drawing],current:drawing.key,setCurrent:()=>{},setRows:()=>{},patch:()=>{},created:{current:new Set()},previewOf:()=>new Promise(()=>{})}));
+  assert.match(html,/Loading the drawing/);
+  assert.match(html,/value="90"/);assert.match(html,/value="40"/);
+  assert.match(html,/data-apply-points="true"[^>]*disabled=""/);
+});

@@ -16,6 +16,8 @@ The repository implements both wireless workspaces. Each project belongs to one 
 
 Start with the [Wi-Fi module guide](src/infra/wifi/README.md) or the [Cellular module guide](src/infra/cellular/README.md). The [project code guide](docs/PROJECT_GUIDE.md) explains their shared application shell and separate computation paths.
 
+For image-to-floor reconstruction, see [runtime ownership and implementation rules](docs/FLOORPLAN_RUNTIME.md): model workers, Rust geometry kernels, calibration/review state and performance validation.
+
 ## Shared building preparation
 
 Create a project in the intended workspace, import PNG/JPG/PDF drawings or a building workbook, or draw the building manually. Calibrate scale, review reconstructed geometry/materials and align floors. The linked 2D/3D editor and local reconstruction pipeline support both workspaces; a Wi-Fi AP layout and a Cellular RF network are then designed within their respective projects.

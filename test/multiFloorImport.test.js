@@ -5,7 +5,7 @@ import { elevationIssues, stackElevations } from "../src/utils/floorElevations.j
 import {
   applyBatchImport, batchFloors, batchIssues, batchProgress, calibrationFromPoints, copyCalibration, dedupeNames,
   draftSummary, drawingSize, engineeringReady, newDrawing, nextToProcess, replacementImpact,
-  scaleFromSize, statusAfterCalibration, suggestTargets, workerScale,
+  scaleFromSize, statusAfterCalibration, suggestTargets, workerScale,applyDrawingCalibration,finishDrawingReading,
 } from "../src/utils/batchImport.js";
 import { extentOverlap, fitRigid, geometryExtent, imageCentre, movePoint, moveDraft } from "../src/utils/floorAlignment.js";
 import { buildingPreview, floorArea } from "../src/utils/buildingPreview.js";
@@ -482,4 +482,17 @@ test("a drawing without a scale is read first (waiting), then again once it has 
     { ...plain("b", "img_009.png"), status: "calibration-required", queued: false },
   ];
   assert.deepEqual(nextToProcess(rows, { concurrency: 2 }).map((d) => d.key), ["a"]);
+});
+
+
+test("calibration applied while processing survives old pixel-only results and queues latest lengths",()=>{
+  const row={key:"r",status:"reconstructing",pixelWidth:10000,pixelHeight:5000,calibration:{status:"uncalibrated"}};
+  const calibration={status:"verified",xPxPerM:100,yPxPerM:100,scale:{pointA:[0,0],pointB:[9000,0],lengthM:90,pointC:[0,0],pointD:[0,4000],heightM:40}};
+  const applied=applyDrawingCalibration(row,calibration);
+  assert.equal(applied.status,"reconstructing");assert.equal(applied.calibrationPending,true);
+  const completed=finishDrawingReading(applied,null,{status:"calibration-required",draft:null});
+  assert.equal(completed.status,"calibrated");assert.equal(completed.queued,true);assert.deepEqual(completed.calibration,calibration);
+  const latest=finishDrawingReading(completed,workerScale(calibration),{status:"review-required",draft:{rooms:[]}});
+  assert.equal(latest.status,"review-required");assert.equal(latest.calibrationPending,false);
+  assert.deepEqual(latest.draft,{rooms:[]});
 });

@@ -104,12 +104,14 @@ export function ReviewStage({ phase = "review", rows, setRows, patch, current, s
   const unit = useMeasurementUnit();
   const list = rows;
   const row = list.find((r) => r.key === current) || list[0];
-  const approvable = (r) => ["review-required", "ready"].includes(r.status) && (r.importMode === "image" || engineeringReady(r) || r.acceptUnverified);
+  const approvable = (r) => ["review-required", "ready"].includes(r.status) && !r.calibrationPending &&
+    (r.importMode === "image" || (r.draft && drawingSize(r) && (engineeringReady(r) || r.acceptUnverified)));
   const approve = (keys) => setRows((all) => all.map((r) => (keys.includes(r.key) && approvable(r) ? { ...r, review: "approved", status: "ready" } : r)));
   const waiting = rows.filter((r) => r.status === "calibrated" && !r.queued).map((r) => r.key);
   const summary = row?.draft ? draftSummary(row.draft) : null;
   const level = row && floorsByRow?.get(row.key);
   const size = row && drawingSize(row);
+  const approvalReason=!row||row.importMode==="image"?"":row.calibrationPending?"Your scale was saved. The current reading will finish, then reconstruction will run with the new scale.":BUSY.has(row.status)?"Wait for reconstruction to finish before approving.":!row.image||!row.draft?"Apply a valid scale in Calibrate and finish the metric reconstruction before approving.":!engineeringReady(row)&&!row.acceptUnverified?"Verify the scale, or explicitly accept its estimated dimensions.":"";
   return (
     <div className="grid gap-2">
       <div className="flex flex-wrap items-center gap-1.5 rounded-control bg-app p-1.5" data-queue-bar>
@@ -141,6 +143,7 @@ export function ReviewStage({ phase = "review", rows, setRows, patch, current, s
           extra={(r) => <Checkbox checked={r.selected} onChange={(e) => patch(r.key, { selected: e.target.checked })} aria-label={`Select ${r.name}`} />} />
         {row && (
           <div className="grid content-start gap-2" data-review={row.name}>
+            {approvalReason&&<p className="m-0 text-ui-xs text-warning-strong" role="status" data-approval-reason>{approvalReason}</p>}
             <div className="flex flex-wrap items-center gap-2">
               <strong className="text-ui-base">{row.name}</strong>
               <StatusBadge status={row.status} />
@@ -196,7 +199,7 @@ export function ReviewStage({ phase = "review", rows, setRows, patch, current, s
                 onChange={(e) => { patch(row.key, { importMode: e.target.value }); retry(row.key); }}>
                 {IMPORT_MODES.map(([id, label]) => <option key={id} value={id}>{label}</option>)}
               </Select>
-              {phase === "review" && row.importMode !== "image" && !engineeringReady(row) && (
+              {phase === "review" && row.importMode !== "image" && !engineeringReady(row) && drawingSize(row) && (
                 <label className="flex items-center gap-1 text-ui-xs text-warning-strong">
                   <Checkbox checked={row.acceptUnverified} onChange={(e) => patch(row.key, { acceptUnverified: e.target.checked })} />
                   Accept with a {CALIBRATION[row.calibration?.status || "uncalibrated"].toLowerCase()} scale (not engineering-ready)
@@ -238,7 +241,7 @@ function Working({ row }) {
         <span className="text-ui-sm text-text-secondary" data-elapsed>{row.startedAt ? clock : ""}</span>
         <span className="max-w-md text-ui-xs text-text-secondary">
           {row.status === "reconstructing"
-            ? "Usually 5–60 s per drawing; the first one takes longer while the model loads. You can go on to the next step meanwhile."
+            ? "Large drawings also need CPU work for OCR, walls and rooms. The model device and stage timings appear when the reading finishes. You can change steps while it runs."
             : "This drawing starts when one of the two model slots is free."}
         </span>
         </span>

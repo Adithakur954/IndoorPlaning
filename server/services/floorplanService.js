@@ -4,6 +4,7 @@ import { existsSync } from "node:fs";
 import { copyFile, link, mkdir, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { dataDir, rootDir } from "../config/paths.js";
+import { FloorplanWorkerPool } from "./floorplanWorkerPool.js";
 
 // Floor-plan image -> building geometry. The work is done by the local Python
 // package in worker/floorplan (OpenCV, Shapely, RapidOCR): free, offline, and
@@ -40,6 +41,9 @@ export function pythonPath() {
   const nix = path.join(workerDir, ".venv", "bin", "python");
   return existsSync(win) ? win : existsSync(nix) ? nix : "python";
 }
+let workerPool;
+const modelWorkers=()=>workerPool??=new FloorplanWorkerPool({python:pythonPath(),cwd:workerDir,
+  env:{...process.env,PYTHONIOENCODING:"utf-8",FLOORPLAN_DEVICE_FILE:deviceFile},limit:MAX_RUNNING});
 
 const isId = (id) => /^[0-9a-f]{24}$/.test(String(id));
 const THUMB = /^thumb-(\d{1,4})\.png$/;
@@ -149,6 +153,7 @@ export async function setDevice(choice) {
   const info = lastJson(result.stdout);
   if (info?.status !== "done") throw badRequest(info?.error || "The device could not be checked.", 500);
   deviceChoice = Promise.resolve(await readDevice());
+  workerPool?.retire();workerPool=null;
   if (choice === "gpu" && info.device !== "gpu")
     throw badRequest(`The GPU cannot run the model here (${info.gpuError || "no GPU build of onnxruntime"}); the CPU is used.`, 422);
   return getDevice();
@@ -242,7 +247,7 @@ async function execute(id, entry) {
     await writeFile(path.join(dir, "spec.json"), JSON.stringify(spec));
     await ensureDevice(); // the first job after installing waits for the one detection; later ones find the file
     if (entry.status === "cancelled") return;
-    const result = await run([path.join(dir, "spec.json")], {
+    const result = await modelWorkers().run(path.join(dir, "spec.json"), {
       timeoutMs: JOB_TIMEOUT_MS,
       onChild: (child) => children.set(id, child),
     });

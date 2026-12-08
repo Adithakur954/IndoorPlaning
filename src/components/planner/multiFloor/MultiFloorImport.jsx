@@ -11,7 +11,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { Badge, Button, Checkbox, Dialog, Input, Select } from "../../ui/Controls.jsx";
 import {
   BUSY, CALIBRATION, IMPORT_MODES, STATUS, TARGETS, batchFloors, batchIssues, batchProgress, dedupeNames,
-  copyCalibration, drawingSize, newDrawing, nextToProcess, replacementImpact, scaleFromSize, statusAfterCalibration, suggestTargets, workerScale,
+  copyCalibration, drawingSize, finishDrawingReading, newDrawing, nextToProcess, replacementImpact, scaleFromSize, statusAfterCalibration, suggestTargets, workerScale,
 } from "../../../utils/batchImport.js";
 import { DEFAULT_LEVELS } from "../../../utils/floorElevations.js";
 import { orderFloors, parseFloorName } from "../../../utils/floorNaming.js";
@@ -49,6 +49,19 @@ export const Thumb = ({ url, label, className = "" }) =>
 
 const fmt = (v, d = 2) => (Number.isFinite(v) ? String(+v.toFixed(d)) : "");
 const numOrNull = (v) => (v === "" || v == null || !Number.isFinite(Number(v)) ? null : Number(v));
+
+export class ImportStageBoundary extends React.Component {
+  state={error:null};
+  static getDerivedStateFromError(error){return {error};}
+  render(){
+    if(this.state.error)return <div role="alert" className="grid gap-2 p-4">
+      <strong>This import step could not be displayed.</strong>
+      <p>Your drawings remain in this import. Return to Configure and open the step again; a full page refresh is not needed.</p>
+      <Button onClick={this.props.onReturn}>Return to Configure</Button>
+    </div>;
+    return this.props.children;
+  }
+}
 
 export default function MultiFloorImport({ open = true, plan, workspace = "wifi", onApply, onClose, initialFiles = null }) {
   const [stage, setStage] = useState("files");
@@ -153,7 +166,7 @@ export default function MultiFloorImport({ open = true, plan, workspace = "wifi"
 
   // ---- rotation: the drawing's pixels change, so its scale is asked for again ---------------------------------------
   const setRotation = async (r, rotate) => {
-    const reset = { rotate, calibration: { status: "uncalibrated", source: null, xPxPerM: null, yPxPerM: null }, draft: null, image: null, review: "pending" };
+    const reset = { rotate, calibration: { status: "uncalibrated", source: null, xPxPerM: null, yPxPerM: null }, calibrationDraft:null,calibrationPending:false,draft: null, image: null, review: "pending" };
     previews.current.delete(r.key);
     if (r.fileType === "pdf") {
       patch(r.key, { ...reset, status: "reading" });
@@ -211,6 +224,8 @@ export default function MultiFloorImport({ open = true, plan, workspace = "wifi"
   };
 
   const process = useCallback(async (r) => {
+    const submittedScale=workerScale(r.calibration);
+    const finish=(change)=>patch(r.key,cur=>finishDrawingReading(cur,submittedScale,change));
     const ac = new AbortController();
     controllers.current.set(r.key, ac);
     const level = floorsByRow.get(r.key);
@@ -222,7 +237,7 @@ export default function MultiFloorImport({ open = true, plan, workspace = "wifi"
     try {
       const size = drawingSize(r);
       const source = { fileName: r.fileName, ...(r.pageCount > 1 ? { page: r.page + 1 } : {}) };
-      let image, draft = null, notes = [], detected = null;
+      let image, draft = null, notes = [], detected = null, suggestedCalibration=null;
       if (r.importMode === "image") {
         const f = filesRef.current.find((x) => x.key === r.fileKey);
         const pic = await raster(r.fileType === "pdf" ? fileUrl(r.pageUpload.id, "preview.png") : f.file, { rotate: r.fileType === "pdf" ? 0 : r.rotate });
@@ -231,9 +246,10 @@ export default function MultiFloorImport({ open = true, plan, workspace = "wifi"
       } else {
         const id = await ensureUpload(r, ac.signal);
         // without a scale the model still reads the drawing: it finds the scale when sizes are printed on it
-        await runReconstruction(id, { scale: workerScale(r.calibration), options: { ocr: true, engine: "model", wall_style: "auto" } });
+        await runReconstruction(id, { scale: submittedScale, options: { ocr: true, engine: "model", wall_style: "auto" } });
         const result = await waitForReconstruction(id, { signal: ac.signal });
         stopIfCancelled();
+        if(JSON.stringify(workerScale(rowsRef.current.find(x=>x.key===r.key)?.calibration))!==JSON.stringify(submittedScale)){finish({});return;}
         detected = {
           walls: (result.walls || []).length, openings: (result.openings || []).length, rooms: (result.rooms || []).length,
           seconds: result.metrics?.totalSeconds ?? null, device: result.metrics?.device || null, gpuName: result.metrics?.gpuName || null,
@@ -242,7 +258,7 @@ export default function MultiFloorImport({ open = true, plan, workspace = "wifi"
         const printed = result.scale?.printedLines || [];
         if (!result.scale?.pxPerM) {
           // read in pixels only: the scale is set on the drawing (Calibrate), then the model runs again with it
-          patch(r.key, {
+          finish({
             status: "calibration-required", workerId: id, detected, printed, draft: null, image: null, notes: [],
           });
           return;
@@ -252,7 +268,7 @@ export default function MultiFloorImport({ open = true, plan, workspace = "wifi"
           const k = result.image?.resizeFactor || 1;
           const x = result.scale.printedPxPerM?.xPxPerM || result.scale.pxPerM / k;
           const y = result.scale.printedPxPerM?.yPxPerM || x;
-          patch(r.key, { calibration: { status: "suggested", source: result.scale.source || "printed sizes", xPxPerM: x, yPxPerM: y } });
+          suggestedCalibration={status:"suggested",source:result.scale.source||"printed sizes",xPxPerM:x,yPxPerM:y};
         }
         const converted = reconstructionToPlan(result, `draft:${r.key}`, { height: clear });
         const pic = await raster(fileUrl(id, "deskewed.png"));
@@ -266,13 +282,14 @@ export default function MultiFloorImport({ open = true, plan, workspace = "wifi"
         notes = [...(converted.warnings || [])];
         patch(r.key, { printed });
       }
-      patch(r.key, (cur) => ({
+      patch(r.key, (cur) => finishDrawingReading(cur,submittedScale,{
         status: cur.importMode === "image" ? "ready" : "review-required",
         review: cur.importMode === "image" ? "approved" : "pending",
         image, draft, notes, detected, workerId: cur.workerId,
+        ...(suggestedCalibration?{calibration:suggestedCalibration}:{}),
       }));
     } catch (err) {
-      patch(r.key, err.cancelled ? { status: "cancelled" } : { status: "failed", error: err.message });
+      if(err.cancelled)patch(r.key,{status:"cancelled"});else finish({status:"failed",error:err.message});
     } finally {
       controllers.current.delete(r.key);
     }
@@ -404,6 +421,7 @@ export default function MultiFloorImport({ open = true, plan, workspace = "wifi"
       </nav>
       {notice && <p className="m-0 mb-2 rounded-control bg-warning-soft px-2 py-1 text-ui-sm text-warning-strong">{notice}</p>}
 
+      <ImportStageBoundary key={stage} onReturn={()=>setStage("configure")}>
       {stage === "files" && (
         <FilesStage
           files={files} dragOver={dragOver} setDragOver={setDragOver} addFiles={addFiles}
@@ -437,6 +455,7 @@ export default function MultiFloorImport({ open = true, plan, workspace = "wifi"
       {stage === "import" && (
         <ImportStage plan={plan} rows={aligned} settings={settings} issues={issues} onImport={apply} />
       )}
+      </ImportStageBoundary>
     </Dialog>
   );
 }

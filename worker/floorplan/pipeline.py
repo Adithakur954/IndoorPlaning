@@ -347,6 +347,8 @@ def _reconstruct(image_path: str | Path, out_dir: str | Path, *, scale: dict | N
     out = Path(out_dir)
     out.mkdir(parents=True, exist_ok=True)
     meter = _Meter()
+    from . import native_geometry
+    native_geometry.reset_stats()
     warnings: list[str] = []
 
     # The overall size printed on the drawing ("31.60 m" on a dimension line) gives the scale. When the horizontal
@@ -773,8 +775,11 @@ def _reconstruct(image_path: str | Path, out_dir: str | Path, *, scale: dict | N
         warnings.append("not read as rooms: " + ", ".join(f"{n} {k}" for k, n in dropped_rooms.items() if n)
                         + " (outside the building, narrower than 0.6 m, or a copy of another room)")
     topo = topology_report(walls, rooms, tol=1.2 * thickness)
+    from shapely.ops import unary_union as _wall_union
+    from shapely.geometry import LineString as _WallLine
+    support_union=_wall_union([_WallLine([wl.a,wl.b]).buffer(1.2*thickness) for wl in walls])
     for room in rooms:
-        support = room_wall_support(room, walls, 1.2 * thickness)
+        support = room_wall_support(room, walls, 1.2 * thickness,support_union)
         room.confidence = max(0.05, room.confidence * (0.5 + 0.5 * support))
         if support < 0.9:
             room.notes.append(f"{1 - support:.0%} of its outline is not on a detected wall")
@@ -981,6 +986,7 @@ def _reconstruct(image_path: str | Path, out_dir: str | Path, *, scale: dict | N
         "files": {"overlay": "overlay.png", "mask": "walls_mask.png", "deskewed": "deskewed.png",
                   **({"modelOverlay": "model_overlay.png"} if labels_for_gaps is not None else {})},
         "metrics": meter.summary(),
+        "geometryBackend":native_geometry.stats(),
     }
     (out / "result.json").write_text(json.dumps(result, indent=2), encoding="utf-8")
     return result

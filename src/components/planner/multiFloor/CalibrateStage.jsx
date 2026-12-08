@@ -5,7 +5,7 @@
 // or a typed sheet size. Only a scale the user has checked is "User-verified".
 import React, { useEffect, useRef, useState } from "react";
 import { Button, Checkbox, Input } from "../../ui/Controls.jsx";
-import { calibrationFromPoints, copyCalibration, drawingSize, scaleFromSize, statusAfterCalibration } from "../../../utils/batchImport.js";
+import { applyDrawingCalibration, calibrationFromPoints, copyCalibration, drawingSize, scaleFromSize } from "../../../utils/batchImport.js";
 import { pointsFromPrinted, twoLengthScale } from "../../../utils/scaleCalibration.js";
 import { runReconstruction, uploadFloorplan, waitForReconstruction } from "../../../services/floorplan.js";
 import { formatLength, unitToMetres, useMeasurementUnit } from "../../../utils/measurementUnits.jsx";
@@ -46,15 +46,18 @@ function Calibrator({ row, rows, setRows, patch, previewOf, created }) {
   const unit = useMeasurementUnit();
   const [preview, setPreview] = useState(null);
   const [error, setError] = useState("");
-  const [pts, setPts] = useState(() => row.calibration?.points || {});
-  const [lengths, setLengths] = useState(() => row.calibration?.lengths || { ab: "", cd: "" });
-  const [notStretched, setNotStretched] = useState(Boolean(row.calibration?.scale?.notStretched));
+  const [pts, setPts] = useState(() => row.calibrationDraft?.points || row.calibration?.points || {});
+  const [lengths, setLengths] = useState(() => row.calibrationDraft?.lengths || row.calibration?.lengths || { ab: "", cd: "" });
+  const [notStretched, setNotStretched] = useState(row.calibrationDraft?.notStretched ?? Boolean(row.calibration?.scale?.notStretched));
   const [dragging, setDragging] = useState(null);
   const [busy, setBusy] = useState("");
   const [note, setNote] = useState("");
   const size = drawingSize(row);
-  const [typed, setTyped] = useState({ w: size ? String(+size.widthM.toFixed(2)) : "", h: size ? String(+size.heightM.toFixed(2)) : "", checked: false });
+  const [typed, setTyped] = useState(()=>row.calibrationDraft?.typed || { w: size ? String(+size.widthM.toFixed(2)) : "", h: size ? String(+size.heightM.toFixed(2)) : "", checked: false });
   const img = useRef(null);
+  useEffect(()=>{
+    patch(row.key,{calibrationDraft:{points:pts,lengths,notStretched,typed}});
+  },[pts,lengths,notStretched,typed,row.key,patch]);
 
   useEffect(() => {
     let live = true;
@@ -75,34 +78,28 @@ function Calibrator({ row, rows, setRows, patch, previewOf, created }) {
     const k = preview.width / box.width;
     return [Math.round(Math.max(0, Math.min(box.width, e.clientX - box.left)) * k), Math.round(Math.max(0, Math.min(box.height, e.clientY - box.top)) * k)];
   };
-  const orig = (p) => p && p.map((v) => v / preview.previewScale);
+  const previewReady=Boolean(preview?.previewScale>0);
+  const orig = (p) => p && previewReady ? p.map((v) => v / preview.previewScale) : null;
   const metres = (v) => (Number(v) > 0 ? unitToMetres(Number(v), unit) : 0);
-  const two = !notStretched && pts.A && pts.B && pts.C && pts.D
+  const two = previewReady && !notStretched && pts.A && pts.B && pts.C && pts.D
     ? twoLengthScale(orig(pts.A), orig(pts.B), metres(lengths.ab), orig(pts.C), orig(pts.D), metres(lengths.cd)) : null;
 
   const applyPoints = (status = "verified") => {
+    if(!previewReady)return setError("Wait for the drawing preview to load before applying the scale.");
     const c = calibrationFromPoints({
       pointA: orig(pts.A), pointB: orig(pts.B), lengthM: metres(lengths.ab),
       pointC: orig(pts.C), pointD: orig(pts.D), heightM: metres(lengths.cd), notStretched,
     });
     if (!c) return setError(notStretched ? "Place A-B and type its real length." : "Place A-B across and C-D up-down, and type both real lengths.");
     setError("");
-    patch(row.key, (cur) => {
-      const next = { ...cur, calibration: { ...c, status, points: pts, lengths }, draft: null, image: null, review: "pending" };
-      return { ...next, status: statusAfterCalibration(["review-required", "ready"].includes(cur.status) ? { ...next, status: "calibrated" } : next) };
-    });
+    patch(row.key, cur=>applyDrawingCalibration(cur,{...c,status,points:pts,lengths}));
+    setNote("Scale applied. Reconstruction will use these lengths; approve it after the updated reading finishes.");
   };
   const applyTyped = () => {
     const k = scaleFromSize(row, metres(typed.w), metres(typed.h));
     if (!k) return setError("Type the sheet width (and height) in " + unit + ".");
     setError("");
-    patch(row.key, (cur) => {
-      const next = {
-        ...cur, draft: null, image: null, review: "pending",
-        calibration: { status: typed.checked ? "verified" : "estimated", source: typed.checked ? "sheet size checked by you" : "typed sheet size", xPxPerM: k.xPxPerM, yPxPerM: k.yPxPerM, stretchPct: k.stretchPct },
-      };
-      return { ...next, status: statusAfterCalibration(["review-required", "ready"].includes(cur.status) ? { ...next, status: "calibrated" } : next) };
-    });
+    patch(row.key,cur=>applyDrawingCalibration(cur,{status:typed.checked?"verified":"estimated",source:typed.checked?"sheet size checked by you":"typed sheet size",...k}));
   };
   // A-B / C-D on sizes printed on the drawing (original pixels, k: preview pixels per original pixel)
   function placePrinted(lines, k) { // eslint-disable-line no-inner-declarations
@@ -195,9 +192,9 @@ function Calibrator({ row, rows, setRows, patch, previewOf, created }) {
           <Input className="min-w-24 max-w-24" type="number" step="0.01" disabled={notStretched} value={lengths.cd} onChange={(e) => setLengths((l) => ({ ...l, cd: e.target.value }))} aria-label="Length C-D" />
         </label>
         <label className="flex items-center gap-1 pb-1 text-ui-xs"><Checkbox checked={notStretched} onChange={(e) => setNotStretched(e.target.checked)} /> not stretched (A-B only)</label>
-        <Button size="sm" variant="primary" onClick={() => applyPoints("verified")} data-apply-points>Use as verified scale</Button>
+        <Button size="sm" variant="primary" disabled={!previewReady} onClick={() => applyPoints("verified")} data-apply-points>Use as verified scale</Button>
         <Button size="sm" onClick={() => setPts({})}>Clear points</Button>
-        <Button size="sm" onClick={readPrinted} loading={Boolean(busy)} title="The worker reads dimension text on the drawing (OCR)">Read printed sizes</Button>
+        <Button size="sm" disabled={!previewReady || ["uploading","reconstructing","reading"].includes(row.status)} onClick={readPrinted} loading={Boolean(busy)} title="The worker reads dimension text on the drawing (OCR)">Read printed sizes</Button>
         {two && <span className="pb-1 text-ui-xs text-text-secondary">{two.stretchPct > 1 ? `Stretched by ${two.stretchPct.toFixed(1)} %: corrected.` : "Not stretched."}</span>}
       </div>
       <div className="flex flex-wrap items-end gap-2 rounded-control bg-app p-2">

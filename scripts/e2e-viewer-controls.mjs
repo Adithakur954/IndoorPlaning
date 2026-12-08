@@ -107,10 +107,30 @@ try {
   const fixture = await build({
     stdin: {
       contents: `import React from 'react';import {createRoot} from 'react-dom/client';import {ShaftIdentityField} from './src/components/planner/DasInspector.jsx';
+        import CalibrateStage from './src/components/planner/multiFloor/CalibrateStage.jsx';
+        import {ReviewStage} from './src/components/planner/multiFloor/ReviewStages.jsx';
+        import {newDrawing,finishDrawingReading,workerScale,batchProgress} from './src/utils/batchImport.js';
         import {viewerFixture} from './test/fixtures/viewerPlans.js';import {customerModelGlb} from './src/infra/export/customerModel.js';
         globalThis.makeModel=async(plan,options)=>{const {bytes}=await customerModelGlb(plan,options);let s='';for(let i=0;i<bytes.length;i+=32768)s+=String.fromCharCode(...bytes.subarray(i,i+32768));return btoa(s);};
         globalThis.makeFixture=async(network,engineering=true)=>{const {plan,options}=viewerFixture(network);return makeModel(plan,{...options,engineering});};
-        globalThis.mountShaftEditor=()=>{document.body.innerHTML='<div id="editor"></div>';const root=createRoot(document.getElementById('editor'));globalThis.editorPlan={sources:['f0','f1'].map((floorId,i)=>({id:'r'+i,kind:'das',dasType:'riser',floorId,x:2,z:2}))};const render=()=>root.render(React.createElement(ShaftIdentityField,{plan:editorPlan,part:editorPlan.sources[0],mutate:p=>{globalThis.editorPlan=p(editorPlan);render();}}));render();};`,
+        globalThis.mountShaftEditor=()=>{document.body.innerHTML='<div id="editor"></div>';const root=createRoot(document.getElementById('editor'));globalThis.editorPlan={sources:['f0','f1'].map((floorId,i)=>({id:'r'+i,kind:'das',dasType:'riser',floorId,x:2,z:2}))};const render=()=>root.render(React.createElement(ShaftIdentityField,{plan:editorPlan,part:editorPlan.sources[0],mutate:p=>{globalThis.editorPlan=p(editorPlan);render();}}));render();};
+        globalThis.mountCalibration=()=>{
+          document.body.innerHTML='<div id="calibration-test"></div>';
+          function Harness(){
+            const [stage,setStage]=React.useState('calibrate');
+            const [rows,setRows]=React.useState([{...newDrawing({key:'test',fileName:'test.png',fileType:'image',pixelWidth:1000,pixelHeight:500}),status:'reconstructing',calibrationDraft:{points:{A:[0,0],B:[900,0],C:[0,0],D:[0,400]},lengths:{ab:'',cd:''}}}]);
+            const row=rows[0];globalThis.calibrationHarness={row,stage};
+            const patch=React.useCallback((key,change)=>setRows(list=>list.map(r=>r.key===key?{...r,...(typeof change==='function'?change(r):change)}:r)),[]);
+            const image={url:'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aD1sAAAAASUVORK5CYII=',widthM:100,heightM:50};
+            const props={rows,setRows,patch,current:'test',setCurrent:()=>{},created:{current:new Set()},previewOf:()=>new Promise(r=>setTimeout(()=>r({url:image.url,width:1000,height:500,previewScale:1}),100))};
+            return React.createElement('div',null,
+              React.createElement('button',{id:'change-import-stage',onClick:()=>setStage(s=>s==='calibrate'?'review':'calibrate')},'Review / Back'),
+              React.createElement('button',{id:'finish-old-reading',onClick:()=>patch('test',r=>finishDrawingReading(r,null,{status:'calibration-required'}))},'Finish old reading'),
+              React.createElement('button',{id:'finish-metric-reading',onClick:()=>patch('test',r=>finishDrawingReading(r,workerScale(r.calibration),{status:'review-required',image,draft:{rooms:[],interiorWalls:[],doors:[],windows:[],furniture:[]}}))},'Finish metric reading'),
+              stage==='calibrate'?React.createElement(CalibrateStage,props):React.createElement(ReviewStage,{...props,phase:'review',progress:batchProgress(rows),floorsByRow:new Map(),paused:false,setPaused:()=>{},queue:()=>{},retry:()=>{},cancel:()=>{},onRecalibrate:()=>setStage('calibrate')}));
+          }
+          createRoot(document.getElementById('calibration-test')).render(React.createElement(Harness));
+        };`,
       resolveDir: process.cwd(),
     },
     bundle: true,
@@ -141,6 +161,59 @@ try {
     ),
   );
   const models = {};
+  await evaluate("mountCalibration()");
+  await waitFor(
+    "document.querySelector('[data-apply-points]')&&!document.querySelector('[data-apply-points]').disabled",
+  );
+  for (const [label, value] of [
+    ["Length A-B", "90"],
+    ["Length C-D", "40"],
+  ]) {
+    await evaluate(`document.querySelector('[aria-label="${label}"]').focus()`);
+    await send("Input.insertText", { text: value });
+  }
+  await evaluate("document.getElementById('change-import-stage').click()");
+  await waitFor("calibrationHarness.stage==='review'");
+  await evaluate("document.getElementById('change-import-stage').click()");
+  check(
+    "Import: Review / Back preserves entered lengths without a preview-loading crash",
+    await waitFor(
+      "document.querySelector('[aria-label=\"Length A-B\"]')?.value==='90'&&document.querySelector('[aria-label=\"Length C-D\"]')?.value==='40'",
+    ),
+  );
+  await waitFor("!document.querySelector('[data-apply-points]').disabled");
+  await evaluate("document.querySelector('[data-apply-points]').click()");
+  check(
+    "Import: applying 90 and 40 while reading saves a pending verified scale",
+    await waitFor(
+      "calibrationHarness.row.calibration.status==='verified'&&calibrationHarness.row.calibrationPending",
+    ),
+  );
+  await evaluate("document.getElementById('finish-old-reading').click()");
+  check(
+    "Import: stale pixel-only result queues the calibrated rerun",
+    await waitFor(
+      "calibrationHarness.row.status==='calibrated'&&calibrationHarness.row.queued&&calibrationHarness.row.calibration.scale.lengthM===90&&calibrationHarness.row.calibration.scale.heightM===40",
+    ),
+  );
+  await evaluate(
+    "document.getElementById('finish-metric-reading').click();document.getElementById('change-import-stage').click()",
+  );
+  check(
+    "Import: Approve enables after metric reconstruction",
+    await waitFor(
+      "[...document.querySelectorAll('button')].some(b=>b.textContent==='Approve'&&!b.disabled)",
+    ),
+  );
+  await evaluate(
+    "[...document.querySelectorAll('button')].find(b=>b.textContent==='Approve').click()",
+  );
+  check(
+    "Import: calibrated geometry can be approved",
+    await waitFor(
+      "calibrationHarness.row.review==='approved'&&calibrationHarness.row.status==='ready'",
+    ),
+  );
   for (const network of ["wifi", "cellular"])
     models[network] = await evaluate(`makeFixture(${JSON.stringify(network)})`);
   const projectModel = process.env.VIEWER_GLB

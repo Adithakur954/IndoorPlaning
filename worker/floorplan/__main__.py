@@ -8,6 +8,8 @@ python -m floorplan device detect|gpu|cpu|show [--file F]
                                                     it, else CPU) and save it; gpu / cpu save that choice; show reads it"""
 import json
 import sys
+import os
+import contextlib
 
 from .pipeline import reconstruct
 
@@ -70,6 +72,24 @@ def device(args: list[str]) -> int:
 
 
 def main() -> int:
+    if len(sys.argv)>=2 and sys.argv[1]=="serve":
+        # Stdout is reserved for JSON responses; library output goes to stderr.
+        requests=0
+        for line in sys.stdin:
+            try:
+                request=json.loads(line)
+                with contextlib.redirect_stdout(sys.stderr):
+                    job=json.loads(open(request["job"],encoding="utf-8").read())
+                    result=reconstruct(job["image"],job["out_dir"],scale=job.get("scale"),options=job.get("options"))
+                    result["metrics"].update(workerPid=os.getpid(),workerRequest=requests+1)
+                    from pathlib import Path
+                    (Path(job["out_dir"])/"result.json").write_text(json.dumps(result,indent=2),encoding="utf-8")
+                response={"status":"done","walls":len(result["walls"]),"rooms":len(result["rooms"]),"openings":len(result["openings"])}
+            except Exception as error:
+                response={"status":"failed","error":str(error)}
+            requests+=1
+            print(json.dumps({**response,"workerPid":os.getpid(),"workerRequest":requests}),flush=True)
+        return 0
     if len(sys.argv) >= 2 and sys.argv[1] == "device":
         try:
             return device(sys.argv[2:])

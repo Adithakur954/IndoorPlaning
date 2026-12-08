@@ -232,7 +232,7 @@ def segment(bgr: np.ndarray, *, tiles: bool | None = None) -> tuple[np.ndarray, 
     key = hashlib.blake2b(np.ascontiguousarray(bgr).tobytes(), digest_size=16).digest() + bytes([tiles]) + str(MODEL_PATH).encode()
     for k, lab, meta in _cache:
         if k == key:
-            return lab.copy(), {**meta, "cached": True}
+            return lab.copy(), {**meta, "cached": True,"cachedInferenceSeconds":meta.get("seconds"),"seconds":round(time.perf_counter()-t0,3)}
     if max(h, w) > MODEL_MAX_SIDE and tiles:
         labels = _tiled(bgr)
         meta = {"inputSize": [w, h], "scaledBy": 1.0, "tiles": True}
