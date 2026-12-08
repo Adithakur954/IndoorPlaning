@@ -64,6 +64,8 @@ test("multi-floor import stages render with a realistic batch", async () => {
 
   const configure = await render(h(ConfigureStage, { plan, rows, setRows: noop, patch: noop, settings, setSettings: noop, floorsByRow, issues, setRotation: noop, workspace: "cellular" }));
   assert.match(configure, /Ground floor elevation/);
+  assert.match(configure, /Reconstruct floor plan/);
+  assert.doesNotMatch(configure, /Quick scan|Advanced reconstruction/);
   assert.match(configure, /page 3 of 4/);
   assert.match(configure, /Replace 1 rooms, 0 walls/);
   assert.match(configure, /1 equipment item\(s\)/);

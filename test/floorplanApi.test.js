@@ -38,7 +38,7 @@ test(
 
       const started = await post(`/jobs/${up.id}/run`, {
         scale: { pxPerM: 40 },
-        options: { ocr: false },
+        options: { ocr: false, engine: "classical" }, // stale clients cannot bypass the trained model
       });
       assert.equal(started.status, 200);
       let status;
@@ -48,8 +48,10 @@ test(
         await new Promise((resolve) => setTimeout(resolve, 500));
       }
       assert.equal(status.status, "done", status.error);
-      assert.equal(status.result.walls.length, 12);
-      assert.equal(status.result.rooms.length, 9);
+      assert.equal(status.result.engine, "model");
+      assert.equal(status.result.model.name, "floorplan_unet_run6.onnx");
+      assert.ok(status.result.walls.length > 0);
+      assert.ok(status.result.rooms.length > 0);
       const overlay = await fetch(`${base}/jobs/${up.id}/files/overlay.png`);
       assert.equal(overlay.status, 200);
       assert.equal(overlay.headers.get("content-type"), "image/png");

@@ -17,7 +17,6 @@ import {
 } from "../src/utils/excelPlan.js";
 import { parseIndoorLogZip } from "../src/utils/indoorZip.js";
 import JSZip from "jszip";
-import { detectRegionsFromPixels } from "../src/utils/imageDetection.js";
 
 test("area and overlap geometry", () => {
   const room = {
@@ -185,41 +184,4 @@ test("standard network log ZIP loads samples and color ranges", async () => {
   assert.equal(parsed.logs.length, 1);
   assert.equal(parsed.logs[0].rsrp, -85);
   assert.equal(parsed.zipThresholds.rsrp[0].color, "#16a34a");
-});
-
-test("floor image detector finds an enclosed room for review", () => {
-  const width = 100,
-    height = 100,
-    pixels = new Uint8ClampedArray(width * height * 4);
-  for (let y = 0; y < height; y++)
-    for (let x = 0; x < width; x++) {
-      const black =
-        (x >= 20 && x <= 70 && (y === 20 || y === 70)) ||
-        (y >= 20 && y <= 70 && (x === 20 || x === 70));
-      const i = (y * width + x) * 4;
-      pixels[i] = pixels[i + 1] = pixels[i + 2] = black ? 0 : 255;
-      pixels[i + 3] = 255;
-    }
-  const rooms = detectRegionsFromPixels(pixels, width, height, 20);
-  assert.equal(rooms.length, 1);
-  assert.ok(rooms[0].width > 9 && rooms[0].width < 10);
-});
-
-test("floor image quick scan ignores chair-sized enclosed details", () => {
-  const width = 650,
-    height = 650;
-  const pixels = new Uint8ClampedArray(width * height * 4);
-  for (let y = 0; y < height; y++)
-    for (let x = 0; x < width; x++) {
-      const edge =
-        x >= 100 &&
-        x <= 118 &&
-        y >= 100 &&
-        y <= 118 &&
-        (x === 100 || x === 118 || y === 100 || y === 118);
-      const i = (y * width + x) * 4;
-      pixels[i] = pixels[i + 1] = pixels[i + 2] = edge ? 0 : 255;
-      pixels[i + 3] = 255;
-    }
-  assert.equal(detectRegionsFromPixels(pixels, width, height, 20).length, 0);
 });

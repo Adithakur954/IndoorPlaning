@@ -421,7 +421,9 @@ def _reconstruct(image_path: str | Path, out_dir: str | Path, *, scale: dict | N
                 labels, model_meta = net.segment(colour)
                 model_struct = net.structure(labels)
                 model_meta.update(net.info())
-            except Exception as error:   # a model problem must never block an import
+            except Exception as error:   # explicit model jobs must never switch reconstruction engines
+                if opts.get("engine") == "model":
+                    raise RuntimeError(f"the trained floor-plan model could not run: {error}") from error
                 labels = None
                 warnings.append(f"the learned model failed ({error}); the classical method was used")
         elif opts.get("engine") == "model":

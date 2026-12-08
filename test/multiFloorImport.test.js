@@ -4,7 +4,7 @@ import { naturalCompare, orderFloors, parseFloorName, typicalRange, uniqueName }
 import { elevationIssues, stackElevations } from "../src/utils/floorElevations.js";
 import {
   applyBatchImport, batchFloors, batchIssues, batchProgress, calibrationFromPoints, copyCalibration, dedupeNames,
-  draftSummary, drawingSize, engineeringReady, newDrawing, nextToProcess, quickDraft, replacementImpact,
+  draftSummary, drawingSize, engineeringReady, newDrawing, nextToProcess, replacementImpact,
   scaleFromSize, statusAfterCalibration, suggestTargets, workerScale,
 } from "../src/utils/batchImport.js";
 import { extentOverlap, fitRigid, geometryExtent, imageCentre, movePoint, moveDraft } from "../src/utils/floorAlignment.js";
@@ -158,15 +158,6 @@ test("calibration: two lengths, typed size with aspect correction, copies stay s
   assert.equal(calibrationFromPoints({ pointA: [0, 0], pointB: [1000, 0], lengthM: 20, pointC: [0, 0], pointD: [900, 10], heightM: 10 }), null);
 });
 
-test("a quick scan draft follows the calibrated height of a stretched picture", () => {
-  const draft = quickDraft([{ id: "q1", name: "Room 1", x: 2, z: 4, width: 5, depth: 6 }], { widthM: 40, heightM: 25, pixelWidth: 2000, pixelHeight: 1000, clearHeightM: 2.8 });
-  assert.equal(draft.rooms[0].z, 5);
-  assert.equal(draft.rooms[0].depth, 7.5);
-  assert.equal(draft.rooms[0].height, 2.8);
-  assert.equal(draft.rooms[0].needsReview, true);
-  assert.equal(draftSummary(draft).rooms, 1);
-});
-
 // ---- queue ---------------------------------------------------------------------------------------------------------
 test("the queue runs a bounded number of drawings and can be paused", () => {
   const rows = ["a", "b", "c", "d"].map((key) => drawing({ key, status: "calibrated", queued: true }));
@@ -217,7 +208,7 @@ test("apply: new floors with geometry and pictures in one plan change; existing 
   const plan = deepFreeze(project());
   const rows = [
     drawing({ key: "b1", fileName: "B1.png", importMode: "advanced", draft: draftRooms(), review: "approved" }),
-    drawing({ key: "f1", fileName: "F1.png", importMode: "quick", draft: draftRooms(), review: "approved" }),
+    drawing({ key: "f1", fileName: "F1.png", importMode: "advanced", draft: draftRooms(), review: "approved" }),
     drawing({ key: "f2", fileName: "F2.png", importMode: "image", review: "approved" }),
     drawing({ key: "f3", fileName: "F3.png", review: "rejected" }),
   ];
@@ -307,7 +298,7 @@ test("reconstructing an existing floor: append keeps everything; replace swaps r
 
 test("unverified geometry needs explicit acceptance and is recorded as not engineering-ready", () => {
   const plan = deepFreeze(project());
-  const row = drawing({ key: "u", importMode: "quick", draft: draftRooms(), review: "approved", calibration: { status: "estimated", xPxPerM: 50, yPxPerM: 50 } });
+  const row = drawing({ key: "u", importMode: "advanced", draft: draftRooms(), review: "approved", calibration: { status: "estimated", xPxPerM: 50, yPxPerM: 50 } });
   assert.throws(() => applyBatchImport(plan, [row], { newId }), /not engineering-ready/);
   const { records } = applyBatchImport(plan, [{ ...row, acceptUnverified: true }], { newId, batchId: "t6" });
   assert.equal(records[0].engineeringReady, false);

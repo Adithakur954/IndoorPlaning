@@ -273,6 +273,9 @@ export async function startJob(id, { scale, options } = {}) {
   if (queue.length >= QUEUE_LIMIT) throw badRequest("Too many reconstructions queued; try again shortly.", 429);
   // the page and the quarter turn are the upload's: a different page is an error, never swapped silently
   const opts = { ...(options || {}) };
+  // All application reconstruction uses the trained segmentation model.
+  // Classical algorithms remain worker evaluation tools, not product fallbacks.
+  opts.engine = "model";
   if (opts.page != null && Number(opts.page) !== (upload.page || 0)) {
     checkPage(opts.page, upload.pages || 1);
     throw badRequest(`This upload is page ${(upload.page || 0) + 1}; open page ${Number(opts.page) + 1} as its own drawing first.`, 422);

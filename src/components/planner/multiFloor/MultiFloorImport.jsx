@@ -11,13 +11,12 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { Badge, Button, Checkbox, Dialog, Input, Select } from "../../ui/Controls.jsx";
 import {
   BUSY, CALIBRATION, IMPORT_MODES, STATUS, TARGETS, batchFloors, batchIssues, batchProgress, dedupeNames,
-  copyCalibration, drawingSize, newDrawing, nextToProcess, quickDraft, replacementImpact, scaleFromSize, statusAfterCalibration, suggestTargets, workerScale,
+  copyCalibration, drawingSize, newDrawing, nextToProcess, replacementImpact, scaleFromSize, statusAfterCalibration, suggestTargets, workerScale,
 } from "../../../utils/batchImport.js";
 import { DEFAULT_LEVELS } from "../../../utils/floorElevations.js";
 import { orderFloors, parseFloorName } from "../../../utils/floorNaming.js";
 import { moveDraft } from "../../../utils/floorAlignment.js";
 import { reconstructionToPlan } from "../../../utils/reconstruction.js";
-import { detectRooms } from "../../../utils/imageDetection.js";
 import {
   cancelReconstruction, fileUrl, openPage, removeReconstruction, runReconstruction, uploadFloorplan, waitForReconstruction,
 } from "../../../services/floorplan.js";
@@ -216,7 +215,7 @@ export default function MultiFloorImport({ open = true, plan, workspace = "wifi"
     controllers.current.set(r.key, ac);
     const level = floorsByRow.get(r.key);
     const clear = level?.clearHeightM || settings.clearHeightM;
-    patch(r.key, { status: r.importMode === "advanced" ? "reconstructing" : r.importMode === "quick" ? "detecting" : "reading", error: null, queued: false, startedAt: Date.now() });
+    patch(r.key, { status: r.importMode === "image" ? "reading" : "reconstructing", error: null, queued: false, startedAt: Date.now() });
     const stopIfCancelled = () => {
       if (ac.signal.aborted) throw Object.assign(new Error("Cancelled"), { cancelled: true });
     };
@@ -224,21 +223,15 @@ export default function MultiFloorImport({ open = true, plan, workspace = "wifi"
       const size = drawingSize(r);
       const source = { fileName: r.fileName, ...(r.pageCount > 1 ? { page: r.page + 1 } : {}) };
       let image, draft = null, notes = [], detected = null;
-      if (r.importMode !== "advanced") {
+      if (r.importMode === "image") {
         const f = filesRef.current.find((x) => x.key === r.fileKey);
         const pic = await raster(r.fileType === "pdf" ? fileUrl(r.pageUpload.id, "preview.png") : f.file, { rotate: r.fileType === "pdf" ? 0 : r.rotate });
         stopIfCancelled();
         image = { url: pic.url, widthM: size.widthM, heightM: size.heightM, ...source };
-        if (r.importMode === "quick") {
-          const found = await detectRooms(pic.url, size.widthM);
-          stopIfCancelled();
-          draft = quickDraft(found, { widthM: size.widthM, heightM: size.heightM, pixelWidth: pic.width, pixelHeight: pic.height, clearHeightM: clear, floorId: `draft:${r.key}` });
-          if (!found.length) notes.push("The quick scan found no enclosed rooms: use Advanced reconstruction or trace the floor.");
-        }
       } else {
         const id = await ensureUpload(r, ac.signal);
         // without a scale the model still reads the drawing: it finds the scale when sizes are printed on it
-        await runReconstruction(id, { scale: workerScale(r.calibration), options: { ocr: true, engine: "auto", wall_style: "auto" } });
+        await runReconstruction(id, { scale: workerScale(r.calibration), options: { ocr: true, engine: "model", wall_style: "auto" } });
         const result = await waitForReconstruction(id, { signal: ac.signal });
         stopIfCancelled();
         detected = {
@@ -302,8 +295,8 @@ export default function MultiFloorImport({ open = true, plan, workspace = "wifi"
   const retry = (key) => patch(key, (cur) => {
     const reset = { error: null, review: "pending", draft: null, image: null };
     if (drawingSize(cur)) return { ...reset, status: "calibrated", queued: true };
-    // no scale yet: the model reads it again in pixels (an advanced drawing); the others wait for a scale
-    return cur.importMode === "advanced" ? { ...reset, status: "waiting", queued: true, detected: null } : { ...reset, status: "calibration-required", queued: false };
+    // no scale yet: the model reads it again in pixels (a reconstruction drawing); the others wait for a scale
+    return cur.importMode !== "image" ? { ...reset, status: "waiting", queued: true, detected: null } : { ...reset, status: "calibration-required", queued: false };
   });
 
   // ---- close: nothing is applied; the batch's worker uploads are removed ---------------------------------------------
@@ -334,9 +327,9 @@ export default function MultiFloorImport({ open = true, plan, workspace = "wifi"
   const progress = batchProgress(rows);
   const go = (id) => {
     if (id === "process") {
-      // the model reads every drawing now, with or without a scale (a quick scan needs the scale first)
+      // Reconstruction reads every drawing, with or without a scale.
       setRows((list) => list.map((r) => (
-        r.importMode === "advanced" && r.status === "calibration-required" && !r.detected && r.review !== "rejected"
+        r.importMode !== "image" && r.status === "calibration-required" && !r.detected && r.review !== "rejected"
           ? { ...r, status: "waiting", queued: true } : r)));
     }
     setStage(id);

@@ -35,8 +35,7 @@ const DONE = new Set(["imported", "skipped", "cancelled"]);
 // ---- how a drawing is read -----------------------------------------------------------------------------------
 export const IMPORT_MODES = [
   ["image", "Background only", "The drawing is placed under the floor to trace over. No geometry is made."],
-  ["quick", "Quick scan", "Enclosed rooms found in the browser in seconds: an editable draft of rectangles."],
-  ["advanced", "Advanced reconstruction", "Walls, doors, windows and rooms read by the local worker (minutes per drawing)."],
+  ["advanced", "Reconstruct floor plan", "Walls, doors, windows and rooms read by the trained local model."],
 ];
 
 // ---- where it goes ----------------------------------------------------------------------------------------------
@@ -470,24 +469,6 @@ export function dedupeNames(drawings, plan) {
   });
 }
 
-/**
- * A quick scan's rectangles as a draft on a placeholder floor. The browser
- * detector works with the width only; when the calibrated height says the
- * picture is stretched, depths are corrected by it.
- */
-export function quickDraft(rooms, { widthM, heightM, pixelWidth, pixelHeight, clearHeightM = 3, floorId = "draft" }) {
-  const assumedHeight = (widthM * pixelHeight) / pixelWidth;
-  const kz = heightM > 0 && assumedHeight > 0 ? heightM / assumedHeight : 1;
-  const r3 = (v) => Math.round(v * 1000) / 1000;
-  return {
-    rooms: rooms.map((r) => ({
-      ...r, floorId, z: r3(r.z * kz), depth: r3(r.depth * kz), height: clearHeightM, needsReview: true,
-      reviewNotes: [...(r.reviewNotes || []), "found by the quick scan: check its walls"],
-    })),
-    interiorWalls: [], doors: [], windows: [], furniture: [], boundaries: [],
-  };
-}
-
 /** Draft counts and confidence for the review list. */
 export function draftSummary(draft) {
   const c = count(draft);
@@ -508,12 +489,12 @@ const roomArea = (r) => {
   return Math.abs(a) / 2;
 };
 
-/** Drawings that can start now: queued for processing, up to the free slots of each kind (advanced jobs share `concurrency`). */
+/** Drawings that can start now: queued for processing, up to the free slots of each kind (reconstruction jobs share `concurrency`). */
 export function nextToProcess(drawings, { concurrency = 2, paused = false } = {}) {
   if (paused) return [];
   const running = drawings.filter((d) => d.status === "reconstructing" || d.status === "detecting").length;
   const free = Math.max(0, concurrency - running);
-  // "waiting": an advanced drawing without a scale yet; the model reads it first (it may find the scale printed on it)
+  // "waiting": a drawing without a scale yet; the model reads it first (it may find the scale printed on it)
   return drawings.filter((d) => d.queued && (d.status === "calibrated" || d.status === "waiting") && d.review !== "rejected").slice(0, free);
 }
 

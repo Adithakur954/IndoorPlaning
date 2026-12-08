@@ -83,15 +83,14 @@ Choose **Import building Excel** and select an `.xlsx` file. Supported workbook 
 
 ### Upload an image
 
-1. Set the image width in metres and choose **Upload image and quick scan**. PNG, JPEG, and WebP images up to 8 MB are accepted.
-2. The quick scan proposes enclosed rooms. For more complex or open office drawings, choose **Trace full plan with AI** if the integration is configured.
-3. Review the proposed rooms, walls, and desk groups. Preview them in the Editor, edit the draft, then apply or discard it. You can download a reviewed trace workbook.
-
-Image detection and AI tracing produce approximate geometry. Check the dimensions and boundaries against the source plan before using them for coverage estimates.
+1. Choose **Floor plan image to building** and upload a PNG, JPG or PDF. The trained local U-Net model reads the drawing.
+2. Check the proposed scale, or set A-B and C-D using two known lengths. If using one length, confirm the image is not stretched.
+3. Review the detected walls, openings and rooms against the drawing, then apply the result to the editor.
+4. If the model cannot run, the import reports an error; it does not switch to a different reconstruction method.
 
 ### Import several floors from drawings
 
-Drop several pictures or PDFs on **Building from floor drawings** (or pick several files in the floor-plan importer). Each picture or PDF page becomes one floor. Names and levels are suggested from the file names. In the wizard you set each floor's elevation, clear height and import mode (advanced reconstruction by default, quick scan or background only). The model then reads each drawing, taking the scale from printed sizes when there are any; you set or check the scale (A-B / C-D or the sheet size), and the model runs again with it. You then review and approve each result, optionally align it to a reference floor, and import all approved floors in one undoable step. No equipment is created from drawings. See `docs/MULTI_FLOOR_IMAGE_IMPORT.md` for details.
+Drop several pictures or PDFs on **Building from floor drawings** (or pick several files in the floor-plan importer). Each picture or PDF page becomes one floor. Names and levels are suggested from the file names. In the wizard you set each floor's elevation, clear height and import mode (trained-model reconstruction or background only for manual tracing). The model then reads each drawing, taking the scale from printed sizes when there are any; you set or check the scale (A-B / C-D or the sheet size), and the model runs again with it. You then review and approve each result, optionally align it to a reference floor, and import all approved floors in one undoable step. No equipment is created from drawings. See `docs/MULTI_FLOOR_IMAGE_IMPORT.md` for details.
 
 ## 7. Import and display measurement logs
 

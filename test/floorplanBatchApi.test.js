@@ -79,8 +79,9 @@ test(
       }
       assert.equal(results[p1.id].status, "done", results[p1.id].error);
       assert.equal(results[p2.id].status, "done", results[p2.id].error);
-      assert.equal(results[p1.id].result.walls.length, 12);
-      assert.equal(results[p1.id].result.rooms.length, 9);
+      assert.equal(results[p1.id].result.engine, "model");
+      assert.ok(results[p1.id].result.walls.length > 0);
+      assert.ok(results[p1.id].result.rooms.length > 0);
       assert.equal((await (await fetch(`${base}/jobs/${turned.id}`)).json()).status, "cancelled");
 
       // removing the source upload leaves its pages readable (their input is their own link or copy)

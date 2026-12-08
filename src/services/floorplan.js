@@ -27,7 +27,7 @@ export const cancelReconstruction = (id) =>
 export const runReconstruction = (id, { scale, options }) =>
   api(`/floorplan/jobs/${id}/run`, {
     method: "POST",
-    body: JSON.stringify({ scale, options }),
+    body: JSON.stringify({ scale, options: { ...options, engine: "model" } }),
   });
 
 export const fileUrl = (id, name) => `/api/floorplan/jobs/${id}/files/${name}`;

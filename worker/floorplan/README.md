@@ -42,7 +42,7 @@ Pop-Location
 
 Run `python -m floorplan job.json` from `worker/` with the worker environment. The job supplies `image`, `out_dir`, optional `scale` and `options`. The CLI also supports `preview` and `thumbs`; PDF page indexes are zero-based in this worker interface. See `__main__.py` for accepted flags rather than assuming they match UI page numbering.
 
-Learned, hybrid and classical paths share downstream geometry extraction. Recognised symbols and pixel classes do not constitute a verified equipment inventory. Printed dimensions are scale evidence to review, not guaranteed measurements. Check wall continuity, openings, voids, room outlines and floor alignment against the original drawing.
+Application imports require the trained model (`engine: "model"`), enforced by the Node API. Missing weights/runtime or inference errors fail the import explicitly; no classical reconstruction fallback is used. GPU-to-CPU fallback still runs the same trained model. Quick scan and method selection are removed from the product. Hybrid and classical paths remain available through direct Python jobs for offline evaluation and share downstream geometry extraction. Recognised symbols and pixel classes do not constitute a verified equipment inventory. Printed dimensions are scale evidence to review, not guaranteed measurements. Check wall continuity, openings, voids, room outlines and floor alignment against the original drawing.
 
 ## Checks
 

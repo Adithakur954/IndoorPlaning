@@ -7,8 +7,7 @@ are committed to the project as **one** undoable change.
 
 It is a front end on the existing reconstruction (see
 [FLOORPLAN_RECONSTRUCTION.md](FLOORPLAN_RECONSTRUCTION.md)): the same Python
-worker, the same `reconstructionToPlan` conversion, the same browser quick scan
-(`detectRooms`), the same plan model. There is no second reconstruction engine.
+worker, the same `reconstructionToPlan` conversion and the same plan model. All geometry reconstruction uses the trained U-Net model; there is no Quick scan or automatic classical-method selection.
 
 ## Where it is
 
@@ -16,10 +15,8 @@ worker, the same `reconstructionToPlan` conversion, the same browser quick scan
 
 * **Building from floor drawings** section: drop several drawings on it or click
   **Import several floors (PNG / JPG / PDF)**, or **Open the multi-floor import…** and add them there.
-* The existing **Choose floor plan** button of the single-floor import and the
-  quick-scan image input now accept several files: more than one opens the
-  multi-floor import. One picture still runs the old single-floor import
-  unchanged.
+* The existing **Choose floor plan** button of the single-floor import accepts several files: more than one opens the
+  multi-floor import. One picture uses the same trained-model workflow on the selected floor.
 
 ## Workflow (wizard stages)
 
@@ -33,8 +30,7 @@ worker, the same `reconstructionToPlan` conversion, the same browser quick scan
 | 6. Align | Lay a drawing on a reference floor (a project floor or another drawing of the batch): shift X/Z and turn, overlay with opacity, or reference point pairs (lift shaft, stair, column, corner). |
 | 7. Import | Building preview (floors by elevation, basements, height, footprint, area and its basis, stack sketch, warnings) and **Import N approved drawings**. |
 
-New drawings are read by the model (**Advanced reconstruction**) unless
-another mode is chosen. Image-only batches (every row "Background only") skip
+New drawings are read by the model (**Reconstruct floor plan**). Background-only import is also available for manual tracing; it does not generate geometry. Image-only batches (every row "Background only") skip
 Reconstruct and Review: their rows are approved when the picture has been
 placed at its scale.
 
@@ -67,7 +63,7 @@ project exactly as it was and deletes the batch's uploads on the worker.
 
 | Input | Read by | Notes |
 | --- | --- | --- |
-| PNG, JPG | browser (`createImageBitmap`) for pictures and the quick scan; worker for advanced reconstruction | Uploaded only when advanced reconstruction or OCR needs it. |
+| PNG, JPG | browser (`createImageBitmap`) for background-only pictures; trained worker for reconstruction | Reconstruction always uploads to the local worker. |
 | PDF (one or more pages) | worker (pypdfium2) | Always uploaded: page count and 220 px thumbnails of every page (up to 200), then a preview (1800 px long side) of each picked page. |
 | Corrupt or unreadable file | refused in "Select files" with the reason; the other files go on | |
 
@@ -159,20 +155,19 @@ Statuses: **Uncalibrated**, **Estimated** (picture size only), **Suggested**
 * **Copy to N selected** (calibrate stage) or **Copy verified scale from…**
   (configure bulk bar) gives other drawings the same px/m (for
   sheets plotted at the same scale and resolution); they become Suggested.
-* Unverified geometry (Estimated/Suggested with quick or advanced mode) needs a
+* Unverified geometry (Estimated/Suggested with reconstruction) needs a
   ticked **accept unverified** in the review, and is recorded as
   `engineeringReady: false`. A background-only drawing never counts as
   engineering geometry.
 
 ## Import modes
 
-Default: **Advanced reconstruction**.
+Standard: **Reconstruct floor plan**, using the trained U-Net model.
 
 | Mode | Engine | Result |
 | --- | --- | --- |
 | A. Background only | browser | The picture at its calibrated size; no geometry. |
-| B. Quick scan | browser `detectRooms` | Enclosed rectangular rooms, draft quality. |
-| C. Advanced reconstruction | Python worker | Rooms, walls, doors, windows, columns, confidence, overlay. |
+| Reconstruct floor plan | Python worker with trained U-Net | Rooms, walls, doors, windows, columns, confidence, overlay. |
 
 The mode is set per row or for the selected rows.
 
@@ -327,7 +322,7 @@ base project has one Ground floor, the batch adds B1, F1, F2…
 * The SQLite file size is not reported: the store runs in WAL mode, so the main
   file lags behind the write-ahead log; the plan JSON size above is what a
   project row holds.
-* The browser E2E (5 drawings, 2 advanced) measured: opening 6 files 238 ms,
+* The browser E2E (5 drawings, 2 reconstruction jobs) measured: opening 6 files 238 ms,
   processing ≈ 27 s, apply ≈ 285 ms (including React render), reopen 214 ms,
   IDA ≈ 97.5 KB for that smaller-picture project, a 5-page PDF with thumbnails
   ≈ 1.5 s.
@@ -336,7 +331,7 @@ base project has one Ground floor, the batch adds B1, F1, F2…
 
 | Test | What it covers |
 | --- | --- |
-| `test/multiFloorImport.test.js` (25) | naming and ordering, plain names (suggested into an empty floor or above the top floor), advanced as the default mode, the model reading a drawing before its scale, elevations and basements, split levels, calibration and copies, quick-scan heights, queue concurrency and pause, five floors around an existing floor, duplicate prevention, apply (one plan change, existing floors and equipment untouched), typical floors without equipment, replace background only, append / replace with confirmation and impact, unverified geometry, undo / redo, migration, rigid alignment, moving drafts and openings, building preview, stacking on existing floors, prediction stamps |
+| `test/multiFloorImport.test.js` (25) | naming and ordering, plain names (suggested into an empty floor or above the top floor), trained-model reconstruction as the standard, the model reading a drawing before its scale, elevations and basements, split levels, calibration and copies, queue concurrency and pause, five floors around an existing floor, duplicate prevention, apply (one plan change, existing floors and equipment untouched), typical floors without equipment, replace background only, append / replace with confirmation and impact, unverified geometry, undo / redo, migration, rigid alignment, moving drafts and openings, building preview, stacking on existing floors, prediction stamps |
 | `test/multiFloorImportUi.test.js` (2) | server render of every wizard stage with a realistic batch; file screening; page ranges |
 | `test/floorplanBatchApi.test.js` (2) | real worker: page validation, PDF pages as drawings, thumbnails, rotation, wrong page refused, bounded concurrency, double run refused, cancel, pages survive the source's deletion |
 | `worker/tests/test_multipage.py` (7) | page count, per-page reads, invalid pages, rotation, thumbnails, reconstructing a chosen page, CLI |
@@ -359,5 +354,5 @@ drawing-set PDF with cover, schedule and legend pages, and a corrupt file.
 * Wi-Fi AP symbol detection is off in batch reconstruction.
 * No automatic alignment: reference points are picked by hand.
 * Picture-only floors have no area until geometry is drawn or reconstructed.
-* Advanced reconstruction loads the learned model per job (about 1.4 GB peak
+* Reconstruction loads the trained model per job (about 1.4 GB peak
   per worker process; see Benchmarks); with 4 worker slots plan for ~6 GB.

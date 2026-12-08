@@ -33,7 +33,6 @@ import {
 import {
   readBuilding,
   readLogs,
-  readFloorImage,
   downloadReviewedRooms,
   downloadBuildingTemplate,
 } from "../services/imports.js";
@@ -327,7 +326,6 @@ export default function PlannerPage() {
     [draftFurniture, setDraftFurniture] = useState([]),
     [draftFloorId, setDraftFloorId] = useState(null),
     [draftMethod, setDraftMethod] = useState(null),
-    [imageWidth, setImageWidth] = useState(20),
     [availableSessions, setAvailableSessions] = useState([]),
     [sessionInput, setSessionInput] = useState("");
   const saveTimer = useRef(null),
@@ -2377,40 +2375,6 @@ export default function PlannerPage() {
       setBusy(false);
     }
   };
-  const importImage = async (file) => {
-    if (!file) return;
-    setBusy(true);
-    try {
-      if (num(imageWidth) <= 0)
-        throw Error("Enter an image width greater than zero.");
-      const { imageData, rooms: found } = await readFloorImage(
-        file,
-        num(imageWidth, 20),
-        floorId,
-      );
-      mutate((p) => ({
-        ...p,
-        images: {
-          ...p.images,
-          [floorId]: imageData,
-        },
-      }));
-      setDraftRooms(found.length ? found : null);
-      setDraftWalls([]);
-      setDraftFurniture([]);
-      setDraftFloorId(found.length ? floorId : null);
-      setDraftMethod(found.length ? "Quick scan" : null);
-      setMessage(
-        found.length
-          ? `Quick scan found ${found.length} possible enclosed rooms.`
-          : "Quick scan found no reliable enclosed rooms.",
-      );
-    } catch (e) {
-      setMessage(e.message);
-    } finally {
-      setBusy(false);
-    }
-  };
   const discardDraft = () => {
     setDraftRooms(null);
     setDraftWalls([]);
@@ -3346,9 +3310,6 @@ export default function PlannerPage() {
     setTab,
     importBuilding,
     template,
-    imageWidth,
-    setImageWidth,
-    importImage,
     setMessage,
     busy,
     draftRooms,

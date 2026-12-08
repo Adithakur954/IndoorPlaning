@@ -15,9 +15,6 @@ export default function DataPanel({
   onFloorplanFinished,
   importBuilding,
   template,
-  imageWidth,
-  setImageWidth,
-  importImage,
   openFloorBatch,
   plan,
   floorId,
@@ -59,13 +56,6 @@ export default function DataPanel({
   metricRanges,
 }) {
   const unit = useMeasurementUnit();
-  // one picture keeps the single-floor quick scan; several drawings (or a PDF) open the multi-floor import
-  const pickImages = (fileList) => {
-    const files = [...(fileList || [])];
-    if (!files.length) return;
-    if (files.length === 1 && !/\.pdf$/i.test(files[0].name)) importImage(files[0]);
-    else openFloorBatch?.(files);
-  };
   return (
     <div className="panel-grid">
       <MultiFloorEntry openFloorBatch={openFloorBatch} />
@@ -97,31 +87,6 @@ export default function DataPanel({
           />
         </label>
         <button onClick={template}>Download example template</button>
-        <hr />
-        <h3>Simple room scan (rectangles only)</h3>
-        <p>
-          Upload a floor-plan image. The quick scan finds enclosed rooms only;
-          check the result before applying it.
-        </p>
-        <Field
-          label="Image width (m)"
-          type="number"
-          min={0.1}
-          value={imageWidth}
-          onChange={setImageWidth}
-        />
-        <label className="upload">
-          ⇪ Upload image and quick scan
-          <input
-            type="file"
-            multiple
-            accept="image/png,image/jpeg,image/webp,application/pdf,.pdf"
-            onChange={(e) => {
-              pickImages(e.target.files);
-              e.target.value = "";
-            }}
-          />
-        </label>
         {draftRooms && draftFloorId === floorId && (
           <div className="review">
             <h4>

@@ -128,7 +128,7 @@ function Calibrator({ row, rows, setRows, patch, previewOf, created }) {
         created.current.add(up.id);
         id = up.id; // the calibration picture itself (already turned): its pixels are the preview's
       }
-      await runReconstruction(id, { scale: null, options: { ocr: true, engine: "classical", wall_style: "auto" } });
+      await runReconstruction(id, { scale: null, options: { ocr: true, engine: "model", wall_style: "auto" } });
       const done = await waitForReconstruction(id);
       // the worker's pixels are the preview's when it read the preview itself
       const k = row.fileType === "pdf" || row.workerId ? preview.previewScale : 1;

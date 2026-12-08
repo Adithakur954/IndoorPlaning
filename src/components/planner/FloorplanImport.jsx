@@ -66,7 +66,6 @@ export default function FloorplanImport({
   const [appliedScale, setAppliedScale] = useState(null);
   const [view, setView] = useState("overlay.png");
   const [replace, setReplace] = useState(true);
-  const [engine, setEngine] = useState("auto");   // auto = learned model when available | hybrid | classical
   const [excelMeta, setExcelMeta] = useState(null);   // FloorMeta of an Excel given with the plan: the scale when nothing is printed
   // Wi-Fi markers found on the drawing -> access points (Wi-Fi projects only)
   const [addAps, setAddAps] = useState(workspace === "wifi");
@@ -157,7 +156,7 @@ export default function FloorplanImport({
         options: {
           wall_style: style,
           ocr,
-          engine,
+          engine: "model",
           ...(excelMeta?.imageWidthM ? { fallback_scale: { imageWidthM: excelMeta.imageWidthM } } : {}),
         },
       });
@@ -269,7 +268,7 @@ export default function FloorplanImport({
       <h2>Floor plan image → building</h2>
       <p>
         Upload a PNG, JPG or PDF plan. Walls, doors, windows and rooms are found
-        automatically on this computer with free open-source tools (no cloud
+        automatically by the trained U-Net model on this computer (no cloud
         service, no key). The scale is taken from the drawing when it prints
         sizes (you check where it was read); otherwise you give two known lengths, one across and one up-down. Check the
         result and correct it in the editor.
@@ -359,11 +358,7 @@ export default function FloorplanImport({
             cyan window, purple unclear. Red circles = wall ends that join nothing.
           </small>
           <small className="hint">
-            {result.engine === "model"
-              ? `Read by the learned model (${result.model?.name}, ${result.model?.seconds}s) · ${result.markers.length} Wi-Fi marker${result.markers.length === 1 ? "" : "s"} found · ${result.columns.length} column${result.columns.length === 1 ? "" : "s"}.`
-              : result.engine === "hybrid"
-                ? "Read by the classical method with the learned model's walls added."
-                : "Read by the classical method (no model)."}
+            {`Read by the trained model (${result.model?.name}, ${result.model?.seconds}s) · ${result.columns.length} column${result.columns.length === 1 ? "" : "s"} found.`}
           </small>
           {result.quality && (
             <p className={result.quality.modelWallsCoveredPct < 85 || result.quality.resolutionOk === false ? "warn" : "panel-note"}>
@@ -573,14 +568,6 @@ export default function FloorplanImport({
             <label className="check">
               <input type="checkbox" checked={ocr} onChange={(e) => setOcr(e.target.checked)} />{" "}
               Read room names and dimension text
-            </label>
-            <label className="field">
-              <span>Method</span>
-              <select value={engine} onChange={(e) => setEngine(e.target.value)}>
-                <option value="auto">Learned model (default)</option>
-                <option value="hybrid">Hybrid (classical + model walls)</option>
-                <option value="classical">Classical (no model)</option>
-              </select>
             </label>
           </div>
           <button disabled={Boolean(busy)} onClick={() => detect(scale)}>

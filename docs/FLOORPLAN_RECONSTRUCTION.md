@@ -17,12 +17,7 @@ and what is not done" before relying on it.
 
 1. **Choose floor plan** (PNG / JPG / PDF). Detection starts at once, with no
    clicks (walls, openings, rooms, columns, markers, text).
-2. **Scale.** The program first looks for printed sizes ("PHONE POD 3'8" X
-   3'8"", "PD-7 8'6" X 6'") on closed boxes; if at least two independent labels
-   agree it uses that scale and says so. Otherwise it asks for **one** known
-   length: click two points whose real distance you know and type it, or enter
-   the real width of the picture. No scale is ever guessed from the picture;
-   without one the result stays in pixels and **Use in the editor** is disabled.
+2. **Scale.** Review printed dimensions or mark A?B and C?D with known real lengths in different directions. One length may be used only after confirming the image is not stretched. Detection can run without scale, but applying it requires confirmed metric calibration.
 3. **Detect.** Runs in a background process (the page stays usable). Shows
    walls, rooms, doors/windows found, how many items are uncertain, an overlay
    of what was detected (green = confident, orange = unsure, red = doubtful;
@@ -111,17 +106,22 @@ Several floors at once: see [MULTI_FLOOR_IMAGE_IMPORT.md](MULTI_FLOOR_IMAGE_IMPO
 
 Restart `npm run dev` (the API changed) after pulling.
 
+## Standard reconstruction
+
+All application image-to-floor reconstruction uses the trained U-Net (`engine: "model"`), enforced by the API. Quick scan and the Auto/Hybrid/Classical method selector are removed. A missing model or failed inference is an explicit error. GPU-to-CPU fallback may still run the same model. Background-only import is for manual tracing and does not reconstruct geometry. Direct Python Auto/Hybrid/Classical engines remain available for offline evaluation, not as app fallbacks.
+
 ## How it works
 
 | Step | Method |
 |---|---|
 | Load | PNG/JPG (EXIF-aware); PDF page rendered with pypdfium2 at 200 dpi |
-| Size | long side shrunk to ≤ 4000 px; under 1500 px enlarged up to 3x so thin partitions stay several pixels wide; all geometry is mapped back through the recorded factor |
+| Size | Model processing keeps up to 8000 px, with overlapping inference tiles above 2400 px; small inputs may be enlarged, but this does not recover lost drawing detail |
+| Segmentation | Trained U-Net assigns pixel classes; wall/column masks are vectorised into centre-lines, with door/window labels used to classify openings |
 | Straighten | dominant line angle from long Hough lines; rotation recorded (`image.deskewDeg`); the straightened image is what the plan is drawn on |
 | Ink | contrast stretch, Otsu cut limited to clearly dark strokes; a second, lighter cut keeps thin door arcs and glazing lines |
 | Text | RapidOCR finds room labels and dimension text; those boxes are erased before wall detection; labels are put into the room that contains them |
 | Wall thickness | stroke width along the skeleton; each width peak scored by how much of it forms long (≳ 2.5 m) strokes, so furniture outlines and symbols do not win |
-| Walls | thick strokes only (morphological opening sized from the thickness), long line kernels for horizontal/vertical walls, a second pass for slanted ones (lower confidence); double-line walls are detected by pairing parallel lines at the common spacing and filling between them |
+| Walls (classical evaluation path) | thick strokes only (morphological opening sized from the thickness), long line kernels for horizontal/vertical walls, a second pass for slanted ones (lower confidence); double-line walls are detected by pairing parallel lines at the common spacing and filling between them |
 | Clean-up | collinear pieces merged (a gap of 0.3–2.6 m becomes an opening candidate), ends snapped onto the walls they meet, short isolated marks dropped, small square isolated blocks reported as columns |
 | Openings | a quarter-circle arc around either end of the gap → door (with hinge and swing side); a line across the gap inside the wall → window; otherwise "opening" (flagged for review) |
 | Rooms | closed faces of the wall centre-lines (Shapely polygonize); openings sit inside continuous wall lines so rooms stay closed through them |
@@ -217,7 +217,7 @@ walls, 37 rooms, 107 openings.
 | whole job | 48 s | 67 s |
 
 On one 1536² tile the model takes 0.053 s on the GPU and 0.62 s on the CPU,
-with identical labels. The "auto" engine makes three readings (classical,
+with identical labels. The offline evaluation "auto" engine makes three readings (classical,
 model, thin lines) and keeps the best one.
 
 - For drawings of at least 20 MP, when there is enough free memory, the two
