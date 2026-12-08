@@ -1,10 +1,12 @@
 # rf-signal-flow contract, version 1
 
+[Repository overview](../../README.md) · [Cellular module](../../src/infra/cellular/README.md) · [Prediction contract](../prediction/README.md)
+
 This contract is the canonical input to the port-aware RF signal propagation engine. Two implementations evaluate it with the same algorithm:
 
-| Engine | File |
-| --- | --- |
-| JavaScript (application) | `src/infra/cellular/engine/signalFlow.js` (`evaluateSignalFlow`) |
+| Engine                     | File                                                                  |
+| -------------------------- | --------------------------------------------------------------------- |
+| JavaScript (application)   | `src/infra/cellular/engine/signalFlow.js` (`evaluateSignalFlow`)      |
 | Python (prediction worker) | `worker/cellular_worker/signal_flow.py` (`evaluate`, `antenna_feeds`) |
 
 The application builds the contract from a plan in `src/infra/cellular/rfSignals.js` (`rfSignalContract` and `rfSignalContractFor`). The contract holds only the information the engine needs:
@@ -18,13 +20,13 @@ Numeric tolerance between the engines and in every fixture: **1e-6 dB**.
 
 ## Units
 
-| Quantity | Unit |
-| --- | --- |
-| Power | dBm (W only for `maxPowerW` ratings) |
-| Loss | dB, positive = attenuation |
-| Gain | dBi |
-| Frequency | MHz |
-| Length | m |
+| Quantity  | Unit                                 |
+| --------- | ------------------------------------ |
+| Power     | dBm (W only for `maxPowerW` ratings) |
+| Loss      | dB, positive = attenuation           |
+| Gain      | dBi                                  |
+| Frequency | MHz                                  |
+| Length    | m                                    |
 
 Powers are never added in dB. A composite power is `10·log10(Σ 10^(Pi/10))` over independent signals.
 
@@ -65,6 +67,7 @@ Powers are never added in dB. A composite power is `10·log10(Σ 10^(Pi/10))` ov
 4. **Equipment.** Each active input signal follows every matrix path whose input is that port and whose passband contains the carrier frequency. A table loss is interpolated linearly in log(frequency), and frequencies outside the table are refused with `no-loss-data` rather than extrapolated.
 
    Signals on more than one input of a component whose transfer is not `multiInput` are refused with `unsupported-multi-input`. A carrier outside the passband is `out-of-band`. That blocks only the carrier concerned.
+
 5. **Cables.** The loss is `lengthM/100 · table(f) + connectors · connectorLossDb + extraLossDb`. It is applied per signal at that signal's own frequency.
 6. **Antennas.** For each port and signal, the result is the input power, the gain at that carrier, and `EIRP = input + gain`. A missing gain gives a `missing-gain` warning and a null EIRP.
 7. **Composites.** Each port, component and cable reports the linear sum of its signals. A composite above a `maxPowerW` rating gives a `power-rating` warning.
@@ -113,11 +116,11 @@ These rules decide the input power that a prediction uses at each antenna. One r
 
 The test suites that check them:
 
-| Test | What it checks |
-| --- | --- |
-| `test/rfSignalFlow.test.js` | JS engine against the fixtures |
-| `worker/tests/test_signal_flow.py` | Python engine against the fixtures |
-| `test/rfSignalParity.test.js` | Both engines against each other, on the fixtures, the application contracts and 60 seeded random networks |
+| Test                               | What it checks                                                                                            |
+| ---------------------------------- | --------------------------------------------------------------------------------------------------------- |
+| `test/rfSignalFlow.test.js`        | JS engine against the fixtures                                                                            |
+| `worker/tests/test_signal_flow.py` | Python engine against the fixtures                                                                        |
+| `test/rfSignalParity.test.js`      | Both engines against each other, on the fixtures, the application contracts and 60 seeded random networks |
 
 The worker CLI `python -m cellular_worker --rf-signal-flow` reads `{cases: [{contract, carrierIds?, feedsFor?}]}` from stdin for those checks.
 

@@ -1,141 +1,107 @@
-# Project guide
+# Project code guide
 
-This guide describes how Indoor Planner starts, how a project moves through the app, and where to make changes. The project is a local React application backed by a Node/Express API. Projects are stored in SQLite at `data/projects.sqlite`, with complete plan JSON in related rows. See [Project storage](PROJECT_STORAGE.md) for schema, migration, and backups. Node.js 24 or later is required.
+[Repository overview](../README.md) · [Wi-Fi module](../src/infra/wifi/README.md) · [Cellular module](../src/infra/cellular/README.md)
 
-## Runtime flow
+This guide describes the shared application shell and the boundaries between modules. Detailed setup, algorithms and checks belong in the linked module READMEs. Source entry points are listed here to help locate changes without maintaining a second file-by-file copy of the entire repository.
 
-```text
-Browser
-  └─ src/main.jsx → src/App.jsx (React Router)
-       ├─ / → src/routes/ProjectsPage.jsx
-       └─ /projects/:projectId/:section → src/routes/PlannerPage.jsx
-            ├─ sidebar selects Editor, Network, Imports, or Geo alignment
-            ├─ panel components render the selected workflow
-            └─ planner state → src/services/projects.js → /api/projects
-                                      ↓
-                         server/routes/projects.js
-                                      ↓
-                         projectService.js → projectRepository.js
-                                      ↓
-                             data/projects.sqlite
-```
-
-`npm run dev` starts Vite, the local API, and the Rust simulation service. Tauri dev runs the same launcher. The launcher configures each proxy from its service's port. Tauri dev uses Vite port 5173, and browser-only development can override `VITE_PORT`. In production, `server/app.js` serves the Vite `dist` files when present and falls back to `index.html` for client routes.
-
-To align an existing floor drawing and its geometry to a common building grid, run
-`node scripts/register-floor.mjs data/projects.sqlite controls.json`. The control file
-contains `projectId`, `floorId`, and `x` and `z` arrays of `[current, reference]`
-positions in metres. Use `fixedIds` for entities already on the reference grid.
-Append `--apply` to create a database backup and save the registration after review.
-Reload the project before editing and rerun predictions that use the adjusted floor.
-
-## Project lifecycle and state
-
-1. `ProjectsPage.jsx` lists projects and creates or deletes them through `src/services/projects.js`.
-2. `PlannerPage.jsx` loads a project, merges its saved plan with defaults from `src/models/plan.js`, and owns the current editor state.
-3. Editing actions call `mutate` or update view state. Changes are marked unsaved and saved after a short debounce through `saveProject`.
-4. The API validates the basic project shape and updates project metadata, plan JSON, and saved-result references in one SQLite transaction. Project listings read indexed metadata without parsing every plan. Existing `data/projects.json` records are imported once and the source file is preserved.
-5. View preferences such as 2D/3D mode, grid snapping, room labels, furniture labels, and Wi-Fi antenna labels are stored under `plan.preferences`. Older projects get defaults when loaded.
-
-The plan is the shared source of truth for both visualizations. It contains floors, rooms, doors, windows, interior walls, furniture, network sources, RF settings, logs, geographic alignment, imported images, and view preferences. 2D and 3D views receive the same plan and editing callbacks.
-
-## Editor interaction flow
+## Runtime architecture
 
 ```text
-EditorQuickTools or Inspector
-  → PlannerPage tool state
-    → DesignPanel
-      ├─ Plan2D SVG events ─┐
-      └─ Plan3D scene events ├→ place / move / patchObj
-                            └→ mutate(plan) → autosave
+React interface (Vite in development; built assets in desktop/local hosting)
+  -> Node/Express API -> SQLite projects, imports, sessions and equipment
+  -> Rust simulation service -> Python RF workers -> saved maps/results
+  -> Rust capacity engine as WebAssembly (background browser jobs when needed)
+
+Windows desktop: Tauri owns the window and local backend process lifecycle.
 ```
 
-- `EditorQuickTools` sets Cursor, Rectangle, or Polygon mode. `Plan2D` accumulates polygon points and finishes the polygon when requested. Rectangle and completed polygon placement return to Cursor.
-- `Plan2D` owns the SVG view box, zoom, Ctrl+drag panning, wall endpoints, polygon preview, and pointer interactions.
-- `Plan3D` uses React Three Fiber and Drei. `OrbitControls` handles camera navigation; shared callbacks update the same plan objects used by 2D.
-- `DesignPanel` renders the view, selection inspector, tool settings, and project properties. `PlannerPage` performs entity creation and project-level mutations.
-- The room Width and Depth arrows choose the expansion side. `patchObj` updates the room origin and dimension together to keep the opposite edge anchored.
-- Property visibility checkboxes are separate: room names, furniture/table names, and Wi-Fi antenna names. The Wi-Fi option does not hide cellular source labels.
+| Workspace            | Interface / calculation path                                                                | Python worker            | Main outputs                                                                                 |
+| -------------------- | ------------------------------------------------------------------------------------------- | ------------------------ | -------------------------------------------------------------------------------------------- |
+| Wi-Fi                | AP profiles, prediction/optimisation hooks, capacity WASM and Ethernet/PoE cabling          | `worker/sionna_worker`   | RSSI/SNR, AP proposals, capacity scenarios and Wi-Fi engineering deliverables                |
+| Cellular / IBS / DAS | Carriers/radio units, physical ports, RF signal-flow, carrier prediction and DAS comparison | `worker/cellular_worker` | RSRP/SINR, evaluated feeds/link budgets, DAS proposals and Cellular engineering deliverables |
 
-## Import, analysis, and map flow
+The floor-plan reconstruction worker, geometry editor, Node project API, SQLite storage and desktop lifecycle support both paths. Wi-Fi capacity and AP optimisation are not the Cellular design engine.
 
-- **Building workbook:** `DataPanel` calls `src/services/imports.js`, which uses `src/utils/excelPlan.js` and `src/utils/floorPlan.js` to parse, normalize, and export floor data. `src/templates/buildingTemplate.js` builds the example workbook.
-- **Floor image:** the local detector in `src/utils/imageDetection.js` can propose rooms. Optional AI tracing goes through `src/services/floorTrace.js`, `/api/floor-image/trace`, and `server/services/floorTrace.js`. The server keeps the OpenAI key private, validates and normalizes the response, then the UI presents a draft for review before applying it.
-- **RF prediction:** `src/utils/prediction.js` samples the selected floor and estimates signal strength from source settings, free-space loss, directionality, and walls/doors. `NetworkPanel` configures parameters; `Plan2D` and `Plan3D` display the prediction overlay.
-- **Measurement logs:** `src/services/sessions.js`, `src/utils/excelPlan.js`, `src/utils/indoorZip.js`, and `src/utils/logOverlay.js` load and aggregate measurements. `DataPanel` manages import and KPI settings; the plan views render points or grids.
-- **Geographic alignment:** `AlignmentPanel` and `AlignmentControls.jsx` set the building anchor. `src/utils/geographicAlignment.js` converts between local plan coordinates and latitude/longitude and projects geographic logs. The Google Maps JavaScript API key is optional and configured with `VITE_GOOGLE_MAPS_API_KEY`.
+[scripts/dev.mjs](../scripts/dev.mjs) builds and starts the Rust service, starts/reuses the Node API and then starts Vite. It passes the selected service port to the proxies. Vite uses a strict configured port, default 5173; browser development may set `VITE_PORT`. A reused Node API must be restarted when its backend code changes.
 
-## File responsibilities
+`npm run build` produces frontend assets only. `npm start` starts the Node API and serves those assets; RF jobs still require the Rust service and worker environment. In the installed application, [Tauri](../src-tauri/README.md) starts the bundled backends and configures their paths/ports.
 
-### Application and routes
+## Routes, workspace and shared plan
 
-| File | Responsibility |
-| --- | --- |
-| `src/main.jsx` | Creates the React root and loads global styles. |
-| `src/App.jsx` | Declares the project-list and planner routes. |
-| `src/routes/ProjectsPage.jsx` | Project list, create, and delete UI. |
-| `src/routes/PlannerPage.jsx` | Main application state, load/save lifecycle, editing operations, navigation, and planner layout. |
+| Entry point                                        | Responsibility                                                            |
+| -------------------------------------------------- | ------------------------------------------------------------------------- |
+| [src/main.jsx](../src/main.jsx)                    | React root and global styles                                              |
+| [src/App.jsx](../src/App.jsx)                      | Activation boundary and project/planner routes                            |
+| [src/workspace.js](../src/workspace.js)            | Licensed workspace selection and legacy project classification            |
+| [ProjectsPage.jsx](../src/routes/ProjectsPage.jsx) | Project library and create/open/archive workflows                         |
+| [PlannerPage.jsx](../src/routes/PlannerPage.jsx)   | Shared planner state, editing operations, module integration and autosave |
+| [src/models/plan.js](../src/models/plan.js)        | Initial plan collections and defaults                                     |
+| [planSchema.js](../src/utils/planSchema.js)        | Plan schema handling                                                      |
 
-### Components
+Routes are `/` for the project library and `/projects/:projectId/:section` for planner sections. Each project belongs to Wi-Fi or Cellular; the licence determines available workspaces. The shared plan includes floors, rooms, walls/openings, furniture, network sources, drawings, logs, preferences and saved-result references. Module-specific configuration extends it, such as `plan.cabling`, `plan.capacity` and `plan.cellular`.
 
-| Path | Responsibility |
-| --- | --- |
-| `src/components/panels/DesignPanel.jsx` | Editor canvas layout, inspector fields, drawing tool options, and property controls. |
-| `src/components/panels/NetworkPanel.jsx` | RF settings, prediction summaries, and source navigation. |
-| `src/components/panels/DataPanel.jsx` | Building/image/log imports, trace review, and export controls. |
-| `src/components/panels/AlignmentPanel.jsx` | Geographic alignment form and map setup page. |
-| `src/components/panels/AlignmentControls.jsx` | Google map loader, place lookup, building footprint preview, and alignment form. |
-| `src/components/planner/Plan2D.jsx` | SVG floor plan, labels, overlays, zoom/pan, and 2D pointer interactions. |
-| `src/components/planner/Plan3D.jsx` | Three.js floor geometry, furniture, openings, network sources, labels, and camera controls. |
-| `src/components/planner/EditorMenu.jsx` | Header quick tools and the full drawing-tools panel. |
-| `src/components/planner/PropertyMenu.jsx` | Project property controls, including independent label visibility. |
-| `src/components/planner/RoomMaterials.jsx` | Room material choices and related wall settings. |
-| `src/components/ui/Field.jsx` | Shared labeled input/select component. |
+The plan is the shared source for 2D/3D building views. Derived overlays, network calculations and map textures should not be confused with authoritative geometry or newly measured data.
 
-### Data, services, and server
+## Editing and saving
 
-| Path | Responsibility |
-| --- | --- |
-| `src/models/plan.js` | Initial plan schema and ID generation. |
-| `src/services/api.js` | Shared JSON fetch wrapper for the local API. |
-| `src/services/projects.js` | Frontend project CRUD calls. |
-| `src/services/sessions.js` | Session file listing/loading and log normalization. |
-| `src/services/imports.js` | Browser-side workbook, image, log import, and download workflows. |
-| `src/services/floorTrace.js` | Frontend request for optional AI floor tracing. |
-| `src/utils/geometry.js` | Room geometry, bounds, wall segments, intersections, and material loss helpers. |
-| `src/utils/prediction.js` | RF prediction and color mapping. |
-| `src/utils/excelPlan.js` | Building workbook and CSV/XLSX log parsing/export. |
-| `src/utils/indoorZip.js` | ZIP log parsing and color settings. |
-| `src/utils/logOverlay.js`, `src/utils/indoorPlanningUtils.js`, `src/utils/indoorLogKpis.js` | Log KPI selection, aggregation, colors, and measured-area overlays. |
-| `src/utils/imageDetection.js` | Local floor-image region detection. |
-| `src/utils/geographicAlignment.js` | Coordinate validation, projection, and log alignment. |
-| `server/index.js` | Loads `.env` and starts the local server. |
-| `server/app.js` | Express middleware, API routers, static production hosting, and error handling. |
-| `server/routes/` | HTTP endpoints for projects, sessions, and floor tracing. |
-| `server/services/projectService.js` | Project validation and CRUD behavior. |
-| `server/repositories/projectRepository.js` | Shared SQLite project store connection. |
-| `server/repositories/projectStore.js` | Schema, one-time JSON migration, and transactional CRUD. |
-| `server/services/sessionService.js` | Reads local CSV/JSON session files. |
-| `server/services/floorTrace.js` | OpenAI request and validated trace normalization. |
-| `server/config/paths.js` | Resolves data and production build directories. |
-| `data/projects.sqlite` | Local SQLite project database. See the storage guide for consistent backups. |
-| `data/projects.json` | Preserved legacy migration source; no longer updated. |
+The [ribbon](../src/components/planner/Ribbon.jsx) and inspectors select tools/settings. [Plan2D](../src/components/planner/Plan2D.jsx) and [Plan3D](../src/components/planner/Plan3D.jsx) emit editing actions to planner callbacks. Geometry, snapping, topology and undo helpers support these operations. [DesignPanel](../src/components/panels/DesignPanel.jsx) composes the views and editing controls.
 
-## Where to change common behavior
+Edits update planner state through the application's mutation/history path and are saved after a debounce through [projects.js](../src/services/projects.js). The [Node project service](../server/services/projectService.js) validates the request and [projectStore.js](../server/repositories/projectStore.js) saves metadata, plan JSON and current result references transactionally in SQLite. A caller's `baseUpdatedAt` guards against overwriting a newer revision; the API reports a `409` conflict when it differs. Callers omitting it do not receive that protection. Wait for **Saved** before closing.
 
-- Add a new planner section: add route/tab behavior in `src/App.jsx` and `PlannerPage.jsx`, then implement its panel under `src/components/panels/`.
-- Add a saved preference: define its default in `src/models/plan.js`; read it when a project opens and include it in the preference save effect in `PlannerPage.jsx`; pass it to the relevant component and expose it in `PropertyMenu.jsx` or `EditorMenu.jsx`.
-- Add an entity or drawing action: update `PlannerPage.jsx` creation/edit callbacks, `src/models/plan.js` if the plan schema needs a collection, and both views if it should appear in 2D and 3D.
-- Change workbook compatibility: update `src/utils/excelPlan.js` and its corresponding tests under `test/`.
-- Add an API endpoint: implement a route under `server/routes/`, put business logic in `server/services/`, and register it in `server/app.js`.
+View preferences are persisted with the project. When adding a saved setting, define an appropriate default/migration, restore it on load and include it in the existing save path. A local panel state change is not automatically a persisted project setting.
 
-## Useful commands
+## Wi-Fi computation and rendering
 
-```powershell
-npm.cmd run dev
-npm.cmd run build
-npm.cmd test
-node scripts/smoke.mjs
-```
+1. [AP profiles](../src/config/apProfiles.js) and [NetworkPanel](../src/components/panels/NetworkPanel.jsx) provide radio configuration.
+2. [useRayTracedPrediction](../src/hooks/useRayTracedPrediction.js) exports the scene, submits the job, tracks progress and restores saved runs. [useApOptimization](../src/hooks/useApOptimization.js) manages candidate/layout optimisation and its application to the plan.
+3. [Prediction adapters](../src/infra/prediction/adapters.js) bridge the application contract and existing worker payloads. The [Rust service](../service/README.md) orchestrates the [Sionna worker](../worker/sionna_worker/README.md).
+4. [Prediction jobs](../src/infra/prediction/jobs.js) and [savedResults](../src/utils/savedResults.js) identify saved results and their relationship to current inputs/model versions.
+5. [SmoothHeatmap](../src/components/planner/SmoothHeatmap.jsx), [heatmapImage](../src/utils/heatmapImage.js) and [wifiHeatmapWorker](../src/utils/wifiHeatmapWorker.js) turn saved values and legend settings into display textures. Smoothing is presentation, not a new solver result.
 
-The smoke script requires the API to be running. The tests cover geometry, RF samples, geographic conversion, workbook imports/round trips, CSV logs, and ZIP logs.
+The [capacity crate](../capacity/README.md) performs demand/airtime, Monte Carlo and progressive-load studies through its WebAssembly bridge. [Wi-Fi cabling](../src/infra/wifi/README.md) uses the placed physical APs, racks, pathways and catalogue to derive routes and quantities. Neither operation replaces a field survey.
+
+## Cellular computation and rendering
+
+1. [CellularPanel](../src/components/planner/CellularPanel.jsx), [RadioUnitsEditor](../src/components/planner/RadioUnitsEditor.jsx) and [RadioUnitCarriers](../src/components/planner/RadioUnitCarriers.jsx) configure carriers, sectors, antenna settings and radio-unit carrier/power assignments. [model.js](../src/infra/cellular/model.js) owns Cellular defaults and saved configuration.
+2. [physicalPorts.js](../src/infra/cellular/physicalPorts.js), [carrierMapping.js](../src/infra/cellular/carrierMapping.js) and [rfSignals.js](../src/infra/cellular/rfSignals.js) resolve the physical network into per-carrier feeds. The [JavaScript signal-flow engine](../src/infra/cellular/engine/signalFlow.js) evaluates the port-aware contract; [Python signal_flow.py](../worker/cellular_worker/signal_flow.py) mirrors those calculations for the worker. The legacy single-feed path remains supported where applicable.
+3. [useCellularPrediction](../src/hooks/useCellularPrediction.js) manages carrier/floor selection, readiness, job submission, saved runs and map selection. [request.js](../src/infra/cellular/request.js) and the shared [prediction adapters](../src/infra/prediction/adapters.js) build the worker payload from the building, patterns and evaluated antenna feeds. The [Rust Cellular handler](../service/src/cellular.rs) submits the [Cellular worker](../worker/cellular_worker/__main__.py).
+4. [predict.py](../worker/cellular_worker/predict.py) and [kpi.py](../worker/cellular_worker/kpi.py) calculate carrier-specific propagation and KPIs. [mapCells.js](../src/infra/cellular/mapCells.js) selects RSRP or SINR samples and switches Best path/Total RSRP when both grids are saved. [CellularLegend](../src/components/planner/CellularLegend.jsx) exposes metric, carrier, thresholds and presentation choices. These are separate from Wi-Fi RSSI/SNR maps.
+5. [DasSchematic](../src/components/planner/DasSchematic.jsx) and [DasInspector](../src/components/planner/DasInspector.jsx) expose the network/design-plan view. [DasOptimizer](../src/components/planner/DasOptimizer.jsx), [useDasComparison](../src/hooks/useDasComparison.js) and the worker's [DAS design pipeline](../worker/cellular_worker/das_job.py) support proposals, engineering changes and manual/proposed prediction comparison. A proposed design must be reviewed before adoption.
+
+The network includes source/radio-unit ports, feeders, combiners, splitters, couplers, risers and antenna ports. Connectivity is not the same as an evaluated carrier feed, and neither alone establishes RF coverage. Resolve graph, passband, power and pattern issues before reporting a current prediction. Source output, antenna-port power and EIRP have different reference points; applying antenna gain or feeder losses twice changes the result incorrectly.
+
+See the [Cellular module guide](../src/infra/cellular/README.md), [multi-operator RF engine](MULTI_OPERATOR_RF_ENGINE.md) and [physical RF port guide](PHYSICAL_RF_PORT_MANAGEMENT.md) for implementation rules and focused checks.
+
+## Drawings, logs and alignment
+
+| Workflow                             | Entry points                                                                                                                                                                     |
+| ------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Drawing reconstruction               | [FloorplanImport](../src/components/planner/FloorplanImport.jsx), [floorplan service client](../src/services/floorplan.js), [worker guide](../worker/floorplan/README.md)        |
+| Multi-floor review and alignment     | [MultiFloorImport](../src/components/planner/multiFloor/MultiFloorImport.jsx), [drawingFiles](../src/services/drawingFiles.js), [multi-floor guide](MULTI_FLOOR_IMAGE_IMPORT.md) |
+| Excel building and CSV/XLSX/ZIP logs | [imports.js](../src/services/imports.js), [excelPlan.js](../src/utils/excelPlan.js), [indoorZip.js](../src/utils/indoorZip.js)                                                   |
+| Log KPI and overlays                 | [indoorLogKpis.js](../src/utils/indoorLogKpis.js), [logOverlay.js](../src/utils/logOverlay.js)                                                                                   |
+| Prediction versus measurements       | [measurements.js](../src/infra/prediction/measurements.js), [PredictionPanel](../src/components/planner/PredictionPanel.jsx)                                                     |
+| Geographic alignment                 | [AlignmentPanel](../src/components/panels/AlignmentPanel.jsx), [geographicAlignment.js](../src/utils/geographicAlignment.js)                                                     |
+
+Reconstruction now uses local learned/hybrid/classical paths. Its model and runtime are described in [floor-plan reconstruction](../worker/floorplan/README.md); the removed `floorTrace.js`/OpenAI tracing route is not the current implementation. All imported geometry and scale proposals require review.
+
+## Exports and module boundaries
+
+[Report snapshots](../src/infra/export/reportSnapshot.js) freeze the selected project revision, prediction references and report settings. The [export guide](../src/infra/export/README.md) describes report generation, missing-map handling and offline review. Editable `.ida` archives are a separate Node API workflow described in the [portable format](PORTABLE_PROJECT_FORMAT.md).
+
+| Workspace | Selection UI                                                     | Export implementation                                                                                                                                      |
+| --------- | ---------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Wi-Fi     | [WifiReports](../src/components/planner/WifiReports.jsx)         | [wifiPackage.js](../src/infra/export/wifiPackage.js), [reportBuilder.js](../src/utils/reportBuilder.js), [reportCompare.js](../src/utils/reportCompare.js) |
+| Cellular  | [CellularReports](../src/components/planner/CellularReports.jsx) | [reportExport.js](../src/infra/cellular/reportExport.js), [reportData.js](../src/infra/cellular/reportData.js)                                             |
+
+Cellular export readiness depends on the selected carriers, metrics, floors and available current runs. BoQ/link-budget outputs use the physical network; feasibility/costing outputs also require their survey/rate inputs. Neither workspace should substitute stale/unavailable maps for the selected prediction.
+
+Use the [Cellular guide](../src/infra/cellular/README.md) for carriers, physical ports, signal-flow evaluation and Cellular predictions; avoid mixing those calculations or KPIs with Wi-Fi. [Licensing](../licensing/README.md) is enforced in both backend paths, not only by workspace visibility.
+
+For a new behaviour, update the responsible module and its tests/README together. Shared geometry changes should be checked in both 2D and 3D. Calculation changes should preserve input/output units, model identity and contract compatibility. New exports should use the same snapshot and saved result selection as their related maps/statistics.
+
+## Validation and data handling
+
+Use the root [build/check table](../README.md#build-and-checks) and each module's focused checks. Browser/desktop smoke scripts have additional runtime prerequisites and can create temporary data; inspect their headers first. Roadmaps describe proposed work and are not evidence that a capability is implemented.
+
+Keep documentation examples synthetic and generic. Do not embed local credentials, actual activation tokens, machine identifiers or customer project/survey content. Storage locations, migration and consistent backups are covered by [PROJECT_STORAGE.md](PROJECT_STORAGE.md).

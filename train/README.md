@@ -1,5 +1,7 @@
 # Training data for the floor-plan segmentation model
 
+[Repository overview](../README.md) · [Current inference model](../worker/models/README.md) · [Reconstruction worker](../worker/floorplan/README.md)
+
 Everything for training lives in this folder; nothing here is used by the app.
 
     train/raw/resplan/           ResPlan.zip as downloaded (untrusted data)
@@ -8,7 +10,10 @@ Everything for training lives in this folder; nothing here is used by the app.
     train/make_dataset.py        builds many images with a progress bar and time estimate
     train/preview.py             image | label-overlay previews and contact sheets
 
-Mask values: 0 background, 1 wall, 2 door opening, 3 window opening, 4 room floor.
+The original renderer's mask values are 0 background, 1 wall, 2 door opening,
+3 window opening and 4 room floor. Later datasets add classes; the current
+run-6 inference model has 16 classes, including stairs and void. See the
+model reference above and the dataset-v6 section below.
 
 Commands (use the worker venv python):
 
@@ -53,17 +58,18 @@ with the two spaces they join, windows, wall lines). Old v4 images get their cen
 load time.
 
 What the hard cases contain (every element drawn from known geometry, so the labels are exact):
-* building types: RF-design office, CAD office, factory / warehouse, schematic, hospital, hotel, mall,
+
+- building types: RF-design office, CAD office, factory / warehouse, schematic, hospital, hotel, mall,
   school with auditorium, car park, residential CAD; difficulty 1-5 per image
-* geometry: L / U / T / chamfered / notched footprints, rotated wings, curved facades, circular and octagonal
+- geometry: L / U / T / chamfered / notched footprints, rotated wings, curved facades, circular and octagonal
   rooms with doors in the curve, heavier cores, variable wall thickness, double-loaded corridors, lift cores
-* doors: swing, double, sliding, pocket, folding, roller shutter, revolving, plain gaps; every room reachable
-* hard negatives (never wall): hatched voids beside hatched walls, stair treads, spiral stairs, lift X boxes,
+- doors: swing, double, sliding, pocket, folding, roller shutter, revolving, plain gaps; every room reachable
+- hard negatives (never wall): hatched voids beside hatched walls, stair treads, spiral stairs, lift X boxes,
   racks, conveyors, machines, parking bays, ducts, ceiling grids, sprinklers, lights, grid lines and bubbles,
   dimension chains (also across the plan), site roads, trees, truck docks, legends, title blocks, banners
-* RF overlays: antenna / small-cell / Wi-Fi icons (class 6), ANT / AP / SPT / sector labels, cable runs that
+- RF overlays: antenna / small-cell / Wi-Fi icons (class 6), ANT / AP / SPT / sector labels, cable runs that
   hug and cross walls, BBU boxes, coverage heat tints
-* sheets: white, dark CAD, blueprint, sepia, grey; walls solid / outline / hatched / poche / thin / material
+- sheets: white, dark CAD, blueprint, sepia, grey; walls solid / outline / hatched / poche / thin / material
   colours / heavy exterior; department colour fills; highlighted room names; arrows
-* damage: rotation, stretch, perspective, folds, torn corners (not judged), pen markups, stains, faded and
+- damage: rotation, stretch, perspective, folds, torn corners (not judged), pen markups, stains, faded and
   broken ink, photocopies of photocopies, misregistered colour, low resolution, blur, noise, JPEG
