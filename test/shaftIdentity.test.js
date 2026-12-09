@@ -72,6 +72,18 @@ test("uncertain locations and same-floor neighbours remain unassigned instead of
   );
 });
 
+test("legacy named floor entries share one shaft identity without stored shaftId", () => {
+  const named = floors.map((f, i) => ({
+    id: `named-${i}`, kind: "das", dasType: "riser", floorId: f.id,
+    name: `${f.name} Shaft L · ${i + 1}`, x: 10 + i * 0.01, z: 4,
+  }));
+  const result = shaftGroups(named);
+  assert.equal(result.groups.length, 1);
+  assert.equal(result.groups[0].name, "Shaft L");
+  assert.equal(result.groups[0].inferred, false);
+  assert.equal(result.groups[0].entries.length, floors.length);
+});
+
 test("confirmed identities survive shifts, overlapping coordinates and custom names", () => {
   const sources = entries([0, 30]);
   const plan = { sources };

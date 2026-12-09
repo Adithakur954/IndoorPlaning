@@ -146,7 +146,7 @@ import {
   RISER_CABLE_ID,
   cableLengthEstimated,
   cableLengthM,
-  cableRoute,
+    cableRoute, displayCableRoute,
   dasPlacementModel,
   newDasPart,
   connectorOf,
@@ -2993,7 +2993,7 @@ export default function PlannerPage() {
     const sources = new Map(plan.sources.map((source) => [source.id, source]));
     const floors = new Map(plan.floors.map((floor) => [floor.id, floor]));
     return (plan.cellular?.cables || []).flatMap((c) => {
-      const route = cableRoute(plan, c);
+      const route = displayCableRoute(plan, c);
       if (route.length < 2 || !route.some((p) => p.floorId === floorId)) return [];
       const floorLinks = new Set();
       for (let i = 1; i < route.length; i++) {

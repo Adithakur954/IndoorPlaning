@@ -2,7 +2,7 @@
 import { cellularStamp, cellularStampMatches } from "../../utils/savedResults.js";
 import { evaluateDasBudget } from "../../services/cellular.js";
 import { getMap, getSimulation } from "../../services/simulation.js";
-import { cableLengthEstimated, cableLengthM, cableRoute, cableRoute3D, dasCatalogue, unavailableBudget } from "./das.js";
+import { cableLengthEstimated, cableLengthM, cableRoute3D, dasCatalogue, displayCableRoute, unavailableBudget } from "./das.js";
 import { cableReportGeometry, engineeringPath } from "./reportEngineering.js";
 import { commercialReportLines, reportCommercialSettings, supplySpecifications } from "./reportCommercial.js";
 import { dasBudgetInput, dasDesignInput } from "./designInput.js";
@@ -256,7 +256,7 @@ export async function buildCellularReportData({ project, settings, selection, pr
     const geometry = cableRoute3D(plan, cable);
     const estimated = cableLengthEstimated(plan, cable);
     const specified = Number.isFinite(cable.specifiedLengthM) && cable.specifiedLengthM >= 0;
-    return { ...cable, fromNode: nodes.get(cable.from), toNode: nodes.get(cable.to), route: cableRoute(plan, cable),
+    return { ...cable, fromNode: nodes.get(cable.from), toNode: nodes.get(cable.to), route: displayCableRoute(plan, cable),
       length: cableLengthM(plan, cable), estimated, part, geometry: cableReportGeometry(geometry.points),
       routeWarnings: geometry.issues, lengthBasis: specified ? "Specified length" : part?.fixedLengthM ? "Catalogue jumper" : estimated ? "Estimated route" : "3D route",
       label: part?.name || cable.cableId };
