@@ -34,6 +34,7 @@ import {
   DEFAULT_WIFI_CATALOGUE,
   DEFAULT_WIFI_RULES,
 } from "../../infra/wifi/catalogue.js";
+import { recommendWifiConnections } from "../../infra/wifi/connectionAssistant.js";
 
 const EMPTY = { racks: [], risers: [], rules: {} };
 const XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
@@ -252,6 +253,21 @@ export default function CablingPanel({ plan, floorId, mutate, optimization, proj
   }, [designPlan, plan.cabling]); // eslint-disable-line react-hooks/exhaustive-deps (the catalogue is part of plan.cabling)
   const design = designState.error ? { error: designState.error } : { value: designState.value };
   const d = design.value;
+  const connectionCandidates = useMemo(
+    () => selectedAp && d
+      ? recommendWifiConnections({
+        plan,
+        apId: selectedAp,
+        racks: cabling.racks,
+        risers: cabling.risers,
+        pathway: cabling.pathway,
+        catalogue,
+        rules: cabling.rules,
+        currentDesign: d,
+      })
+      : [],
+    [selectedAp, d, plan, cabling.racks, cabling.risers, cabling.pathway, cabling.rules, catalogue],
+  );
   const errors = d?.violations.filter((v) => v.severity === "error") || [];
   const warnings = d?.violations.filter((v) => v.severity === "warning") || [];
   const apCount = plan.sources.filter((s) => s.kind === "wifi").length;
@@ -785,6 +801,23 @@ export default function CablingPanel({ plan, floorId, mutate, optimization, proj
             <div className="opt-section">
               <strong>{ap?.name || "AP"}</strong>
               <small className="hint">
+                Wi-Fi connection assistant: choose a highlighted rack for this AP. The connection is Ethernet/PoE to a switch;
+                Cellular RF splitters and couplers are not used here.
+              </small>
+              {connectionCandidates.length > 0 && (
+                <div className="opt-section">
+                  <strong>Recommended rack targets</strong>
+                  {connectionCandidates.slice(0, 5).map((candidate, index) => (
+                    <small key={candidate.rackId} className={candidate.usable ? "hint ok" : "hint warn"}>
+                      {index + 1}. {candidate.rackName}{candidate.sameFloor ? " · same floor" : " · via riser"}
+                      {candidate.permanentLinkM != null ? ` · ${candidate.permanentLinkM.toFixed(1)} m` : " · no route"}
+                      {candidate.switchName ? ` · ${candidate.switchName}` : ""}
+                      {!candidate.usable && candidate.reasons.length ? ` · ${candidate.reasons[0]}` : ""}
+                    </small>
+                  ))}
+                </div>
+              )}
+              <small className="hint">
                 {run ? `${run.permanentLinkM} m · ${run.pathwayStatus}${run.edited ? " · edited" : ""}` : "no route"}
                 {run?.layers ? ` · tray ${run.layers.trayM} m · conduit ${run.layers.conduitM} m · penetrations ${run.layers.penetrations}` : ""}
                 {run?.lengthBasis ? ` · length: ${LENGTH_BASIS[run.lengthBasis] || run.lengthBasis}` : ""}
@@ -838,6 +871,7 @@ export default function CablingPanel({ plan, floorId, mutate, optimization, proj
           routeMode={routeMode}
           selectedAp={selectedAp}
           routeEdits={pathway.routeEdits}
+          connectionCandidates={connectionCandidates}
           onRouteClick={onRouteClick}
           onMoveWaypoint={(apId, index, at) => setRouteEdit(apId, (e) => ({ ...e, waypoints: e.waypoints.map((w, i) => (i === index ? at : w)) }))}
           // moving a rack by hand is the user's decision, so it is no longer a suggestion

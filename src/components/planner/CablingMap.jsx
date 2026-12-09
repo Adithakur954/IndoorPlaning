@@ -39,6 +39,7 @@ export default function CablingMap({
   onDraftPoint,
   routeMode = false,
   selectedAp = null,
+  connectionCandidates = [],
   routeEdits = {},
   onRouteClick,
   onMoveWaypoint,
@@ -272,6 +273,8 @@ export default function CablingMap({
         .filter((r) => r.floorId === floorId)
         .map((r) => {
           const at = drag?.id === r.id ? drag : r;
+          const recommendation = connectionCandidates.find((c) => c.rackId === r.id);
+          const highlighted = Boolean(recommendation);
           return (
             <g
               key={r.id}
@@ -285,7 +288,9 @@ export default function CablingMap({
               }}
             >
               <rect x={at.x - stroke * 6} y={at.z - stroke * 6} width={stroke * 12} height={stroke * 12}
-                fill={r.needsRoom ? "#b45309" : "#0f172a"} />
+                fill={r.needsRoom ? "#b45309" : highlighted && recommendation.usable ? "#0f766e" : highlighted ? "#b45309" : "#0f172a"}
+                stroke={highlighted ? "#f59e0b" : "none"} strokeWidth={stroke * (highlighted ? 2 : 0)} />
+              {highlighted && <circle cx={at.x} cy={at.z} r={stroke * 11} fill="none" stroke="#f59e0b" strokeWidth={stroke} strokeDasharray={`${stroke * 4} ${stroke * 2}`} />}
               <text x={at.x + stroke * 8} y={at.z} fontSize={stroke * 9} fill="#0f172a">{r.name || "Rack"}</text>
             </g>
           );
