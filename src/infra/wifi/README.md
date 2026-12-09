@@ -13,7 +13,7 @@ This module supplies Wi-Fi infrastructure design and the browser bridges to capa
 | Predict and display coverage                     | [prediction hook](../../hooks/useRayTracedPrediction.js), [RF worker guide](../../../worker/sionna_worker/README.md) |
 | Propose AP placements and review before applying | [optimisation hook](../../hooks/useApOptimization.js), [apply operation](../../utils/applyOptimization.js)           |
 | Assess demand and simulated load                 | [capacity bridge](capacityEngine.js), [capacity engine guide](../../../capacity/README.md)                           |
-| Route AP links and engineer infrastructure       | [design calculation](design.js), [CablingPanel](../../components/panels/CablingPanel.jsx)                            |
+| Route AP links and engineer infrastructure       | [design boundary](designClient.js), [reference calculation](design.js), [CablingPanel](../../components/panels/CablingPanel.jsx) |
 | Export the design                                | [cabling workbook/presentation](exports.js), [engineering export guide](../export/README.md)                         |
 
 APs are Wi-Fi sources in `plan.sources`. Configurable profiles live in `plan.apProfiles`; band-specific radio settings and saved run references let the interface distinguish existing and optimised results. Review a proposal before applying it to the plan. Edits that change simulation inputs can make an earlier result stale.
@@ -39,6 +39,12 @@ Changing the legend, opacity or smoothing changes presentation. It does not reru
 | External cable-test CSV comparison            | [fieldTest.js](fieldTest.js)                                             |
 
 `plan.cabling` stores the design inputs and audit information. Confirm ceiling access, pathway heights and wall-crossing permissions before treating estimated routes as installation plans. Imported certifier results are matched to designed links; the software does not perform physical cable certification. Replace illustrative catalogue specifications with the intended equipment values.
+
+The cabling calculation and [connection assistant](connectionAssistant.js) are
+currently the behavior reference running behind the design boundary in a Web
+Worker. They must not be mixed with Cellular RF logic. Their planned Rust port
+must pass the parity process in [`docs/ARCHITECTURE.md`](../../../docs/ARCHITECTURE.md)
+before the frontend switches to a service implementation.
 
 ## Checks
 

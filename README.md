@@ -16,6 +16,8 @@ The repository implements both wireless workspaces. Each project belongs to one 
 
 Start with the [Wi-Fi module guide](src/infra/wifi/README.md) or the [Cellular module guide](src/infra/cellular/README.md). The [project code guide](docs/PROJECT_GUIDE.md) explains their shared application shell and separate computation paths.
 
+The permanent frontend/compute ownership and behavior-preserving Rust migration rule is recorded in [Runtime architecture](docs/ARCHITECTURE.md).
+
 For image-to-floor reconstruction, see [runtime ownership and implementation rules](docs/FLOORPLAN_RUNTIME.md): model workers, Rust geometry kernels, calibration/review state and performance validation.
 
 ## Shared building preparation
