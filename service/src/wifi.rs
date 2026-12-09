@@ -54,6 +54,39 @@ pub struct LinkLengthResult {
     pub basis: String,
 }
 
+#[derive(Debug, Deserialize)]
+pub struct RouteMetricsRequest {
+    pub points: Vec<RoutePoint>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct RoutePoint { pub x: f64, pub y: f64, pub z: f64 }
+
+#[derive(Debug, Serialize)]
+pub struct RouteMetricsResult { pub centreline_m: f64, pub horizontal_m: f64, pub bends: u32 }
+
+pub fn route_metrics(req: &RouteMetricsRequest) -> Result<RouteMetricsResult, String> {
+    if req.points.iter().any(|p| !p.x.is_finite() || !p.y.is_finite() || !p.z.is_finite()) {
+        return Err("route points must contain finite coordinates".into());
+    }
+    let mut centre = 0.0;
+    let mut horizontal = 0.0;
+    for pair in req.points.windows(2) {
+        let a = &pair[0]; let b = &pair[1];
+        centre += ((b.x-a.x).powi(2) + (b.y-a.y).powi(2) + (b.z-a.z).powi(2)).sqrt();
+        horizontal += ((b.x-a.x).powi(2) + (b.z-a.z).powi(2)).sqrt();
+    }
+    let mut bends = 0;
+    for triple in req.points.windows(3) {
+        let a = &triple[0]; let b = &triple[1]; let c = &triple[2];
+        let u = (b.x-a.x, b.y-a.y, b.z-a.z); let v = (c.x-b.x, c.y-b.y, c.z-b.z);
+        let cross = ((u.1*v.2-u.2*v.1).powi(2) + (u.2*v.0-u.0*v.2).powi(2) + (u.0*v.1-u.1*v.0).powi(2)).sqrt();
+        let dot = u.0*v.0 + u.1*v.1 + u.2*v.2;
+        if cross > 1e-9 || dot < 0.0 { bends += 1; }
+    }
+    Ok(RouteMetricsResult { centreline_m: centre, horizontal_m: horizontal, bends })
+}
+
 pub fn link_lengths(req: &LinkLengthRequest) -> Result<LinkLengthResult, String> {
     if !req.centreline_m.is_finite() || req.centreline_m < 0.0
         || !req.ap_loop_m.is_finite() || req.ap_loop_m < 0.0
@@ -124,5 +157,13 @@ mod tests {
         assert_eq!(measured.basis, "installed");
         assert_eq!(measured.permanent_link_m, 87.0);
         assert_eq!(measured.slack_m, 0.0);
+    }
+
+    #[test]
+    fn route_metrics_counts_3d_length_and_turns() {
+        let out = route_metrics(&RouteMetricsRequest { points: vec![RoutePoint{x:0.0,y:0.0,z:0.0}, RoutePoint{x:3.0,y:0.0,z:0.0}, RoutePoint{x:3.0,y:4.0,z:0.0}] }).unwrap();
+        assert_eq!(out.centreline_m, 7.0);
+        assert_eq!(out.horizontal_m, 3.0);
+        assert_eq!(out.bends, 1);
     }
 }

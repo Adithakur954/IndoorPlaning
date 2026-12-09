@@ -73,6 +73,7 @@ pub fn router(state: Shared) -> Router {
         .route("/api/capacity", post(capacity))
         .route("/api/wifi/ethernet", post(wifi_ethernet))
         .route("/api/wifi/link-length", post(wifi_link_length))
+        .route("/api/wifi/route-metrics", post(wifi_route_metrics))
         .layer(DefaultBodyLimit::max(limit))
         .layer(axum::middleware::from_fn_with_state(
             state.clone(),
@@ -91,6 +92,12 @@ async fn wifi_link_length(
     Json(request): Json<wifi::LinkLengthRequest>,
 ) -> Result<Json<wifi::LinkLengthResult>, ApiError> {
     wifi::link_lengths(&request).map(Json).map_err(bad)
+}
+
+async fn wifi_route_metrics(
+    Json(request): Json<wifi::RouteMetricsRequest>,
+) -> Result<Json<wifi::RouteMetricsResult>, ApiError> {
+    wifi::route_metrics(&request).map(Json).map_err(bad)
 }
 
 async fn upload_scene(
