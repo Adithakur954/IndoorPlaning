@@ -23,6 +23,7 @@ import {
   usesRadioUnitPorts,
 } from "./physicalPorts.js";
 import { portAwareBudget, usesPortAwareRf } from "./rfSignals.js";
+import { cellularShaftGroups } from "../core/shaftIdentity.js";
 
 export { dasCatalogue, connectorOf };
 
@@ -120,12 +121,7 @@ function routeThroughDeclaredShaft(plan, cable, route) {
   // Explicit bends are the designer's route. Only synthesize a shaft path for
   // a bare endpoint-to-endpoint cross-floor cable or an explicitly assigned shaft.
   if (route.length > 2 && !cable.shaftId) return { route, shaft: null };
-  const sources = (plan.sources || []).filter((s) => s?.dasType === "riser" && s.shaftId);
-  const groups = new Map();
-  for (const s of sources) {
-    if (!groups.has(s.shaftId)) groups.set(s.shaftId, []);
-    groups.get(s.shaftId).push(s);
-  }
+  const groups = new Map(cellularShaftGroups(plan).groups.map((g) => [g.id, g.entries]));
   const candidates = [...groups.entries()].filter(([, entries]) =>
     entries.some((e) => e.floorId === route[0].floorId) &&
     entries.some((e) => e.floorId === route.at(-1).floorId));
@@ -143,6 +139,12 @@ function routeThroughDeclaredShaft(plan, cable, route) {
       { floorId: b.floorId, x: Number(b.x), z: Number(b.z) }, last],
     shaft: selected[0],
   };
+}
+
+/** Route used by floor/design views; preserves explicit bends and resolves
+ * legacy named shafts for bare cross-floor cables. */
+export function displayCableRoute(plan, cable) {
+  return routeThroughDeclaredShaft(plan, cable, cableRoute(plan, cable)).route;
 }
 
 /**

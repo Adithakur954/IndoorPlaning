@@ -6,18 +6,30 @@ export function shaftGroups(entries) {
       e && e.id && e.floorId && Number.isFinite(e.x) && Number.isFinite(e.z),
   );
   const groups = new Map();
+  const explicitName = (e) => {
+    if (e.shaftName) return String(e.shaftName).trim();
+    const match = String(e.name || "").match(/\bshaft\s+([A-Za-z0-9][A-Za-z0-9 _-]*)/i);
+    return match ? `Shaft ${match[1].replace(/\s*[·|].*$/, "").trim()}` : null;
+  };
+  const addToGroup = (id, name, e, inferred = false) => {
+    if (!groups.has(id)) groups.set(id, { id, name: name || id, inferred, entries: [] });
+    groups.get(id).entries.push(e);
+  };
   for (const e of valid.filter((e) => e.shaftId)) {
-    if (!groups.has(e.shaftId))
-      groups.set(e.shaftId, {
-        id: e.shaftId,
-        name: e.shaftName || e.shaftId,
-        inferred: false,
-        entries: [],
-      });
-    groups.get(e.shaftId).entries.push(e);
+    addToGroup(e.shaftId, e.shaftName || e.shaftId, e, false);
   }
+  // Ravindra and older imported plans stored the shaft name on each floor
+  // entry but did not persist a shared shaftId. A declared name is sufficient
+  // identity and must not be treated as an inferred spatial suggestion.
+  for (const e of valid.filter((x) => !x.shaftId)) {
+    const name = explicitName(e);
+    if (!name) continue;
+    const id = `named:${name.toLowerCase().replace(/[^a-z0-9]+/g, "-")}`;
+    addToGroup(id, name, e, false);
+  }
+  const grouped = new Set([...groups.values()].flatMap((g) => g.entries.map((e) => e.id)));
   const free = valid
-    .filter((e) => !e.shaftId && e.shaftMode !== "unassigned")
+    .filter((e) => !grouped.has(e.id) && e.shaftMode !== "unassigned")
     .sort((a, b) => a.id.localeCompare(b.id));
   // A minimum spanning forest exposes a strong spatial separation without a
   // project-specific radius or a fixed shaft count. Same-floor collisions stop
