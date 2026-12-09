@@ -5,6 +5,8 @@
 //! will be migrated behind the same service boundary in later parity-checked
 //! steps.
 use serde::{Deserialize, Serialize};
+use std::cmp::Ordering;
+use std::collections::BinaryHeap;
 
 const COPPER_TEMP_COEFFICIENT: f64 = 0.00393;
 
@@ -64,6 +66,58 @@ pub struct RoutePoint { pub x: f64, pub y: f64, pub z: f64 }
 
 #[derive(Debug, Serialize)]
 pub struct RouteMetricsResult { pub centreline_m: f64, pub horizontal_m: f64, pub bends: u32 }
+
+#[derive(Debug, Deserialize)]
+pub struct GridRouteRequest {
+    pub nx: usize, pub nz: usize, pub cell_m: f64,
+    pub allowed: Vec<bool>,
+    pub cross_right: Vec<u8>, pub cross_down: Vec<u8>,
+    pub tray_right: Vec<u8>, pub tray_down: Vec<u8>,
+    pub start: usize, pub target: usize,
+    pub cross_penalty_m: Option<f64>, pub permit_penalty_m: Option<f64>,
+    pub tray_factor: Option<f64>, pub turn_penalty_m: Option<f64>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct GridRouteResult { pub cells: Vec<usize>, pub edges: Vec<String>, pub horizontal_m: f64, pub crossings: u32, pub permitted_crossings: u32, pub penetrations: u32, pub on_tray_m: f64 }
+
+#[derive(Clone, Copy)]
+struct QueueState { cost: f64, state: usize }
+impl Eq for QueueState {}
+impl PartialEq for QueueState { fn eq(&self, other: &Self) -> bool { self.cost == other.cost && self.state == other.state } }
+impl Ord for QueueState { fn cmp(&self, other: &Self) -> Ordering { other.cost.partial_cmp(&self.cost).unwrap_or(Ordering::Equal).then_with(|| other.state.cmp(&self.state)) } }
+impl PartialOrd for QueueState { fn partial_cmp(&self, other: &Self) -> Option<Ordering> { Some(self.cmp(other)) } }
+
+pub fn grid_route(req: &GridRouteRequest) -> Result<GridRouteResult, String> {
+    if req.nx == 0 || req.nz == 0 || req.cell_m <= 0.0 || !req.cell_m.is_finite() { return Err("routing grid dimensions and cell size must be positive".into()); }
+    let n = req.nx.checked_mul(req.nz).ok_or("routing grid is too large")?;
+    if req.allowed.len() != n || req.cross_right.len() != n || req.cross_down.len() != n || req.tray_right.len() != n || req.tray_down.len() != n { return Err("routing arrays do not match grid dimensions".into()); }
+    if req.start >= n || req.target >= n || !req.allowed[req.start] || !req.allowed[req.target] { return Err("route endpoint is outside the permitted footprint".into()); }
+    let cross_penalty = req.cross_penalty_m.unwrap_or(10.0); let permit_penalty = req.permit_penalty_m.unwrap_or(2.0); let tray_factor = req.tray_factor.unwrap_or(0.5); let turn_penalty = req.turn_penalty_m.unwrap_or(0.0);
+    let mut dist = vec![f64::INFINITY; n * 4]; let mut prev = vec![usize::MAX; n * 4]; let mut heap = BinaryHeap::new();
+    for d in 0..4 { dist[req.start * 4 + d] = 0.0; heap.push(QueueState { cost: 0.0, state: req.start * 4 + d }); }
+    while let Some(QueueState { cost, state }) = heap.pop() {
+        if cost > dist[state] { continue; }
+        let cell = state / 4; let heading = state % 4; let ix = cell % req.nx; let iz = cell / req.nx;
+        for dir in 0..4 {
+            let other = match dir { 0 if ix + 1 < req.nx => Some(cell + 1), 1 if ix > 0 => Some(cell - 1), 2 if iz + 1 < req.nz => Some(cell + req.nx), 3 if iz > 0 => Some(cell - req.nx), _ => None };
+            let Some(other) = other else { continue };
+            if !req.allowed[other] { continue; }
+            let (cross, tray) = match dir { 0 => (req.cross_right[cell], req.tray_right[cell]), 1 => (req.cross_right[cell - 1], req.tray_right[cell - 1]), 2 => (req.cross_down[cell], req.tray_down[cell]), _ => (req.cross_down[cell - req.nx], req.tray_down[cell - req.nx]) };
+            if cross == 3 { continue; }
+            let extra = if cross == 1 { cross_penalty } else if cross == 2 || cross == 4 { permit_penalty } else { 0.0 };
+            let factor = if tray > 0 { tray_factor.min(1.0) } else { 1.0 };
+            let turn = if dir != heading && cost > 0.0 { turn_penalty * (1.0 + 4.0 / (1.0 + cost)) } else { 0.0 };
+            let next = other * 4 + dir; let next_cost = cost + req.cell_m * factor + extra + turn;
+            if next_cost < dist[next] { dist[next] = next_cost; prev[next] = state; heap.push(QueueState { cost: next_cost, state: next }); }
+        }
+    }
+    let mut best = None; for d in 0..4 { let s = req.target * 4 + d; if best.map_or(true, |b: usize| dist[s] < dist[b]) { best = Some(s); } }
+    let mut state = best.unwrap(); if !dist[state].is_finite() { return Err("no permitted route between the endpoints".into()); }
+    let mut cells = vec![state / 4]; let mut edges = Vec::new(); let mut crossings = 0; let mut permitted = 0; let mut penetrations = 0; let mut tray_edges = 0;
+    while prev[state] != usize::MAX { let before = prev[state]; let a = before / 4; let b = state / 4; let lo = a.min(b); let dir = state % 4; let (cross, tray) = if b == a + 1 { (req.cross_right[lo], req.tray_right[lo]) } else if b + req.nx == a { (req.cross_down[lo], req.tray_down[lo]) } else if a == b + 1 { (req.cross_right[lo], req.tray_right[lo]) } else { (req.cross_down[lo], req.tray_down[lo]) }; edges.push(format!("{}-{}", lo, lo + if (a as isize - b as isize).unsigned_abs() == 1 { 1 } else { req.nx })); if cross == 1 { crossings += 1 } else if cross == 2 { permitted += 1 } else if cross == 4 { penetrations += 1 } if tray > 0 { tray_edges += 1; } cells.push(a); state = before; let _ = dir; }
+    cells.reverse(); edges.reverse(); let horizontal_m = edges.len() as f64 * req.cell_m; Ok(GridRouteResult { cells, edges, horizontal_m, crossings, permitted_crossings: permitted, penetrations, on_tray_m: tray_edges as f64 * req.cell_m })
+}
 
 pub fn route_metrics(req: &RouteMetricsRequest) -> Result<RouteMetricsResult, String> {
     if req.points.iter().any(|p| !p.x.is_finite() || !p.y.is_finite() || !p.z.is_finite()) {
@@ -165,5 +219,12 @@ mod tests {
         assert_eq!(out.centreline_m, 7.0);
         assert_eq!(out.horizontal_m, 3.0);
         assert_eq!(out.bends, 1);
+    }
+
+    #[test]
+    fn grid_router_finds_shortest_permitted_path() {
+        let out = grid_route(&GridRouteRequest { nx: 3, nz: 1, cell_m: 1.0, allowed: vec![true; 3], cross_right: vec![0; 3], cross_down: vec![0; 3], tray_right: vec![0; 3], tray_down: vec![0; 3], start: 0, target: 2, cross_penalty_m: None, permit_penalty_m: None, tray_factor: None, turn_penalty_m: None }).unwrap();
+        assert_eq!(out.cells, vec![0, 1, 2]);
+        assert_eq!(out.horizontal_m, 2.0);
     }
 }
