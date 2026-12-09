@@ -13,7 +13,7 @@ This module supplies Wi-Fi infrastructure design and the browser bridges to capa
 | Predict and display coverage                     | [prediction hook](../../hooks/useRayTracedPrediction.js), [RF worker guide](../../../worker/sionna_worker/README.md) |
 | Propose AP placements and review before applying | [optimisation hook](../../hooks/useApOptimization.js), [apply operation](../../utils/applyOptimization.js)           |
 | Assess demand and simulated load                 | [capacity bridge](capacityEngine.js), [capacity engine guide](../../../capacity/README.md)                           |
-| Route AP links and engineer infrastructure       | [design boundary](designClient.js), [reference calculation](design.js), [CablingPanel](../../components/panels/CablingPanel.jsx) |
+| Route AP links and engineer infrastructure       | [design boundary](designClient.js), [Rust engineering client](engineeringService.js), [reference calculation](design.js), [CablingPanel](../../components/panels/CablingPanel.jsx) |
 | Export the design                                | [cabling workbook/presentation](exports.js), [engineering export guide](../export/README.md)                         |
 
 APs are Wi-Fi sources in `plan.sources`. Configurable profiles live in `plan.apProfiles`; band-specific radio settings and saved run references let the interface distinguish existing and optimised results. Review a proposal before applying it to the plan. Edits that change simulation inputs can make an earlier result stale.
@@ -45,6 +45,13 @@ currently the behavior reference running behind the design boundary in a Web
 Worker. They must not be mixed with Cellular RF logic. Their planned Rust port
 must pass the parity process in [`docs/ARCHITECTURE.md`](../../../docs/ARCHITECTURE.md)
 before the frontend switches to a service implementation.
+
+The Rust service currently exposes Ethernet/PoE, link length, 3D route metrics
+and grid route operations through [engineeringService.js](engineeringService.js).
+The grid request accepts the same flattened cell and edge arrays as
+[`core/routing.js`](../core/routing.js); the current full design still builds
+those arrays and runs its reference route assignment in the Web Worker. Keep
+this distinction visible until complete design parity is established.
 
 ## Checks
 
