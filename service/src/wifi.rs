@@ -31,6 +31,52 @@ pub struct EthernetResult {
     pub pse_power_needed_w: Option<f64>,
 }
 
+#[derive(Debug, Deserialize)]
+pub struct LinkLengthRequest {
+    pub centreline_m: f64,
+    pub ap_loop_m: f64,
+    pub rack_loop_m: f64,
+    pub slack_fraction: f64,
+    pub patch_cord_m: f64,
+    pub estimated: bool,
+    pub extra_m: Option<f64>,
+    pub installed_length_m: Option<f64>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct LinkLengthResult {
+    pub permanent_link_m: f64,
+    pub calculated_m: f64,
+    pub channel_m: f64,
+    pub extra_m: f64,
+    pub fixed_m: f64,
+    pub slack_m: f64,
+    pub basis: String,
+}
+
+pub fn link_lengths(req: &LinkLengthRequest) -> Result<LinkLengthResult, String> {
+    if !req.centreline_m.is_finite() || req.centreline_m < 0.0
+        || !req.ap_loop_m.is_finite() || req.ap_loop_m < 0.0
+        || !req.rack_loop_m.is_finite() || req.rack_loop_m < 0.0
+        || !req.slack_fraction.is_finite() || req.slack_fraction < 0.0
+        || !req.patch_cord_m.is_finite() || req.patch_cord_m < 0.0
+    { return Err("link lengths and slack must be finite non-negative values".into()); }
+    let extra = req.extra_m.unwrap_or(0.0).max(0.0);
+    let fixed = req.ap_loop_m + req.rack_loop_m;
+    let calculated = (req.centreline_m + fixed + extra) * (1.0 + req.slack_fraction);
+    let installed = req.installed_length_m.filter(|v| v.is_finite() && *v > 0.0);
+    let permanent = installed.unwrap_or(calculated);
+    Ok(LinkLengthResult {
+        permanent_link_m: permanent,
+        calculated_m: calculated,
+        channel_m: permanent + 2.0 * req.patch_cord_m,
+        extra_m: extra,
+        fixed_m: fixed,
+        slack_m: if installed.is_some() { 0.0 } else { calculated - (req.centreline_m + fixed + extra) },
+        basis: if installed.is_some() { "installed".into() } else if req.estimated { "estimated".into() } else { "route".into() },
+    })
+}
+
 pub fn evaluate(req: &EthernetRequest) -> Result<EthernetResult, String> {
     if !req.channel_m.is_finite() || req.channel_m < 0.0
         || !req.resistance_per_100m.is_finite() || req.resistance_per_100m < 0.0
@@ -66,5 +112,17 @@ mod tests {
         assert!(out.ok);
         assert!((out.loop_ohm - 0.0).abs() < 1e-12);
         assert!((out.pd_voltage_v.unwrap() - 50.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn link_length_matches_reference_formula_and_measured_override() {
+        let req = LinkLengthRequest { centreline_m: 80.0, ap_loop_m: 1.0, rack_loop_m: 2.0, slack_fraction: 0.05, patch_cord_m: 1.0, estimated: false, extra_m: Some(2.0), installed_length_m: None };
+        let out = link_lengths(&req).unwrap();
+        assert!((out.permanent_link_m - 89.25).abs() < 1e-9);
+        assert!((out.channel_m - 91.25).abs() < 1e-9);
+        let measured = link_lengths(&LinkLengthRequest { installed_length_m: Some(87.0), ..req }).unwrap();
+        assert_eq!(measured.basis, "installed");
+        assert_eq!(measured.permanent_link_m, 87.0);
+        assert_eq!(measured.slack_m, 0.0);
     }
 }
