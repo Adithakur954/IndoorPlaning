@@ -8,6 +8,7 @@
 //!                                          -> { id, status, cached } (license feature "cellular";
 //!                                          status and maps as for /api/simulations)
 //!   POST /api/capacity                     { op, plan, settings, cells } -> capacity result
+//!   POST /api/wifi/ethernet                deterministic PoE link calculation
 //!   GET  /api/health
 
 use axum::body::Bytes;
@@ -26,6 +27,7 @@ use crate::maintenance;
 use crate::optimize;
 use crate::scene;
 use crate::settings::Settings;
+use crate::wifi;
 
 pub struct ApiError(StatusCode, String);
 
@@ -69,12 +71,19 @@ pub fn router(state: Shared) -> Router {
         .route("/api/optimizations/{id}/maps/{file}", get(map_file))
         .route("/api/simulations/{id}/maps/{file}", get(map_file))
         .route("/api/capacity", post(capacity))
+        .route("/api/wifi/ethernet", post(wifi_ethernet))
         .layer(DefaultBodyLimit::max(limit))
         .layer(axum::middleware::from_fn_with_state(
             state.clone(),
             crate::licensing::require_license,
         ))
         .with_state(state)
+}
+
+async fn wifi_ethernet(
+    Json(request): Json<wifi::EthernetRequest>,
+) -> Result<Json<wifi::EthernetResult>, ApiError> {
+    wifi::evaluate(&request).map(Json).map_err(bad)
 }
 
 async fn upload_scene(

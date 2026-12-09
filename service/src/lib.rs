@@ -6,3 +6,4 @@ pub mod maintenance;
 pub mod optimize;
 pub mod scene;
 pub mod settings;
+pub mod wifi;
