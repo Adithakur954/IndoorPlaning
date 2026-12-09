@@ -18,6 +18,8 @@ import {
 } from "../services/projects.js";
 import { WORKSPACES, useWorkspace, workspaceOf } from "../workspace.js";
 import { AppIcon } from "../components/ui/AppIcon.jsx";
+import { setTauriWindowTitle } from "../utils/tauriWindow.js";
+import { useWindowTitlebar } from "../components/WindowTitlebarContext.jsx";
 
 const companyLogo = `data:image/svg+xml;utf8,${encodeURIComponent(companySvg.replace(/viewBox="[^"]*"/, 'viewBox="70 110 620 300"'))}`;
 const Icon = ({ name, size = 18 }) => <AppIcon name={name} size={size} />;
@@ -64,11 +66,17 @@ function loadFavorites() { try { return new Set(JSON.parse(localStorage.getItem(
 
 export default function ProjectsPage() {
   const navigate = useNavigate();
+  const { setProjectName, setSaveState } = useWindowTitlebar();
   const { ready, licensed, workspace, choose } = useWorkspace();
   const [projects, setProjects] = useState([]), [message, setMessage] = useState(""), [creating, setCreating] = useState(false), [sharing, setSharing] = useState(null), [importing, setImporting] = useState(false), [busyProject, setBusyProject] = useState(false);
   const [view, setView] = useState("list"), [scope, setScope] = useState("projects"), [search, setSearch] = useState(""), [sort, setSort] = useState("updated"), [favorites, setFavorites] = useState(loadFavorites), [settingsOpen, setSettingsOpen] = useState(false);
   const refresh = async () => { try { setProjects(await listProjects()); } catch (e) { setMessage(e.message); } };
-  useEffect(() => { refresh(); }, []);
+  useEffect(() => {
+    setProjectName("");
+    setSaveState("Saved");
+    setTauriWindowTitle("Indoor Planner");
+    refresh();
+  }, []);
   const activeWorkspace = workspace || licensed[0] || null;
   const create = () => setCreating(true);
   const finishCreate = async (name) => {
