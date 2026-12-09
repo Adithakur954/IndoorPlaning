@@ -6,6 +6,7 @@ measure of accuracy on real drawings (see worker/models/README.md for the measur
 import json
 import tempfile
 import unittest
+from unittest.mock import patch
 from pathlib import Path
 
 import cv2
@@ -19,6 +20,24 @@ from floorplan.synthetic import PX_PER_M, make_office
 from floorplan.walls import Wall
 
 needs_model = unittest.skipUnless(net.available(), "model file or onnxruntime not present")
+
+
+class RequiredModelTest(unittest.TestCase):
+    def test_model_failure_is_reported_without_classical_fallback(self):
+        with tempfile.TemporaryDirectory() as folder:
+            image = Path(folder) / "plan.png"
+            cv2.imwrite(str(image), np.full((128, 128, 3), 255, np.uint8))
+            with patch.object(net, "available", return_value=True), patch.object(net, "segment", side_effect=RuntimeError("inference failed")):
+                with self.assertRaisesRegex(RuntimeError, "trained floor-plan model could not run: inference failed"):
+                    reconstruct(image, Path(folder) / "out", options={"engine":"model", "ocr":False, "deskew":False})
+
+    def test_missing_model_is_reported_without_classical_fallback(self):
+        with tempfile.TemporaryDirectory() as folder:
+            image = Path(folder) / "plan.png"
+            cv2.imwrite(str(image), np.full((128, 128, 3), 255, np.uint8))
+            with patch.object(net, "available", return_value=False):
+                with self.assertRaisesRegex(RuntimeError, "model file or onnxruntime is missing"):
+                    reconstruct(image, Path(folder) / "out", options={"engine":"model", "ocr":False, "deskew":False})
 
 
 class MarkerBridgeTest(unittest.TestCase):

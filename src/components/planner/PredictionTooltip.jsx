@@ -1,12 +1,15 @@
 import React, { useEffect, useState } from "react";
 import { cellularProbe } from "../../infra/cellular/mapCells.js";
 
+import { wifiPredictionProbe } from "../../infra/wifi/predictionProbe.js";
+
 export default function PredictionTooltip({ svg, cells, areas, metric }) {
   const [hover, setHover] = useState(null);
   useEffect(() => {
     const element = svg.current;
     if (!element) return;
-    const probe = cellularProbe(cells, areas);
+    const wifi = metric === "rssi" || metric === "snr";
+    const probe = wifi ? wifiPredictionProbe(cells, areas, metric) : cellularProbe(cells, areas);
     const hide = () => setHover(null);
     const move = (event) => {
       if (event.buttons || event.ctrlKey || event.pointerType === "touch") {
@@ -23,7 +26,7 @@ export default function PredictionTooltip({ svg, cells, areas, metric }) {
       }
       const bounds = element.parentElement.getBoundingClientRect();
       setHover({
-        cells, metric, value,
+        cells, metric, value: wifi && value ? value.text : value,
         x: event.clientX - bounds.left, y: event.clientY - bounds.top,
         right: event.clientX > bounds.left + bounds.width / 2,
         bottom: event.clientY > bounds.top + bounds.height / 2,
@@ -49,7 +52,7 @@ export default function PredictionTooltip({ svg, cells, areas, metric }) {
         transform: `translate(${right ? "-100%" : "0"}, ${bottom ? "-100%" : "0"})`,
       }}
     >
-      {Number.isFinite(value)
+      {typeof value === "string" ? value : Number.isFinite(value)
         ? `Predicted ${metric.toUpperCase()} ${value.toFixed(1)} ${metric === "sinr" ? "dB" : "dBm"}`
         : "No prediction"}
     </div>

@@ -81,13 +81,17 @@ Open **Imports & logs** in the sidebar.
 
 Choose **Import building Excel** and select an `.xlsx` file. Supported workbook layouts include `BuildingMeta` with `Floor_1`, `Floor_2`, etc., or `FloorMeta` with `Rooms`; optional sheets can describe doors, windows, interior walls, and furniture. Coordinates in metres, feet, centimetres, and millimetres are converted to metres. Choose **Download example template** for a starter workbook.
 
-### Upload an image
+### Import one or several floor drawings
 
-1. Set the image width in metres and choose **Upload image and quick scan**. PNG, JPEG, and WebP images up to 8 MB are accepted.
-2. The quick scan proposes enclosed rooms. For more complex or open office drawings, choose **Trace full plan with AI** if the integration is configured.
-3. Review the proposed rooms, walls, and desk groups. Preview them in the Editor, edit the draft, then apply or discard it. You can download a reviewed trace workbook.
+Choose **Import floor drawings (PNG / JPG / PDF)**. One drawing and a batch use the same three steps:
 
-Image detection and AI tracing produce approximate geometry. Check the dimensions and boundaries against the source plan before using them for coverage estimates.
+1. **Drawings and destination.** Select files and PDF pages. For each drawing, use an empty initial floor, add above or below an existing floor, or replace an existing floor's plan. Replacement shows what will be removed and requires confirmation. Heights, rotation and background-only tracing are optional settings.
+2. **Dimensions and review.** Click A-B and C-D on known lengths, enter their real distances and click **Apply dimensions and process**. One length is sufficient only when you confirm the image is not stretched. Alternatively enter the whole drawing size and confirm it. The trained local model processes the drawing; inspect its geometry on this same screen. Use **Edit dimensions**, **Re-run**, or **Exclude this drawing** as needed. Continuing opens any unfinished drawing and explains what remains. Optional alignment is available here.
+3. **Confirm import.** Check the destinations, elevations, building preview and excluded drawings, then click **Import N floors**. There is no separate Approve action.
+
+Adding floors preserves existing planning. Replacing a plan preserves equipment and cables, whose positions must be checked against the replacement drawing. No network equipment is inferred from drawings. The whole import is one undoable change; closing without importing leaves the project unchanged. Model failures are reported explicitly; reconstruction does not switch to another engine.
+
+See the [floor drawing import guide](MULTI_FLOOR_IMAGE_IMPORT.md) for placement and calibration details.
 
 ## 7. Import and display measurement logs
 

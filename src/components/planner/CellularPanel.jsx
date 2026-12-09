@@ -26,6 +26,7 @@ import DasOptimizer from "./DasOptimizer.jsx";
 import PredictionWorkspace from "./PredictionWorkspace.jsx";
 import EquipmentLibraryEditor from "./EquipmentLibraryEditor.jsx";
 import { usePredictionPreflight } from "../../hooks/usePredictionPreflight.js";
+import RunBlockers from "./RunBlockers.jsx";
 import { buildCellularRequest } from "../../infra/cellular/request.js";
 import { cellularContractRequest } from "../../infra/prediction/adapters.js";
 import { api } from "../../services/api.js";
@@ -41,6 +42,7 @@ import {
   defaultAntennaModel,
   newCarrier,
   newSector,
+  predictionFloorIds,
   reportRsrpLegend,
   rsrpLegendFor,
 } from "../../infra/cellular/model.js";
@@ -215,6 +217,19 @@ export default function CellularPanel({ plan, mutate, cellular, floorId, selecte
   const patchCarrier = (id, patch) =>
     setCellular((cur) => ({ ...cur, carriers: cur.carriers.map((x) => (x.id === id ? { ...x, ...patch } : x)) }));
   const patchSettings = (patch) => setCellular((cur) => ({ ...cur, settings: { ...cur.settings, ...patch } }));
+  // the floors the prediction covers (null: all); unticking "All floors" starts
+  // from the floor shown, or the first floor with rooms
+  const runFloors = predictionFloorIds(plan);
+  // the floors ticked, as the user left them (none ticked is allowed: Run then
+  // says to tick one); null when "All floors" is ticked
+  const savedFloors = plan.cellular?.settings?.predictionFloorIds;
+  const tickedFloors = Array.isArray(savedFloors) && (runFloors || !savedFloors.length)
+    ? plan.floors.map((f) => f.id).filter((id) => savedFloors.includes(id))
+    : null;
+  const noFloorTicked = Boolean(tickedFloors) && tickedFloors.length === 0;
+  const firstFloor = plan.floors.some((f) => f.id === plan.selectedFloorId)
+    ? plan.selectedFloorId
+    : (plan.floors.find((f) => (plan.rooms || []).some((r) => r.floorId === f.id)) || plan.floors[0])?.id;
   // the run as a contract request, for the checks before it is submitted
   // (the run itself covers every floor; areas apply when results are read)
   const preview = React.useMemo(() => {
@@ -358,6 +373,24 @@ export default function CellularPanel({ plan, mutate, cellular, floorId, selecte
             />
           </div>
         )}
+        {plan.floors.length > 1 && (
+          <fieldset className="prediction-floors">
+            <legend>Floors to predict</legend>
+            <label className="check" title="Predict every floor, or untick to choose the floors: only those are calculated and checked">
+              <input type="checkbox" checked={!tickedFloors} aria-label="Predict all floors"
+                onChange={(e) => patchSettings({ predictionFloorIds: e.target.checked ? null : [firstFloor] })} />
+              All floors
+            </label>
+            {tickedFloors && plan.floors.map((f) => (
+              <label className="check" key={f.id}>
+                <input type="checkbox" checked={tickedFloors.includes(f.id)} aria-label={`Predict ${f.name}`}
+                  onChange={() => patchSettings({ predictionFloorIds: tickedFloors.includes(f.id) ? tickedFloors.filter((id) => id !== f.id) : [...tickedFloors, f.id] })} />
+                {f.name}
+              </label>
+            ))}
+            {noFloorTicked && <small className="warn" data-no-floor>Tick at least one floor, or All floors, to run the prediction.</small>}
+          </fieldset>
+        )}
         {cellular.problems.length > 0 && (
           <ul className="warn-list">
             {cellular.problems.slice(0, 6).map((p) => (
@@ -377,11 +410,12 @@ export default function CellularPanel({ plan, mutate, cellular, floorId, selecte
           className="primary"
           type="button"
           onClick={() => cellular.runPrediction()}
-          disabled={cellular.busy || !carrier || cellular.problems.length > 0 || Boolean(report?.blocking)}
-          title={report?.blocking ? "Fix the errors in the checks first" : undefined}
+          disabled={cellular.busy || !carrier || noFloorTicked || cellular.problems.length > 0 || Boolean(report?.blocking)}
+          title={noFloorTicked ? "Tick at least one floor to predict" : report?.blocking ? "Fix the errors in the checks first" : undefined}
         >
           {cellular.busy ? `${cellular.run.phase}…` : "Run prediction"}
         </button>
+        {!cellular.busy && !noFloorTicked && <RunBlockers report={report} mutate={mutate} />}
         {cellular.busy && <button type="button" onClick={cellular.cancelPrediction}>Cancel run</button>}
         {cellular.run?.error && <p className="error">{cellular.run.error}</p>}
         {cellular.note && <p className="warn">{cellular.note}</p>}
@@ -990,12 +1024,12 @@ export default function CellularPanel({ plan, mutate, cellular, floorId, selecte
             <Field key={key} label={label} type="number" value={c.settings[key]} onChange={(v) => patchSettings({ [key]: Number(v) })} />
           ))}
           <Field
-            label="RSRP shown"
+            label="RSRP shown (no new run needed)"
             value={c.settings.rsrpCombining || "sector-sum"}
-            options={["sector-sum", "strongest-antenna"]}
+            options={["strongest-antenna", "sector-sum"]}
             optionLabels={{
-              "sector-sum": "Sector total (antennas of the cell added)",
-              "strongest-antenna": "Strongest antenna (best path)",
+              "strongest-antenna": "Best path (strongest antenna, as iBwave)",
+              "sector-sum": "Total (antennas of the cell added)",
             }}
             onChange={(v) => patchSettings({ rsrpCombining: v })}
           />

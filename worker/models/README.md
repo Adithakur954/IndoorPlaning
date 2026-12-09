@@ -1,38 +1,45 @@
 # Floor-plan segmentation model
 
-`floorplan_unet_run6.onnx` (current, from 2026-11-24; run5 and run4 kept: to go back, set `MODEL_NAME` in
-`floorplan/model.py`) (not in git; 97.8 MB). Run 6: U-Net (ResNet-34 encoder) trained from scratch on the dataset_v6
-mix (40 % dataset_v4, 60 % hard cases: dense CAD and RF exports, low resolution, hatched voids, overlays) with
-Skeleton Recall Loss and a wall centre-line head (the head is cut off in the export). 16 classes: the 14 below plus
-14 stairs and 15 void. Best checkpoint step 76,000 (structure score 0.937 on v6 validation). Export checked against
-PyTorch: 99.999-100 % label agreement.
+[Repository overview](../../README.md) · [Reconstruction worker](../floorplan/README.md) · [Training workflow](../../train/README.md)
 
-Previous: `floorplan_unet_run5.onnx` (current; run4 kept as `floorplan_unet_run4.onnx` — to go back, set `MODEL_NAME` in `floorplan/model.py`) (not in git; 97.7 MB). A U-Net (ResNet-34 encoder) trained from scratch, no pretrained
-weights, on synthetic plans. Classes: 0 background, 1 wall, 2 door, 3 window, 4 floor, 5 column, 6 AP marker.
-Input: BGR image / 127.5 - 1, any size (padded to a multiple of 32). Runs on the CPU with onnxruntime
-(about 1 s for a 1600 x 1400 plan).
+This directory holds the learned segmentation artifact used by local floor-plan reconstruction. Model weights are separate from the npm dependencies and are not tracked in Git. Obtain the approved model through the project's model distribution process, or export a checkpoint using the training tooling. Do not substitute a customer drawing or dataset for the model file.
 
-Regenerate: `train/.venv/Scripts/python.exe train/export_onnx.py --ckpt train/runs/run4/best.pt --out worker/models/floorplan_unet_v1.onnx`
-(run4, step 33,000; the export is checked against PyTorch: 99.998 % label agreement).
+## Current model and selection
 
-## Data and licences
-Homes: ResPlan (17,000 vector plans, data CC BY 4.0, code MIT) rendered by our own renderer. Offices: our own
-generator. No CubiCasa5K / FloorPlanCAD / ArchCAD data (non-commercial) was used. ResPlan attribution:
-see `train/LICENSES.md`. Not legal advice.
+The default in [model.py](../floorplan/model.py) is `floorplan_unet_run6.onnx`. `FLOORPLAN_MODEL` can select a different path. The source constant is the authority for the default; older run-4/run-5 files are compatibility alternatives, not additional current defaults.
 
-## Measured accuracy (be careful how you read this)
-Synthetic test split (2,719 images, same generators as training, so an upper bound): key IoU 0.924
-(wall 0.94, door 0.88, window 0.92, column 0.94, AP marker 0.94).
+The run-6 model is a U-Net with a ResNet-34 encoder trained from scratch. Its 16 classes are:
 
-The only real drawing with a (hand-traced, loose) truth, `worker/samples/floorplan/real_coworking.jpg`:
+| IDs   | Classes                                                  |
+| ----- | -------------------------------------------------------- |
+| 0-6   | Background, wall, door, window, floor, column, AP marker |
+| 7-13  | Desk, chair, table, sofa, plant, pod/booth, storage      |
+| 14-15 | Stairs, void                                             |
 
-| engine | wall recall | wall precision | rooms found (10 in truth) | room IoU |
-|---|---|---|---|---|
-| classical (built and tuned on this plan) | 0.98 | 0.91 | 10 | 0.93 |
-| learned model | 0.82 | 0.75 | 3 | 0.00 |
-| hybrid | 0.98 | 0.71 | 16 | 0.71 |
+The model produces pixel labels. [The reconstruction pipeline](../floorplan/pipeline.py) then extracts wall lines, openings and rooms; the ONNX file alone does not produce a verified building or installed equipment list. See [model.py](../floorplan/model.py) for preprocessing, size handling and provider selection.
 
-The classical method was developed against this very plan, so this favours it. The model has never seen it.
-The model gives per-pixel labels, not a building: the wall-line, opening and room code after it is the same for
-all engines. Known weak spots: images under about 1,000 px, the outer edge strip of some plans, symbols that
-look like AP markers.
+## Inference versus training
+
+Application inference uses ONNX Runtime and does not require PyTorch. Windows uses the DirectML distribution selected in [requirements.txt](../requirements.txt). Device detection probes the model, saves the result and reports fallback when the selected GPU fails; follow the [worker device instructions](../floorplan/README.md#model-and-device-prerequisites).
+
+Training/export uses a separate environment under `train/`. See [training documentation](../../train/README.md) and [export_onnx.py](../../train/export_onnx.py). Use an available approved checkpoint and an explicit output path; an example export from an older run must not be mistaken for regeneration of the current model. Changing models can change proposed geometry and should be followed by regression review before adopting the result in a design.
+
+## Provenance and evaluation limits
+
+Run 6 was documented as trained on a 40% dataset-v4 / 60% dataset-v6 hard-case mix, with a connectivity loss and a wall centre-line training head removed during export. Historical training records reported a best checkpoint at step 76,000, structure score 0.937 on v6 validation and 99.999-100% export label agreement with PyTorch. These are recorded training/export figures, not fresh validation or accuracy guarantees on real drawings.
+
+The repository also recorded an earlier synthetic test split of 2,719 images (key IoU 0.924) and the following single, loosely hand-traced real-plan comparison. That earlier evaluation is not identified as a fresh run-6 benchmark and must not be used as one:
+
+| Engine    | Wall recall | Wall precision | Rooms found (10 in reference) | Room IoU |
+| --------- | ----------- | -------------- | ----------------------------- | -------- |
+| Classical | 0.98        | 0.91           | 10                            | 0.93     |
+| Learned   | 0.82        | 0.75           | 3                             | 0.00     |
+| Hybrid    | 0.98        | 0.71           | 16                            | 0.71     |
+
+The classical method was developed against that drawing, which favours it in this comparison. Synthetic splits use related generators and can overstate performance on unrelated drawings. Known review concerns include small/low-resolution images, outer-edge geometry and symbols confused with building features. Confirm scale, topology, openings and voids against the original plan.
+
+## Data attribution and checks
+
+The documented training sources are rendered ResPlan homes and project-generated synthetic offices/hard cases. See [training data licences and attribution](../../train/LICENSES.md). Keep attribution with redistributed artifacts; the recorded evaluation is not a licence determination for new datasets.
+
+Run the [floor-plan test commands](../floorplan/README.md#checks) with the worker environment. Model-dependent tests can skip when weights or ONNX Runtime are missing; report skips explicitly. Do not publish model files, private checkpoints or real survey drawings as README examples.

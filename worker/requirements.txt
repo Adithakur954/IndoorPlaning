@@ -1,10 +1,17 @@
 sionna-rt>=2.2,<3
 psutil>=5.9
 
-# floor plan image -> building (worker/floorplan): all free, run on the CPU
+# floor plan image -> building (worker/floorplan): all free; the learned model runs on the GPU when there is one
+# (chosen once: python -m floorplan device detect), else on the CPU
 opencv-python-headless>=4.9
 scikit-image>=0.22
 shapely>=2.0
 pypdfium2>=4.30
 rapidocr>=3.0
-onnxruntime>=1.17
+# one onnxruntime build per platform (only one may be installed: they share the module name)
+#   Windows: DirectML, any DirectX 12 GPU (integrated or dedicated) and the CPU
+#   Linux:   CUDA for NVIDIA servers and the CPU (needs the CUDA 12 runtime; else the CPU is used)
+#   macOS:   CPU
+onnxruntime-directml>=1.20 ; sys_platform == "win32"
+onnxruntime-gpu>=1.20 ; sys_platform == "linux" and platform_machine == "x86_64"
+onnxruntime>=1.17 ; sys_platform == "darwin" or (sys_platform == "linux" and platform_machine != "x86_64")

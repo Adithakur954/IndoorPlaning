@@ -23,6 +23,31 @@ import {
 } from "../../infra/cellular/das.js";
 import { componentPorts, withPartModel } from "../../infra/cellular/physicalPorts.js";
 import { placementStatus, reassignFloor } from "../../infra/cellular/floorReassignment.js";
+import { assignShaft, cellularShaftGroups } from "../../infra/core/shaftIdentity.js";
+
+export function ShaftIdentityField({plan,part,mutate}) {
+  const {groups}=cellularShaftGroups(plan);
+  const suggestion=groups.find(g=>g.inferred&&g.entries.some(e=>e.id===part.id));
+  const [name,setName]=React.useState("");
+  React.useEffect(()=>setName(part.shaftName||""),[part.id,part.shaftName]);
+  const confirmed=groups.filter(g=>!g.inferred);
+  const save=(all)=>{
+    const value=name.trim();if(!value)return;
+    const id=part.shaftId||crypto.randomUUID();
+    const ids=all&&suggestion?suggestion.entries.map(e=>e.id):[part.id];
+    mutate(p=>assignShaft(p,ids,id,value));
+  };
+  return <div className="grid gap-2">
+    <Field label="Physical shaft" value={part.shaftId||""} options={["",...confirmed.map(g=>g.id)]}
+      optionLabels={{"":"Unassigned",...Object.fromEntries(confirmed.map(g=>[g.id,g.name]))}}
+      onChange={id=>mutate(p=>assignShaft(p,[part.id],id,confirmed.find(g=>g.id===id)?.name))}/>
+    <Field label="Shaft name" value={name} onChange={setName} placeholder="For example, Shaft L"/>
+    <button type="button" disabled={!name.trim()} onClick={()=>save(false)}>{part.shaftId?"Rename shaft":"Create shaft for this entry"}</button>
+    {suggestion&&<><p className="hint">{suggestion.entries.length} floor entries form a suggested group. Check against the drawings before confirming; cable routes stay unchanged.</p>
+      <button type="button" disabled={!name.trim()} onClick={()=>save(true)}>Confirm suggested group with this name</button></>}
+    <p className="hint">Entries on different floors can share one shaft identity even when their coordinates differ. Unassigned entries and estimated cable transitions are not additional physical shafts.</p>
+  </div>;
+}
 
 const fmt = (v, d = 1) => (Number.isFinite(v) ? v.toFixed(d) : "–");
 // where the loss values come from (engine/catalogue.js)
@@ -41,7 +66,9 @@ export function InstallationFloorField({ plan, item, mutate, label = "Installati
     const r = reassignFloor(plan, item.id, floorId);
     if (r.problem) return setNote(r.problem);
     mutate((p) => reassignFloor(p, item.id, floorId).plan);
-    setNote(r.changed ? `Moved to ${floors.find((f) => f.id === floorId)?.name}; cables kept, lengths and RF recalculated.${r.warnings.length ? ` Check: ${r.warnings.join(" ")}` : ""}` : "");
+    // where it now stands on the floor plan is shown live above, not in this note
+    const others = r.warnings.filter((w) => w !== r.placement?.text);
+    setNote(r.changed ? `Moved to ${floors.find((f) => f.id === floorId)?.name}; cables kept, lengths and RF recalculated.${others.length ? ` Check: ${others.join(" ")}` : ""}` : "");
   };
   return (
     <div className="grid gap-1">
@@ -154,6 +181,9 @@ export function DasPartInspector({ plan, part, mutate, cellular, onConnectPort, 
         />
       )}
       {modelProblem && <p className="warn">{modelProblem}</p>}
+      {part.dasType === "riser" && (
+        <ShaftIdentityField plan={plan} part={part} mutate={mutate}/>
+      )}
       {part.dasType === "riser" && (
         <p className="hint">
           The shaft, where the feeder changes floor. It is not a source: it takes a cable from the BTS (or any part) and

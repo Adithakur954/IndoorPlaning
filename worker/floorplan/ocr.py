@@ -3,10 +3,13 @@ from __future__ import annotations
 
 import logging
 import re
+import hashlib
+import copy
 
 import numpy as np
 
 _ENGINE = None
+_TEXT_CACHE = []
 
 _NUMBER = r"\d{1,3}(?:[.,]\d{1,3})?|\d{3,6}"
 _DIM = re.compile(rf"^\s*({_NUMBER})\s*(mm|cm|m)?\s*$", re.IGNORECASE)
@@ -49,6 +52,18 @@ def parse_dimension(text: str) -> tuple[float, str] | None:
 
 
 def read_text(gray: np.ndarray, min_score: float = 0.5) -> list[dict]:
+    key=(gray.shape,min_score,hashlib.blake2b(np.ascontiguousarray(gray).tobytes(),digest_size=16).digest())
+    for old, value in _TEXT_CACHE:
+        if old==key:
+            return copy.deepcopy(value)
+    value=_read_text(gray,min_score)
+    if not any(t.get("kind")=="error" for t in value):
+        _TEXT_CACHE.append((key,copy.deepcopy(value)))
+        del _TEXT_CACHE[:-4]
+    return value
+
+
+def _read_text(gray: np.ndarray, min_score: float = 0.5) -> list[dict]:
     """Recognised text with positions in pixels of `gray`."""
     try:
         result = _engine()(gray)

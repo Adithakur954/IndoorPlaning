@@ -6,6 +6,31 @@ import { predictionStatistics } from "../prediction/statistics.js";
 
 const NO_SIGNAL = { rsrp: -150, sinr: -20 };
 
+/** The two RSRP views of one run (every map carries both):
+ *  "strongest-antenna" = Best path (the single strongest antenna, as iBwave's
+ *  "SS-RSRP (Best path)"), "sector-sum" = Total (the cell's antennas added). */
+export const RSRP_VIEWS = [
+  ["strongest-antenna", "Best path", "The strongest single antenna at each point (iBwave \"Best path\")"],
+  ["sector-sum", "Total", "All antennas of the cell added at each point"],
+];
+
+/** The map as the RSRP view chosen; a map without both grids is returned unchanged. */
+export function withRsrpView(map, view) {
+  if (!map || !view || !map.sectorSumRsrpDbm || !map.strongestAntennaRsrpDbm) return map;
+  if (view === "strongest-antenna") {
+    const sectorIndex = new Map((map.sectors || []).map((s, i) => [s.id, i]));
+    const ofAntenna = (map.antennas || []).map((a) => sectorIndex.get(a.sectorId) ?? 0);
+    return {
+      ...map,
+      rsrpCombining: view,
+      bestDbm: map.strongestAntennaRsrpDbm,
+      bestApIndex: map.bestAntennaIndex ? map.bestAntennaIndex.map((row) => row.map((i) => ofAntenna[i] ?? 0)) : map.bestApIndex,
+    };
+  }
+  // the Total view: the saved best cell grid, unless the run showed the strongest antenna
+  return map.rsrpCombining === "strongest-antenna" ? { ...map, rsrpCombining: "sector-sum", bestDbm: map.sectorSumRsrpDbm } : map;
+}
+
 export function cellularCells(map, areas, skip, { metric = "rsrp", threshold }) {
   const grid = metric === "sinr" ? map.bestSinrDb : map.bestDbm;
   const cells = [];

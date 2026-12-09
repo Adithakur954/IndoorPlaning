@@ -7,7 +7,7 @@ import { dasCatalogue } from "./das.js";
 import { rfCables } from "./physicalPorts.js";
 import { rfSignalContractFor, usesPortAwareRf } from "./rfSignals.js";
 import { syncEquipmentNames } from "./equipmentNames.js";
-import { cellularOf, defaultAntennaModel } from "./model.js";
+import { cellularOf, defaultAntennaModel, predictionFloorIds } from "./model.js";
 
 export function parseDasMounts(text) {
   const mounts = new Map();
@@ -103,8 +103,7 @@ export function dasDesignInput(plan, carrierId, floorId, options = {}) {
         resolutionM: Number(s.resolutionM), receiverHeightM: Number(s.receiverHeightM), maxDepth: Number(s.maxDepth),
         samplesPerTx: Number(s.samplesPerTx), diffraction: Boolean(s.diffraction), ueNoiseFigureDb: Number(s.ueNoiseFigureDb),
         ueAntennaGainDbi: Number(s.ueAntennaGainDbi), ueBodyLossDb: Number(s.ueBodyLossDb),
-        ...(s.rsrpCombining === "strongest-antenna" && { rsrpCombining: "strongest-antenna" }),
-        floorIds: floorId ? [floorId] : null,
+        floorIds: floorId ? [floorId] : predictionFloorIds(plan),
       },
     },
   };

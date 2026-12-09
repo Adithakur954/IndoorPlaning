@@ -1,9 +1,11 @@
 # Cellular (IBS/DAS) module
 
-A separately licensed module (license feature `cellular`). It shares the floor plan, walls and
-materials with Wi-Fi and nothing else: its own antennas, carriers, prediction runs, results,
-worker and model version. Wi-Fi APs, the Wi-Fi prediction, the optimiser and their cached
-results are not affected by anything in it.
+[Repository overview](../README.md) · [Cellular implementation guide](../src/infra/cellular/README.md) · [Project code guide](PROJECT_GUIDE.md)
+
+A separately licensed module (license feature `cellular`). It shares building geometry,
+editing/import infrastructure, project storage and desktop services with Wi-Fi. Its antennas,
+carriers, RF network, prediction runs, results, worker and model version are separate.
+Cellular operations do not modify the Wi-Fi AP layout or its saved prediction/optimisation results.
 
 ## Status
 
@@ -30,16 +32,16 @@ results are not affected by anything in it.
 - Coverage is only reported when a current saved prediction exists; physical
   DAS reachability and evaluated carrier feed are separate checks.
 
-| Step | What | State |
-|---|---|---|
-| 1 | Wi-Fi and cellular separated (scene export by network, own route, own worker, license gate, Wi-Fi staleness ignores antennas) | done |
-| 2 | Catalogue + carriers + antenna patterns → RSRP / SINR map | done |
-| 3 | Several floors: floor heights and alignment | next |
-| 4 | DAS network editor; link-budget power feeds each antenna | editor + calculated port powers done; generic splitter, coupler, feeder, adaptor, and combiner profiles |
-| 5 | BOQ from the network, rule tables, export templates | to do |
-| 6 | Trunking diagram, cellular report | to do |
-| 7 | Sionna SYS (MCS, throughput), several operators | to do |
-| 8 | Automatic design (antenna placement, cable tree, coupler choice) | to do |
+| Step | What                                                                                                                          | State                                                                                                       |
+| ---- | ----------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------- |
+| 1    | Wi-Fi and cellular separated (scene export by network, own route, own worker, license gate, Wi-Fi staleness ignores antennas) | done                                                                                                        |
+| 2    | Catalogue + carriers + antenna patterns → RSRP / SINR map                                                                     | done                                                                                                        |
+| 3    | Several floors: floor heights, alignment and prediction floor selection                                                       | implemented; verify imported scale, registration and elevations                                             |
+| 4    | DAS network editor; link-budget power feeds each antenna                                                                      | editor + calculated port powers done; generic splitter, coupler, feeder, adaptor, and combiner profiles     |
+| 5    | BoQ, equipment specifications, cable schedule and link-budget workbooks                                                       | implemented in Cellular reports; outputs depend on selected scope and available inputs                      |
+| 6    | Trunking/design, coverage and comparison reports; offline 3D review                                                           | implemented; current saved RF maps required for prediction outputs                                          |
+| 7    | Several operators and per-carrier radio-unit/feed allocation                                                                  | implemented; do not infer Cellular MCS/throughput simulation from multi-operator support                    |
+| 8    | DAS design proposals and manual/proposed RF comparison                                                                        | implemented for supported inputs; requires engineering review, not a guarantee of a globally optimal design |
 
 ## Using it
 
@@ -106,11 +108,29 @@ limitations: [MULTI_OPERATOR_RF_ENGINE.md](MULTI_OPERATOR_RF_ENGINE.md).
 ## Catalogue file
 
 ```json
-{ "antennas": [
-  { "id": "vendor-model", "name": "Shown name", "vendor": "…", "model": "…", "type": "omni|panel|other",
-    "maxPowerW": 50, "source": "which datasheet",
-    "bands": [ { "fromMHz": 1710, "toMHz": 2700, "gainDbi": 8, "hBeamwidthDeg": 65,
-                 "vBeamwidthDeg": 60, "frontToBackDb": 15 } ] } ] }
+{
+  "antennas": [
+    {
+      "id": "vendor-model",
+      "name": "Shown name",
+      "vendor": "…",
+      "model": "…",
+      "type": "omni|panel|other",
+      "maxPowerW": 50,
+      "source": "which datasheet",
+      "bands": [
+        {
+          "fromMHz": 1710,
+          "toMHz": 2700,
+          "gainDbi": 8,
+          "hBeamwidthDeg": 65,
+          "vBeamwidthDeg": 60,
+          "frontToBackDb": 15
+        }
+      ]
+    }
+  ]
+}
 ```
 
 A file with any wrong entry imports nothing and lists what is wrong.

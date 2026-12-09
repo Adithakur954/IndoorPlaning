@@ -2,6 +2,7 @@ import { floorWallSolids, ownerOfFace } from "../../utils/wallSolids.js";
 import { snapPoint, snapSettings, snapTargets } from "../../utils/cadSnap.js";
 import { floorDrawOffset, floorStack } from "../../utils/buildingCoords.js";
 import { cableRoute3D, DEFAULT_ROUTE_HEIGHT_M, dasCatalogue } from "../../infra/cellular/das.js";
+import { wifiApLabels } from "../../utils/wifiApNames.js";
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { Canvas, useThree } from "@react-three/fiber";
 import {
@@ -98,7 +99,7 @@ function RoomFloorsBatch({ rooms, tool, onSelect, onPlace, showRoomNames }) {
           if (hit) onSelect({ type: "room", id: hit.owner.id });
         }}
       >
-        <meshStandardMaterial color="#afdcd1" side={THREE.DoubleSide} polygonOffset polygonOffsetFactor={2} polygonOffsetUnits={2} />
+        <meshStandardMaterial color="#afdcd1" side={THREE.DoubleSide} polygonOffset polygonOffsetFactor={12} polygonOffsetUnits={42} />
       </mesh>
       {labels &&
         rooms.map((r) => {
@@ -193,6 +194,17 @@ const mountHeight = (s) => hasMountHeight(s) ? Number(s.heightM) : DEFAULT_ROUTE
 // between parts and antennas. Cable geometry and length use the same 3D route
 // (das.js cableRoute3D / cableLengthM), including endpoint mounting heights
 // and floor elevations. Inferred route heights are shown as dashed estimates.
+function WifiApMarker({ name, scale, proposed = false }) {
+  return (
+    <Html center style={{ pointerEvents: "none", whiteSpace: "nowrap", fontSize: 12 * scale }}>
+      <div className={proposed ? "wifi-ap-marker proposed" : "wifi-ap-marker"}>
+        <i aria-hidden="true" />
+        {name && <span>{name}</span>}
+      </div>
+    </Html>
+  );
+}
+
 function equipmentLabel(plan, source, mode) {
   if (mode === "off") return "";
   const id = source.name || source.id;
@@ -723,7 +735,9 @@ function ShapeRoom({
         }
         onSelect({ type: "room", id: room.id });
         if (isStatic) return;
-        drag.current = snapAt(e.point.x, e.point.z, e);
+        drag.current = wifi ? projectToFloor(e) : snapAt(e.point.x, e.point.z, e);
+        if (!drag.current) return;
+        if (wifi) onWifiDrag?.(true);
         gl.domElement.style.cursor = "grabbing";
         e.target.setPointerCapture(e.pointerId);
       }}
@@ -740,14 +754,15 @@ function ShapeRoom({
       {/* Room floors lie on top of each other (an imported "Floor" with the rooms inside it), all at the same
           height: the depth buffer cannot decide between them and they took turns while the view moved. A room
           inside another (smaller) is pulled forward in the depth test by its layer, so it always draws over the
-          room around it; the heatmap is pulled further still (SmoothHeatmap.jsx). */}
+          room around it. All room offsets are positive (pushed away), so no room floor is ever pulled in front of a
+          wall or of the heatmap above it (SmoothHeatmap.jsx). */}
       <mesh geometry={geometry} renderOrder={1}>
         <meshStandardMaterial
           color={selected ? "#76cdb7" : "#afdcd1"}
           side={THREE.DoubleSide}
           polygonOffset
-          polygonOffsetFactor={2 - Math.min(layer, 20) * 0.5}
-          polygonOffsetUnits={2 - Math.min(layer, 20) * 2}
+          polygonOffsetFactor={12 - Math.min(layer, 20) * 0.5}
+          polygonOffsetUnits={42 - Math.min(layer, 20) * 2}
         />
       </mesh>
       {showRoomNames && (
@@ -776,6 +791,7 @@ function Draggable({
   item,
   onSelect,
   onMove,
+  onWifiDrag,
   children,
   snapAt,
   tool,
@@ -784,10 +800,31 @@ function Draggable({
   cablePick,
   cableStartPort,
 }) {
-  const { raycaster, camera, gl } = useThree(),
-    drag = useRef(null);
+  const { raycaster, camera, gl } = useThree();
+  const drag = useRef(null);
+  const preview = useRef(null);
+  const wifi = item.kind === "wifi";
+  const projectToFloor = (event) => {
+    raycaster.setFromCamera(event.pointer, camera);
+    const hit = raycaster.ray.intersectPlane(new THREE.Plane(new THREE.Vector3(0, 1, 0), 0), new THREE.Vector3());
+    return hit ? snapAt(hit.x, hit.z, event) : null;
+  };
+  const finish = (event, commit) => {
+    const current = drag.current;
+    drag.current = null;
+    gl.domElement.style.cursor = "auto";
+    if (wifi && preview.current) {
+      if (current) onWifiDrag?.(false);
+      const { x, z } = preview.current.position;
+      preview.current.position.set(0, 0, 0);
+      if (commit && current && (x || z)) onMove(type, item.id, x, z);
+    }
+    if (current && event.target.hasPointerCapture(event.pointerId))
+      event.target.releasePointerCapture(event.pointerId);
+  };
   return (
     <group
+      ref={preview}
       onPointerDown={(e) => {
         e.stopPropagation();
         if (tool !== "select") {
@@ -805,30 +842,19 @@ function Draggable({
       }}
       onPointerMove={(e) => {
         if (!drag.current) return;
-        const hit = new THREE.Vector3();
-        raycaster.setFromCamera(e.pointer, camera);
-        if (
-          raycaster.ray.intersectPlane(
-            new THREE.Plane(new THREE.Vector3(0, 1, 0), 0),
-            hit,
-          )
-        ) {
-          const { x, z } = snapAt(hit.x, hit.z, e),
-            dx = x - drag.current.x,
-            dz = z - drag.current.z;
-          if (Math.abs(dx) + Math.abs(dz) > 0.05) {
-            onMove(type, item.id, dx, dz);
-            drag.current = { x, z };
-          }
+        const point = projectToFloor(e);
+        if (!point) return;
+        const dx = point.x - drag.current.x, dz = point.z - drag.current.z;
+        if (wifi) {
+          preview.current.position.set(dx, 0, dz);
+        } else if (Math.abs(dx) + Math.abs(dz) > 0.05) {
+          onMove(type, item.id, dx, dz);
+          drag.current = point;
         }
       }}
-      onPointerUp={(e) => {
-        const wasDragging = Boolean(drag.current);
-        drag.current = null;
-        gl.domElement.style.cursor = "auto";
-        if (wasDragging && e.target.hasPointerCapture(e.pointerId))
-          e.target.releasePointerCapture(e.pointerId);
-      }}
+      onPointerUp={(e) => finish(e, true)}
+      onPointerCancel={(e) => finish(e, false)}
+      onLostPointerCapture={(e) => finish(e, false)}
     >
       {children}
       {tool === "dascable" && item.kind === "cellular" && dasPorts?.[item.id]?.input && (
@@ -915,6 +941,9 @@ function Scene({
   snapGrid = 0.5,
   onMoveShapePart,
   predictions,
+  wifiProbeMetric,
+  onWifiDrag,
+  wifiHeatmap,
   overlay,
   heatmap,
   heatmapOpacity = 0.8,
@@ -995,6 +1024,7 @@ function Scene({
   }, [plan.rooms, floorId]); // eslint-disable-line react-hooks/exhaustive-deps
   const logs = getFloorLogs(plan, floorId);
   const ranges = getMetricRanges(plan, metric);
+  const apLabels = wifiApLabels(plan.sources);
   const metricColor = (value) => getMetricColor(value, ranges);
   const cells = logGrid
     ? getLogGridCells({ logs, rooms, gridSize, aggregation, metric, ranges })
@@ -1062,6 +1092,9 @@ function Scene({
           ranges={predictions[0]?.ranges}
           pxPerM={quality === "low" ? 10 : undefined}
           maxAnisotropy={maxAnisotropy}
+          wifiProbeMetric={tool === "select" ? wifiProbeMetric : null}
+          asyncWifi={wifiHeatmap}
+          holdKey={floorId}
         />
       )}
       {logsVisible &&
@@ -1262,15 +1295,14 @@ function Scene({
           })}
         </group>
       )}
-      {overlay?.recommended?.map((r) => (
-        <mesh key={r.candidateId} position={[r.planX, r.heightM, r.planZ]}>
-          <sphereGeometry args={[0.3, 16, 16]} />
-          <meshStandardMaterial
-            color="#e8790a"
-            emissive="#e8790a"
-            emissiveIntensity={0.6}
-          />
-        </mesh>
+      {shown("sources") && overlay?.recommended?.map((r) => (
+        <group key={r.candidateId} position={[r.planX, r.heightM, r.planZ]}>
+          <mesh>
+            <sphereGeometry args={[0.30, 16, 16]} />
+            <meshBasicMaterial color="#e8790a" />
+          </mesh>
+          <WifiApMarker name={showWifiNames && labelMode !== "off" ? r.label : ""} scale={labelScale} proposed />
+        </group>
       ))}
       {overlay?.candidates?.valid.map((c) => (
         <mesh key={c.id} position={[c.x, c.heightM, c.z]}>
@@ -1326,6 +1358,7 @@ function Scene({
           item={s}
           onSelect={onSelect}
           onMove={onMove}
+          onWifiDrag={onWifiDrag}
           tool={tool}
           onPlace={onPlace}
           snapAt={gridAt}
@@ -1342,7 +1375,10 @@ function Scene({
                 emissiveIntensity={0.5}
               />
             </mesh>
-            {showWifiNames && labelMode !== "off" && (
+            {s.kind === "wifi" && (
+              <WifiApMarker name={showWifiNames && labelMode !== "off" ? apLabels.get(s.id) : ""} scale={labelScale} />
+            )}
+            {s.kind !== "wifi" && showWifiNames && labelMode !== "off" && (
               <Html
                 position={[0, 0.5, 0]}
                 center

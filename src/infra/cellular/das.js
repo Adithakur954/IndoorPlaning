@@ -112,6 +112,39 @@ export function cableRoute(plan, cable) {
   return [node(a), ...(cable.points || []).map((p) => ({ floorId: p.floorId ?? a.floorId, x: +p.x, z: +p.z })), node(b)];
 }
 
+// Resolve a cross-floor cable through one declared shaft. Older projects may
+// have only endpoint coordinates; when exactly one named shaft spans both
+// floors, use that shaft rather than drawing a direct diagonal across slabs.
+function routeThroughDeclaredShaft(plan, cable, route) {
+  if (route.length < 2 || route[0].floorId === route.at(-1).floorId) return { route, shaft: null };
+  // Explicit bends are the designer's route. Only synthesize a shaft path for
+  // a bare endpoint-to-endpoint cross-floor cable or an explicitly assigned shaft.
+  if (route.length > 2 && !cable.shaftId) return { route, shaft: null };
+  const sources = (plan.sources || []).filter((s) => s?.dasType === "riser" && s.shaftId);
+  const groups = new Map();
+  for (const s of sources) {
+    if (!groups.has(s.shaftId)) groups.set(s.shaftId, []);
+    groups.get(s.shaftId).push(s);
+  }
+  const candidates = [...groups.entries()].filter(([, entries]) =>
+    entries.some((e) => e.floorId === route[0].floorId) &&
+    entries.some((e) => e.floorId === route.at(-1).floorId));
+  const selected = cable.shaftId
+    ? candidates.find(([id]) => id === cable.shaftId)
+    : candidates.length === 1 ? candidates[0] : null;
+  if (!selected) return { route, shaft: candidates.length ? "ambiguous" : "missing" };
+  const [, entries] = selected;
+  const a = entries.find((e) => e.floorId === route[0].floorId);
+  const b = entries.find((e) => e.floorId === route.at(-1).floorId);
+  if (!a || !b) return { route, shaft: "missing" };
+  const first = route[0], last = route.at(-1);
+  return {
+    route: [first, { floorId: a.floorId, x: Number(a.x), z: Number(a.z) },
+      { floorId: b.floorId, x: Number(b.x), z: Number(b.z) }, last],
+    shaft: selected[0],
+  };
+}
+
 /**
  * Cable centre-line in building coordinates. Equipment heights are measured
  * above their own floor. A bend may specify `heightM` (above its floor), or a
@@ -120,11 +153,17 @@ export function cableRoute(plan, cable) {
  * schedules avoid presenting inferred heights as installed geometry.
  */
 export function cableRoute3D(plan, cable) {
-  const route = cableRoute(plan, cable);
+  const rawRoute = cableRoute(plan, cable);
+  const resolved = routeThroughDeclaredShaft(plan, cable, rawRoute);
+  const route = resolved.route;
   if (route.length < 2) return { points: [], estimated: true, issues: ["the cable's start or end part is missing"] };
   const source = sourceById(plan, cable.from);
   const target = sourceById(plan, cable.to);
   const issues = [];
+  if (resolved.shaft === "ambiguous")
+    issues.push("the cross-floor cable matches multiple named shafts; assign one shaft before relying on this route");
+  else if (resolved.shaft === "missing")
+    issues.push("the cross-floor cable has no named shaft spanning both endpoint floors; assign a shaft and add entries on both floors");
   const explicitHeight = (item) =>
     item && item.heightM != null && item.heightM !== "" && Number.isFinite(Number(item.heightM)) && Number(item.heightM) >= 0
       ? Number(item.heightM)

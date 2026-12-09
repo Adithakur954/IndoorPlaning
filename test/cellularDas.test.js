@@ -110,6 +110,31 @@ test("DAS 3D route uses endpoint mount heights and keeps horizontal geometry", (
   near(cableLengthM(lowerAntenna, cable), Math.hypot(15, 5) + 1);
 });
 
+test("bare cross-floor cable is routed through its single named shaft", () => {
+  const base = dasPlan();
+  const plan = {
+    ...base,
+    floors: [
+      { id: "f0", name: "Ground", elevation: 0 },
+      { id: "f1", name: "First", elevation: 4 },
+    ],
+    sources: [
+      ...base.sources.filter((s) => s.id !== "a1"),
+      { id: "r0", floorId: "f0", kind: "das", dasType: "riser", name: "Shaft L", shaftId: "shaft-l", shaftName: "Shaft L", x: 3, z: 2, heightM: 3 },
+      { id: "r1", floorId: "f1", kind: "das", dasType: "riser", name: "Shaft L", shaftId: "shaft-l", shaftName: "Shaft L", x: 3, z: 2, heightM: 3 },
+      { id: "a1", floorId: "f1", kind: "cellular", name: "A1", x: 8, z: 2, heightM: 3 },
+    ],
+  };
+  const route = cableRoute3D(plan, { from: "src", to: "a1" });
+  assert.deepEqual(route.issues, []);
+  assert.ok(route.points.some((p) => p.floorId === "f0" && p.x === 3 && p.z === 2));
+  assert.ok(route.points.some((p) => p.floorId === "f1" && p.x === 3 && p.z === 2));
+  for (let i = 1; i < route.points.length; i++) {
+    const a = route.points[i - 1], b = route.points[i];
+    assert.ok(Math.abs(a.y - b.y) < 1e-9 || (Math.abs(a.x - b.x) < 1e-9 && Math.abs(a.z - b.z) < 1e-9));
+  }
+});
+
 test("DAS route length includes vertical floor travel and endpoint drops", () => {
   let plan = dasPlan();
   const riser = { ...newDasPart(plan, "riser", "f1", { x: 0, z: 10 }, "r1"), heightM: 2.5 };

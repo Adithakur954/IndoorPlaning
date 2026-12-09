@@ -17,7 +17,7 @@ import { AppIcon } from "../ui/AppIcon.jsx";
 import OptionPicker from "./OptionPicker.jsx";
 import RadioUnitCarriers from "./RadioUnitCarriers.jsx";
 import { useRadioUnitOptions } from "../../services/radioUnitOptions.js";
-import { cellularOf } from "../../infra/cellular/model.js";
+import { cellularOf, newSector } from "../../infra/cellular/model.js";
 import {
   DUPLEX_MODES,
   POWER_BASES,
@@ -391,6 +391,10 @@ export default function RadioUnitsEditor({ plan, part, onChange, mutate }) {
     onChange(addRadioUnit(part, id));
     toggle(id, true);
   };
+  const addSector = () => mutate((p) => {
+    const sectors = cellularOf(p).sectors;
+    return { ...p, cellular: { ...p.cellular, sectors: [...sectors, newSector(sectors)] } };
+  });
   const duplicate = (unitId) => {
     const id = newId();
     onChange(duplicateRadioUnit(part, unitId, id));
@@ -420,11 +424,12 @@ export default function RadioUnitsEditor({ plan, part, onChange, mutate }) {
       className="grid gap-2 border-y border-border-soft py-2"
       aria-label="Radio units"
     >
-      <div className="flex items-center justify-between gap-2 text-text">
+      <div className="flex flex-wrap items-center justify-between gap-2 text-text">
         <strong className="text-ui-base">Radio units ({units.length})</strong>
-        <Button size="sm" onClick={add}>
-          + Add radio unit
-        </Button>
+        <div className="flex flex-wrap gap-1.5">
+          {mutate && <Button size="sm" onClick={addSector}>+ Add sector</Button>}
+          <Button size="sm" onClick={add}>+ Add radio unit</Button>
+        </div>
       </div>
       <p className="m-0 text-ui-sm leading-relaxed text-muted">
         The radio units in this BTS. Once a radio unit port is cabled, its

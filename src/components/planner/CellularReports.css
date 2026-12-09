@@ -172,3 +172,41 @@
 .report-metric-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .report-critical-errors { flex: none; padding: 7px 16px; border-top: 1px solid #f0c9b9; color: #8a3a1e; background: #fff8f5; font-size: 12px; }
 .report-partial-control { display: flex; align-items: center; gap: 3px; margin-top: 6px; }
+
+.wifi-reports {
+  width: min(600px, calc(100vw - 32px));
+  height: auto;
+}
+.wifi-reports .report-option-row { grid-template-columns: 16px minmax(0, 1fr); }
+/* a ticked deliverable's settings, opened directly under its row */
+.wifi-reports .report-option-row:has(+ .report-suboptions) { border-bottom-color: transparent; }
+.report-suboptions {
+  display: grid;
+  gap: 7px;
+  margin: 0 0 6px 23px;
+  padding: 9px 11px;
+  border: 1px solid #dfe9e5;
+  border-left: 3px solid #17674f;
+  border-radius: 0 7px 7px 0;
+  background: #f6faf8;
+  animation: report-suboptions-open 0.14s ease-out;
+}
+.report-suboptions .report-choice { align-items: flex-start; line-height: 1.35; }
+.report-suboptions .report-choice input { flex: none; margin: 2px 0 0; accent-color: #17674f; }
+.report-suboption-field { display: grid; grid-template-columns: 52px minmax(0, 1fr); align-items: center; gap: 8px; font-size: 13px; font-weight: 600; color: #23423e; }
+.report-suboption-field select {
+  width: 100%;
+  min-height: 30px;
+  padding: 4px 8px;
+  border: 1px solid #c9d9d3;
+  border-radius: 6px;
+  background: #fff;
+  color: #1f3a35;
+  font: inherit;
+  font-weight: 500;
+}
+.report-suboption-field select:focus-visible { outline: 2px solid #17674f55; outline-offset: 1px; border-color: #17674f; }
+.report-suboption-hint { color: #53645e; font-size: 12px; line-height: 1.4; }
+@keyframes report-suboptions-open { from { opacity: 0; transform: translateY(-3px); } to { opacity: 1; transform: none; } }
+@media (prefers-reduced-motion: reduce) { .report-suboptions { animation: none; } }
+.wifi-reports .report-critical-errors p { margin: 0 0 7px; }

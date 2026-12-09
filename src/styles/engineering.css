@@ -109,3 +109,61 @@
 .das-node-ru-rule {
   stroke: #e2e8f0;
 }
+
+.wifi-ap-marker {
+  position: relative;
+  pointer-events: none;
+}
+.wifi-ap-marker i {
+  position: absolute;
+  inset: -6px auto auto -6px;
+  width: 12px;
+  height: 12px;
+  border: 2px solid white;
+  border-radius: 50%;
+  background: #4c1d95;
+  box-shadow: 0 0 0 1px #192d35;
+}
+.wifi-ap-marker.proposed i { background: #b45309; }
+.wifi-ap-marker span {
+  position: absolute;
+  bottom: 9px;
+  left: 0;
+  transform: translateX(-50%);
+  padding: 1px 5px;
+  border-radius: 3px;
+  background: white;
+  color: #182e38;
+  font-weight: 700;
+}
+
+.wifi-design-plan { overflow: auto; }
+.wifi-design-plan header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.wifi-design-plan button[aria-pressed="true"] {
+  background: #e5f3ed;
+  border-color: #46917b;
+  color: #155442;
+}
+.wifi-design-diagram {
+  margin: 12px 0;
+  overflow: auto;
+  max-height: 65vh;
+  border: 1px solid #d2e1dc;
+  border-radius: 8px;
+  background: white;
+}
+.wifi-design-schedule { overflow: auto; margin-top: 12px; }
+.wifi-design-schedule table { width: 100%; border-collapse: collapse; }
+.wifi-design-schedule caption { text-align: left; font-weight: 700; }
+.wifi-design-schedule th, .wifi-design-schedule td {
+  padding: 6px 10px;
+  text-align: left;
+  border-bottom: 1px solid #e1ebe7;
+}
+.wifi-prediction-tooltip-3d { transform: translate(-50%, -100%); }

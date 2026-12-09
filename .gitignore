@@ -78,8 +78,11 @@ outputs/
 *.docx
 *.pdf
 
-# User manuals and client-specific project material
-docs/manual-images/
+# Track curated documentation screenshots; keep other manual-image files local.
+docs/manual-images/*
+!docs/manual-images/*.png
+
+# Client-specific project material
 /Indpoor_planning_Email_Input/
 ravindar/
 clients/
@@ -106,3 +109,4 @@ Desktop.ini
 *.bak
 *.orig
 *.rej
+worker/device.json

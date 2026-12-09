@@ -10,7 +10,7 @@
 // component's point (part.connectors[portId], as used for cable routes).
 //
 // A cable stores its endpoints flat, as before, so older consumers keep working:
-//   { id, from, fromUnitId?, port?, to, toPort?, cableId, points, extraM, connectors, ... }
+//   { id, from, fromUnitId?, port?, to, toPort?, fromConnector?, toConnector?, cableId, points, extraM, connectors, ... }
 //   from / to        component ids (plan sources of kind "das" or "cellular")
 //   fromUnitId       the radio unit of a BTS output port (absent for every other part)
 //   port             the source port id (its historical name)
@@ -40,7 +40,11 @@ const key = (componentId, portId) => `${componentId}\u0000${portId}`;
 // Connector of a part by its type (datasheets: splitters, couplers, risers,
 // antennas N female; combiners 4.3-10 female).
 export const connectorOf = (item) => (item?.dasType === "combiner" ? "4.3-10 female" : "N female");
-export const connectorFamily = (connector) => text(connector).split(/\s+/)[0].toLowerCase() || null;
+export const connectorFamily = (connector) => text(connector).toLowerCase()
+  .replace(/\s*(?:\((?:m|f)\)|\b(?:male|female))$/, "").replace(/^4\.3\/10\b/, "4.3-10")
+  .split(/\s+/)[0] || null;
+const connectorGender = (connector) => /\bfemale$|\(f\)$/i.test(text(connector)) ? "female"
+  : /\bmale$|\(m\)$/i.test(text(connector)) ? "male" : null;
 
 const DEFAULT_NAMES = { in: "In", through: "Through", tap: "Tap", out: "Out", ant: "Ant" };
 export const defaultPortName = (id) =>
@@ -460,18 +464,27 @@ const overlap = (a, b) => a.fromMHz <= b.toMHz && b.fromMHz <= a.toMHz;
 const known = (p) => p.fromMHz != null && p.toMHz != null;
 
 // Engineering checks between two ports (warnings and unknown specifications).
-function compatibility(plan, a, b, cableModel) {
+function compatibility(plan, a, b, cableModel, cable) {
   const warnings = [];
   const unknowns = [];
   const label = (p) => [p.unitName, p.name].filter(Boolean).join(" ");
-  if (a.connector && b.connector) {
+  if (a.connector && b.connector && !(cable?.fromConnector && cable?.toConnector)) {
     if (connectorFamily(a.connector) !== connectorFamily(b.connector))
       warnings.push(`Connectors differ: ${label(a)} is ${a.connector}, ${label(b)} is ${b.connector}. The cable needs matching connectors at each end or an adaptor.`);
-  } else unknowns.push(`Connector type of ${!a.connector ? label(a) : label(b)} is not recorded: compatibility not checked.`);
-  if (cableModel?.connectorFamily)
-    for (const p of [a, b])
-      if (p.connector && connectorFamily(p.connector) !== connectorFamily(cableModel.connectorFamily))
-        warnings.push(`${cableModel.name || "The cable"} has ${cableModel.connectorFamily} connectors; ${label(p)} is ${p.connector}.`);
+  } else if (!a.connector || !b.connector)
+    unknowns.push(`Connector type of ${!a.connector ? label(a) : label(b)} is not recorded: compatibility not checked.`);
+  for (const [port, fitted] of [[a, cable?.fromConnector], [b, cable?.toConnector]]) {
+    if (!port.connector) continue;
+    if (fitted) {
+      const gender = connectorGender(port.connector);
+      const endGender = connectorGender(fitted);
+      if (connectorFamily(fitted) !== connectorFamily(port.connector) || (gender && gender === endGender))
+        warnings.push(`Cable end ${fitted} does not mate with ${label(port)} (${port.connector}).`);
+      else if (!gender || !endGender)
+        unknowns.push(`Connector gender at ${label(port)} is not recorded: mating is not fully checked.`);
+    } else if (cableModel?.connectorFamily && connectorFamily(port.connector) !== connectorFamily(cableModel.connectorFamily))
+      warnings.push(`${cableModel.name || "The cable"} has ${cableModel.connectorFamily} connectors; ${label(port)} is ${port.connector}.`);
+  }
   if (known(a) && known(b)) {
     if (!overlap(a, b))
       warnings.push(`Frequency ranges do not overlap: ${label(a)} ${a.fromMHz}–${a.toMHz} MHz, ${label(b)} ${b.fromMHz}–${b.toMHz} MHz.`);
@@ -533,7 +546,7 @@ export function connectionCheck(plan, from, to, { ignoreCableId = null, cableId:
   if (index.cables.some((c) => c.id !== ignoreCableId && c.from === a.id && c.to === b.id))
     warnings.push(`${nameA} and ${nameB} are already joined by another cable.`);
   const cableModel = cableModelId ? index.catalogue.cables[cableModelId] : null;
-  const compat = compatibility(plan, pa, pb, cableModel);
+  const compat = compatibility(plan, pa, pb, cableModel, index.cables.find((cable) => cable.id === ignoreCableId));
   return { errors, warnings: [...warnings, ...compat.warnings], unknowns: compat.unknowns, from: pa, to: pb };
 }
 
@@ -578,7 +591,7 @@ export function networkIssues(plan) {
       if (end?.port && !end.port.enabled)
         add("warning", `${label}: connected to a disabled port (${end.port.unitEnabled === false ? "radio unit switched off" : "port disabled"}).`, { cableId: c.id, code: "disabled" });
     if (from?.port && to?.port) {
-      const compat = compatibility(plan, from.port, to.port, index.catalogue.cables[c.cableId]);
+      const compat = compatibility(plan, from.port, to.port, index.catalogue.cables[c.cableId], c);
       compat.warnings.forEach((w) => add("warning", `${label}: ${w}`, { cableId: c.id, code: "compatibility" }));
       compat.unknowns.forEach((w) => add("unknown", `${label}: ${w}`, { cableId: c.id, code: "unknown" }));
     }
@@ -662,7 +675,7 @@ export function rfCables(plan) {
   return index.cables.map((raw) => {
     // how the route was drawn is not an RF input: its geometry is (points)
     // eslint-disable-next-line no-unused-vars
-    const { routeMode, ...c } = raw;
+    const { routeMode, fromConnector, toConnector, ...c } = raw;
     if (c.toPort == null) return c;
     const ins = (index.ports.get(c.to) || []).filter(isIn);
     if (ins.length === 1 && ins[0].id === c.toPort) {

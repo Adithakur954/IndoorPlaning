@@ -1,4 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { wifiApLabels } from "../utils/wifiApNames.js";
+import { wifiBandKey } from "../utils/bandVariants.js";
 import { boundaryAreas } from "../utils/geometry.js";
 import { buildSceneZip } from "../utils/sceneExport.js";
 import { areaConfig, areaFloorIds, buildAreas } from "../infra/prediction/areas.js";
@@ -77,6 +79,7 @@ export function useRayTracedPrediction({
   setRt,
   setHeatmap,
   heatmap,
+  editing = false,
   showOnMap, // switches the map to the prediction (not the optimiser result)
   weakBelowDbm,
 }) {
@@ -84,7 +87,6 @@ export function useRayTracedPrediction({
     device: "auto",
     resolutionM: 0.5,
     maxDepth: 5,
-    samplesPerTx: 1000000,
     ...DEFAULT_NOISE_FLOORS, // noise floor per band (20 MHz channel) for the SNR map
   });
   const [run, setRun] = useState(null);
@@ -94,6 +96,8 @@ export function useRayTracedPrediction({
   const saved = plan.savedResults?.prediction;
   const latestPlan = useRef(plan);
   latestPlan.current = plan;
+  const latestRt = useRef(rt);
+  latestRt.current = rt;
   const modelNow = useModelVersion(rt.jobId);
   const stale = Boolean(rt.result) && rt.planStamp !== stamp;
   const modelOutdated =
@@ -101,11 +105,17 @@ export function useRayTracedPrediction({
     Boolean(modelNow) &&
     rt.result.model?.modelVersion !== modelNow;
   const busy = Boolean(run?.phase);
+  const bandResults = useMemo(
+    () => Object.fromEntries(Object.entries(rt.library || {}).map(([b, e]) => [b, e.planStamp])),
+    [rt.library],
+  );
 
   const loadMaps = async (jobId, result, currentPlan) => {
     const maps = {};
+    const names = wifiApLabels(currentPlan.sources);
     for (const floor of result.floors) {
       const map = await getMap(jobId, floor.file.split("/").pop());
+      map.accessPoints = (map.accessPoints || []).map((ap) => ({ ...ap, name: names.get(ap.id) || ap.name }));
       const areas = [
         ...currentPlan.rooms.filter((r) => r.floorId === floor.floorId),
         ...boundaryAreas(currentPlan, floor.floorId),
@@ -118,43 +128,50 @@ export function useRayTracedPrediction({
     return maps;
   };
 
-  // Show the saved result when a project is opened (or clear it when the
+  // One result is kept per band (rt.library: "2.4", "5", "2.4+5" for mixed APs -> the run). Moving the APs
+  // to a band whose result is still current for the plan shows that result at once, without a new run.
+  const entryOf = (r) => ({ maps: r.maps, result: r.result, planStamp: r.planStamp, jobId: r.jobId, finishedAt: r.finishedAt, cached: r.cached, band: r.band });
+  const refOf = (e) => ({ jobId: e.jobId, finishedAt: e.finishedAt, planStamp: e.planStamp, modelVersion: e.result?.model?.modelVersion, band: e.band });
+
+  // Show the saved result(s) when a project is opened (or clear them when the
   // project has none, e.g. after opening another project).
   useEffect(() => {
     if (!saved?.jobId) {
-      if (rt.jobId) setRt({ maps: {}, active: false });
+      if (rt.jobId) setRt({ maps: {}, active: false, library: {} });
       setRestoreNote(null);
       return undefined;
     }
-    if (rt.jobId === saved.jobId) return undefined;
+    if (rt.jobId === saved.jobId || rt.library?.[saved.band]?.jobId === saved.jobId) return undefined;
     let off = false;
     (async () => {
-      try {
-        const status = await getSimulation(saved.jobId);
-        if (status.status !== "done") throw Error("no longer available");
-        const maps = await loadMaps(
-          saved.jobId,
-          status.result,
-          latestPlan.current,
+      // older projects keep one run without a band: it is the band of the APs now
+      const refs = saved.runs || { [saved.band || wifiBandKey(latestPlan.current)]: { ...saved, band: saved.band || wifiBandKey(latestPlan.current) } };
+      const library = {};
+      let failure = null;
+      for (const [band, ref] of Object.entries(refs)) {
+        try {
+          const status = await getSimulation(ref.jobId);
+          if (status.status !== "done") throw Error("no longer available");
+          const maps = await loadMaps(ref.jobId, status.result, latestPlan.current);
+          library[band] = { maps, result: status.result, planStamp: ref.planStamp, jobId: ref.jobId, finishedAt: ref.finishedAt, cached: true, band };
+        } catch (error) {
+          if (ref.jobId === saved.jobId) failure = error;
+        }
+      }
+      if (off) return;
+      // the result that fits the plan as it is now, else the latest run
+      const now = planStamp(latestPlan.current);
+      const shown = Object.values(library).find((e) => e.planStamp === now) || Object.values(library).find((e) => e.jobId === saved.jobId) || Object.values(library)[0];
+      if (shown) {
+        setRt({ ...shown, active: true, library });
+        setRestoreNote(failure ? "The latest saved prediction could not be loaded; an older band's result is shown." : null);
+      } else {
+        const error = failure || Error("no longer available");
+        setRestoreNote(
+          isMissingResult(error)
+            ? "The saved prediction is no longer available. Run it again."
+            : `Could not load the saved prediction: ${error.message}`,
         );
-        if (off) return;
-        setRt({
-          maps,
-          active: true,
-          result: status.result,
-          planStamp: saved.planStamp,
-          jobId: saved.jobId,
-          finishedAt: saved.finishedAt,
-          cached: true,
-        });
-        setRestoreNote(null);
-      } catch (error) {
-        if (!off)
-          setRestoreNote(
-            isMissingResult(error)
-              ? "The saved prediction is no longer available. Run it again."
-              : `Could not load the saved prediction: ${error.message}`,
-          );
       }
     })();
     return () => {
@@ -167,37 +184,42 @@ export function useRayTracedPrediction({
   const active = useRef(null); // { jobId, abort }
   const runPrediction = async (options = {}) => {
     const auto = options?.auto === true;
-    if (busy) return;
+    if (busy || active.current) return;
     if (!auto) showOnMap?.();
     setRun({ phase: "Building scene" });
     const stampAtStart = planStamp(plan);
+    const bandAtStart = wifiBandKey(plan);
     const token = guard.current.begin();
     const abort = new AbortController();
-    active.current = { jobId: null, abort };
-    const runFloors = areaFloorIds(plan, areaConfig(plan), plan.selectedFloorId);
+    active.current = { jobId: null, abort, auto };
+    const area = areaConfig(plan);
+    const runFloors = areaFloorIds(plan, area, plan.selectedFloorId);
+    const receiverAreas = buildAreas(plan, area, runFloors);
     const inputKey = predictionCacheKey(
-      wifiContractRequest(plan, { ...rtSettings, receiverGainDbi: Number(plan.rf?.rxGainDbi) || 0 }, { floorIds: runFloors, requestId: "key", areas: buildAreas(plan, areaConfig(plan), runFloors) }),
+      wifiContractRequest(plan, { ...rtSettings, receiverGainDbi: Number(plan.rf?.rxGainDbi) || 0 }, { floorIds: runFloors, requestId: "key", areas: receiverAreas }),
       plan,
       null,
     );
     try {
-      const { blob, warnings } = await buildSceneZip(plan, {});
+      const { blob, warnings } = await buildSceneZip(plan, { wifiReceiverAreas: receiverAreas });
+      if (!guard.current.isCurrent(token)) return;
       setRun({ phase: "Uploading scene", warnings });
       const { sceneId } = await uploadScene(blob);
+      if (!guard.current.isCurrent(token)) return;
       const job = await submitSimulation(
         sceneId,
         {
           ...rtSettings,
           receiverGainDbi: Number(plan.rf?.rxGainDbi) || 0,
-          // the floors chosen in the prediction area (all floors: not sent, as before)
-          ...(() => {
-            const ids = areaFloorIds(plan, areaConfig(plan), plan.selectedFloorId);
-            return ids ? { floorIds: ids } : {};
-          })(),
+          ...(runFloors ? { floorIds: runFloors } : {}),
         },
         fresh,
       );
-      active.current = { jobId: job.id, abort };
+      if (!guard.current.isCurrent(token)) {
+        if (!job.cached) void cancelJob(job.id).catch(() => {});
+        return;
+      }
+      active.current = { jobId: job.id, abort, auto };
       rememberRunningJob("wifi", { jobId: job.id, planStamp: stampAtStart, startedAt: new Date().toISOString() });
       const status = await waitForSimulation(job.id, {
         signal: abort.signal,
@@ -209,21 +231,20 @@ export function useRayTracedPrediction({
             jobId: job.id,
           }),
       });
-      forgetRunningJob("wifi");
       if (!guard.current.isCurrent(token)) return; // a newer run (or a cancel) took over
+      forgetRunningJob("wifi");
       const maps = await loadMaps(job.id, status.result, plan);
       if (!guard.current.isCurrent(token)) return;
       const finishedAt = new Date().toISOString();
-      setRt({
-        maps,
-        active: true,
-        result: status.result,
-        planStamp: stampAtStart,
-        jobId: job.id,
-        finishedAt,
-        cached: job.cached,
-      });
-      // the project now points at this run only; the previous one is deleted
+      const entry = { maps, result: status.result, planStamp: stampAtStart, jobId: job.id, finishedAt, cached: job.cached, band: bandAtStart };
+      // this band's result replaces only this band's earlier one; the other bands' results are kept
+      const library = { ...(latestRt.current.library || {}), [bandAtStart]: entry };
+      // the plan moved on while it ran (e.g. switched back to a band that has a current result): keep this
+      // result for its band and leave the one that fits the plan on the map
+      const nowStamp = planStamp(latestPlan.current);
+      const fits = Object.values(library).find((e) => e.planStamp === nowStamp);
+      setRt(fits && fits !== entry ? { ...latestRt.current, library } : { ...entry, active: true, library });
+      // the project points at every band's latest run; the replaced run of this band is deleted
       replaceSavedResult(
         mutate,
         "prediction",
@@ -234,8 +255,17 @@ export function useRayTracedPrediction({
           modelVersion: status.result.model?.modelVersion,
           settings: rtSettings,
           inputKey,
+          band: bandAtStart,
+          runs: Object.fromEntries(Object.entries(library).map(([b, e]) => [b, refOf(e)])),
         },
-        latestPlan.current.savedResults?.prediction?.jobId,
+        latestPlan.current.savedResults?.prediction,
+      );
+      // the run in the project's history (summaries; the replaced run's map files are deleted)
+      mutate((p) =>
+        withHistoryEntry(
+          p,
+          historyEntry({ id: job.id, network: "wifi", jobId: job.id, result: status.result, inputKey, finishedAt, settings: rtSettings, warnings }),
+        ),
       );
       // the run in the project's history (summaries; the replaced run's map files are deleted)
       mutate((p) =>
@@ -249,8 +279,8 @@ export function useRayTracedPrediction({
       if (!auto) setHeatmap(true);
       setRun({ warnings });
     } catch (error) {
-      forgetRunningJob("wifi");
       if (!guard.current.isCurrent(token)) return;
+      forgetRunningJob("wifi");
       setRun({ error: error.message });
     } finally {
       if (active.current?.abort === abort) active.current = null;
@@ -259,7 +289,7 @@ export function useRayTracedPrediction({
 
   // Cancel the running prediction: the service is asked to stop the worker
   // (it kills the worker process); polling stops and the run's result is dropped.
-  const cancelPrediction = async () => {
+  const cancelPrediction = async ({ forEdit = false } = {}) => {
     const current = active.current;
     if (!current) return;
     guard.current.invalidate();
@@ -267,10 +297,14 @@ export function useRayTracedPrediction({
     active.current = null;
     forgetRunningJob("wifi");
     if (!current.jobId) {
-      setRun({ cancelled: true, error: "Cancelled before the job was submitted." });
+      setRun(forEdit ? null : { cancelled: true, error: "Cancelled before the job was submitted." });
       return;
     }
     const r = await cancelJob(current.jobId);
+    if (forEdit && r.confirmed) {
+      setRun(null);
+      return;
+    }
     setRun({
       cancelled: true,
       error: r.confirmed
@@ -295,7 +329,9 @@ export function useRayTracedPrediction({
         if (!guard.current.isCurrent(token)) return;
         const maps = await loadMaps(pending.jobId, status.result, latestPlan.current);
         if (!guard.current.isCurrent(token)) return;
-        setRt({ maps, active: true, result: status.result, planStamp: pending.planStamp, jobId: pending.jobId, finishedAt: new Date().toISOString() });
+        const band = wifiBandKey(latestPlan.current);
+        const entry = { maps, result: status.result, planStamp: pending.planStamp, jobId: pending.jobId, finishedAt: new Date().toISOString(), band };
+        setRt({ ...entry, active: true, library: { ...(latestRt.current.library || {}), [band]: entry } });
         setRun({ warnings: ["Picked up the run that was going before the page was reloaded (not saved to the project until the next run)."] });
       })
       .catch((e) => {
@@ -319,7 +355,7 @@ export function useRayTracedPrediction({
       return { ...p, savedResults: rest };
     });
     for (const id of savedJobIds(old)) deleteJob(id).catch(() => {});
-    setRt({ maps: {}, active: false });
+    setRt({ maps: {}, active: false, library: {} });
     setHeatmap(false);
     setRun(null);
   };
@@ -347,6 +383,23 @@ export function useRayTracedPrediction({
   // (only the prediction's; the optimiser's map is not affected). It is not deleted: the next run replaces it.
   const noApsLeft = Boolean(rt.result) && !hasWifi;
   useEffect(() => {
+    if (editing) {
+      if (active.current?.auto) {
+        autoTried.current = null;
+        void cancelPrediction({ forEdit: true });
+      }
+      return undefined;
+    }
+    // a band (or plan state) that already has its result: show it, nothing to run
+    const ready = stale && Object.values(rt.library || {}).find((e) => e.planStamp === stamp);
+    if (ready) {
+      if (active.current?.auto) {
+        autoTried.current = null;
+        void cancelPrediction({ forEdit: true });
+      }
+      setRt((r) => ({ ...ready, active: true, library: r.library }));
+      return undefined;
+    }
     if (!rt.jobId || !stale || busy || !hasWifi) return undefined;
     if (autoTried.current === stamp) return undefined;
     const timer = setTimeout(() => {
@@ -354,7 +407,7 @@ export function useRayTracedPrediction({
       runPrediction({ auto: true });
     }, 1500);
     return () => clearTimeout(timer);
-  }, [stamp, stale, busy, rt.jobId, hasWifi]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [stamp, stale, busy, rt.jobId, rt.library, hasWifi, editing]); // eslint-disable-line react-hooks/exhaustive-deps
 
   return {
     rtSettings,
@@ -372,6 +425,8 @@ export function useRayTracedPrediction({
     deletePrediction,
     showPrediction,
     noApsLeft,
+    // band -> plan stamp of its kept result (for the band switch: which band shows without a run)
+    bandResults,
     heatmapOn: Boolean(heatmap),
     removeOptimizedAps,
   };

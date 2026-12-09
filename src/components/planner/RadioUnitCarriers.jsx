@@ -20,6 +20,7 @@ import {
   suggestCarriers,
 } from "../../infra/cellular/carrierMapping.js";
 import { patchRadioUnit } from "../../infra/cellular/radioUnits.js";
+import { FROM_RADIO_UNIT, linkableUnit } from "../../infra/cellular/radioUnitCarrierLink.js";
 import { dbmToWatts } from "../../infra/cellular/engine/signalFlow.js";
 
 const fieldLabel = "grid gap-1 text-ui-sm font-semibold text-text-secondary";
@@ -78,17 +79,20 @@ export default function RadioUnitCarriers({ plan, part, unit, carriers, sectors,
       </div>
       {!assignments.length && (
         <p className="m-0 text-ui-sm leading-relaxed text-muted">
-          No carrier assigned. Cabled ports of this radio unit send nothing until a carrier is assigned.
+          {linkableUnit(unit)
+            ? "No carrier assigned. Cabled ports of this radio unit send nothing until a carrier is assigned."
+            : "Set the operator, technology and band above: the carrier is then made and linked by itself (no need to add it in Network & RF)."}
         </p>
       )}
       <ul className="m-0 grid list-none gap-1 p-0" aria-label={`Carriers of ${unit.name || "radio unit"}`}>
         {assignments.map((a) => {
           const issues = assignmentIssues(plan, unit, a, { carriers, sectors, portRanges });
           const set = (fields) => save(patchCarrierAssignment(unit, a.id, fields));
+          const auto = carriers.find((c) => c.id === a.carrierId)?.source === FROM_RADIO_UNIT;
           return (
             <li key={a.id} className={`grid gap-1.5 rounded-control border p-1.5 ${a.enabled === false ? "border-border-soft bg-disabled" : "border-border-soft"}`}>
               <div className="grid grid-cols-[minmax(0,1fr)_auto_auto] items-center gap-1.5">
-                <Select aria-label="Carrier" value={a.carrierId || ""} onChange={(e) => set({ carrierId: e.target.value || null })} title={carrierName(a)}>
+                <Select aria-label="Carrier" value={a.carrierId || ""} onChange={(e) => set({ carrierId: e.target.value || null, documentedOnly: !e.target.value })} title={carrierName(a)}>
                   <option value="">Documented only (not predicted)</option>
                   {carrierOptions(a).map((c) => (
                     <option key={c.id} value={c.id}>
@@ -106,6 +110,12 @@ export default function RadioUnitCarriers({ plan, part, unit, carriers, sectors,
               </div>
               <fieldset className="m-0 flex flex-wrap gap-x-3 gap-y-1 border-0 p-0">
                 <legend className="mb-0.5 p-0 text-ui-xs font-semibold text-text-secondary">RF ports</legend>
+                {auto && (
+                  <p className="m-0 mb-1 w-full text-ui-xs text-text-secondary" data-carrier-from-unit>
+                    Made from this radio unit's operator, technology and band. Its frequency and bandwidth can be changed in
+                    Network &amp; RF.
+                  </p>
+                )}
                 {unit.ports.map((p) => (
                   <label key={p.id} className="flex items-center gap-1 text-ui-sm text-text">
                     <Checkbox

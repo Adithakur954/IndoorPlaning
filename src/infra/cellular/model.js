@@ -53,6 +53,16 @@ export const DEFAULT_SETTINGS = {
 
 export const IBWAVE_RECEIVER_PRESET = { ueAntennaGainDbi: 2.1, ueBodyLossDb: 3 };
 
+// The floors a cellular prediction covers: the project's choice
+// (cellular.settings.predictionFloorIds), keeping only floors that still exist,
+// in building order of the plan; null when every floor is predicted.
+export function predictionFloorIds(plan) {
+  const wanted = plan?.cellular?.settings?.predictionFloorIds;
+  if (!Array.isArray(wanted) || !wanted.length) return null;
+  const ids = (plan.floors || []).map((f) => f.id).filter((id) => wanted.includes(id));
+  return ids.length && ids.length < (plan.floors || []).length ? ids : null;
+}
+
 export function cellularCoverageThreshold(settings, metric) {
   if (metric === "sinr") return Number(settings.sinrTargetDb);
   return Number(settings.rsrpTargetDbm) + Math.max(0, Number(settings.rsrpMarginDb) || 0) +
@@ -212,7 +222,7 @@ export function newCarrier(technology = "NR", band = "n78") {
 }
 
 export function newSector(existing) {
-  const n = existing.length + 1;
+  const n = Math.max(0, ...existing.map((sector) => Number(/^Sector\s+(\d+)$/i.exec(sector.name?.trim())?.[1]) || 0)) + 1;
   return { id: uid(), name: `Sector ${n}` };
 }
 

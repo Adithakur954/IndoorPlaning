@@ -55,6 +55,7 @@ export function interpolateHeatmap(
   colorAt,
   pxPerM = 24,
   maxSide = 2048,
+  preserveUnknown = false,
 ) {
   if (!cells.length) return null;
   const step = cells[0].step;
@@ -71,9 +72,12 @@ export function interpolateHeatmap(
   const nx = Math.round((x1 - x0) / step) + 1,
     nz = Math.round((z1 - z0) / step) + 1;
   const grid = new Float32Array(nx * nz).fill(NaN);
-  for (const c of cells)
-    grid[Math.round((c.z - z0) / step) * nx + Math.round((c.x - x0) / step)] =
-      c.dbm;
+  const unknown = preserveUnknown ? new Uint8Array(nx * nz) : null;
+  for (const c of cells) {
+    const index = Math.round((c.z - z0) / step) * nx + Math.round((c.x - x0) / step);
+    if (unknown && c.noSignal) unknown[index] = 1;
+    else grid[index] = c.dbm;
+  }
   const x = x0 - step / 2,
     z = z0 - step / 2,
     widthM = nx * step,
@@ -131,9 +135,17 @@ export function interpolateHeatmap(
       v = grid[row1 + i1];
       w = tx * tz;
       if (v === v && w > 0) (sum += v * w), (weight += w);
+      const o = (py * width + px) * 4;
+      if (unknown) {
+        const nearest = (tz < 0.5 ? row0 : row1) + (tx < 0.5 ? i0 : i1);
+        if (unknown[nearest]) {
+          data.set([130, 143, 150, 255], o);
+          continue;
+        }
+        if (!Number.isFinite(grid[nearest])) continue;
+      }
       if (!weight) continue;
       const rgb = colour(sum / weight);
-      const o = (py * width + px) * 4;
       data[o] = rgb[0];
       data[o + 1] = rgb[1];
       data[o + 2] = rgb[2];
@@ -145,7 +157,10 @@ export function interpolateHeatmap(
 
 // Browser only: the interpolated image clipped to the room outlines.
 export function heatmapCanvas(cells, rooms, ranges, pxPerM) {
-  const image = interpolateHeatmap(cells, rangesColorFn(ranges), pxPerM);
+  return canvasFromHeatmap(interpolateHeatmap(cells, rangesColorFn(ranges), pxPerM), rooms);
+}
+
+export function canvasFromHeatmap(image, rooms, { blur = true } = {}) {
   if (!image) return null;
   const source = document.createElement("canvas");
   source.width = image.width;
@@ -181,7 +196,7 @@ export function heatmapCanvas(cells, rooms, ranges, pxPerM) {
   }
   ctx.clip();
   ctx.imageSmoothingEnabled = true;
-  ctx.filter = `blur(${Math.round(image.width / image.widthM / 6)}px)`;
+  if (blur) ctx.filter = `blur(${Math.round(image.width / image.widthM / 6)}px)`;
   ctx.drawImage(source, 0, 0);
   return {
     canvas,

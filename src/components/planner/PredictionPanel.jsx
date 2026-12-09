@@ -13,6 +13,7 @@ import { predictionCacheKey, resultStatus } from "../../infra/prediction/jobs.js
 import { calibrationRequest, logsFromTable, measurementsFromLogs, parseMeasurementFile, predictedVsMeasured } from "../../infra/prediction/measurements.js";
 import { throughputAvailability } from "../../infra/prediction/capacityBridge.js";
 import { downloadBlob } from "../../utils/sceneExport.js";
+import RunBlockers from "./RunBlockers.jsx";
 
 const open = (v) =>
   v === null || v === undefined || !Number.isFinite(Number(v));
@@ -137,7 +138,6 @@ export default function PredictionPanel({
         {[
           ["resolutionM", "Resolution (m)"],
           ["maxDepth", "Ray depth"],
-          ["samplesPerTx", "Samples per AP"],
         ].map(([key, label]) => (
           <Field
             key={key}
@@ -148,6 +148,7 @@ export default function PredictionPanel({
           />
         ))}
       </div>
+      <p className="hint">Wi-Fi chooses the ray count from the receiver grid, adds passes, and checks unresolved cells at their receiver positions.</p>
       <NoiseSettings settings={rtSettings} setSettings={setRtSettings} />
       {mutate && (
         <PredictionWorkspace
@@ -171,6 +172,7 @@ export default function PredictionPanel({
       >
         {busy ? `${run.phase}…` : "Run prediction"}
       </button>
+      {!busy && <RunBlockers report={report} mutate={mutate} />}
       {busy && prediction.cancelPrediction && (
         <button type="button" onClick={prediction.cancelPrediction}>
           Cancel run
@@ -271,7 +273,7 @@ export default function PredictionPanel({
         <details className="inspector-section prediction-measurements">
           <summary>Measurements and calibration ({measurements.length} on this floor)</summary>
           <label className="file-button">
-            Import measurements (CSV or Excel: x, z in plan metres, floor, RSSI / RSRP / SINR …)
+            Import measurements (CSV or Excel: x, z in plan metres, floor, RSSI / SNR …)
             <input type="file" accept=".csv,.txt,.xlsx" onChange={(e) => importMeasurements(e.target.files?.[0])} />
           </label>
           {importNote && <small className="hint">{importNote}</small>}
@@ -310,6 +312,13 @@ export default function PredictionPanel({
           </small>
         </details>
       )}
+      {(rt.result?.floors || []).filter((entry) => entry.floorId === statsFloor && entry.sampling).map((entry) => (
+        <p className="panel-note" key={entry.file}>
+          {entry.frequencyMHz} MHz ? {entry.sampling.samplesPerAp.toLocaleString()} rays per AP
+          {entry.sampling.pointChecks > 0 ? " ? " + entry.sampling.pointChecks.toLocaleString() + " point checks" : ""}
+          {" ? "}{entry.sampling.unresolvedCells.toLocaleString()} of {entry.sampling.receiverCells.toLocaleString()} cells unresolved
+        </p>
+      ))}
       {floorStats && (
         <details className="inspector-section prediction-stats">
           <summary>Statistics of this floor (simulated samples)</summary>

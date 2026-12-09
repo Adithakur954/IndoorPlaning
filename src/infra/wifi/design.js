@@ -77,6 +77,17 @@ export const permanentLinkLengthM = (horizontalM, verticalM, rules) =>
 
 // racks:  [{ id, name?, floorId, x, z, maxAps? }]
 // risers: [{ id, name?, x, z, floorIds? }]   a vertical shaft at x, z
+export function physicalWifiAps(sources, routeEdits = {}) {
+  const devices = new Map();
+  for (const source of sources || []) {
+    if (source.kind !== "wifi") continue;
+    const key = source.deviceId || source.id;
+    const previous = devices.get(key);
+    if (!previous || (routeEdits[source.id] && !routeEdits[previous.id])) devices.set(key, source);
+  }
+  return [...devices.values()];
+}
+
 export function designWifiCabling({
   plan,
   racks = [],
@@ -99,7 +110,8 @@ export function designWifiCabling({
   const floors = plan.floors || [];
   const floorById = new Map(floors.map((f) => [f.id, f]));
   const elevationOf = (id) => Number(floorById.get(id)?.elevation) || 0;
-  const aps = (plan.sources || []).filter((s) => s.kind === "wifi" && floorById.has(s.floorId));
+  const edits = withDefaults(pathway).routeEdits;
+  const aps = physicalWifiAps((plan.sources || []).filter((s) => floorById.has(s.floorId)), edits);
   const apPartOf = (ap) => {
     const part = catalogue.accessPoints[ap.apPartId || rules.apPartId];
     if (!part)
@@ -284,7 +296,6 @@ export function designWifiCabling({
     pick.permanentLinkM = linkOf(pick);
     pick.slackM = pick.permanentLinkM - (pick.horizontalM + pick.verticalM + pick.fixedM);
   };
-  const edits = withDefaults(pathway).routeEdits;
   for (const ap of aps) {
     const edit = edits[ap.id];
     const pick = chosen.get(ap.id);

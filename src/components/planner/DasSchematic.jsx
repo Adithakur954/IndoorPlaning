@@ -46,9 +46,11 @@ import {
   withDesignPlanVisibility,
   withSchematicPosition,
   cleanDesignPlan,
+  designPlanNotices,
 } from "../../infra/cellular/designPlanView.js";
 import { placementStatus, reassignFloor } from "../../infra/cellular/floorReassignment.js";
 import { downstreamOf } from "../../infra/cellular/designPlanView.js";
+import { canInsertBefore, insertBefore } from "../../infra/cellular/insertPart.js";
 import { DesignPlanFilters, DropIndicator } from "./DesignPlanControls.jsx";
 import { CursorButton } from "./WorkspaceFooter.jsx";
 import { drawingShortcut } from "../../utils/drawingShortcuts.js";
@@ -123,9 +125,25 @@ const typeName = (s) => (s.kind === "cellular" ? "Antenna" : DAS_TYPES[s.dasType
 const byTypeThenName = (a, b) =>
   (TYPE_ORDER[itemType(a)] ?? 9) - (TYPE_ORDER[itemType(b)] ?? 9) || String(a.name).localeCompare(String(b.name), undefined, { numeric: true });
 
-// The route of a cable between two boxes: out of the right side of the first,
-// into the left side of the second (round the back when the second is to the left).
-function edgePath(a, b, { lane, outputIndex, outputCount }) {
+// Where a riser run leaves and enters a box: under its symbol, clear of the
+// power figure printed under the middle of the box.
+const RISER_X = 24;
+
+// The route of a cable between two boxes. A riser run to a floor below leaves
+// the bottom of the first box and drops into the top of the second (a short
+// step across first when the second is in another column). Any other cable
+// leaves the right side of the first and enters the left side of the second
+// (round the back when the second is to the left).
+function edgePath(a, b, { lane, outputIndex, outputCount, down, downIndex = 0 }, fromHeight = NODE_H) {
+  if (down) {
+    const x1 = Math.min(a.x + RISER_X + downIndex * 14, a.x + NODE_W - 8);
+    const y1 = a.y + fromHeight;
+    const x2 = b.x + RISER_X;
+    const straight = Math.abs(x2 - x1) < 1;
+    const d = straight ? `M${x1},${y1} V${b.y}` : `M${x1},${y1} V${y1 + 10 + downIndex * 4} H${x2} V${b.y}`;
+    // the port and length beside the drop, below the power figure under the box
+    return { d, x1, y1, right: Math.max(x1, x2) + 60, label: { x: (straight ? x1 : x2) + 5, y: y1 + 28 + downIndex * 4 } };
+  }
   const x1 = a.x + NODE_W;
   const y1 = a.y + NODE_H * (outputIndex + 1) / (outputCount + 1);
   const x2 = b.x;
@@ -307,8 +325,58 @@ export function ImportDialog({ plan, shown, shownCables, catalogue, budget, star
   );
 }
 
+const DEFAULT_INSPECTOR_WIDTH = 340;
+const INSPECTOR_WIDTH_KEY = "planner.designInspectorWidth";
+
+function DesignInspectorDivider({ setWidth }) {
+  const drag = useRef(null);
+  const widthOf = (handle) => handle.nextElementSibling.getBoundingClientRect().width;
+  const resize = (handle, value) => {
+    const max = Math.min(760, Math.floor(handle.parentElement.clientWidth * 0.65));
+    setWidth(Math.round(Math.max(Math.min(220, max), Math.min(max, value))));
+  };
+  return (
+    <div className="panel-resizer das-inspector-resizer" role="separator" aria-orientation="vertical"
+      tabIndex={0} aria-label="Resize Design Plan properties"
+      title="Drag to resize or double-click to reset"
+      onPointerDown={(e) => {
+        if (e.button !== 0) return;
+        const handle = e.currentTarget;
+        handle.setPointerCapture(e.pointerId);
+        drag.current = { x: e.clientX, width: widthOf(handle) };
+      }}
+      onPointerMove={(e) => {
+        if (drag.current) resize(e.currentTarget, drag.current.width + drag.current.x - e.clientX);
+      }}
+      onLostPointerCapture={() => { drag.current = null; }}
+      onDoubleClick={() => setWidth(DEFAULT_INSPECTOR_WIDTH)}
+      onKeyDown={(e) => {
+        if (e.key === "Home") setWidth(DEFAULT_INSPECTOR_WIDTH);
+        else if (e.key === "ArrowLeft" || e.key === "ArrowRight")
+          resize(e.currentTarget, widthOf(e.currentTarget) + (e.key === "ArrowLeft" ? 24 : -24));
+        else return;
+        e.preventDefault();
+      }}
+    />
+  );
+}
+
 export default function DasSchematic({ plan, mutate, uid, carrier, budget, onOpenFloor, setMessage, onExportReports, projectName = "Indoor Planner" }) {
+  const [inspectorWidth, setInspectorWidth] = useState(() => {
+    try {
+      const saved = Number(localStorage.getItem(INSPECTOR_WIDTH_KEY));
+      return saved > 0 && saved <= 760 ? saved : DEFAULT_INSPECTOR_WIDTH;
+    } catch {
+      return DEFAULT_INSPECTOR_WIDTH;
+    }
+  });
+  useEffect(() => {
+    try { localStorage.setItem(INSPECTOR_WIDTH_KEY, String(inspectorWidth)); }
+    catch { /* storage unavailable */ }
+  }, [inspectorWidth]);
   const [addFloorId, setAddFloorId] = useState(plan.selectedFloorId || plan.floors[0]?.id);
+  // where the next added part goes: the spot last clicked on a floor's band ({ floorId, x, y } in drawing units)
+  const [addPlace, setAddPlace] = useState(null);
   const [chosenOptions, setOptions] = useState({});
   const [connect, setConnect] = useState(false);
   // connecting: the first end ({ componentId, port }) and the component whose port is being chosen
@@ -393,6 +461,7 @@ export default function DasSchematic({ plan, mutate, uid, carrier, budget, onOpe
   };
   const showAll = () => mutate((p) => withDesignPlanVisibility(p, { showAll: true }));
   const powers = budget;
+  const notices = designPlanNotices(budget);
   const floorName = (id) => plan.floors.find((f) => f.id === id)?.name || "?";
   const addTo = plan.floors.some((f) => f.id === addFloorId) ? addFloorId : plan.floors[0]?.id;
 
@@ -478,9 +547,34 @@ export default function DasSchematic({ plan, mutate, uid, carrier, budget, onOpe
   const autoArrange = () => {
     if (!Object.keys(plan.designPlan?.pos || {}).length) return;
     mutate((p) => ({ ...p, designPlan: { ...(p.designPlan || {}), pos: {} } }));
-    setMessage?.("Design plan arranged by floor again (floors and floor plan positions unchanged). Undo puts the parts back where you dragged them.");
+    setMessage?.("Design plan arranged as a riser: each run to a lower floor straight down, each floor's branch to the right (floors and floor plan positions unchanged). Undo puts the parts back where you dragged them.");
   };
 
+  // a click on an empty spot of a floor's band: the next part is added there, on that floor
+  const chooseAddPlace = (e, band) => {
+    if (connect) return;
+    const box = schematicSvgRef.current?.getBoundingClientRect();
+    if (!box) return;
+    const x = e.clientX - box.left;
+    const y = e.clientY - box.top;
+    setAddFloorId(band.floor.id);
+    setAddPlace({ floorId: band.floor.id, x: Math.max(LABEL_W + 10, x - NODE_W / 2), y: y - NODE_H / 2 });
+    setSelected(null);
+  };
+  // a splitter / coupler / combiner put in front of the selected part: the feed
+  // moves to the new part and the chain after it moves one step on
+  const [insertChoice, setInsertChoice] = useState("");
+  const insertPartBefore = (targetId) => {
+    const [dasType, partId] = (insertChoice || `splitter:${options.splitter}`).split(":");
+    const r = insertBefore(plan, targetId, { dasType, partId }, { part: uid(), cable: uid() });
+    if (r.problem) {
+      setMessage?.(r.problem);
+      return;
+    }
+    mutate(() => r.plan);
+    setSelected({ type: "part", id: r.part.id });
+    setMessage?.(`${r.part.name} inserted before ${nameOf(targetId)}${r.feedId ? ": the cable that fed it now feeds " + r.part.name : ""}. ${nameOf(targetId)} and the parts after it moved on.`);
+  };
   const addPart = (dasType) => {
     if (!addTo) return;
     const at = floorCentre(plan, addTo);
@@ -489,7 +583,13 @@ export default function DasSchematic({ plan, mutate, uid, carrier, budget, onOpe
     const part = newDasPart(plan, dasType, addTo, { x: at.x + (n % 5) * 1.5, z: at.z + Math.floor(n / 5) * 1.5 }, uid(), {
       partId: options[dasType],
     });
-    mutate((p) => ({ ...p, sources: [...p.sources, part] }));
+    const place = addPlace?.floorId === addTo ? schematicDrop(bands, part, addPlace.x, addPlace.y) : null;
+    mutate((p) => {
+      const next = { ...p, sources: [...p.sources, part] };
+      return place?.floorId === addTo ? withSchematicPosition(next, part.id, place) : next;
+    });
+    // the next one goes beside it
+    if (place) setAddPlace((a) => (a ? { ...a, x: a.x + NODE_W + 40 } : a));
     setSelected({ type: "part", id: part.id });
     setMessage?.(`${part.name} added to ${floorName(addTo)}. Move it to its place on the floor plan when ready.`);
   };
@@ -502,10 +602,15 @@ export default function DasSchematic({ plan, mutate, uid, carrier, budget, onOpe
     setPick(null);
   };
   const connectKeys = useRef();
-  connectKeys.current = { connect, leaveConnect };
+  connectKeys.current = { connect, leaveConnect, addPlace };
   useEffect(() => {
     const onKey = (e) => {
       const action = drawingShortcut(e, {});
+      // Escape also removes the "Next part goes here" marker
+      if (!connectKeys.current.connect && action === "cancel" && connectKeys.current.addPlace) {
+        setAddPlace(null);
+        return;
+      }
       if (!connectKeys.current.connect || (action !== "select" && action !== "cancel")) return;
       e.preventDefault();
       connectKeys.current.leaveConnect();
@@ -532,7 +637,10 @@ export default function DasSchematic({ plan, mutate, uid, carrier, budget, onOpe
       return;
     }
     const c = built.cable;
-    mutate((p) => withCable(p, c));
+    // the part fed by the new cable takes its place in the riser layout (straight
+    // under a part on a floor above, to the right on the same floor); drag it
+    // afterwards to put it anywhere else
+    mutate((p) => withSchematicPosition(withCable(p, c), c.to, null));
     setSelected({ type: "cable", id: c.id });
     if (built.check.warnings.length) setMessage?.(`Cable added. Check: ${built.check.warnings.slice(0, 2).join(" ")}`);
   };
@@ -620,6 +728,12 @@ export default function DasSchematic({ plan, mutate, uid, carrier, budget, onOpe
   };
 
   const part = selected?.type === "part" ? plan.sources.find((s) => s.id === selected.id) : null;
+  // a selected part's floor is where the next part goes (beside it, not on the floor last opened)
+  useEffect(() => {
+    if (!part?.floorId) return;
+    setAddFloorId(part.floorId);
+    setAddPlace(null);
+  }, [part?.id, part?.floorId]);
   const cable = selected?.type === "cable" ? cellularOf(plan).cables.find((c) => c.id === selected.id) : null;
   const nameOf = (id) => plan.sources.find((s) => s.id === id)?.name || "?";
   const powerAt = (s) => (s.kind === "cellular" ? powers?.antennas[s.id]?.powerDbm : powers?.nodeInputDbm[s.id]);
@@ -659,7 +773,7 @@ export default function DasSchematic({ plan, mutate, uid, carrier, budget, onOpe
   const lanes = schematicWireLanes(edges, positions, itemsById);
   const drawings = edges.map((c) => {
     const lane = lanes.get(c.id);
-    const path = edgePath(positions.get(c.from), positions.get(c.to), lane);
+    const path = edgePath(positions.get(c.from), positions.get(c.to), lane, nodeHeight(itemsById.get(c.from)));
     const fedBy = cableFeeds.get(c.id);
     const on = selected?.type === "cable" && selected.id === c.id;
     const emphasized = on || Boolean(rf ? rf.cableIds.has(c.id) : activeFeed ? fedBy?.has(activeFeed) : trace?.wireIds.has(c.id));
@@ -679,7 +793,7 @@ export default function DasSchematic({ plan, mutate, uid, carrier, budget, onOpe
       <div className="das-schematic-toolbar">
         <label>
           Add to
-          <select value={addTo || ""} onChange={(e) => setAddFloorId(e.target.value)}>
+          <select value={addTo || ""} onChange={(e) => { setAddFloorId(e.target.value); setAddPlace(null); }} aria-label="Add to floor" data-add-floor={addTo || ""}>
             {plan.floors.map((f) => (
               <option key={f.id} value={f.id}>
                 {f.name}
@@ -748,7 +862,7 @@ export default function DasSchematic({ plan, mutate, uid, carrier, budget, onOpe
               : "Click the first end"
             : "Connect"}
         </button>
-        <button type="button" onClick={autoArrange} disabled={!hasDragged} title="Put every part back in its floor band (the floor plans are not changed)">
+        <button type="button" onClick={autoArrange} disabled={!hasDragged} title="Lay the Design plan out as a riser: runs to lower floors straight down, each floor's branch to the right (the floor plans are not changed)">
           ▦ Auto arrange
         </button>
         {onExportReports && <button type="button" onClick={onExportReports}>Export reports</button>}
@@ -831,7 +945,7 @@ export default function DasSchematic({ plan, mutate, uid, carrier, budget, onOpe
         </div>
       )}
 
-      <div className="das-schematic-body">
+      <div className="das-schematic-body" style={{ "--das-inspector-width": `${inspectorWidth}px` }}>
         <div
           className="das-schematic-canvas"
           role="region"
@@ -841,16 +955,22 @@ export default function DasSchematic({ plan, mutate, uid, carrier, budget, onOpe
             if (!connect) focusFeed(null);
           }}
         >
-          <svg ref={schematicSvgRef} width={width} height={fullHeight} role="img" aria-label="DAS schematic" className={drag?.moved ? "dragging" : ""}>
+          <svg ref={schematicSvgRef} width={width} height={fullHeight} style={{ minWidth: "100%" }} role="img" aria-label="DAS schematic" className={drag?.moved ? "dragging" : ""}>
             {bands.map((b, i) => (
               <g key={b.floor.id}>
-                <rect x={0} y={b.y} width={width} height={b.h} fill={i % 2 ? "#f7faf9" : "#fff"} />
+                <rect x={0} y={b.y} width="100%" height={b.h} fill={i % 2 ? "#f7faf9" : "#fff"} data-band={b.floor.id}
+                  onClick={(e) => chooseAddPlace(e, b)}>
+                  <title>{`Click to add the next part on ${b.floor.name}`}</title>
+                </rect>
+                {addTo === b.floor.id && (
+                  <rect x={1} y={b.y + 1} width={LABEL_W - 2} height={b.h - 2} pointerEvents="none" className="fill-success-soft" opacity={0.6} />
+                )}
                 {dragBand?.floor.id === b.floor.id && (
                   <rect x={1} y={b.y + 1} width={width - 2} height={b.h - 2} rx={4} pointerEvents="none"
                     className={dragBand.floor.id === dragItem.floorId ? "fill-success-soft stroke-success" : "fill-warning-soft stroke-warning"}
                     strokeWidth={2} strokeDasharray={dragBand.floor.id === dragItem.floorId ? undefined : "8 4"} />
                 )}
-                <line x1={0} x2={width} y1={b.y + b.h} y2={b.y + b.h} stroke="#dce7e2" />
+                <line x1={0} x2="100%" y1={b.y + b.h} y2={b.y + b.h} stroke="#dce7e2" />
                 <text x={14} y={b.y + 26} className="das-band-name">
                   {b.floor.name}
                 </text>
@@ -860,7 +980,31 @@ export default function DasSchematic({ plan, mutate, uid, carrier, budget, onOpe
                 <line x1={LABEL_W} x2={LABEL_W} y1={b.y} y2={b.y + b.h} stroke="#e6eeeb" />
               </g>
             ))}
-            {drawings.map(({ c, lane, path: { d, x1, y1 }, fedBy, on, emphasized, rfLabel }) => {
+            {addPlace && addPlace.floorId === addTo && !connect && (
+              // right-click, the × or Escape removes the marker (parts are then added the usual way)
+              <g data-add-place={addPlace.floorId}
+                onContextMenu={(e) => {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  setAddPlace(null);
+                }}
+                onClick={(e) => e.stopPropagation()}>
+                <title>Next part goes here. Right-click, × or Esc removes this marker.</title>
+                <rect x={addPlace.x} y={addPlace.y} width={NODE_W} height={NODE_H} rx={7} fill="#fff" fillOpacity={0.01} className="stroke-success" strokeWidth={1.5} strokeDasharray="6 4" />
+                <text x={addPlace.x + NODE_W / 2} y={addPlace.y + NODE_H / 2 + 4} textAnchor="middle" className="das-band-sub" pointerEvents="none">
+                  Next part goes here
+                </text>
+                <g role="button" aria-label="Remove the next part marker" data-add-place-remove className="cursor-pointer"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setAddPlace(null);
+                  }}>
+                  <circle cx={addPlace.x + NODE_W - 9} cy={addPlace.y + 9} r={7} fill="#fff" className="stroke-success" strokeWidth={1.2} />
+                  <text x={addPlace.x + NODE_W - 9} y={addPlace.y + 12.5} textAnchor="middle" className="fill-success text-[11px] font-bold" pointerEvents="none">×</text>
+                </g>
+              </g>
+            )}
+            {drawings.map(({ c, lane, path: { d, x1, y1, label: at }, fedBy, on, emphasized, rfLabel }) => {
               const label = cablePortLabel(plan, c);
               const dim = (rf || activeFeed || trace) && !emphasized;
               const color = singleFeed(fedBy)?.color ?? TYPE_COLOR.cable;
@@ -883,14 +1027,14 @@ export default function DasSchematic({ plan, mutate, uid, carrier, budget, onOpe
                   <path d={d} fill="none" stroke={color} strokeWidth={strokeWidth} strokeDasharray={lane.cross ? "7 4" : undefined} pointerEvents="none" />
                   {/* Keep labels for single runs and expose crowded outputs on hover or selection. */}
                   {(lane.outputCount === 1 || on) && label && label !== "Out" && (
-                    <text x={x1 + 5} y={y1 - 5} className="das-edge-port">
+                    <text x={at ? at.x : x1 + 5} y={at ? at.y : y1 - 5} className="das-edge-port">
                       {label}
                     </text>
                   )}
                   {rfLabel ? (
-                    <text x={x1 + 5} y={y1 + 13} className="das-edge-len">{rfLabel}</text>
+                    <text x={at ? at.x : x1 + 5} y={at ? at.y + 13 : y1 + 13} className="das-edge-len">{rfLabel}</text>
                   ) : (lane.outputCount === 1 || on) && (
-                    <text x={x1 + 5} y={y1 + 13} className="das-edge-len">{length}</text>
+                    <text x={at ? at.x : x1 + 5} y={at ? at.y + 13 : y1 + 13} className="das-edge-len">{length}</text>
                   )}
                 </g>
               );
@@ -975,6 +1119,7 @@ export default function DasSchematic({ plan, mutate, uid, carrier, budget, onOpe
           )}
         </div>
 
+        {((connect && pick) || part || cable) && <DesignInspectorDivider setWidth={setInspectorWidth} />}
         {connect && pick && (
           <aside className="das-schematic-inspector" aria-label="Choose a port">
             <h4>{nameOf(pick.componentId)}</h4>
@@ -1066,6 +1211,28 @@ export default function DasSchematic({ plan, mutate, uid, carrier, budget, onOpe
                   }}
                   onLocate={(id) => setSelected({ type: "part", id })}
                 />
+                {canInsertBefore(part) && (
+                  <div className="das-insert-before">
+                    <label>
+                      Insert before {part.name}
+                      <select value={insertChoice || `splitter:${options.splitter}`} onChange={(e) => setInsertChoice(e.target.value)} aria-label={`Part to insert before ${part.name}`}>
+                        {["splitter", "coupler", "combiner"].map((t) => (
+                          <optgroup key={t} label={DAS_TYPES[t].label}>
+                            {dasEquipmentOptions(plan, t).map((c) => (
+                              <option key={c.id} value={`${t}:${c.id}`}>
+                                {c.model || c.name}
+                              </option>
+                            ))}
+                          </optgroup>
+                        ))}
+                      </select>
+                    </label>
+                    <button type="button" data-insert-before onClick={() => insertPartBefore(part.id)}
+                      title={`Put the chosen part in front of ${part.name}: the cable that feeds ${part.name} goes to the new part, the new part feeds ${part.name}, and the chain moves on`}>
+                      Insert
+                    </button>
+                  </div>
+                )}
                 <div className="das-inspector-actions">
                   <button type="button" onClick={() => onOpenFloor?.(part.floorId, part.id)}>
                     Show on floor
@@ -1094,15 +1261,39 @@ export default function DasSchematic({ plan, mutate, uid, carrier, budget, onOpe
                     ))}
                   </select>
                 </label>
-                <label>
-                  Extra length, m
-                  <input type="number" min={0} value={cable.extraM ?? 0} onChange={(e) => updateCable(cable.id, { extraM: Number(e.target.value) || 0 })} />
-                </label>
+                {(() => {
+                  const specified = Number.isFinite(cable.specifiedLengthM) && cable.specifiedLengthM >= 0;
+                  const auto = budget?.cables[cable.id]?.lengthM;
+                  return (
+                    <>
+                      <label>
+                        Specified length, m
+                        <input type="number" min={0} step="0.1" data-specified-length
+                          placeholder={!specified && Number.isFinite(auto) ? `Auto · ${auto.toFixed(1)}` : ""}
+                          value={specified ? cable.specifiedLengthM : ""}
+                          onChange={(e) => updateCable(cable.id, { specifiedLengthM: e.target.value.trim() === "" ? null : Math.max(0, Number(e.target.value) || 0) })} />
+                      </label>
+                      {!specified && (
+                        <label>
+                          Extra length, m
+                          <input type="number" min={0} value={cable.extraM ?? 0} onChange={(e) => updateCable(cable.id, { extraM: Number(e.target.value) || 0 })} />
+                        </label>
+                      )}
+                    </>
+                  );
+                })()}
                 <label>
                   Connectors
                   <input type="number" min={0} value={cable.connectors ?? 2} onChange={(e) => updateCable(cable.id, { connectors: Number(e.target.value) || 0 })} />
                 </label>
-                <p className="das-inspector-note">Length {cableMetres(budget?.cables[cable.id])}{budget?.cables[cable.id]?.estimated ? " · estimated route height" : ""}</p>
+                <p className="das-inspector-note" data-cable-length>
+                  Length {cableMetres(budget?.cables[cable.id])}
+                  {Number.isFinite(cable.specifiedLengthM) && cable.specifiedLengthM >= 0
+                    ? " · specified length"
+                    : budget?.cables[cable.id]?.estimated
+                    ? " · estimated from where the parts stand on the floor plan; type the installed length above, or place both parts on the floor plan"
+                    : " · along the route on the floor plan"}
+                </p>
                 {carrier &&
                   (() => {
                     const l = budget?.cables[cable.id];
@@ -1134,13 +1325,14 @@ export default function DasSchematic({ plan, mutate, uid, carrier, budget, onOpe
           onClose={() => setImportOpen(false)}
         />
       )}
-      {powers && (powers.errors.length > 0 || powers.warnings.length > 0) && (
+      {notices.problems.length > 0 && (
         <div className="das-schematic-warnings">
-          {[...powers.errors, ...powers.warnings].slice(0, 4).map((w, i) => (
+          {notices.problems.slice(0, 4).map((w, i) => (
             <span key={i}>{w}</span>
           ))}
         </div>
       )}
+      {notices.info && <div className="das-schematic-info">{notices.info}</div>}
     </div>
   );
 }

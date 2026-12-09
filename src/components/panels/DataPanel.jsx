@@ -2,8 +2,8 @@ import React from "react";
 import Field from "../ui/Field.jsx";
 import { INDOOR_LOG_KPIS } from "../../utils/indoorLogKpis.js";
 import { num } from "../../utils/number.js";
+import WifiThresholdBands from "../planner/WifiThresholdBands.jsx";
 import LogManager from "../planner/LogManager.jsx";
-import FloorplanImport from "../planner/FloorplanImport.jsx";
 import { formatArea, useMeasurementUnit } from "../../utils/measurementUnits.jsx";
 import { rsrpLogCarrier } from "../../utils/logOverlay.js";
 import { carrierLabel } from "../../infra/cellular/bands.js";
@@ -14,9 +14,7 @@ export default function DataPanel({
   onFloorplanFinished,
   importBuilding,
   template,
-  imageWidth,
-  setImageWidth,
-  importImage,
+  openFloorBatch,
   plan,
   floorId,
   busy,
@@ -59,18 +57,7 @@ export default function DataPanel({
   const unit = useMeasurementUnit();
   return (
     <div className="panel-grid">
-      <FloorplanImport
-        workspace={workspace}
-        onBusyChange={onFloorplanBusy}
-        onFinished={onFloorplanFinished}
-        plan={plan}
-        floorId={floorId}
-        mutate={mutate}
-        setMessage={setMessage}
-        setTab={setTab}
-        hideImage={() => setHiddenLayers?.((l) => (l.includes("image") ? l : [...l, "image"]))}
-        showImage={() => setHiddenLayers?.((l) => l.filter((x) => x !== "image"))}
-      />
+      <MultiFloorEntry openFloorBatch={openFloorBatch} />
       <section className="panel">
         <h2>Building plans</h2>
         <p>
@@ -86,27 +73,6 @@ export default function DataPanel({
           />
         </label>
         <button onClick={template}>Download example template</button>
-        <hr />
-        <h3>Simple room scan (rectangles only)</h3>
-        <p>
-          Upload a floor-plan image. The quick scan finds enclosed rooms only;
-          check the result before applying it.
-        </p>
-        <Field
-          label="Image width (m)"
-          type="number"
-          min={0.1}
-          value={imageWidth}
-          onChange={setImageWidth}
-        />
-        <label className="upload">
-          ⇪ Upload image and quick scan
-          <input
-            type="file"
-            accept="image/png,image/jpeg,image/webp"
-            onChange={(e) => importImage(e.target.files[0])}
-          />
-        </label>
         {draftRooms && draftFloorId === floorId && (
           <div className="review">
             <h4>
@@ -270,6 +236,10 @@ export default function DataPanel({
         {metric === "rsrp" && (
           <RsrpLegendSource plan={plan} mutate={mutate} />
         )}
+        {workspace === "wifi" ? (
+          <WifiThresholdBands key={metric} plan={plan} mutate={mutate} ranges={metricRanges} metric={metric} />
+        ) : (
+          <>
         {metricRanges.map((r, i) => (
           <div className="threshold" key={i}>
             <input
@@ -383,6 +353,8 @@ export default function DataPanel({
         >
           + Add row
         </button>
+          </>
+        )}
         <LogManager
           plan={plan}
           mutate={mutate}
@@ -438,5 +410,48 @@ function RsrpLegendSource({ plan, mutate }) {
         </>
       )}
     </small>
+  );
+}
+
+// Several floor drawings at once: chosen or dropped here, configured in the multi-floor import dialog.
+function MultiFloorEntry({ openFloorBatch }) {
+  const [over, setOver] = React.useState(false);
+  if (!openFloorBatch) return null;
+  return (
+    <section
+      className={`panel grid gap-2 border-2 border-dashed ${over ? "border-primary bg-success-soft" : "border-border"}`}
+      onDragOver={(e) => {
+        e.preventDefault();
+        setOver(true);
+      }}
+      onDragLeave={() => setOver(false)}
+      onDrop={(e) => {
+        e.preventDefault();
+        setOver(false);
+        if (e.dataTransfer.files.length) openFloorBatch(e.dataTransfer.files);
+      }}
+      data-multi-floor-entry
+    >
+      <h2>Import floor drawings</h2>
+      <p className="m-0 text-ui-sm text-text-secondary">
+        Choose one drawing or several PDF pages. Select the destination, set dimensions and review, then confirm the import.
+      </p>
+      <label className="upload">
+        ⇪ Import floor drawings (PNG / JPG / PDF)
+        <input
+          type="file"
+          multiple
+          accept="image/png,image/jpeg,application/pdf,.pdf"
+          aria-label="Floor drawings"
+          onChange={(e) => {
+            if (e.target.files.length) openFloorBatch(e.target.files);
+            e.target.value = "";
+          }}
+        />
+      </label>
+      <button type="button" className="justify-self-start" onClick={() => openFloorBatch([])}>
+        Open the multi-floor import…
+      </button>
+    </section>
   );
 }

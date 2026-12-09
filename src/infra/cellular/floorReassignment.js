@@ -14,10 +14,28 @@
 //     is reported for review (placementStatus / cableRouteReview), never
 //     moved or rerouted silently.
 
-import { inside, boundaryAreas } from "../../utils/geometry.js";
+import { inside, boundaryAreas, pointsOf } from "../../utils/geometry.js";
 import { floorStack } from "../../utils/buildingCoords.js";
 import { cellularOf } from "./model.js";
 import { isDasItem, withSchematicPosition } from "./designPlanView.js";
+
+// Equipment is mounted on walls and in shafts: a part on a room's wall line, or this
+// close to it, is on the floor. Further out it needs placing.
+export const PLACEMENT_TOLERANCE_M = 0.3;
+
+const segmentDistance = (x, z, a, b) => {
+  const dx = b.x - a.x;
+  const dz = b.z - a.z;
+  const len2 = dx * dx + dz * dz;
+  const t = len2 ? Math.max(0, Math.min(1, ((x - a.x) * dx + (z - a.z) * dz) / len2)) : 0;
+  return Math.hypot(x - (a.x + dx * t), z - (a.z + dz * t));
+};
+// inside the area, or within the tolerance of its outline
+const onArea = (x, z, r) => {
+  if (inside(x, z, r)) return true;
+  const pts = pointsOf(r);
+  return pts.some((a, i) => segmentDistance(x, z, a, pts[(i + 1) % pts.length]) <= PLACEMENT_TOLERANCE_M);
+};
 
 const num = (v) => (v === "" || v == null ? NaN : Number(v));
 const floorName = (plan, id) => plan.floors?.find((f) => f.id === id)?.name || "that floor";
@@ -37,7 +55,7 @@ export function placementStatus(plan, item, floorId = item?.floorId) {
   if (areas.length) {
     const ok = areas.some((r) => {
       try {
-        return inside(x, z, r);
+        return onArea(x, z, r);
       } catch {
         return false;
       }
@@ -80,7 +98,8 @@ export function cableRouteReview(plan, cable) {
 }
 
 /**
- * Move an item to another floor. Returns { plan, changed, problem?, warnings: [text], cableIds }.
+ * Move an item to another floor. Returns { plan, changed, problem?, warnings: [text], placement, cableIds }.
+ * placement is placementStatus of the moved item; its text is also in warnings unless it is inside.
  *   options.schematic: { x, dy } its place in the destination Design Plan band
  *                      (absent: the band arranges it automatically)
  */
@@ -105,10 +124,37 @@ export function reassignFloor(plan, itemId, floorId, { schematic } = {}) {
     warnings.push(`${moved.name || "It"} is mounted at ${height} m, above the ${clear} m clear height of ${floorName(next, floorId)}: check its height`);
   for (const c of cables)
     for (const text of cableRouteReview(next, c)) warnings.push(`Cable ${cableName(next, c)}: ${text}`);
-  return { plan: next, changed: true, warnings, cableIds: cables.map((c) => c.id) };
+  return { plan: next, changed: true, warnings, placement, cableIds: cables.map((c) => c.id) };
 }
 
 const cableName = (plan, c) => {
   const name = (id) => plan.sources.find((s) => s.id === id)?.name || "?";
   return `${name(c.from)} → ${name(c.to)}`;
 };
+
+/** The DAS items placed outside their floor's rooms and outline: Map id -> name. */
+export function misplacedItems(plan) {
+  const out = new Map();
+  for (const s of plan?.sources || [])
+    if ((s.kind === "das" || s.kind === "cellular") && placementStatus(plan, s).status === "outside") out.set(s.id, s.name || "It");
+  return out;
+}
+
+/**
+ * What to tell the person when items that needed placing are now on their floor:
+ * the note that replaces `message`, or `message` unchanged. A message about
+ * something else stays; one that still names a fixed item as outside, or none,
+ * becomes the "resolved" note. before / after are misplacedItems of the two plans.
+ */
+export function placementResolvedMessage(plan, before, after, message) {
+  const ids = new Set((plan?.sources || []).map((s) => s.id));
+  const fixed = [...before].filter(([id]) => ids.has(id) && !after.has(id));
+  if (!fixed.length) return message;
+  const stale = !message || fixed.some(([, name]) => message.includes(`${name} is outside`));
+  if (!stale) return message;
+  const names = fixed.map(([, name]) => name);
+  const list = names.length === 1 ? names[0] : `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`;
+  const item = plan.sources.find((s) => s.id === fixed[0][0]);
+  const floor = fixed.every(([id]) => plan.sources.find((s) => s.id === id)?.floorId === item.floorId) ? ` of ${floorName(plan, item.floorId)}` : "";
+  return `Resolved: ${list} ${names.length === 1 ? "is" : "are"} now inside the floor plan${floor}.${after.size ? ` ${after.size} item${after.size === 1 ? "" : "s"} still need${after.size === 1 ? "s" : ""} placing.` : ""}`;
+}

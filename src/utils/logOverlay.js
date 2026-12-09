@@ -2,7 +2,8 @@ import { geographicToLocal } from "./geographicAlignment.js";
 import { INDOOR_LOG_KPIS } from "./indoorLogKpis.js";
 import { buildAggregatedLogGridCells } from "./indoorPlanningUtils.js";
 import { inside } from "./geometry.js";
-import { cellularOf, mapRanges } from "../infra/cellular/model.js";
+import { cellularOf, mapRanges, NR_RSRP_LEGEND } from "../infra/cellular/model.js";
+import { DEFAULT_SNR_BANDS } from "./thresholdBands.js";
 
 export function getFloorLogs(plan, floorId) {
   return plan.logs
@@ -28,6 +29,14 @@ export function getFloorLogs(plan, floorId) {
 
 export function getMetricRanges(plan, metric) {
   const own = plan.thresholds?.[metric];
+  if (metric === "rssi" || metric === "snr") {
+    // SNR: five named quality grades (Critical … Excellent); RSSI: the eleven colours of the design palette
+    const edges = [-70, -67, -64, -60, -57, -54, -50, -47, -44, -40];
+    const ranges = own || (metric === "snr" ? DEFAULT_SNR_BANDS.map((band) => ({ ...band })) : NR_RSRP_LEGEND.colors.map((color, i) => ({
+      min: edges[i - 1] ?? -Infinity, max: edges[i] ?? Infinity, color,
+    })));
+    return ranges.map((range) => ({ ...range, smooth: plan.wifiDisplay?.mapStyle === "smooth" }));
+  }
   if (own) return own;
   if (metric === "rsrp") return cellularRsrpLogRanges(plan);
   return INDOOR_LOG_KPIS.find((kpi) => kpi.key === metric)?.thresholds || [];

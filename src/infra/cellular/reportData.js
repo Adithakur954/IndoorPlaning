@@ -6,7 +6,7 @@ import { cableLengthEstimated, cableLengthM, cableRoute, cableRoute3D, dasCatalo
 import { cableReportGeometry, engineeringPath } from "./reportEngineering.js";
 import { commercialReportLines, reportCommercialSettings, supplySpecifications } from "./reportCommercial.js";
 import { dasBudgetInput, dasDesignInput } from "./designInput.js";
-import { cellularPredictionCells } from "./mapCells.js";
+import { cellularPredictionCells, withRsrpView } from "./mapCells.js";
 import {
   cellularBuildingStatistics,
   cellularFloorArea,
@@ -447,7 +447,7 @@ export async function buildCellularReportData({ project, settings, selection, pr
         const pages = [];
         let unavailable = null;
         for (const floor of reportFloors) {
-          const map = floorMaps.get(floor.id);
+          const map = withRsrpView(floorMaps.get(floor.id), cellularOf(plan).settings.rsrpCombining === "strongest-antenna" ? "strongest-antenna" : "sector-sum");
           if (!map) continue;
           if (!(metric === "sinr" ? map.bestSinrDb : map.bestDbm)) {
             unavailable = `${label.short} is unavailable in the saved result for ${carrierHeading(carrier)} on ${floor.name}.`;

@@ -10,7 +10,7 @@ import { evaluateDasBudget, licensedFeatures, submitDasDesign } from "../service
 import { cellularStamp, cellularStampMatches, isMissingResult } from "../utils/savedResults.js";
 import { dasBudgetInput, dasDesignInput } from "../infra/cellular/designInput.js";
 import { cellularCoverageThreshold, cellularOf, mapRanges } from "../infra/cellular/model.js";
-import { cellularPredictionCells } from "../infra/cellular/mapCells.js";
+import { cellularPredictionCells, withRsrpView } from "../infra/cellular/mapCells.js";
 import { DIFFERENCE_RANGES, cellularDifference, cellularFloorArea, cellularMapStatistics } from "../infra/cellular/mapStatistics.js";
 import { useDasComparison } from "./useDasComparison.js";
 import {
@@ -421,14 +421,22 @@ export function useCellularPrediction({ plan, mutate, showOnMap, floorId }) {
       return { ...p, cellular: { ...cur, settings: { ...(cur.settings || {}), mapStyle: style } } };
     });
 
+  // display only: Best path (strongest antenna) or Total (the cell's antennas
+  // added); every run carries both, so switching needs no new run
+  const rsrpView = c.settings.rsrpCombining === "strongest-antenna" ? "strongest-antenna" : "sector-sum";
+  const setRsrpView = (view) =>
+    mutate((p) => {
+      const cur = p.cellular || {};
+      return { ...p, cellular: { ...cur, settings: { ...(cur.settings || {}), rsrpCombining: view } } };
+    });
   // the map shown on a floor: a comparison view, a history snapshot or the saved result
-  const mapFor = (floorId) => comparison.run?.floorId === floorId && comparison.view
-    ? comparison.run[comparison.view].map : snapshot?.maps?.[floorId] || current?.maps?.[floorId] || null;
+  const mapFor = (floorId) => withRsrpView(comparison.run?.floorId === floorId && comparison.view
+    ? comparison.run[comparison.view].map : snapshot?.maps?.[floorId] || current?.maps?.[floorId] || null, rsrpView);
   // heatmap cells of one floor for the map (empty when nothing is loaded)
   const cellsFor = (floorId) => {
     const d = differenceFor(floorId);
     if (d?.compatible) {
-      const base = current.maps[floorId];
+      const base = withRsrpView(current.maps[floorId], rsrpView);
       return cellularPredictionCells({ ...base, bestDbm: d.grid, bestSinrDb: d.grid }, cellularFloorArea(plan, floorId), { metric, threshold: 0 }).map((cell) => ({ ...cell, ranges: DIFFERENCE_RANGES }));
     }
     const map = mapFor(floorId);
@@ -469,6 +477,8 @@ export function useCellularPrediction({ plan, mutate, showOnMap, floorId }) {
     threshold,
     mapStyle,
     setMapStyle,
+    rsrpView,
+    setRsrpView,
     cellsFor,
     statsFor,
     runPrediction,

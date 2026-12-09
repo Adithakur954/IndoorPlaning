@@ -8,6 +8,7 @@ from shapely.geometry import LineString, Point, Polygon
 from shapely.ops import polygonize, unary_union
 
 from .walls import Wall
+from .native_geometry import endpoint_links
 
 
 @dataclass
@@ -58,10 +59,11 @@ def build_rooms(walls: list[Wall], min_area_px: float, thickness: float,
     return rooms, outline
 
 
-def room_wall_support(room: Room, walls: list[Wall], tol: float) -> float:
+def room_wall_support(room: Room, walls: list[Wall], tol: float, union=None) -> float:
     """Fraction of the room boundary lying on a detected wall (1 = closed)."""
     ring = LineString(room.polygon + [room.polygon[0]])
-    union = unary_union([LineString([w.a, w.b]).buffer(tol) for w in walls])
+    if union is None:
+        union = unary_union([LineString([w.a, w.b]).buffer(tol) for w in walls])
     return float(ring.intersection(union).length / max(ring.length, 1e-6))
 
 
@@ -80,12 +82,17 @@ def label_rooms(rooms: list[Room], texts: list[dict]) -> None:
 
 def topology_report(walls: list[Wall], rooms: list[Room], tol: float) -> dict:
     """Dangling wall ends, unclosed rooms and invalid polygons."""
+    links=endpoint_links(walls,tol)
     ends: list[tuple[int, int, tuple[float, float]]] = []
     for i, w in enumerate(walls):
         ends.append((i, 0, w.a))
         ends.append((i, 1, w.b))
     dangling: list[dict] = []
     for i, end, p in ends:
+        if links is not None:
+            if not links[i][end]:
+                dangling.append({"wall":i,"end":"ab"[end],"x":p[0],"y":p[1]})
+            continue
         joined = False
         for j, other in enumerate(walls):
             if i == j:
@@ -110,12 +117,13 @@ def topology_report(walls: list[Wall], rooms: list[Room], tol: float) -> dict:
 def drop_isolated_fragments(walls: list[Wall], tol: float, max_len: float) -> tuple[list[Wall], int]:
     """Short pieces joined to nothing at either end (a column edge, a symbol)
     are not walls. Returns (walls kept, number dropped)."""
+    links=endpoint_links(walls,tol)
     keep: list[Wall] = []
     dropped = 0
     lines = [LineString([w.a, w.b]) for w in walls]
     for i, w in enumerate(walls):
         if w.length <= max_len:
-            joined = any(
+            joined = any(links[i]) if links is not None else any(
                 j != i and (lines[j].distance(Point(w.a)) <= tol or lines[j].distance(Point(w.b)) <= tol)
                 for j in range(len(walls)))
             if not joined:

@@ -13,30 +13,15 @@ and what is not done" before relying on it.
 
 ## Where it is in the app
 
-**Imports & logs → Floor plan image → building**
+**Imports & logs / Import floor drawings (PNG / JPG / PDF)**
 
-1. **Choose floor plan** (PNG / JPG / PDF). Detection starts at once, with no
-   clicks (walls, openings, rooms, columns, markers, text).
-2. **Scale.** The program first looks for printed sizes ("PHONE POD 3'8" X
-   3'8"", "PD-7 8'6" X 6'") on closed boxes; if at least two independent labels
-   agree it uses that scale and says so. Otherwise it asks for **one** known
-   length: click two points whose real distance you know and type it, or enter
-   the real width of the picture. No scale is ever guessed from the picture;
-   without one the result stays in pixels and **Use in the editor** is disabled.
-3. **Detect.** Runs in a background process (the page stays usable). Shows
-   walls, rooms, doors/windows found, how many items are uncertain, an overlay
-   of what was detected (green = confident, orange = unsure, red = doubtful;
-   blue door, cyan window, purple unclear; red circles = wall ends that join
-   nothing), the wall mask, timings and peak RAM, warnings, and the list of
-   assumptions.
-4. **Use in the editor.** Adds the rooms, doors, windows, loose partition
-   walls and columns to the chosen floor (optionally replacing what is on it),
-   sets the wall thickness, and puts the straightened drawing under the plan as
-   the floor image. Items read with low confidence are marked with orange
-   dashes and listed under **To review** (least certain first) in the floor
-   properties; each can be confirmed or corrected with the normal editor tools.
-   **Geometry checks** list invalid outlines, duplicates, openings that do not
-   fit their wall, and rooms that lie off the drawing.
+One drawing and multiple drawings use the same flow:
+
+1. **Drawings and destination:** select files/PDF pages and choose an empty floor, add above/below, or confirm replacement of an existing plan.
+2. **Dimensions and review:** set A-B/C-D reference lengths or a checked whole-drawing size, then apply dimensions and process. Review the model geometry on the same screen; edit dimensions, re-run, explicitly exclude drawings or optionally align floors here.
+3. **Confirm import:** review destinations, elevations and exclusions, then import in one undoable edit. Adding floors preserves existing planning. Replacement retains equipment and cables for position checks.
+
+Dimensions are set before normal reconstruction, avoiding an unnecessary initial unscaled model pass. The same trained model and metric conversion pipeline remain in use. The lower-level worker still supports pixel-only results for inspection, but those cannot be imported as metric geometry. See the [floor drawing import guide](MULTI_FLOOR_IMAGE_IMPORT.md).
 
 Rooms can be marked **receiver grid: excluded** (room properties); they are then
 left out of the prediction map/statistics and of the optimiser's coverage target.
@@ -50,35 +35,85 @@ python -m venv .venv            # already present if Sionna RT is installed
 ```
 
 The floor-plan part needs `opencv-python-headless`, `scikit-image`, `shapely`,
-`pypdfium2`, `rapidocr` and `onnxruntime` (all in `requirements.txt`). The OCR
+`pypdfium2`, `rapidocr` and an onnxruntime build (all in `requirements.txt`). The OCR
 models ship inside the `rapidocr` wheel: no separate weight download.
-Nothing here needs a GPU; the whole pipeline runs on the CPU.
+
+### GPU or CPU for the learned model
+
+The onnxruntime build is chosen per platform in `requirements.txt`:
+`onnxruntime-directml` on Windows (any DirectX 12 GPU, integrated or dedicated,
+plus the CPU), `onnxruntime-gpu` on Linux x86-64 (NVIDIA CUDA, plus the CPU),
+plain `onnxruntime` elsewhere. Install only one of them; they share the
+`onnxruntime` module.
+
+The device is chosen **once** and saved, never tried on each run:
+
+```bash
+python -m floorplan device detect [--file F]   # GPU when a real 512 px model run works on it, else CPU
+python -m floorplan device gpu|cpu [--file F]  # the user's choice (gpu is still checked to work)
+python -m floorplan device show [--file F]
+```
+
+- The Windows installer runs `device detect` after installing. The app and the
+  dev server detect once at first start if no file is saved yet.
+- The choice is saved in `floorplan-device.json` in the data folder
+  (`FLOORPLAN_DEVICE_FILE`).
+- Settings → *Floor-plan model device* shows the choice and can switch GPU / CPU
+  or detect again (`GET/POST /api/floorplan/device`).
+- Every job opens the model directly on the saved device.
+- `FLOORPLAN_DEVICE=gpu|cpu` overrides the file for one process.
+- If the saved GPU cannot start, or a GPU run fails (for example out of GPU
+  memory), that run goes on on the CPU. The result's `metrics.deviceFallback`
+  gives the reason, and the import wizard shows it next to "model on the GPU/CPU".
+
+Only the segmentation model uses the GPU. The rest of the pipeline (vectorising,
+rooms, openings, OCR) runs on the CPU.
 
 Run it directly:
 
 ```bash
-python -m floorplan preview plan.pdf preview.png
+python -m floorplan preview plan.pdf preview.png [--page N] [--rotate R] [--max-side S]
+python -m floorplan thumbs plan.pdf thumbs/ [--max-side S] [--limit L]   # thumb-<n>.png of every page
 python -m floorplan job.json     # {"image": ..., "out_dir": ..., "scale": {...}, "options": {...}}
 ```
 
+Options include `page` (PDF page, from 0), `rotate` (0, 90, 180, 270) and
+`pdf_dpi` (200). **A page that does not exist is an error** (`PageError`,
+"Page 5 does not exist: the document has 4 pages."): an invalid page is never
+replaced by another one (it used to be clamped to the last page).
+
 The Node API (`/api/floorplan/...`) runs the same thing as a background job:
-`POST /uploads` → `POST /jobs/:id/run` → `GET /jobs/:id` (poll) →
-`GET /jobs/:id/files/{overlay,walls_mask,deskewed}.png`. Uploads and results
-live in `data/floorplan/` and are deleted after 7 days.
+`POST /uploads` (returns `pages`, and for a multi-page PDF `thumbnails`) →
+optionally `POST /uploads/:id/pages {page, rotate}` (one PDF page or a turned
+picture as a drawing of its own, with its own id and preview) →
+`POST /jobs/:id/run` → `GET /jobs/:id` (poll) →
+`GET /jobs/:id/files/{overlay,walls_mask,deskewed,preview,thumb-<n>}.png`;
+`POST /jobs/:id/cancel` stops a queued or running job. A run with another page
+than the upload's is refused (422). Uploads and results live in
+`data/floorplan/` and are deleted after 7 days (never while queued or running).
+
+Several floors at once: see [MULTI_FLOOR_IMAGE_IMPORT.md](MULTI_FLOOR_IMAGE_IMPORT.md).
 
 Restart `npm run dev` (the API changed) after pulling.
+
+## Standard reconstruction
+
+See [runtime and implementation rules](FLOORPLAN_RUNTIME.md) for worker reuse, Rust/Python ownership, calibration races, performance measurements and parity checks.
+
+All application image-to-floor reconstruction uses the trained U-Net (`engine: "model"`), enforced by the API. Quick scan and the Auto/Hybrid/Classical method selector are removed. A missing model or failed inference is an explicit error. GPU-to-CPU fallback may still run the same model. Background-only import is for manual tracing and does not reconstruct geometry. Direct Python Auto/Hybrid/Classical engines remain available for offline evaluation, not as app fallbacks.
 
 ## How it works
 
 | Step | Method |
 |---|---|
 | Load | PNG/JPG (EXIF-aware); PDF page rendered with pypdfium2 at 200 dpi |
-| Size | long side shrunk to ≤ 4000 px; under 1500 px enlarged up to 3x so thin partitions stay several pixels wide; all geometry is mapped back through the recorded factor |
+| Size | Model processing keeps up to 8000 px, with overlapping inference tiles above 2400 px; small inputs may be enlarged, but this does not recover lost drawing detail |
+| Segmentation | Trained U-Net assigns pixel classes; wall/column masks are vectorised into centre-lines, with door/window labels used to classify openings |
 | Straighten | dominant line angle from long Hough lines; rotation recorded (`image.deskewDeg`); the straightened image is what the plan is drawn on |
 | Ink | contrast stretch, Otsu cut limited to clearly dark strokes; a second, lighter cut keeps thin door arcs and glazing lines |
 | Text | RapidOCR finds room labels and dimension text; those boxes are erased before wall detection; labels are put into the room that contains them |
 | Wall thickness | stroke width along the skeleton; each width peak scored by how much of it forms long (≳ 2.5 m) strokes, so furniture outlines and symbols do not win |
-| Walls | thick strokes only (morphological opening sized from the thickness), long line kernels for horizontal/vertical walls, a second pass for slanted ones (lower confidence); double-line walls are detected by pairing parallel lines at the common spacing and filling between them |
+| Walls (classical evaluation path) | thick strokes only (morphological opening sized from the thickness), long line kernels for horizontal/vertical walls, a second pass for slanted ones (lower confidence); double-line walls are detected by pairing parallel lines at the common spacing and filling between them |
 | Clean-up | collinear pieces merged (a gap of 0.3–2.6 m becomes an opening candidate), ends snapped onto the walls they meet, short isolated marks dropped, small square isolated blocks reported as columns |
 | Openings | a quarter-circle arc around either end of the gap → door (with hinge and swing side); a line across the gap inside the wall → window; otherwise "opening" (flagged for review) |
 | Rooms | closed faces of the wall centre-lines (Shapely polygonize); openings sit inside continuous wall lines so rooms stay closed through them |
@@ -152,9 +187,38 @@ in metres, origin top-left of the image).
 ## Performance
 
 Whole pipeline, one floor: 0.3–1.4 s without OCR, ~3 s with OCR (CPU,
-24 threads), peak RAM 150–500 MB. The RTX 5070 Ti is not used: there is no
-neural network in the pipeline yet. It runs in a separate process, one job at a
-time (queue of 4), with a 10-minute limit, so the web app stays responsive.
+24 threads), peak RAM 150–500 MB (classical engine, as first measured; the
+learned model added since needs more, see below). It runs in a separate process, in a
+queue, with a 10-minute limit, so the web app stays responsive.
+
+Since the multi-floor import, jobs run `FLOORPLAN_WORKERS` at a time (default 2,
+at most 4) from a queue of 40; each job is its own process and can be
+cancelled. With the learned model ("auto" engine) one job peaks at about
+1.4 GB resident memory on a 46 x 30 m floor and about 2.9 GB on an A1 sheet
+rendered at 200 dpi (measured with `scripts/bench-multi-floor-import.mjs`).
+
+Learned model, GPU against CPU. The drawing was a 10348 × 5302 px plan
+(`img_005`, 46 × 23 m, "auto" engine). The machine had an RTX 5070 Ti with
+DirectML, 32 threads and 34 GB RAM. Both devices gave the same result: 732
+walls, 37 rooms, 107 openings.
+
+| | GPU | CPU |
+| --- | --- | --- |
+| model stage | 5.1 s | 20.5 s |
+| pipeline | 28.3 s | 43.6 s |
+| whole job | 48 s | 67 s |
+
+On one 1536² tile the model takes 0.053 s on the GPU and 0.62 s on the CPU,
+with identical labels. The offline evaluation "auto" engine makes three readings (classical,
+model, thin lines) and keeps the best one.
+
+- For drawings of at least 20 MP, when there is enough free memory, the two
+  readings that do not use the model run in parallel processes. On `img_005`
+  this cut the whole job from 48 s to 40 s.
+- Smaller drawings read one after another, because parallel processes were
+  slower on them.
+- `metrics.readingSeconds`, `readingsInParallel`, `device`, `modelProvider` and
+  `gpuName` record what happened.
 
 ## Limits and what is not done
 
@@ -175,8 +239,8 @@ Not implemented from the brief: stairs, lift shafts and floor-boundary
 detection; furniture as objects (it is only suppressed; columns are kept);
 automatic scale from OCR dimensions (dimension text is read and returned, but
 the scale is only ever taken from you); neural-network detection and tiled
-inference; automatic alignment of several floors (each floor is imported on
-its own and aligned by hand, e.g. by editing positions or rotating a floor);
+inference; automatic alignment of several floors (the multi-floor import aligns a floor
+by a typed shift / turn or by reference points picked by hand);
 persistent "corrections as data" beyond the edited plan itself (corrections are
 stored in the plan, so re-importing the same file starts again); floor/ceiling
 surfaces beyond what the existing scene export already creates; material

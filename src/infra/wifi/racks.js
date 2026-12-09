@@ -10,7 +10,7 @@ import { floorRoutingInput } from "../core/planGeometry.js";
 import { buildRoutingGrid, pathTo, shortestFrom } from "../core/routing.js";
 import { areaOf, inside, pointsOf } from "../../utils/geometry.js";
 import { DEFAULT_WIFI_RULES } from "./catalogue.js";
-import { permanentLinkLengthM } from "./design.js";
+import { permanentLinkLengthM, physicalWifiAps } from "./design.js";
 import { DEFAULT_AP_HEIGHT_M } from "./route3d.js";
 
 // Rooms we would not put switches in, and rooms that suit them.
@@ -85,7 +85,7 @@ function candidatesOnFloor(plan, floorId, input, floorAps, rules) {
     if (UNSUITABLE.test(room.name || "")) continue;
     if (areaOf(room) < MIN_ROOM_AREA_M2) continue;
     if (containsAnother(room, rooms)) continue; // an open floor around other rooms
-    const roomName = room.name || "Room";
+    const roomName = readableName(room.name);
     const preferred = PREFERRED.test(room.name || "");
     // the centre, and points against the room's own walls
     const points = [centreOf(room), ...insetEdgePoints(pointsOf(room), (x, z) => inside(x, z, room), WALL_SETBACK_M)];
@@ -218,6 +218,108 @@ export function solveRacks(candidates, nAps, { limit, maxRacks, capacity = Infin
   return null;
 }
 
+// Permanent link from each candidate rack spot on a floor to each AP (Infinity: no route).
+// A room label worth showing to the user: imported drawings often carry stray text ("<- ueg ...>>") as a room name,
+// which reads as nonsense in a suggestion, so a name needs letters or digits well ahead of symbols, and no arrows.
+function readableName(name) {
+  const n = String(name || "").trim();
+  const letters = (n.match(/[\p{L}\p{N}]/gu) || []).length;
+  const symbols = n.replace(/[\p{L}\p{N}\s.,'()&/-]/gu, "").length;
+  return letters > 0 && letters > symbols * 2 && !/[<>]/.test(n) ? n : null;
+}
+
+function scoreRackSpots(plan, floorId, input, floorAps, rules) {
+  const grid = buildRoutingGrid({ ...input, cellM: rules.cellM });
+  const trayHeightM = input.ceilingM - rules.trayBelowCeilingM;
+  const candidates = candidatesOnFloor(plan, floorId, input, floorAps, rules);
+  const scored = candidates.map((c) => {
+    const tree = shortestFrom(grid, c, {
+      crossPenaltyM: rules.crossPenaltyM,
+      permitPenaltyM: rules.permitPenaltyM,
+      trayFactor: rules.trayFactor,
+      turnPenaltyM: rules.turnPenaltyM,
+    });
+    const links = floorAps.map((ap) => {
+      const route = pathTo(grid, tree, c, ap);
+      if (!route) return Infinity;
+      // the AP's mounting height, else the same default as the design's route (route3d.js)
+      const apDropM = Math.abs(trayHeightM - (Number.isFinite(Number(ap.heightM)) && ap.heightM !== "" && ap.heightM != null ? Number(ap.heightM) : DEFAULT_AP_HEIGHT_M));
+      return permanentLinkLengthM(route.horizontalM, apDropM, rules);
+    });
+    return { ...c, links };
+  });
+  return { candidates, scored };
+}
+
+// Fixes for copper links that break the permanent-link limit, with the racks you placed. Per floor that has APs
+// beyond the limit (from the design's runs), two engineering answers, as structured cabling allows them:
+//   move:  your one rack on that floor moved to a spot that keeps EVERY AP of the floor within the limit, when one
+//          rack can (the fewest metres of cable among such spots);
+//   idf:   your rack stays (the main room, MDF); the fewest new floor rooms (IDFs: PoE switch, fibre uplink to the
+//          MDF) that bring the far APs within the limit. A passive splitter is never an answer: each AP needs its
+//          own switch port.
+// Returns [{ floorId, floorName, failing: [{ apId, apName, permanentLinkM, rackName }], move, idf, notes }].
+export function suggestLinkFixes({ plan, racks = [], runs = [], rules: overrides = {}, pathway = {}, maxIdfsPerFloor = 3 }) {
+  const rules = { ...DEFAULT_WIFI_RULES, ...overrides };
+  const limit = rules.maxPermanentLinkM;
+  const aps = physicalWifiAps(plan.sources, pathway.routeEdits);
+  const out = [];
+  for (const floor of plan.floors || []) {
+    const floorAps = aps.filter((a) => a.floorId === floor.id);
+    const runOf = new Map(runs.map((r) => [r.apId, r]));
+    const failing = floorAps.filter((a) => !runOf.has(a.id) || runOf.get(a.id).permanentLinkM > limit);
+    if (!failing.length) continue;
+    const fix = {
+      floorId: floor.id,
+      floorName: floor.name || floor.id,
+      failing: failing.map((a) => ({ apId: a.id, apName: a.name || a.id, permanentLinkM: runOf.get(a.id)?.permanentLinkM ?? null,
+        rackName: racks.find((r) => r.id === runOf.get(a.id)?.rackId)?.name ?? null })),
+      move: null,
+      idf: null,
+      notes: [],
+    };
+    out.push(fix);
+    const input = floorRoutingInput(plan, floor.id, pathway);
+    if (!input) { fix.notes.push("No rooms or boundary on this floor to place a rack in."); continue; }
+    const { scored } = scoreRackSpots(plan, floor.id, input, floorAps, rules);
+    const capacity = Number.isFinite(rules.maxApsPerRack) ? rules.maxApsPerRack : Infinity;
+    const round2 = (v) => Math.round(v * 100) / 100;
+    // move: one spot that serves the whole floor
+    const own = racks.filter((r) => r.floorId === floor.id);
+    if (own.length === 1 && floorAps.length <= capacity) {
+      const fits = scored.filter((c) => c.links.every((l) => l <= limit));
+      const best = fits.sort((a, b) => a.links.reduce((x, y) => x + y, 0) - b.links.reduce((x, y) => x + y, 0))[0];
+      if (best)
+        fix.move = { rackId: own[0].id, rackName: own[0].name || own[0].id, x: round2(best.x), z: round2(best.z), roomName: best.roomName || null,
+          longestM: Math.round(Math.max(...best.links) * 10) / 10, needsRoom: Boolean(best.fallback) };
+      else fix.notes.push(`No single spot on ${fix.floorName} keeps every AP within ${limit} m: add a floor room (IDF).`);
+    }
+    // idf: new rooms for the far APs only
+    const far = failing.map((a) => floorAps.indexOf(a));
+    const farScored = scored.map((c) => ({ ...c, links: far.map((i) => c.links[i]) }));
+    const solved = solveRacks(farScored, far.length, { limit, maxRacks: maxIdfsPerFloor, capacity });
+    if (solved) {
+      const named = racks.filter((r) => r.floorId === floor.id).length;
+      // each far AP goes to the floor room nearest to it
+      const owner = far.map((_, k) => solved.reduce((best, c) => (c.links[k] < (best?.links[k] ?? Infinity) ? c : best), null));
+      fix.idf = solved.map((c, i) => ({
+        id: `idf-${floor.id}-${i + 1}`,
+        name: `IDF ${named + i} (suggested)`,
+        floorId: floor.id,
+        x: round2(c.x),
+        z: round2(c.z),
+        roomName: c.roomName,
+        role: "idf",
+        suggested: true,
+        needsRoom: Boolean(c.fallback),
+        serves: far.filter((_, k) => owner[k] === c).map((i) => floorAps[i].name || floorAps[i].id),
+        longestM: Math.round(Math.max(0, ...far.map((_, k) => (owner[k] === c ? c.links[k] : 0))) * 10) / 10,
+      }));
+    } else fix.notes.push(`The far APs on ${fix.floorName} cannot all be brought within ${limit} m with up to ${maxIdfsPerFloor} floor rooms: move these APs or add a riser.`);
+  }
+  return out;
+}
+
 // racksPerFloor: the most racks to suggest on one floor.
 export function suggestRacks({
   plan,
@@ -230,7 +332,7 @@ export function suggestRacks({
   const racks = [];
   const notes = [];
   const uncovered = [];
-  const aps = (plan.sources || []).filter((s) => s.kind === "wifi");
+  const aps = physicalWifiAps(plan.sources, pathway.routeEdits);
 
   for (const floor of plan.floors || []) {
     if (floorIds && !floorIds.includes(floor.id)) continue;
@@ -241,27 +343,7 @@ export function suggestRacks({
       notes.push(`${floor.name || floor.id}: no rooms or boundary to place a rack in.`);
       continue;
     }
-    const grid = buildRoutingGrid({ ...input, cellM: rules.cellM });
-    const trayHeightM = input.ceilingM - rules.trayBelowCeilingM;
-    const candidates = candidatesOnFloor(plan, floor.id, input, floorAps, rules);
-
-    // permanent link from each candidate to each AP
-    const scored = candidates.map((c) => {
-      const tree = shortestFrom(grid, c, {
-        crossPenaltyM: rules.crossPenaltyM,
-        permitPenaltyM: rules.permitPenaltyM,
-        trayFactor: rules.trayFactor,
-        turnPenaltyM: rules.turnPenaltyM,
-      });
-      const links = floorAps.map((ap) => {
-        const route = pathTo(grid, tree, c, ap);
-        if (!route) return Infinity;
-        // the AP's mounting height, else the same default as the design's route (route3d.js)
-        const apDropM = Math.abs(trayHeightM - (Number.isFinite(Number(ap.heightM)) && ap.heightM !== "" && ap.heightM != null ? Number(ap.heightM) : DEFAULT_AP_HEIGHT_M));
-        return permanentLinkLengthM(route.horizontalM, apDropM, rules);
-      });
-      return { ...c, links };
-    });
+    const { candidates, scored } = scoreRackSpots(plan, floor.id, input, floorAps, rules);
 
     let remaining = new Set(floorAps.map((_, i) => i));
     const chosen = [];

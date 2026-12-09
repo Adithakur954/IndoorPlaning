@@ -73,6 +73,46 @@ how the power is divided. A missing allocation leaves the signal unevaluated.
 Switching the unit between dBm and W converts the value
 (`dBm = 10·log10(W) + 30`). The panel shows both units.
 
+### Carrier made and linked from the radio unit
+
+You enter a radio unit's carrier once, on the radio unit
+(`src/infra/cellular/radioUnitCarrierLink.js`, `linkRadioUnitCarriers`).
+
+**When it runs.** On every BTS or radio-unit edit (the same undo step) and when a
+project opens.
+
+**What it does.** For a radio unit that states an **operator**, a predicted
+**technology** (LTE / NR) and a known **band**:
+
+- **Carrier.**
+  - It finds the Network & RF carrier with the same operator, technology and band.
+  - If there are several, the unit's frequency chooses between them; if it can't,
+    the user chooses.
+  - If there is none, it creates one. The frequency and bandwidth come from the
+    unit, otherwise from the band table. The carrier is named "<operator> <band>"
+    and marked `source: "radio-unit"`.
+  - Radio units of the same operator and band share one carrier.
+- **Ports.** A unit with no assignment gets one on all its ports. Assignments with
+  no carrier get it.
+- **Power.** With no policy, or "explicit" with nothing typed, the allocation
+  becomes **equal**, so the unit's rated power goes out (43 dBm on one port).
+
+**What it never changes:**
+
+- an assignment linked to a carrier the user picked;
+- "Documented only" chosen in the drop-down (`documentedOnly: true`);
+- a typed power, percentage or policy;
+- a carrier the user created in Network & RF.
+
+**Band changes.** If a unit's band changes, it moves to the matching carrier. A
+carrier created from radio units is removed once no unit uses it. Editing a
+carrier's frequency or bandwidth in Network & RF keeps the link, because matching
+uses operator, technology and band.
+
+**The BTS-wide power field.** "Output power (carrier), dBm" only drives BTS
+outputs that aren't a radio unit's, as in older designs. It is hidden for a BTS
+whose cabled outputs all belong to radio units.
+
 ## Supported properties
 
 * **BTS:** name, equipment ID, manufacturer, model, description, installation

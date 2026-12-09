@@ -5,7 +5,7 @@ import { mergeCatalogue } from "../infra/wifi/catalogueEdit.js";
 // The cabling design for drawing on the editor plan. It only runs while
 // "Cables" is switched on, and the result is never saved into the plan.
 export default function useCableOverlay(plan, enabled) {
-  const [design, setDesign] = useState(null);
+  const [result, setResult] = useState(null);
   const cabling = plan.cabling;
   const catalogue = useMemo(() => mergeCatalogue(cabling?.catalogue), [cabling?.catalogue]);
   const designPlan = useMemo(
@@ -18,10 +18,11 @@ export default function useCableOverlay(plan, enabled) {
   );
   useEffect(() => {
     if (!enabled || !cabling?.racks?.length) {
-      setDesign(null);
+      setResult(null);
       return undefined;
     }
     let alive = true;
+    const input = { designPlan, cabling };
     const timer = setTimeout(() => {
       requestDesign({
         plan: designPlan,
@@ -31,13 +32,14 @@ export default function useCableOverlay(plan, enabled) {
         rules: cabling.rules,
         catalogue,
       })
-        .then((r) => alive && r.design && setDesign(r.design))
-        .catch(() => alive && setDesign(null));
+        .then((r) => { if (alive && r.design) setResult({ input, design: r.design, error: "" }); })
+        .catch((error) => { if (alive) setResult({ input, design: null, error: error.message }); });
     }, 200);
     return () => {
       alive = false;
       clearTimeout(timer);
     };
   }, [enabled, designPlan, cabling]); // eslint-disable-line react-hooks/exhaustive-deps
-  return enabled ? design : null;
+  return enabled && result?.input.designPlan === designPlan && result.input.cabling === cabling
+    ? result : { design: null, error: "" };
 }

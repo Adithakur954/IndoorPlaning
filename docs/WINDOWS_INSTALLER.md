@@ -19,8 +19,19 @@ keys, license authority, or publisher admin scripts are included.
 On Windows x64, install Node.js 24+, Rust/MSVC Windows build tools, and the worker
 dependencies in `worker/.venv`. Create publisher keys once as described in the
 licensing guide. The build also expects the trained
-`worker/models/floorplan_unet_run5.onnx` model and the LLVM CPU runtime under
-`worker/.llvm/Library/bin`.
+`worker/models/floorplan_unet_run6.onnx` model and the LLVM CPU runtime under
+`worker/.llvm/Library/bin`. `worker/.venv` must have `onnxruntime-directml` (not the
+plain `onnxruntime`): the packager stops otherwise.
+
+The floor-plan model's device is chosen **once, at install**: the setup runs
+`python -m floorplan device detect`, which tries the GPU with a real model run
+(DirectML: integrated or dedicated GPUs) and saves `gpu` or `cpu` in
+`%LOCALAPPDATA%/com.indoorplanner.desktop/floorplan-device.json`. Every
+reconstruction then opens the model directly on that device; only if the saved
+GPU fails (driver change, out of GPU memory) does that run continue on the CPU,
+and the result says so. If the file is missing, the app detects once at its
+first start. Settings → Floor-plan model device shows the choice and can switch
+it (detect again, GPU, CPU).
 
 ```powershell
 npm.cmd install

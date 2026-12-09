@@ -15,7 +15,6 @@
 
 import { cellularOf } from "./model.js";
 import { btsNodeLines } from "./radioUnits.js";
-import { SHAFT_LANE_SPACING, SHAFT_LANE_START } from "./schematicWires.js";
 
 export const COL_W = 210;
 export const NODE_W = 140;
@@ -124,10 +123,11 @@ export function savedPlace(plan, item) {
 }
 
 /**
- * Where every shown node is drawn: floor bands top floor first; inside each,
- * the signal runs left to right (depth = cable hops from the source). Dragged
- * nodes keep their floor-relative place; the others are placed automatically
- * on free rows, so nothing overlaps; a band grows to hold everything on it.
+ * Where every shown node is drawn: floor bands top floor first, laid out as a
+ * riser schematic (a cable to a lower floor runs straight down, a cable on the
+ * same floor runs to the right; see placeAt). Dragged nodes keep their
+ * floor-relative place; the others are placed automatically on free places,
+ * so nothing overlaps; a band grows to hold everything on it.
  *   options.manual: false ignores dragged places (the automatic arrangement only)
  * Returns { items, pos: Map(id -> {x, y}), bands: [{ floor, y, h }], edges, height, manual: Set(id) }.
  */
@@ -145,57 +145,95 @@ export function designPlanLayout(plan, shown, shownCables, { manual: useManual =
     children.get(c.from).push(c);
     parent.set(c.to, c.from);
   }
-  // depth from the top of each tree (a source, or a part not fed yet)
-  const depth = new Map();
-  const roots = items.filter((s) => !parent.has(s.id));
-  roots.sort((a, b) => (a.dasType === "source" ? -1 : 0) - (b.dasType === "source" ? -1 : 0));
-  const order = [];
-  const visit = (id, d) => {
-    if (depth.has(id)) return;
-    depth.set(id, d);
-    order.push(id);
-    for (const c of children.get(id) || []) visit(c.to, d + 1);
-  };
-  for (const r of roots) visit(r.id, r.kind === "cellular" ? 1 : 0);
-  for (const s of items) visit(s.id, 0); // anything left (only inside a loop)
-
-  const shaftLanesByDepth = new Map();
-  let columnWidth = COL_W;
-  for (const cable of cables) {
-    const a = byId.get(cable.from);
-    const b = byId.get(cable.to);
-    if (!a || !b || a.floorId === b.floorId) continue;
-    const column = depth.get(cable.from);
-    const lanes = (shaftLanesByDepth.get(column) || 0) + 1;
-    shaftLanesByDepth.set(column, lanes);
-    columnWidth = Math.max(columnWidth, NODE_W + SHAFT_LANE_START + lanes * SHAFT_LANE_SPACING + 20);
-  }
-
-  // automatic rows per floor: a node sits on the row of its first child on the same floor, else on a new row
+  // ---- automatic places: a riser schematic on a grid of columns and rows.
+  // A cable to a floor below runs straight down: the part it feeds keeps the
+  // column (first row of its floor) when that column is clear on every floor
+  // it passes, else the first clear column to the right. A cable on the same
+  // floor goes one column to the right; its siblings take the rows below.
+  // A vertical run keeps its column free on the floors it passes, so no line
+  // crosses a part.
+  const level = new Map(floors.map((f, i) => [f.id, i])); // 0 = top floor
+  const cells = new Map(floors.map((f) => [f.id, new Map()])); // floor -> column -> rows taken
+  const runs = new Map(floors.map((f) => [f.id, new Map()])); // floor -> column -> first row a vertical run passes
   const nextRow = new Map(floors.map((f) => [f.id, 0]));
-  const row = new Map();
-  const taken = new Set();
-  const place = (id) => {
-    if (row.has(id)) return;
-    row.set(id, -1); // in progress (a loop)
-    const s = byId.get(id);
-    for (const c of children.get(id) || []) place(c.to);
-    const same = (children.get(id) || []).find((c) => byId.get(c.to)?.floorId === s.floorId && !taken.has(c.to) && row.get(c.to) >= 0);
-    if (same) {
-      row.set(id, row.get(same.to));
-      taken.add(same.to);
-    } else {
-      const r = nextRow.get(s.floorId) ?? 0;
-      nextRow.set(s.floorId, r + 1);
-      row.set(id, r);
-    }
-    // a tall BTS (radio unit lines) keeps the rows under it free
-    const span = Math.ceil((nodeHeight(s) + (ROW_H - NODE_H)) / ROW_H);
-    if (span > 1) nextRow.set(s.floorId, Math.max(nextRow.get(s.floorId) ?? 0, row.get(id) + span));
+  const span = (s) => Math.max(1, Math.ceil((nodeHeight(s) + (ROW_H - NODE_H)) / ROW_H));
+  const isFree = (f, col, row, n = 1) => {
+    const run = runs.get(f).get(col);
+    const taken = cells.get(f).get(col);
+    for (let r = row; r < row + n; r++) if ((run != null && r >= run) || taken?.has(r)) return false;
+    return true;
   };
-  for (const id of order) place(id);
+  // nothing in this column at or below fromRow, and no vertical run in it yet
+  const clearBelow = (f, col, fromRow = 0) => !runs.get(f).has(col) && ![...(cells.get(f).get(col) || [])].some((r) => r >= fromRow);
+  const occupy = (f, col, row, n) => {
+    if (!cells.get(f).has(col)) cells.get(f).set(col, new Set());
+    for (let r = row; r < row + n; r++) cells.get(f).get(col).add(r);
+    nextRow.set(f, Math.max(nextRow.get(f), row + n));
+  };
+  // the first free place at or below row in this column; a column a vertical run
+  // passes further down is left for the next one to the right
+  const freePlace = (f, col, row, n) => {
+    for (let k = col; ; k++) {
+      const run = runs.get(f).get(k) ?? Infinity;
+      for (let r = row; r + n <= run; r++) if (isFree(f, k, r, n)) return { col: k, row: r };
+    }
+  };
+  const reserve = (f, col, fromRow) => runs.get(f).set(col, Math.min(runs.get(f).get(col) ?? Infinity, fromRow));
+  const passes = (from, to) => floors.filter((f) => level.get(f.id) > level.get(from) && level.get(f.id) < level.get(to)).map((f) => f.id);
+  const byPort = (a, b) => String(a.port ?? "").localeCompare(String(b.port ?? ""), undefined, { numeric: true });
+  const grid = new Map(); // id -> { col, row }
+  const placedFrom = new Map(); // id -> the part it was laid out from
 
-  // within each band: dragged nodes first, then the automatic ones on free rows
+  // returns the row after everything this part and its same-floor branch take
+  const placeAt = (id, col, row) => {
+    const s = byId.get(id);
+    grid.set(id, { col, row });
+    occupy(s.floorId, col, row, span(s));
+    let end = row + span(s);
+    const out = (children.get(id) || []).filter((c) => byId.has(c.to));
+    const below = (c) => level.get(byId.get(c.to).floorId) > level.get(s.floorId);
+    // on this floor (or above): one column to the right, siblings on the rows below
+    let cursor = row;
+    for (const c of out.filter((c) => !below(c)).sort(byPort)) {
+      if (grid.has(c.to)) continue;
+      const t = byId.get(c.to);
+      const same = t.floorId === s.floorId;
+      const at = freePlace(t.floorId, col + 1, same ? cursor : 0, span(t));
+      placedFrom.set(c.to, id);
+      const after = placeAt(c.to, at.col, at.row);
+      if (same) {
+        cursor = after;
+        end = Math.max(end, after);
+      }
+    }
+    // to a floor below: straight down, nearest floor first
+    const down = out.filter(below).sort((a, b) => level.get(byId.get(a.to).floorId) - level.get(byId.get(b.to).floorId) || byPort(a, b));
+    for (const c of down) {
+      if (grid.has(c.to)) continue;
+      const t = byId.get(c.to);
+      const mid = passes(s.floorId, t.floorId);
+      const fits = (k) => clearBelow(s.floorId, k, row + span(s)) && mid.every((f) => clearBelow(f, k)) && isFree(t.floorId, k, 0, span(t));
+      let k = col;
+      while (!fits(k) && k < col + 500) k++;
+      reserve(s.floorId, k, row + span(s));
+      for (const f of mid) reserve(f, k, 0);
+      placedFrom.set(c.to, id);
+      placeAt(c.to, k, 0);
+    }
+    return end;
+  };
+  // the trees from each BTS first, then parts not fed yet in the free places
+  const roots = items.filter((s) => !parent.has(s.id));
+  roots.sort((a, b) => (a.dasType === "source" ? -1 : 0) - (b.dasType === "source" ? -1 : 0) || level.get(a.floorId) - level.get(b.floorId));
+  const placeRoot = (s) => {
+    const at = freePlace(s.floorId, 0, 0, span(s));
+    return placeAt(s.id, at.col, at.row);
+  };
+  for (const s of roots) if (!grid.has(s.id)) placeRoot(s);
+  for (const s of items) if (!grid.has(s.id)) placeRoot(s); // only inside a loop
+
+  const gridX = (id) => MIN_X + 12 + grid.get(id).col * COL_W;
+  // within each band: dragged nodes first, then the automatic ones on their grid places
   const rel = new Map(); // id -> { x, dy }
   const manual = new Set();
   const bandHeight = new Map();
@@ -212,12 +250,16 @@ export function designPlanLayout(plan, shown, shownCables, { manual: useManual =
       bottom = Math.max(bottom, p.dy + nodeHeight(s));
     }
     let rows = nextRow.get(f.id) || 0;
-    const auto = onFloor.filter((s) => !manual.has(s.id)).sort((a, b) => row.get(a.id) - row.get(b.id) || (depth.get(a.id) || 0) - (depth.get(b.id) || 0));
+    const auto = onFloor.filter((s) => !manual.has(s.id)).sort((a, b) => grid.get(a.id).row - grid.get(b.id).row || grid.get(a.id).col - grid.get(b.id).col);
     for (const s of auto) {
-      const x = MIN_X + 12 + (depth.get(s.id) || 0) * columnWidth;
+      const { row: r0 } = grid.get(s.id);
+      // a part laid out from a dragged one keeps its place beside / under it
+      const from = placedFrom.get(s.id);
+      const shift = from && rel.has(from) ? rel.get(from).x - gridX(from) : 0;
+      const x = Math.max(MIN_X, gridX(s.id) + shift);
       const h = nodeHeight(s);
       const at = (r) => ({ x, dy: BAND_PAD + r * ROW_H + (ROW_H - NODE_H) / 2, w: NODE_W, h });
-      let r = row.get(s.id);
+      let r = r0;
       let rect = at(r);
       if (rects.some((o) => overlaps(rect, o))) {
         // a dragged node is in the way: the first free row below everything
@@ -320,4 +362,20 @@ export function networkBranch(plan, id) {
   const stack = [id];
   while (stack.length) for (const from of prev.get(stack.pop()) || []) if (!out.has(from)) out.add(from), stack.push(from);
   return out;
+}
+
+// The notes under the Design plan. "X: estimated cable route height" (no
+// mounting height recorded, the default height is used) is not a fault: the
+// cables concerned are counted in one information line instead of filling the
+// warning box, which keeps real errors and warnings.
+const ESTIMATED_HEIGHT = /: estimated cable route height$/;
+export function designPlanNotices(budget) {
+  const warnings = budget?.warnings || [];
+  const estimated = warnings.filter((w) => ESTIMATED_HEIGHT.test(w)).length;
+  return {
+    problems: [...(budget?.errors || []), ...warnings.filter((w) => !ESTIMATED_HEIGHT.test(w))],
+    info: estimated
+      ? `${estimated} cable length${estimated === 1 ? " uses" : "s use"} the default mounting height (no height set on the part). Set the heights for exact lengths.`
+      : "",
+  };
 }

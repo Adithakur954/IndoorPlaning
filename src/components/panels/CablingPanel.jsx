@@ -4,7 +4,7 @@ import CablingMap from "../planner/CablingMap.jsx";
 import { uid } from "../../models/plan.js";
 import { downloadBlob } from "../../utils/sceneExport.js";
 import { floorRoutingInput } from "../../infra/core/planGeometry.js";
-import { suggestRacks } from "../../infra/wifi/racks.js";
+import { suggestLinkFixes, suggestRacks } from "../../infra/wifi/racks.js";
 import CatalogueEditor from "../planner/CatalogueEditor.jsx";
 import { mergeCatalogue, sourceSummary } from "../../infra/wifi/catalogueEdit.js";
 import { emptyHistory, pushHistory, recordChange, redo as redoHistory, undo as undoHistory } from "../../infra/wifi/history.js";
@@ -255,6 +255,30 @@ export default function CablingPanel({ plan, floorId, mutate, optimization, proj
   const errors = d?.violations.filter((v) => v.severity === "error") || [];
   const warnings = d?.violations.filter((v) => v.severity === "warning") || [];
   const apCount = plan.sources.filter((s) => s.kind === "wifi").length;
+  // Copper links over the permanent-link limit, with the two structured-cabling fixes: move the rack, or keep it as
+  // the main room and add floor rooms (IDF: PoE switch + fibre uplink) for the far APs. Never a passive splitter.
+  const linkLimitM = d?.rules?.maxPermanentLinkM ?? 90;
+  const tooLong = (d?.runs || []).some((r) => r.permanentLinkM > linkLimitM) || (d && d.runs.length < apCount && cabling.racks.length > 0);
+  const linkFixes = useMemo(
+    () => (tooLong ? suggestLinkFixes({ plan, racks: cabling.racks, runs: d.runs, rules: cabling.rules, pathway: cabling.pathway }) : []),
+    [d, tooLong], // eslint-disable-line react-hooks/exhaustive-deps
+  );
+  const applyMove = (move) =>
+    setCabling((c) => ({ ...c, racks: c.racks.map((r) => (r.id === move.rackId ? { ...r, x: move.x, z: move.z, ...(move.roomName ? { roomName: move.roomName } : {}) } : r)) }),
+      `${move.rackName} moved so every AP is within ${linkLimitM} m`);
+  const applyIdfs = (fix) =>
+    setCabling((c) => {
+      // the rack that served the floor stays the main room (MDF) when none is marked yet
+      const hasMdf = c.racks.some((r) => r.role === "mdf");
+      const main = c.racks.find((r) => r.floorId === fix.floorId && !r.suggested) || c.racks[0];
+      return {
+        ...c,
+        racks: [
+          ...c.racks.map((r) => (!hasMdf && r === main ? { ...r, role: "mdf" } : r)),
+          ...fix.idf.map(({ serves, longestM, ...r }) => ({ ...r, id: uid(), name: r.name.replace(" (suggested)", ""), suggested: false })), // eslint-disable-line no-unused-vars
+        ],
+      };
+    }, `${fix.idf.length} floor room(s) added on ${fix.floorName}, with fibre uplinks to the main room`);
 
   // "layout": drawn where the rack and APs really are. "tree": branches in levels, APs in one row.
   const [schematicView, setSchematicView] = useState("layout");
@@ -387,6 +411,56 @@ export default function CablingPanel({ plan, floorId, mutate, optimization, proj
       onChange={(v) => setRule(key, v)}
     />
   );
+
+  // the over-length links and the fixes for them: shown under the map (where the red cable is seen) and in Results
+  const linkFixCards = linkFixes.map((fix) => (
+              <section key={fix.floorId} className="link-fix" aria-label={`Fix the over-length links on ${fix.floorName}`}>
+                <h4>Copper links over {linkLimitM} m · {fix.floorName}</h4>
+                <table className="link-fix-table">
+                  <thead><tr><th>Link</th><th>Length</th><th>Limit</th><th>Status</th></tr></thead>
+                  <tbody>
+                    {fix.failing.map((f) => (
+                      <tr key={f.apId}>
+                        <td>{f.rackName || "No rack"} → {f.apName}</td>
+                        <td>{Number.isFinite(f.permanentLinkM) ? `${f.permanentLinkM.toFixed(1)} m` : "no route"}</td>
+                        <td>{linkLimitM} m</td>
+                        <td><strong className="fail">FAIL</strong></td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+                <small className="hint">
+                  Reason: the copper permanent link is longer than the {linkLimitM} m structured-cabling limit
+                  ({d?.rules?.maxChannelM ?? 100} m for the whole channel with patch cords). A passive splitter cannot fix this:
+                  every AP needs its own PoE switch port within {linkLimitM} m.
+                </small>
+                <div className="link-fix-options">
+                  {fix.move && (
+                    <div className="link-fix-option">
+                      <strong>A · Move {fix.move.rackName}</strong>
+                      <span>
+                        To {fix.move.roomName ? `${fix.move.roomName} ` : ""}(x {fix.move.x}, z {fix.move.z}): the longest link becomes{" "}
+                        {fix.move.longestM} m. One rack, no extra equipment.
+                        {fix.move.needsRoom ? " The spot is along a wall: confirm a real equipment room there." : ""}
+                      </span>
+                      <button type="button" onClick={() => applyMove(fix.move)}>Move the rack</button>
+                    </div>
+                  )}
+                  {fix.idf && (
+                    <div className="link-fix-option">
+                      <strong>{fix.move ? "B" : "A"} · Add {fix.idf.length === 1 ? "a floor room (IDF)" : `${fix.idf.length} floor rooms (IDF)`}</strong>
+                      <span>
+                        {fix.idf.map((r) => `${r.roomName ? `${r.roomName} ` : ""}(x ${r.x}, z ${r.z}) for ${r.serves.join(", ")} (longest ${r.longestM} m)`).join("; ")}.
+                        {" "}Your rack stays the main room (MDF); each IDF gets a PoE switch and a fibre uplink
+                        to it. It needs power, rack space and ventilation where it is placed.
+                      </span>
+                      <button type="button" onClick={() => applyIdfs(fix)}>Add the floor room{fix.idf.length > 1 ? "s" : ""}</button>
+                    </div>
+                  )}
+                </div>
+                {fix.notes.map((n, i) => <small key={i} className="warn">{n}</small>)}
+              </section>
+            ));
 
   const tabs = [["layout", "Layout"], ["results", "Results"], ["settings", "Settings"]];
   const lengthBars = d?.runs?.length
@@ -776,6 +850,7 @@ export default function CablingPanel({ plan, floorId, mutate, optimization, proj
           brown = cable may not pass, green dashed = cable may pass, grey =
           estimate.
         </small>
+        {linkFixCards}
       </section>
       </>)}
 
@@ -917,6 +992,7 @@ export default function CablingPanel({ plan, floorId, mutate, optimization, proj
             {errors.map((v, i) => (
               <p key={`e${i}`} className="error">✖ {v.item}: {v.message}</p>
             ))}
+            {linkFixCards}
             {warnings.slice(0, 3).map((v, i) => (
               <p key={`w${i}`} className="warn">⚠ {v.item}: {v.message}</p>
             ))}

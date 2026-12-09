@@ -16,6 +16,12 @@ with zipfile.ZipFile(archive) as bundle:
 site = root / "worker" / ".venv" / "Lib" / "site-packages"
 if not site.is_dir():
     raise RuntimeError("Build requires the worker virtual environment with installed dependencies")
+# The floor-plan model must ship with a GPU build of onnxruntime (DirectML: integrated and dedicated GPUs,
+# CPU fallback included). The plain CPU build in the same folder would overwrite it.
+if not any(site.glob("onnxruntime_directml-*.dist-info")):
+    raise RuntimeError("Install onnxruntime-directml in worker/.venv (pip install -r worker/requirements.txt)")
+if any(site.glob("onnxruntime-*.dist-info")):
+    raise RuntimeError("Both onnxruntime and onnxruntime-directml are installed: pip uninstall onnxruntime, then reinstall onnxruntime-directml")
 ignored = shutil.ignore_patterns("__pycache__", "*.pyc", "*.pyo", "tests", "test", ".git", "pip", "pip-*", "setuptools", "setuptools-*", "_distutils_hack")
 shutil.copytree(site, runtime / "Lib" / "site-packages", ignore=ignored, dirs_exist_ok=True)
 version = f"python{sys.version_info.major}{sys.version_info.minor}"

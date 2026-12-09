@@ -9,6 +9,7 @@ import { applyOptimization, undoOptimization } from "../utils/applyOptimization.
 import { generateAllCandidates } from "../utils/apCandidates.js";
 import { buildSceneZip } from "../utils/sceneExport.js";
 import { uploadScene } from "../services/simulation.js";
+import { bandPlan } from "../utils/bandVariants.js";
 import { DEFAULT_NOISE_FLOORS, useModelVersion } from "./useRayTracedPrediction.js";
 import {
   isMissingResult,
@@ -98,6 +99,9 @@ export const stringentWarning = (thresholdDbm) =>
     : null;
 
 const BAND_ORDER = ["2.4", "5", "6"];
+
+// The plan one band is optimised on: all your APs on that band (bandVariants.js bandPlan).
+export { bandPlan };
 
 export const bandOfMHz = (f) =>
   Number(f) < 3000 ? "2.4" : Number(f) < 5925 ? "5" : "6";
@@ -189,7 +193,7 @@ export function useApOptimization({ plan, mutate, setHeatmap, rtActiveOff,
     ],
   );
 
-  const simulationSettings = (band = settings.band) => {
+  const simulationSettings = (band = settings.band, onPlan = plan) => {
     const preset = ACCURACY_PRESETS[settings.accuracy];
     return {
       device: settings.device,
@@ -211,7 +215,7 @@ export function useApOptimization({ plan, mutate, setHeatmap, rtActiveOff,
       redundancy: settings.redundancy,
       existingHandling: handlingOf(settings),
       ...(handlingOf(settings) === "reuse"
-        ? reuseSettings(plan, settings, band)
+        ? reuseSettings(onPlan, settings, band)
         : {}),
       receiverHeightM: settings.receiverHeightM,
       resolutionM: settings.resolutionM,
@@ -252,8 +256,8 @@ export function useApOptimization({ plan, mutate, setHeatmap, rtActiveOff,
     };
     const label = `${band} GHz`;
     const job = await submitOptimization(
-      ctx.sceneId,
-      simulationSettings(band),
+      ctx.sceneIds[band],
+      simulationSettings(band, ctx.plans[band]),
       config,
       ctx.candidates,
       fresh,
@@ -309,6 +313,18 @@ export function useApOptimization({ plan, mutate, setHeatmap, rtActiveOff,
     return ac !== bc ? ac > bc : an > bn;
   };
 
+  // Out of date, per band: a change to the building, or to the existing APs of THIS band. Another band's APs,
+  // and the APs this result's own Apply added, do not count. Older saved results (no band stamp) compare the
+  // whole plan, as before.
+  const isStale = (r, p) => {
+    const wasApplied = p.optimizationApplied?.[r.settingsUsed.band] === r.jobId;
+    return wasApplied && r.buildingStamp
+      ? r.buildingStamp !== buildingStamp(p)
+      : r.bandStamp
+        ? r.bandStamp !== bandStamp(bandPlan(p, r.settingsUsed.band), r.settingsUsed.band)
+        : r.planStamp !== planStamp(p);
+  };
+
   const referenceFor = (run) => ({
     jobId: run.jobId,
     finishedAt: run.finishedAt,
@@ -350,16 +366,25 @@ export function useApOptimization({ plan, mutate, setHeatmap, rtActiveOff,
         throw Error(
           "No valid AP mounting positions. Check the mounting type, clearances and excluded rooms.",
         );
-      const { blob } = await buildSceneZip(plan, {});
-      setRun({ phase: "Uploading scene", fraction: 0.02 });
-      const { sceneId } = await uploadScene(blob);
+      // one scene per band: your APs on that band (see bandPlan)
+      const plans = Object.fromEntries(bands.map((b) => [b, bandPlan(plan, b)]));
+      const sceneIds = {};
+      for (const b of bands) {
+        setRun({ phase: `Uploading scene (${b} GHz)`, fraction: 0.02 });
+        const { blob } = await buildSceneZip(plans[b], {});
+        sceneIds[b] = (await uploadScene(blob)).sceneId;
+      }
       const ctx = {
-        sceneId, candidates: generated.valid, controller, stamp,
+        sceneIds, plans, candidates: generated.valid, controller, stamp,
         buildingStamp: buildingStamp(plan),
-        bandStamps: Object.fromEntries(bands.map((b) => [b, bandStamp(plan, b)])),
+        bandStamps: Object.fromEntries(bands.map((b) => [b, bandStamp(plans[b], b)])),
       };
       const runs = {};
       for (const band of bands) runs[band] = await runBand(band, ctx);
+      // a band left out of this run keeps its earlier result while that is still current for the plan
+      // (running 5 GHz alone after 2.4 GHz leaves the 2.4 GHz result in the comparison)
+      for (const [band, earlier] of Object.entries(altRuns))
+        if (!runs[band] && !isStale(earlier, latestPlan.current)) runs[band] = earlier;
       const best = Object.values(runs).reduce((a, b) => (better(b, a) ? b : a));
       setAltRuns(runs);
       setRecommendedBand(best.settingsUsed.band);
@@ -513,17 +538,8 @@ export function useApOptimization({ plan, mutate, setHeatmap, rtActiveOff,
     }));
   };
 
-  // Out of date, per band: a change to the building, or to the existing APs of THIS band. Another band's APs,
-  // and the APs this result's own Apply added, do not count. Older saved results (no band stamp) compare the
-  // whole plan, as before.
   const applied = Boolean(opt) && plan.optimizationApplied?.[opt.settingsUsed.band] === opt.jobId;
-  const stale =
-    Boolean(opt) &&
-    (applied && opt.buildingStamp
-      ? opt.buildingStamp !== buildingStamp(plan)
-      : opt.bandStamp
-        ? opt.bandStamp !== bandStamp(plan, opt.settingsUsed.band)
-        : opt.planStamp !== planStamp(plan));
+  const stale = Boolean(opt) && isStale(opt, plan);
   const modelNow = useModelVersion(opt?.jobId);
   const modelOutdated =
     Boolean(opt) &&
