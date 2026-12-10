@@ -176,6 +176,11 @@ const TABS = [
 
 export default function Ribbon(props) {
   const {
+    activePage = "design",
+    onProjects,
+    onPageChange,
+    availablePages = [],
+    showTools = true,
     workspace = "wifi",
     tool,
     setTool,
@@ -261,15 +266,19 @@ export default function Ribbon(props) {
 
   return (
     <div className={`ribbon${open ? "" : " collapsed"}${peek ? " peek" : ""}`} onMouseLeave={() => setPeek(false)}>
-      <div className="ribbon-tabs" role="tablist" aria-label="Editor">
+      <div className="ribbon-tabs" role="tablist" aria-label="Editor and project pages">
+        <button type="button" role="tab" aria-selected="false" className="ribbon-page-tab" onClick={onProjects} title="Return to the project library">Projects</button>
         {TABS.map(([id, label]) => (
           <button
             key={id}
             type="button"
             role="tab"
             aria-selected={tab === id}
-            className={tab === id && open ? "active" : ""}
-            onClick={() => pick(id)}
+            className={tab === id && showTools && open ? "active" : ""}
+            onClick={() => {
+              if (activePage !== "design") onPageChange?.("design");
+              pick(id);
+            }}
             onDoubleClick={() => {
               setCollapsed((c) => !c);
               setPeek(false);
@@ -278,8 +287,20 @@ export default function Ribbon(props) {
             {label}
           </button>
         ))}
+        {availablePages.map(([id, label]) => (
+          <button
+            key={id}
+            type="button"
+            role="tab"
+            aria-selected={activePage === id}
+            className={`ribbon-page-tab${activePage === id ? " active" : ""}`}
+            onClick={() => onPageChange?.(id)}
+          >
+            {label}
+          </button>
+        ))}
         <span className="ribbon-tabs-fill" />
-        <button
+        {showTools && <button
           type="button"
           className="ribbon-collapse"
           title={collapsed ? "Keep the ribbon open" : "Collapse the ribbon (more room for the plan)"}
@@ -290,9 +311,9 @@ export default function Ribbon(props) {
           }}
         >
           <Icon name={collapsed ? "chevronDown" : "chevronUp"} size={16} />
-        </button>
+        </button>}
       </div>
-      {open && (
+      {showTools && open && (
         <div className="ribbon-panel" role="tabpanel">
           {tab === "home" && (
             <>

@@ -20,6 +20,28 @@ struct Backends {
 }
 struct ApiBase(String);
 
+#[tauri::command]
+fn set_window_title(window: tauri::WebviewWindow, title: String) -> Result<(), String> {
+    window.set_title(&title).map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+fn window_action(window: tauri::WebviewWindow, action: String) -> Result<(), String> {
+    let result = match action.as_str() {
+        "minimize" => window.minimize(),
+        "toggle-maximize" => {
+            if window.is_maximized().map_err(|error| error.to_string())? {
+                window.unmaximize()
+            } else {
+                window.maximize()
+            }
+        }
+        "close" => window.close(),
+        _ => return Err("Unknown window action".into()),
+    };
+    result.map_err(|error| error.to_string())
+}
+
 fn associated_project(path: &Path) -> bool {
     path.extension().is_some_and(|ext| {
         ext.eq_ignore_ascii_case("ida") || ext.eq_ignore_ascii_case("stracer")
@@ -339,7 +361,8 @@ fn main() {
         }
         return;
     }
-    let mut builder = tauri::Builder::default();
+    let mut builder = tauri::Builder::default()
+        .invoke_handler(tauri::generate_handler![set_window_title, window_action]);
     if !ui_smoke {
         builder = builder.plugin(tauri_plugin_single_instance::init(|app, argv, _| {
             if let Some(window) = app.get_webview_window("main") {
@@ -403,6 +426,7 @@ fn main() {
             } else { "" };
             let window = WebviewWindowBuilder::new(app, "main", WebviewUrl::External(target))
                 .title("Indoor Planner")
+                .decorations(false)
                 .inner_size(1440.0, 940.0)
                 .min_inner_size(1000.0, 700.0)
                 .devtools(live)

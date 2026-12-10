@@ -7,7 +7,7 @@ import React, {
   useState,
 } from "react";
 import { useNavigate, useParams } from "react-router-dom";
-import { exportProject, getProject, saveProject } from "../services/projects.js";
+import { getProject, saveProject } from "../services/projects.js";
 import { initialPlan, uid } from "../models/plan.js";
 import {
   areaOf,
@@ -48,7 +48,7 @@ import { areaConfig, buildAreas } from "../infra/prediction/areas.js";
 import WifiDesignPlan from "../components/planner/WifiDesignPlan.jsx";
 import DasSchematic from "../components/planner/DasSchematic.jsx";
 import CellularReports from "../components/planner/CellularReports.jsx";
-import WifiReports, { WIFI_REPORT_PRESET } from "../components/planner/WifiReports.jsx";
+import WifiReports from "../components/planner/WifiReports.jsx";
 import { createReportSnapshot } from "../infra/export/reportSnapshot.js";
 import AddFloorDialog from "../components/planner/AddFloorDialog.jsx";
 import MoveFloorDialog from "../components/planner/MoveFloorDialog.jsx";
@@ -172,6 +172,8 @@ import { WORKSPACES, useWorkspace, workspaceOf } from "../workspace.js";
 import Ribbon from "../components/planner/Ribbon.jsx";
 import WorkspaceFooter from "../components/planner/WorkspaceFooter.jsx";
 import { MeasurementUnitProvider } from "../utils/measurementUnits.jsx";
+import { setTauriWindowTitle } from "../utils/tauriWindow.js";
+import { useWindowTitlebar } from "../components/WindowTitlebarContext.jsx";
 
 // heights for a newly placed source come from Network & RF (plan.rf)
 const defaultSource = (kind, p, floorId, rf = {}) => ({
@@ -249,6 +251,7 @@ const findRoomWallPlacement = (rooms, point, openingWidth, tolerance) => {
 export default function PlannerPage() {
   const { projectId, section } = useParams();
   const navigate = useNavigate();
+  const { projectName, setProjectName, saveState, setSaveState } = useWindowTitlebar();
   const [project, setProject] = useState(null),
     [plan, setPlan] = useState(initialPlan);
   // Wi-Fi and cellular projects are separate workspaces; cabling and
@@ -283,12 +286,10 @@ export default function PlannerPage() {
       [type, dasPlacementModel(plan, type, chosenDasOptions[type])],
     )),
   }), [plan, chosenDasOptions]);
-  const [projectName, setProjectName] = useState(""),
-    [view, setView] = useState("2d"),
+  const [view, setView] = useState("2d"),
     [tool, setTool] = useState("select"),
     [selected, setSelected] = useState(null),
     [panelMode, setPanelMode] = useState("selection"),
-    [sidebarExpanded, setSidebarExpanded] = useState(false),
     [planView, setPlanView] = useState(false),
     [snap, setSnap] = useState(true),
     // snapping grid (metres); endpoint / midpoint / crossing / wall / angle
@@ -307,8 +308,10 @@ export default function PlannerPage() {
     [showMeasurements, setShowMeasurements] = useState(false),
     [showCables, setShowCables] = useState(false),
     [message, setMessage] = useState(""),
-    [saveState, setSaveState] = useState("Saved"),
     [busy, setBusy] = useState(false);
+  useEffect(() => {
+    setTauriWindowTitle(projectName.trim() || "Indoor Planner");
+  }, [projectName]);
   const [heatmap, setHeatmap] = useState(false),
     [heatmapOpacity, setHeatmapOpacity] = useState(0.8),
     [logsVisible, setLogsVisible] = useState(true),
@@ -529,18 +532,6 @@ export default function PlannerPage() {
     );
     saveChain.current = run.catch(() => {});
     return run;
-  };
-  const shareProject = async (mode) => {
-    if (!project || saveState === "Saving…") return;
-    try {
-      clearTimeout(saveTimer.current);
-      setSaveState("Saving…");
-      const saved = await saveNow(project.id, projectName, plan);
-      baseVersion.current = saved.updatedAt;
-      setProject(saved); setSaveState("Saved");
-      const { blob, name } = await exportProject(project.id, { mode });
-      downloadBlob(blob, name);
-    } catch (error) { setMessage(error.message); setSaveState("Save failed"); }
   };
   const loadNewer = (id) => {
     setMessage("This project was changed elsewhere (another window or an import). The newer version is now open; your last change here was not saved.");
@@ -3360,90 +3351,21 @@ export default function PlannerPage() {
     <MeasurementUnitProvider unit={measurementUnit}>
     <div className="app">
       <div className="workspace">
-        <aside className={`sidebar ${sidebarExpanded ? "sidebar-expanded" : ""}`}>
-          <div className="sidebar-project">
-            <button
-              className="sidebar-collapse-toggle"
-              type="button"
-              aria-label={sidebarExpanded ? "Collapse sidebar" : "Expand sidebar"}
-              aria-expanded={sidebarExpanded}
-              title={sidebarExpanded ? "Collapse sidebar" : "Expand sidebar"}
-              onClick={() => setSidebarExpanded((expanded) => !expanded)}
-            >
-              <span aria-hidden="true">{sidebarExpanded ? "‹" : "›"}</span>
-            </button>
-            <button
-              className="sidebar-back-button"
-              onClick={back}
-              aria-label="Back to projects"
-              title="Back to projects"
-            >
-              <span aria-hidden="true">&#x2190;</span> Projects
-            </button>
-            <input
-              className="project-name sidebar-project-name"
-              value={projectName}
-              onChange={(e) => setProjectName(e.target.value)}
-              aria-label="Project name"
-            />
-            <details className="project-file-menu">
-              <summary>File</summary>
-              <div className="legend-menu-popover" role="menu">
-                <button type="button" disabled={saveState === "Saving…"} onClick={() => shareProject("complete")}>Share complete project…</button>
-                <button type="button" disabled={saveState === "Saving…"} onClick={() => shareProject("design-only")}>Share design only…</button>
-                {workspace === "wifi" && <button type="button" onClick={() => {
-                  setWifiReportsSelected(WIFI_REPORT_PRESET);
-                  setWifiReportsOpen(true);
-                }}>Customer review package?</button>}
-              </div>
-            </details>
-          </div>
-          <div className="sidebar-heading">
-            {WORKSPACES[workspace].label.toUpperCase()} WORKSPACE
-          </div>
-          <nav>
-            {[
-              ["design", "▦", "Editor"],
-              ["network", "⌁", "Network & RF"],
-              ["data", "⇪", "Imports & logs"],
-              ["alignment", "⌖", "Geo alignment"],
-              ["cabling", "⌇", "Cabling"],
-              ["capacity", "▤", "Capacity"],
-              ["settings", "⚙", "Settings"],
-            ].filter(([id]) => tabs.includes(id)).map(([id, icon, label]) => (
-              <button
-                key={id}
-                className={tab === id ? "active" : ""}
-                onClick={() => setTab(id)}
-                aria-label={label}
-                title={label}
-              >
-                <span>{icon}</span>
-                {label}
-                {id === "data" && floorplanBusy && (
-                  <i className="nav-busy" title={`Floor plan: ${floorplanBusy}`} aria-label="Floor plan import running" />
-                )}
-              </button>
-            ))}
-          </nav>
-          <div className="sidebar-bottom">
-            <div>
-              <strong>{rooms.length}</strong>
-              <small>Rooms</small>
-            </div>
-            <div>
-              <strong>{totalArea.toFixed(1)}</strong>
-              <small>m² gross</small>
-            </div>
-            <div>
-              <strong>{sources.length}</strong>
-              <small>Sources</small>
-            </div>
-          </div>
-        </aside>
         <div className="workspace-content">
-          {tab === "design" && !showPlan && (
+          <>
             <Ribbon
+              activePage={tab}
+              onProjects={() => navigate("/")}
+              onPageChange={setTab}
+              availablePages={[
+                ["design", "Editor"],
+                ["network", "Network & RF"],
+                ["data", "Imports & logs"],
+                ["alignment", "Geo alignment"],
+                ...(workspace === "wifi" ? [["cabling", "Cabling"], ["capacity", "Capacity"]] : []),
+                ["settings", "Settings"],
+              ]}
+              showTools={tab === "design" && !showPlan}
               workspace={workspace}
               tool={tool}
               setTool={switchTool}
@@ -3561,7 +3483,7 @@ export default function PlannerPage() {
               imageBusy={imageBusy}
               onWifiReports={() => setWifiReportsOpen(true)}
             />
-          )}
+          </>
           {!(tab === "settings" || tab === "network" || cellularReportsOpen || (tab === "design" && !showPlan && catalogueDialogOpen)) && <div className="floor-tabs" role="tablist" aria-label="Floors">
             <div className="floor-tabs-scroll" ref={floorTabsRef}>
                 <button

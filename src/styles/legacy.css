@@ -1,6 +1,139 @@
-.app {
+.tauri-app-shell {
+  display: flex;
+  flex-direction: column;
+  width: 100vw;
   height: 100vh;
   height: 100dvh;
+  overflow: hidden;
+  background: #fff;
+}
+.tauri-titlebar {
+  position: relative;
+  z-index: 1000;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex: none;
+  height: 30px;
+  padding-left: 14px;
+  color: #263e38;
+  background: #fff;
+  border-bottom: 1px solid #e0e8e4;
+  user-select: none;
+  font-family: "Inter Variable", "Segoe UI", system-ui, sans-serif;
+  -webkit-font-smoothing: antialiased;
+  text-rendering: geometricPrecision;
+}
+.tauri-titlebar-project {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: min(42vw, 490px);
+  min-width: 0;
+  height: 100%;
+  color: #5b6d67;
+  font-size: 11px;
+}
+.tauri-titlebar-project input {
+  width: min(310px, 28vw);
+  min-width: 100px;
+  height: 23px;
+  padding: 0 10px;
+  border: 1px solid #d4dfda;
+  border-radius: 6px;
+  outline: none;
+  color: #263e38;
+  background: #f8faf9;
+  font-size: 11px;
+  font-weight: 650;
+}
+.tauri-titlebar-project input:focus {
+  border-color: #8ca49a;
+  background: #fff;
+}
+.tauri-titlebar-section {
+  color: #5b6d67;
+  font-size: 11px;
+}
+.tauri-save-state {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding-left: 5px;
+  color: #5e706a;
+  font-size: 10px;
+  white-space: nowrap;
+}
+.tauri-save-state i {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #4fc18a;
+}
+.tauri-save-state.saving i { background: #e8b44b; }
+.tauri-titlebar-brand {
+  position: absolute;
+  left: 50%;
+  top: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  height: 30px;
+  transform: translateX(-50%);
+  color: #263e38;
+  font-size: 13px;
+  font-weight: 700;
+  line-height: 1;
+  pointer-events: none;
+}
+.tauri-titlebar-brand img {
+  width: 14px;
+  height: 14px;
+  object-fit: contain;
+}
+.tauri-window-controls {
+  display: flex;
+  align-self: stretch;
+  flex: none;
+  margin-left: auto;
+}
+.tauri-window-controls button {
+  display: grid;
+  place-items: center;
+  width: 46px;
+  height: 30px;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  color: #425851;
+  background: transparent;
+}
+.tauri-window-controls button:hover { background: #edf2ef; }
+.tauri-window-controls .tauri-window-close:hover {
+  color: #fff;
+  background: #c42b1c;
+}
+.tauri-app-content {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+}
+.tauri-app-content .app,
+.tauri-app-content .dashboard-shell {
+  height: 100%;
+  min-height: 0;
+}
+.tauri-app-content .activation-screen {
+  height: 100%;
+  min-height: 0;
+}
+.app {
+  height: 100%;
+  min-height: 0;
   display: flex;
   flex-direction: column;
   overflow: hidden;
@@ -1370,7 +1503,7 @@ body.resizing-panel {
 .room-growth-direction {
   display: grid;
   width: 32px;
-  height: 36px;
+  height: 30px;
   min-height: 36px;
   place-items: center;
   padding: 0;
@@ -3409,29 +3542,66 @@ p.warn {
   display: flex;
   align-items: stretch;
   gap: 2px;
-  height: 36px;
+  height: 32px;
   padding: 0 12px;
-  background: #f7faf9;
-  border-bottom: 1px solid #e6eeeb;
+  background: #fff;
+  border-bottom: 1px solid #dce7e2;
+  overflow-x: auto;
+  scrollbar-width: thin;
+  font-family: "Inter Variable", "Segoe UI", system-ui, sans-serif;
+  -webkit-font-smoothing: antialiased;
+  text-rendering: geometricPrecision;
 }
 .ribbon-tabs > button[role="tab"] {
   position: relative;
   border: 0;
   background: transparent;
-  padding: 0 14px;
-  font-size: 13px;
-  font-weight: 500;
-  color: #46605a;
+  padding: 0 11px;
+  font-size: 11px;
+  font-weight: 600;
+  color: #3f514b;
+  border-radius: 6px 6px 0 0;
+  cursor: pointer;
+  flex: none;
+}
+.ribbon-tabs .ribbon-page-tab {
+  position: relative;
+  flex: none;
+  border: 0;
+  background: transparent;
+  padding: 0 10px;
+  font-size: 11px;
+  font-weight: 600;
+  color: #3f514b;
   border-radius: 6px 6px 0 0;
   cursor: pointer;
 }
+.ribbon-tabs .ribbon-page-tab:hover {
+  background: #f1f5f3;
+  color: #172d26;
+}
+.ribbon-tabs .ribbon-page-tab.active {
+  color: #086d59;
+  font-weight: 700;
+  background: #fff;
+}
+.ribbon-tabs .ribbon-page-tab.active::after {
+  content: "";
+  position: absolute;
+  left: 10px;
+  right: 10px;
+  bottom: 0;
+  height: 3px;
+  border-radius: 3px 3px 0 0;
+  background: #0d806b;
+}
 .ribbon-tabs > button[role="tab"]:hover {
-  background: #edf4f1;
-  color: #14332e;
+  background: #f1f5f3;
+  color: #172d26;
 }
 .ribbon-tabs > button[role="tab"].active {
-  color: #0d7662;
-  font-weight: 650;
+  color: #086d59;
+  font-weight: 700;
   background: #fff;
 }
 .ribbon-tabs > button[role="tab"].active::after {
@@ -3442,7 +3612,7 @@ p.warn {
   bottom: 0;
   height: 3px;
   border-radius: 3px 3px 0 0;
-  background: #0d7662;
+  background: #0d806b;
 }
 .ribbon-tabs-fill {
   flex: 1;
@@ -3456,11 +3626,11 @@ p.warn {
   border: 0;
   border-radius: 6px;
   background: transparent;
-  color: #46605a;
+  color: #425851;
   cursor: pointer;
 }
 .ribbon-collapse:hover {
-  background: #e6efec;
+  background: #edf2ef;
 }
 .ribbon-panel {
   display: flex;
@@ -3477,7 +3647,7 @@ p.warn {
   position: absolute;
   left: 0;
   right: 0;
-  top: 36px;
+  top: 62px;
   background: #fff;
   border-bottom: 1px solid #dce7e2;
   box-shadow: 0 12px 28px #0b2a2222;
