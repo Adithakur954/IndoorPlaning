@@ -2,7 +2,7 @@
 // as the 3D view and the ray-tracing export, so doors and walls agree everywhere.
 import { buildWalls } from "../../utils/wallGraph.js";
 import { looseWallOpenings } from "../../utils/wallPieces.js";
-import { bbox, boundaryAreas, inside } from "../../utils/geometry.js";
+import { bbox, boundaryAreas, inside, pointsOf } from "../../utils/geometry.js";
 import { floorNoGo, floorPowerRoutes, floorTrays, pointInPolygon, resolveWallPolicy, wallKey, withDefaults } from "./pathway.js";
 
 const withColumns = (pathway) => withDefaults(pathway).columnsBlock;
@@ -88,6 +88,8 @@ export function floorRoutingInput(plan, floorId, pathway = {}) {
   return {
     walls,
     bounds,
+    footprintPolygons: shapes.map(pointsOf),
+    holes: shapes.flatMap((shape) => Array.isArray(shape.holes) ? shape.holes.filter((ring) => ring?.length >= 3) : []),
     // inside the building and outside every no-go area
     footprint: (x, z) =>
       shapes.some((s) => inside(x, z, s)) &&

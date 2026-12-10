@@ -83,6 +83,7 @@ docs/manual-images/*
 !docs/manual-images/*.png
 
 # Client-specific project material
+/Sample images/
 /Indpoor_planning_Email_Input/
 ravindar/
 clients/

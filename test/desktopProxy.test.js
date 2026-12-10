@@ -41,6 +41,11 @@ test("desktop proxy streams binary uploads and JSON to Rust before body parsing"
         "application/json",
         Buffer.from('{"sceneId":"test"}'),
       ],
+      [
+        "/api/wifi/grid-route-batch",
+        "application/json",
+        Buffer.from('{"grid":{},"pairs":[]}'),
+      ],
     ]) {
       const result = await (
         await fetch(base + route, {

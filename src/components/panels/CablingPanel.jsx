@@ -9,7 +9,7 @@ import CatalogueEditor from "../planner/CatalogueEditor.jsx";
 import { mergeCatalogue, sourceSummary } from "../../infra/wifi/catalogueEdit.js";
 import { emptyHistory, pushHistory, recordChange, redo as redoHistory, undo as undoHistory } from "../../infra/wifi/history.js";
 import { compareFieldTest, parseFieldTestCsv } from "../../infra/wifi/fieldTest.js";
-import { requestDesign } from "../../infra/wifi/designClient.js";
+import { requestDesign, requestPositionsCabling } from "../../infra/wifi/designClient.js";
 import {
   CEILING_TYPES,
   SLAB,
@@ -27,14 +27,10 @@ import { buildRackElevationSvg, buildTopologySvg } from "../../infra/wifi/rackSv
 import { complianceRows } from "../../infra/wifi/compliance.js";
 import { wifiPptx, wifiWorkbook } from "../../infra/wifi/exports.js";
 import {
-  checkPositionsCabling,
-  designWifiCabling,
-} from "../../infra/wifi/design.js";
-import {
   DEFAULT_WIFI_CATALOGUE,
   DEFAULT_WIFI_RULES,
 } from "../../infra/wifi/catalogue.js";
-import { recommendWifiConnections } from "../../infra/wifi/connectionAssistant.js";
+import { requestWifiConnectionRecommendations } from "../../infra/wifi/connectionAssistant.js";
 
 const EMPTY = { racks: [], risers: [], rules: {} };
 const XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
@@ -253,21 +249,17 @@ export default function CablingPanel({ plan, floorId, mutate, optimization, proj
   }, [designPlan, plan.cabling]); // eslint-disable-line react-hooks/exhaustive-deps (the catalogue is part of plan.cabling)
   const design = designState.error ? { error: designState.error } : { value: designState.value };
   const d = design.value;
-  const connectionCandidates = useMemo(
-    () => selectedAp && d
-      ? recommendWifiConnections({
-        plan,
-        apId: selectedAp,
-        racks: cabling.racks,
-        risers: cabling.risers,
-        pathway: cabling.pathway,
-        catalogue,
-        rules: cabling.rules,
-        currentDesign: d,
-      })
-      : [],
-    [selectedAp, d, plan, cabling.racks, cabling.risers, cabling.pathway, cabling.rules, catalogue],
-  );
+  const [connectionCandidates, setConnectionCandidates] = useState([]);
+  useEffect(() => {
+    let alive = true;
+    if (!selectedAp || !d) { setConnectionCandidates([]); return () => { alive = false; }; }
+    requestWifiConnectionRecommendations({
+      plan, apId: selectedAp, racks: cabling.racks, risers: cabling.risers,
+      pathway: cabling.pathway, catalogue, rules: cabling.rules, currentDesign: d,
+    }).then((candidates) => alive && setConnectionCandidates(candidates))
+      .catch(() => alive && setConnectionCandidates([]));
+    return () => { alive = false; };
+  }, [selectedAp, d, plan, cabling.racks, cabling.risers, cabling.pathway, cabling.rules, catalogue]);
   const errors = d?.violations.filter((v) => v.severity === "error") || [];
   const warnings = d?.violations.filter((v) => v.severity === "warning") || [];
   const apCount = plan.sources.filter((s) => s.kind === "wifi").length;
@@ -393,29 +385,33 @@ export default function CablingPanel({ plan, floorId, mutate, optimization, proj
 
   // the optimiser's recommended positions are not in the plan yet: check them
   const recommendations = optimization?.opt?.result?.recommendations || [];
-  const positionCheck = useMemo(() => {
-    if (!recommendations.length || !cabling.racks.length) return null;
-    try {
-      return checkPositionsCabling({
-        plan,
-        racks: cabling.racks,
-        risers: cabling.risers,
-        pathway: cabling.pathway,
-        rules: cabling.rules,
-        catalogue,
-        positions: recommendations.map((r, i) => ({
-          id: `rec-${i}`,
-          name: `Recommended AP ${i + 1}`,
-          floorId: r.floorId,
-          x: r.planX,
-          z: r.planZ,
-          heightM: r.heightM,
-        })),
-      });
-    } catch {
-      return null;
+  const [positionCheck, setPositionCheck] = useState(null);
+  useEffect(() => {
+    let alive = true;
+    if (!recommendations.length || !cabling.racks.length) {
+      setPositionCheck(null);
+      return () => { alive = false; };
     }
-  }, [optimization?.opt?.jobId, plan.cabling, plan.rooms]); // eslint-disable-line react-hooks/exhaustive-deps
+    setPositionCheck(null);
+    requestPositionsCabling({
+      plan,
+      racks: cabling.racks,
+      risers: cabling.risers,
+      pathway: cabling.pathway,
+      rules: cabling.rules,
+      catalogue,
+      positions: recommendations.map((recommendation, index) => ({
+        id: `rec-${index}`,
+        name: `Recommended AP ${index + 1}`,
+        floorId: recommendation.floorId,
+        x: recommendation.planX,
+        z: recommendation.planZ,
+        heightM: recommendation.heightM,
+      })),
+    }).then((result) => alive && setPositionCheck(result))
+      .catch(() => alive && setPositionCheck(null));
+    return () => { alive = false; };
+  }, [optimization?.opt?.jobId, recommendations, plan, cabling.racks, cabling.risers, cabling.pathway, cabling.rules, catalogue]);
 
   const select = (key, group, label) => (
     <Field
@@ -853,6 +849,10 @@ export default function CablingPanel({ plan, floorId, mutate, optimization, proj
 
       <section className="panel">
         <h2>{floor.name}</h2>
+        {/* while a new result is on its way the old cables stay, faded, with a note: a move is never shown as if
+            nothing happened, and the map never goes blank */}
+        <div className={`cabling-map-wrap${designState.busy && d ? " is-busy" : ""}`} aria-busy={designState.busy}>
+          {designState.busy && d && <div className="cabling-map-busy" role="status">Recalculating cabling…</div>}
         <CablingMap
           plan={plan}
           floorId={floor.id}
@@ -877,6 +877,7 @@ export default function CablingPanel({ plan, floorId, mutate, optimization, proj
           // moving a rack by hand is the user's decision, so it is no longer a suggestion
           onMoveRack={(id, at) => patchList("racks", id, { ...at, suggested: false, needsRoom: false })}
         />
+        </div>
         <small className="hint">
           Green cable is within the limit, orange is near it, red is over it. Blue = cable tray, red area = no-go. Markers on a wall crossing: orange ring = estimate, green square = over the partition (ceiling void), purple diamond = through a marked opening or sleeve.
           Drag a rack to move it. The number at each AP is that cable's length.

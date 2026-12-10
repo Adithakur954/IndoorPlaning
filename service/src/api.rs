@@ -75,6 +75,15 @@ pub fn router(state: Shared) -> Router {
         .route("/api/wifi/link-length", post(wifi_link_length))
         .route("/api/wifi/route-metrics", post(wifi_route_metrics))
         .route("/api/wifi/grid-route", post(wifi_grid_route))
+        .route("/api/wifi/grid-route-batch", post(wifi_grid_route_batch))
+        .route("/api/wifi/grid-route-shared", post(wifi_grid_route_shared))
+        .route("/api/wifi/rack-assign", post(wifi_rack_assign))
+        .route("/api/wifi/connection-rank", post(wifi_connection_rank))
+        .route("/api/wifi/choose-switch", post(wifi_choose_switch))
+        .route("/api/wifi/select-uplinks", post(wifi_select_uplinks))
+        .route("/api/wifi/floor-grid", post(wifi_floor_grid))
+        .route("/api/wifi/switch-pack", post(wifi_switch_pack))
+        .route("/api/wifi/rack-check", post(wifi_rack_check))
         .layer(DefaultBodyLimit::max(limit))
         .layer(axum::middleware::from_fn_with_state(
             state.clone(),
@@ -105,6 +114,75 @@ async fn wifi_grid_route(
     Json(request): Json<wifi::GridRouteRequest>,
 ) -> Result<Json<wifi::GridRouteResult>, ApiError> {
     wifi::grid_route(&request).map(Json).map_err(bad)
+}
+
+async fn wifi_grid_route_batch(
+    Json(request): Json<wifi::GridRouteBatchRequest>,
+) -> Result<Json<wifi::GridRouteBatchResult>, ApiError> {
+    // CPU work (shortest paths over a large floor): off the async workers, so other requests are not held up
+    tokio::task::spawn_blocking(move || wifi::grid_route_batch(&request))
+        .await
+        .map_err(internal)?
+        .map(Json)
+        .map_err(grid_error)
+}
+
+// a stored grid the service no longer has is a conflict the client resolves by registering the grid again
+fn grid_error(msg: String) -> ApiError {
+    if msg.starts_with(wifi::UNKNOWN_GRID) { ApiError(StatusCode::CONFLICT, msg) } else { bad(msg) }
+}
+
+async fn wifi_grid_route_shared(
+    Json(request): Json<wifi::GridRouteSharedRequest>,
+) -> Result<Json<wifi::GridRouteSharedResult>, ApiError> {
+    tokio::task::spawn_blocking(move || wifi::grid_route_shared(&request))
+        .await
+        .map_err(internal)?
+        .map(Json)
+        .map_err(grid_error)
+}
+
+async fn wifi_rack_assign(
+    Json(request): Json<wifi::RackAssignRequest>,
+) -> Result<Json<wifi::RackAssignResult>, ApiError> {
+    wifi::assign_racks(&request).map(Json).map_err(bad)
+}
+
+async fn wifi_connection_rank(
+    Json(request): Json<wifi::ConnectionRankRequest>,
+) -> Result<Json<wifi::ConnectionRankResult>, ApiError> {
+    wifi::rank_connections(request).map(Json).map_err(bad)
+}
+
+async fn wifi_choose_switch(
+    Json(request): Json<wifi::AutoSwitchRequest>,
+) -> Result<Json<wifi::AutoSwitchResult>, ApiError> {
+    wifi::choose_switch(&request).map(Json).map_err(bad)
+}
+
+async fn wifi_select_uplinks(
+    Json(request): Json<wifi::UplinkSelectRequest>,
+) -> Result<Json<wifi::UplinkSelectResult>, ApiError> {
+    wifi::select_uplinks(&request).map(Json).map_err(bad)
+}
+
+async fn wifi_floor_grid(
+    Json(request): Json<wifi::FloorGridRequest>,
+) -> Result<Json<wifi::FloorGridResult>, ApiError> {
+    let mut grid = tokio::task::spawn_blocking(move || wifi::build_floor_grid(&request))
+        .await
+        .map_err(internal)?
+        .map_err(bad)?;
+    wifi::register_grid(&mut grid);
+    Ok(Json(grid))
+}
+
+async fn wifi_switch_pack(Json(request): Json<wifi::SwitchPackRequest>) -> Result<Json<wifi::SwitchPackResult>, ApiError> {
+    wifi::pack_switches(&request).map(Json).map_err(bad)
+}
+
+async fn wifi_rack_check(Json(request): Json<wifi::RackCheckRequest>) -> Result<Json<wifi::RackCheckResult>, ApiError> {
+    wifi::check_rack(&request).map(Json).map_err(bad)
 }
 
 async fn upload_scene(

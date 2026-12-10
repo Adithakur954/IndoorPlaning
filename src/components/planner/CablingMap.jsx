@@ -200,7 +200,7 @@ export default function CablingMap({
         </g>
       )}
       {legs.map(({ run, points }, i) => (
-        <polyline key={`r${i}`} fill="none"
+        <polyline key={`r${i}`} className="cabling-run" fill="none"
           points={points.map((p) => `${p.x},${p.z}`).join(" ")}
           stroke={COLOUR[run.check] || COLOUR.ok} strokeWidth={stroke * 2}
           strokeDasharray={run.pathwayStatus === "estimated" ? `${stroke * 8} ${stroke * 4}` : undefined}
@@ -209,7 +209,7 @@ export default function CablingMap({
       {legs.map(({ run, points }, i) => {
         const end = points[points.length - 1];
         return end && run.floorId === floorId ? (
-          <text key={`l${i}`} x={end.x - stroke * 4} y={end.z - stroke * 7} fontSize={stroke * 8}
+          <text key={`l${i}`} className="cabling-run-length" x={end.x - stroke * 4} y={end.z - stroke * 7} fontSize={stroke * 8}
             fill="#14532d" textAnchor="end">
             {formatLength(run.permanentLinkM, unit)}
           </text>

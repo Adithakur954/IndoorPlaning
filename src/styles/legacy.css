@@ -5106,3 +5106,31 @@ p.warn {
   font-size: 11px;
   padding: 4px 8px;
 }
+
+/* Cabling map while the design is being recalculated (a rack or AP moved) */
+.cabling-map-wrap {
+  position: relative;
+}
+.cabling-map-wrap .cabling-run,
+.cabling-map-wrap .cabling-run-length {
+  transition: opacity 0.15s;
+}
+/* the old cables and lengths are faded: they belong to where the rack was */
+.cabling-map-wrap.is-busy .cabling-run,
+.cabling-map-wrap.is-busy .cabling-run-length {
+  opacity: 0.3;
+}
+.cabling-map-busy {
+  position: absolute;
+  top: 8px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 2;
+  padding: 4px 12px;
+  border-radius: 999px;
+  background: #183e3aee;
+  color: #fff;
+  font-size: 12px;
+  font-weight: 600;
+  pointer-events: none;
+}

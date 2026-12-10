@@ -8,6 +8,7 @@ export const simulationRoutes = [
   "/api/model-version",
   "/api/cache",
   "/api/maintenance",
+  "/api/wifi",
 ];
 // Installed UI and APIs share one loopback origin. Preserve streaming uploads.
 export function desktopSimulationProxy(req, res, next) {

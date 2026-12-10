@@ -106,12 +106,14 @@ export async function prepareWifiCablingExport(sourcePlan) {
     ...sourcePlan,
     sources: (sourcePlan.sources || []).map((s) => labels.has(s.id) ? { ...s, name: labels.get(s.id) } : s),
   };
-  const { designWifiCabling, physicalWifiAps } = await import("../wifi/design.js");
+  const { physicalWifiAps } = await import("../wifi/design.js");
+  const { requestDesign } = await import("../wifi/designClient.js");
   const { mergeCatalogue } = await import("../wifi/catalogueEdit.js");
-  const design = designWifiCabling({
+  const { design } = await requestDesign({
     plan, racks, risers: cabling.risers, pathway: cabling.pathway, rules: cabling.rules,
     catalogue: mergeCatalogue(cabling.catalogue),
-  });
+  }, { supersede: false, channel: "export" });
+  if (!design) throw Error("The Wi-Fi cabling export was superseded. Reopen the report and try again.");
   const routed = new Set(design.runs.map((run) => run.apId));
   const missing = physicalWifiAps(plan.sources, cabling.pathway?.routeEdits).filter((ap) => !routed.has(ap.id));
   if (missing.length) {

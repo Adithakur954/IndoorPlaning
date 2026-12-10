@@ -6,6 +6,8 @@
 // couplers, feeders or RF antennas.
 import { designWifiCabling, physicalWifiAps } from "./design.js";
 import { DEFAULT_WIFI_CATALOGUE, DEFAULT_WIFI_RULES } from "./catalogue.js";
+import { requestDesign } from "./designClient.js";
+import { rankWifiConnections } from "./engineeringService.js";
 
 const label = (x) => x?.name || x?.id || "Rack";
 
@@ -26,6 +28,7 @@ export function recommendWifiConnections({
   catalogue = DEFAULT_WIFI_CATALOGUE,
   rules: overrides = {},
   currentDesign = null,
+  candidateDesigns = null,
 }) {
   const ap = (plan?.sources || []).find((s) => s.id === apId && s.kind === "wifi");
   if (!ap) return [];
@@ -36,9 +39,9 @@ export function recommendWifiConnections({
 
   const probe = { ...plan, sources: [ap] };
   return racks.map((rack) => {
-    let design;
+    let design = candidateDesigns?.get(rack.id);
     try {
-      design = designWifiCabling({ plan: probe, racks: [rack], risers, pathway, catalogue, rules });
+      if (!candidateDesigns) design = designWifiCabling({ plan: probe, racks: [rack], risers, pathway, catalogue, rules });
     } catch (error) {
       return {
         rackId: rack.id,
@@ -47,9 +50,21 @@ export function recommendWifiConnections({
         routed: false,
         usable: false,
         permanentLinkM: null,
+        capacityUsed: usedByRack.get(rack.id) || 0,
+        capacityLimit: Number.isFinite(rack.maxAps) ? rack.maxAps : null,
+        checkErrors: [error.message || "Wi-Fi catalogue or routing error"],
         reasons: [error.message || "Wi-Fi catalogue or routing error"],
       };
     }
+    if (!design) return {
+      rackId: rack.id, rackName: label(rack), floorId: rack.floorId,
+      routed: false, usable: false, permanentLinkM: null,
+      capacityUsed: usedByRack.get(rack.id) || 0,
+      capacityLimit: Number.isFinite(rack.maxAps) ? rack.maxAps : null,
+      checkErrors: [],
+      reasons: ["no permitted Ethernet route from this rack (check the riser, walls and ceiling pathway)"],
+      score: Number.POSITIVE_INFINITY,
+    };
     const run = design.runs.find((r) => r.apId === ap.id);
     const errors = design.violations
       .filter((v) => v.severity === "error")
@@ -66,6 +81,7 @@ export function recommendWifiConnections({
     if (!capacityOk) reasons.push(`rack capacity is full (${used}/${capacity} APs)`);
     reasons.push(...errors.filter((message) => !reasons.includes(message)));
     const sameFloor = rack.floorId === ap.floorId;
+    const capacityLimit = Number.isFinite(rack.maxAps) ? rack.maxAps : null;
     return {
       rackId: rack.id,
       rackName: label(rack),
@@ -74,12 +90,50 @@ export function recommendWifiConnections({
       routed,
       usable,
       permanentLinkM: run?.permanentLinkM ?? null,
+      capacityUsed: used,
+      capacityLimit,
+      checkErrors: errors,
       switchName: design.racks.find((r) => r.rackId === rack.id)?.switchName || null,
       reasons,
       // Same-floor targets are preferred; route length is the primary cost.
       score: (run?.permanentLinkM ?? Number.POSITIVE_INFINITY) + (sameFloor ? 0 : 5),
     };
   }).sort((a, b) => Number(a.usable) - Number(b.usable) || a.score - b.score || a.rackName.localeCompare(b.rackName));
+}
+
+// Production recommendations use the same Rust-backed design workflow as the
+// cabling panel. The synchronous function above remains available as a reference
+// for offline callers and parity tests.
+export async function requestWifiConnectionRecommendations(options) {
+  const { plan, apId, racks = [], risers = [], pathway = {}, catalogue, rules } = options;
+  const ap = (plan?.sources || []).find((source) => source.id === apId && source.kind === "wifi");
+  if (!ap) return [];
+  const probe = { ...plan, sources: [ap] };
+  const designs = new Map();
+  await Promise.all(racks.map(async (rack) => {
+    try {
+      const result = await requestDesign({ plan: probe, racks: [{ ...rack, maxAps: undefined }], risers, pathway, catalogue, rules }, { supersede: false, channel: "recommendations" });
+      if (result.design) designs.set(rack.id, result.design);
+    } catch { /* The ranker reports a candidate with no route when the service is unavailable. */ }
+  }));
+  const candidates = recommendWifiConnections({ ...options, candidateDesigns: designs });
+  try {
+    const ranked = await rankWifiConnections({ max_permanent_link_m: options.rules?.maxPermanentLinkM ?? DEFAULT_WIFI_RULES.maxPermanentLinkM,
+      candidates: candidates.map((candidate) => ({
+      rack_id: candidate.rackId, rack_name: candidate.rackName, floor_id: candidate.floorId,
+      same_floor: Boolean(candidate.sameFloor), routed: candidate.routed, usable: candidate.usable,
+      permanent_link_m: candidate.permanentLinkM, reasons: candidate.reasons,
+      capacity_used: candidate.capacityUsed, capacity_limit: candidate.capacityLimit,
+      check_errors: candidate.checkErrors,
+    })) });
+    const byId = new Map(candidates.map((candidate) => [candidate.rackId, candidate]));
+    return ranked.candidates.map((candidate) => {
+      const original = byId.get(candidate.rack_id);
+      return original && { ...original, usable: candidate.usable, reasons: candidate.reasons };
+    }).filter(Boolean);
+  } catch {
+    return candidates;
+  }
 }
 
 export const wifiPhysicalConnectionSummary = () =>

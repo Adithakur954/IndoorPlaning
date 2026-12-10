@@ -22,3 +22,8 @@ capacity-core = { path = "../capacity" }
 [dev-dependencies]
 tower = { version = "0.5", features = ["util"] }
 http-body-util = "0.1"
+
+# Development builds are optimised too: the Wi-Fi routing searches grids of 50,000+ cells per request, and an
+# unoptimised build answers about 5x slower (a rack move in the editor took over a second). Debug info is kept.
+[profile.dev]
+opt-level = 2

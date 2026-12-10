@@ -90,6 +90,12 @@ export function physicalWifiAps(sources, routeEdits = {}) {
 
 export function designWifiCabling({
   plan,
+  routingGrids = null,
+  disableSharedRouting = false,
+  forcedRackByAp = null,
+  deferRustLengths = false,
+  deferRustSwitchPacking = false,
+  deferRustNetworkTopology = false,
   racks = [],
   risers = [],
   pathway = {}, // ceiling and wall settings: what the cable may pass (see core/pathway.js)
@@ -132,12 +138,19 @@ export function designWifiCabling({
       } else {
         cacheStats.misses++;
         const input = floorRoutingInput(plan, floorId, pathway);
-        entry = input ? { input, grid: buildRoutingGrid({ ...input, cellM: rules.cellM }), trees: new Map() } : null;
+        entry = input ? {
+          input,
+          grid: routingGrids?.get(floorId)?.grid || buildRoutingGrid({ ...input, cellM: rules.cellM }),
+          trees: new Map(),
+        } : null;
         if (entry) {
           routingCache.set(signature, entry);
           while (routingCache.size > MAX_CACHED_FLOORS) routingCache.delete(routingCache.keys().next().value);
         }
       }
+      const rustGrid = routingGrids?.get(floorId);
+      if (entry && rustGrid) entry = { ...entry, input: rustGrid.input, grid: rustGrid.grid,
+        routes: rustGrid.routes, routeComplete: rustGrid.routeComplete, trees: new Map() };
       floorData.set(floorId, entry);
     }
     return floorData.get(floorId);
@@ -164,6 +177,9 @@ export function designWifiCabling({
   };
   const routeOnFloor = (floorId, from, to) => {
     const data = dataOf(floorId);
+    const rustRoute = data?.routes?.get(`${from.x},${from.z}|${to.x},${to.z}`);
+    if (rustRoute) return rustRoute;
+    if (data?.routeComplete) return null;
     const tree = treeFrom(floorId, from);
     return data && tree ? pathTo(data.grid, tree, from, to) : null;
   };
@@ -237,7 +253,42 @@ export function designWifiCabling({
     return out.sort((a, b) => a.permanentLinkM - b.permanentLinkM);
   };
 
-  const options = new Map(aps.map((ap) => [ap.id, candidatesFor(ap)]));
+  // In the production request path Rust has already compared all rack/riser
+  // candidates and applied capacity/regret ordering. Materialize only that
+  // selected candidate here; the full JavaScript candidate search remains the
+  // standalone/offline reference path.
+  const selectedCandidateFor = (ap) => {
+    const selected = forcedRackByAp?.get(ap.id);
+    if (!selected) return [];
+    const rackId = typeof selected === "string" ? selected : selected.rackId;
+    const riserId = typeof selected === "string" ? undefined : selected.riserId;
+    const rack = racks.find((item) => item.id === rackId);
+    if (!rack || !floorById.has(rack.floorId) || !dataOf(rack.floorId)) return [];
+    const apDropM = Math.abs(trayHeightOf(ap.floorId) - heights.ap(ap).value);
+    const rackDropM = rackDropOf(rack);
+    if (rack.floorId === ap.floorId) {
+      const route = routeOnFloor(ap.floorId, rack, ap);
+      if (!route || riserId) return [];
+      return [{ rack, riser: null, legs: [{ floorId: ap.floorId, route, from: rack, to: ap }],
+        horizontalM: route.horizontalM, verticalM: apDropM + rackDropM }];
+    }
+    const riser = risers.find((item) => item.id === riserId);
+    if (!riser || (riser.floorIds && !(riser.floorIds.includes(ap.floorId) && riser.floorIds.includes(rack.floorId)))) return [];
+    const apLeg = routeOnFloor(ap.floorId, riser, ap);
+    const rackLeg = routeOnFloor(rack.floorId, rack, riser);
+    if (!apLeg || !rackLeg) return [];
+    return [{ rack, riser, legs: [
+      { floorId: ap.floorId, route: apLeg, from: riser, to: ap },
+      { floorId: rack.floorId, route: rackLeg, from: rack, to: riser },
+    ], horizontalM: apLeg.horizontalM + rackLeg.horizontalM,
+    verticalM: apDropM + rackDropM + Math.abs(
+      elevationOf(ap.floorId) + trayHeightOf(ap.floorId) -
+      (elevationOf(rack.floorId) + trayHeightOf(rack.floorId)),
+    ) + (Number(riser.extraVerticalM) > 0 ? Number(riser.extraVerticalM) : 0) }];
+  };
+  const options = new Map(aps.map((ap) => [ap.id, forcedRackByAp
+    ? selectedCandidateFor(ap)
+    : candidatesFor(ap)]));
 
   // ---- assign APs to racks, respecting rack capacity -----------------------
   const left = new Map(racks.map((r) => [r.id, Number.isFinite(r.maxAps) ? r.maxAps : Infinity]));
@@ -245,7 +296,9 @@ export function designWifiCabling({
     const c = options.get(ap.id);
     return c.length > 1 ? c[1].permanentLinkM - c[0].permanentLinkM : Infinity;
   };
-  const order = [...aps].sort((a, b) => regret(b) - regret(a) || label(a).localeCompare(label(b)));
+  const order = forcedRackByAp
+    ? aps // Rust already applied candidate ranking, regret ordering and capacity.
+    : [...aps].sort((a, b) => regret(b) - regret(a) || label(a).localeCompare(label(b)));
   const chosen = new Map();
   const noRackFloors = new Set();
   for (const ap of order) {
@@ -275,7 +328,13 @@ export function designWifiCabling({
         });
       continue;
     }
-    const pick = candidates.find((c) => left.get(c.rack.id) > 0);
+    const hasForcedRack = forcedRackByAp?.has(ap.id) || false;
+    const forced = forcedRackByAp?.get(ap.id);
+    const forcedRackId = typeof forced === "string" ? forced : forced?.rackId;
+    const forcedRiserId = typeof forced === "string" ? undefined : forced?.riserId;
+    const pick = hasForcedRack
+      ? candidates.find((c) => c.rack.id === forcedRackId && (c.riser?.id ?? null) === (forcedRiserId ?? null))
+      : candidates.find((c) => left.get(c.rack.id) > 0);
     if (!pick) {
       violations.push({
         severity: "error",
@@ -284,7 +343,7 @@ export function designWifiCabling({
       });
       continue;
     }
-    left.set(pick.rack.id, left.get(pick.rack.id) - 1);
+    if (!forcedRackByAp) left.set(pick.rack.id, left.get(pick.rack.id) - 1);
     chosen.set(ap.id, pick);
   }
 
@@ -328,7 +387,7 @@ export function designWifiCabling({
   // so cables follow a common trunk. A shared route is kept only if it is not
   // much longer than the cable's own shortest route; the cable length is always
   // the real length of the route, never the discounted cost.
-  if (rules.trayShareFactor < 1) {
+  if (rules.trayShareFactor < 1 && !disableSharedRouting) {
     const usage = new Map();
     const usageOf = (floorId) =>
       usage.get(floorId) || usage.set(floorId, newUsage(dataOf(floorId).grid)).get(floorId);
@@ -409,10 +468,12 @@ export function designWifiCabling({
       heights,
       gridOf: (floorId) => dataOf(floorId).grid,
     });
-    const lengths = wifiLinkLengths(route3d, rules, edits[ap.id]);
+    const lengths = deferRustLengths
+      ? { permanentLinkM: 0, channelM: 0, slackM: 0, basis: "route", fixedM: rules.apLoopM + rules.rackLoopM, extraM: 0 }
+      : wifiLinkLengths(route3d, rules, edits[ap.id]);
     const permanentLinkM = lengths.permanentLinkM;
     const channelM = lengths.channelM;
-    if (lengths.basis === "installed" && Math.abs(lengths.calculatedM - permanentLinkM) > Math.max(1, 0.1 * permanentLinkM))
+    if (!deferRustLengths && lengths.basis === "installed" && Math.abs(lengths.calculatedM - permanentLinkM) > Math.max(1, 0.1 * permanentLinkM))
       violations.push({
         severity: "warning",
         item: label(ap),
@@ -445,13 +506,13 @@ export function designWifiCabling({
         message: `the route bends ${route3d.bends} time(s) through tray fittings of ${fittingMm} mm radius, below the cable's ${cableMinBendMm} mm minimum bend radius`,
       });
     let check = "ok";
-    if (permanentLinkM > rules.maxPermanentLinkM) {
+    if (!deferRustLengths && permanentLinkM > rules.maxPermanentLinkM) {
       check = "too long";
       violations.push({ severity: "error", item: label(ap), message: `permanent link ${round(permanentLinkM, 1)} m is above the ${rules.maxPermanentLinkM} m limit` });
-    } else if (channelM > rules.maxChannelM) {
+    } else if (!deferRustLengths && channelM > rules.maxChannelM) {
       check = "too long";
       violations.push({ severity: "error", item: label(ap), message: `channel ${round(channelM, 1)} m is above the ${rules.maxChannelM} m limit` });
-    } else if (permanentLinkM > rules.maxPermanentLinkM * rules.nearLimitFraction) {
+    } else if (!deferRustLengths && permanentLinkM > rules.maxPermanentLinkM * rules.nearLimitFraction) {
       check = "near limit";
       violations.push({ severity: "warning", item: label(ap), message: `permanent link ${round(permanentLinkM, 1)} m is close to the ${rules.maxPermanentLinkM} m limit` });
     }
@@ -460,7 +521,7 @@ export function designWifiCabling({
     const apPart = apPartOf(ap);
     const poeType = POE_TYPES[apPart.poeType];
     let poe = null;
-    if (poeType && Number.isFinite(cable.dcResistanceOhmPer100m)) {
+    if (!deferRustLengths && poeType && Number.isFinite(cable.dcResistanceOhmPer100m)) {
       const draw =
         rules.poeAllocation === "actual" && Number.isFinite(Number(ap.drawW ?? apPart.typicalDrawW))
           ? Number(ap.drawW ?? apPart.typicalDrawW)
@@ -654,11 +715,11 @@ export function designWifiCabling({
     const packItems = items.map((it) => ({ watts: allocationOf(it.ap), portPowerW: apPartOf(it.ap).portPowerW }));
     // "auto": the model with the fewest switches for this rack; otherwise the chosen model
     let rackSwitch = switchPart;
-    if (autoSwitch) {
+    if (autoSwitch && !deferRustSwitchPacking) {
       const best = chooseSwitch(packItems, catalogue.switches, rules);
       rackSwitch = best ? best.part : Object.values(catalogue.switches).reduce((a, b) => (b.maxPortPowerW > a.maxPortPowerW ? b : a));
     }
-    for (const it of items) {
+    for (const it of (deferRustSwitchPacking ? [] : items)) {
       const part = apPartOf(it.ap);
       if (part.portPowerW > rackSwitch.maxPortPowerW)
         violations.push({
@@ -667,11 +728,13 @@ export function designWifiCabling({
           message: `needs ${part.portPowerW} W per port but ${rackSwitch.name} supplies at most ${rackSwitch.maxPortPowerW} W`,
         });
     }
-    const bins = packSwitches(packItems, rackSwitch, rules);
+    const bins = deferRustSwitchPacking ? [] : packSwitches(packItems, rackSwitch, rules);
     rackSummary.push({
       rackId,
       apCount: items.length,
-      switches: bins.length,
+      // Keep one provisional switch so the stable output skeleton can include
+      // the rack's uplink. Rust replaces this count and all derived checks.
+      switches: deferRustSwitchPacking ? 1 : bins.length,
       switchPartId: rackSwitch.id,
       switchName: rackSwitch.name,
       usableBudgetW: round(usableBudgetW(rackSwitch, rules), 1),
@@ -679,7 +742,7 @@ export function designWifiCabling({
       patchPanels: Math.ceil(items.length / catalogue.passive.patchPanel.ports),
     });
   }
-  for (const r of racks) {
+  for (const r of (forcedRackByAp ? [] : racks)) {
     const cap = r.maxAps;
     if (Number.isFinite(cap) && (byRack.get(r.id)?.length || 0) > cap)
       violations.push({ severity: "error", item: label(r), message: "rack capacity exceeded" });
@@ -700,6 +763,14 @@ export function designWifiCabling({
     for (const idf of racks.filter((r) => roleOf.get(r.id) === "idf")) {
       const s = rackSummary.find((x) => x.rackId === idf.id);
       if (!s?.switches) continue; // a floor room with no APs needs no uplink
+      if (deferRustNetworkTopology) {
+        const strands = strandsFor(Math.ceil(s.switches * rules.uplinksPerSwitch * 2 * (1 + rules.fibreSpareFraction)));
+        uplinks.push({ from: idf.id, fromName: label(idf), to: null, toName: null, riserId: null,
+          lengthM: 0, strands, links: s.switches * rules.uplinksPerSwitch,
+          speedGbps: catalogue.switches[s.switchPartId]?.uplinkSpeedGbps || 10 });
+        addStrands(idf.id, strands);
+        continue;
+      }
       let best = null;
       for (const mdf of mdfs) {
         if (mdf.floorId === idf.floorId) {
@@ -736,10 +807,12 @@ export function designWifiCabling({
     const s = rackSummary.find((x) => x.rackId === rack.id);
     const swPart = (s && catalogue.switches[s.switchPartId]) || switchPart;
     const fibrePanels = fibre ? Math.ceil((strandsAt.get(rack.id) || 0) / fibre.panel.strands) : 0;
-    const eng = rackEngineering({ rack, switches: s?.switches || 0, switchPart: swPart, patchPanels: s?.patchPanels || 0, fibrePanels, poeAllocatedW: s?.poeAllocatedW || 0, rules });
-    for (const issue of eng.issues) violations.push({ severity: "error", item: label(rack), message: issue });
+    const eng = deferRustSwitchPacking
+      ? { unitsUsed: 0, unitsTotal: Number(rack.rackUnits) || 0, unitsUsable: 0, managers: 0, powerW: 0, heatW: 0, heatBtuHr: 0, issues: [] }
+      : rackEngineering({ rack, switches: s?.switches || 0, switchPart: swPart, patchPanels: s?.patchPanels || 0, fibrePanels, poeAllocatedW: s?.poeAllocatedW || 0, rules });
+    if (!deferRustSwitchPacking) for (const issue of eng.issues) violations.push({ severity: "error", item: label(rack), message: issue });
     let over = null;
-    if (s) {
+    if (s && !deferRustSwitchPacking) {
       const items = byRack.get(rack.id) || [];
       const accessGbps = items.reduce((sum, it) => sum + (apPartOf(it.ap).portSpeedGbps || 1), 0);
       over = oversubscription({ apCount: items.length, apPortGbps: accessGbps / Math.max(1, items.length), switches: s.switches, uplinksPerSwitch: rules.uplinksPerSwitch, uplinkGbps: swPart.uplinkSpeedGbps || 10 });
@@ -753,13 +826,15 @@ export function designWifiCabling({
     const byStrands = new Map();
     for (const u of uplinks) byStrands.set(u.strands, (byStrands.get(u.strands) || 0) + u.lengthM);
     for (const [strands, metres] of byStrands)
-      boq.add({ group: "Backbone", partId: `${fibre.cable.id}-${strands}`, name: `${fibre.cable.name}, ${strands}-strand (metres)`, unit: "m", qty: metres, basis: `fibre uplinks from the floor rooms to the main room, including drops, loops and ${rules.slackFraction * 100}% slack`, source: fibre.cable.source });
+      boq.add({ group: "Backbone", partId: `${fibre.cable.id}-${strands}`, name: `${fibre.cable.name}, ${strands}-strand (metres)`, unit: "m", qty: deferRustNetworkTopology ? Math.max(Number.EPSILON, metres) : metres, basis: `fibre uplinks from the floor rooms to the main room, including drops, loops and ${rules.slackFraction * 100}% slack`, source: fibre.cable.source });
     boq.add({ group: "Backbone", partId: fibre.sfp.id, name: fibre.sfp.name, qty: uplinks.reduce((n, u) => n + u.links * 2, 0), basis: "2 per fibre uplink (one at each end); the main room's aggregation ports are not sized", source: fibre.sfp.source });
     boq.add({ group: "Backbone", partId: fibre.cord.id, name: fibre.cord.name, qty: uplinks.reduce((n, u) => n + u.links * 2, 0), basis: "2 per fibre uplink", source: fibre.cord.source });
   }
   if (fibre) {
-    boq.add({ group: "Rack", partId: fibre.panel.id, name: fibre.panel.name, qty: networkRacks.reduce((n, r) => n + r.fibrePanels, 0), basis: `${fibre.panel.strands} strands per panel, for the strands that end in each room`, source: fibre.panel.source });
-    boq.add({ group: "Rack", partId: fibre.manager.id, name: fibre.manager.name, qty: networkRacks.reduce((n, r) => n + r.managers, 0), basis: "1 per 2 devices in a rack", source: fibre.manager.source });
+    const fibrePanelCount = networkRacks.reduce((n, r) => n + r.fibrePanels, 0);
+    const managerCount = networkRacks.reduce((n, r) => n + r.managers, 0);
+    boq.add({ group: "Rack", partId: fibre.panel.id, name: fibre.panel.name, qty: deferRustNetworkTopology ? Math.max(Number.EPSILON, fibrePanelCount) : fibrePanelCount, basis: `${fibre.panel.strands} strands per panel, for the strands that end in each room`, source: fibre.panel.source });
+    boq.add({ group: "Rack", partId: fibre.manager.id, name: fibre.manager.name, qty: deferRustSwitchPacking ? Math.max(Number.EPSILON, managerCount) : managerCount, basis: "1 per 2 devices in a rack", source: fibre.manager.source });
   }
 
   // ---- tray: every grid edge used on a floor counts once ----------------------
@@ -780,6 +855,9 @@ export function designWifiCabling({
   const p = catalogue.passive;
   const nRuns = runs.length;
   const cableM = runs.reduce((s, r) => s + r.permanentLinkM, 0);
+  // Reserve the cable BOQ positions so the Rust-authoritative lengths can be
+  // written in place without changing the stable catalogue line ordering.
+  const boqCableM = deferRustLengths && nRuns ? Number.EPSILON : cableM;
   const perPart = runs.reduce((m, r) => {
     const ap = aps.find((a) => a.id === r.apId);
     const id = ap.apPartId || rules.apPartId;
@@ -792,15 +870,15 @@ export function designWifiCabling({
     const part = catalogue.switches[r.switchPartId];
     boq.add({ group: "Active equipment", partId: part.id, name: part.name, qty: r.switches, basis: `${part.poePorts} ports and ${round(r.usableBudgetW, 0)} W usable PoE per switch (${rules.poeAllocation} allocation${rules.poeMargin ? `, ${Math.round(rules.poeMargin * 100)}% margin` : ""}${rules.psuRedundancy === "N+1" ? ", N+1 power supply" : ""})`, source: part.source });
   }
-  boq.add({ group: "Cabling", partId: cable.id, name: `${cable.name} (metres)`, unit: "m", qty: cableM, basis: `sum of ${nRuns} permanent links incl. drops, loops, risers and ${rules.slackFraction * 100}% slack`, source: cable.source });
-  boq.add({ group: "Cabling", partId: `${cable.id}-box`, name: `${cable.name} (${cable.boxM} m box)`, qty: cableM / cable.boxM, basis: `${round(cableM, 1)} m / ${cable.boxM} m per box, rounded up`, source: cable.source });
+  boq.add({ group: "Cabling", partId: cable.id, name: `${cable.name} (metres)`, unit: "m", qty: boqCableM, basis: `sum of ${nRuns} permanent links incl. drops, loops, risers and ${rules.slackFraction * 100}% slack`, source: cable.source });
+  boq.add({ group: "Cabling", partId: `${cable.id}-box`, name: `${cable.name} (${cable.boxM} m box)`, qty: boqCableM / cable.boxM, basis: `${round(boqCableM, 1)} m / ${cable.boxM} m per box, rounded up`, source: cable.source });
   boq.add({ group: "Rack", partId: p.patchPanel.id, name: p.patchPanel.name, qty: rackSummary.reduce((s, r) => s + r.patchPanels, 0), basis: `${p.patchPanel.ports} ports per panel, per rack`, source: p.patchPanel.source });
   boq.add({ group: "Outlets", partId: p.jack.id, name: p.jack.name, qty: nRuns, basis: "1 per run", source: p.jack.source });
   boq.add({ group: "Outlets", partId: p.outletBox.id, name: p.outletBox.name, qty: nRuns, basis: "1 per run", source: p.outletBox.source });
   boq.add({ group: "Patching", partId: p.patchCord.id, name: `${p.patchCord.name} ${rules.patchCordM} m`, qty: nRuns * 2, basis: "1 at the rack and 1 at the AP per run", source: p.patchCord.source });
   boq.add({ group: "Mounting", partId: p.mountKit.id, name: p.mountKit.name, qty: nRuns, basis: "1 per AP", source: p.mountKit.source });
   boq.add({ group: "Consumables", partId: p.label.id, name: p.label.name, qty: nRuns * rules.labelsPerRun, basis: `${rules.labelsPerRun} labels per run`, source: p.label.source });
-  boq.add({ group: "Consumables", partId: p.ties.id, name: p.ties.name, qty: cableM / p.ties.coverM, basis: `1 pack per ${p.ties.coverM} m of cable`, source: p.ties.source });
+  boq.add({ group: "Consumables", partId: p.ties.id, name: p.ties.name, qty: boqCableM / p.ties.coverM, basis: `1 pack per ${p.ties.coverM} m of cable`, source: p.ties.source });
   if (rules.useTray)
     boq.add({ group: "Pathway", partId: p.tray.id, name: p.tray.name, qty: trayParts.newM / p.tray.sectionM, basis: `${round(trayParts.newM, 1)} m of new tray / ${p.tray.sectionM} m sections (a shared trunk is counted once)${trayParts.existingM ? `; ${round(trayParts.existingM, 1)} m runs on existing trays you drew and is not bought` : ""}`, source: p.tray.source });
 

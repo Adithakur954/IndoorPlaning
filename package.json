@@ -22,6 +22,7 @@
     "capacity:test": "cargo test --release --manifest-path capacity/Cargo.toml",
     "start": "node server/index.js",
     "test": "node --experimental-test-module-mocks --test",
+    "test:wifi-parity": "node scripts/wifi-rust-parity.mjs",
     "sim:service": "node scripts/sim-service.mjs"
   },
   "dependencies": {

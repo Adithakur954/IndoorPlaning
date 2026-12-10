@@ -120,3 +120,30 @@ test("when the APs leave no free spot, it says so", () => {
   assert.equal(result.racks.length, 0);
   assert.ok(result.notes.some((n) => /keeps 2 m clear/.test(n)));
 });
+
+test("rack spots scored from each AP match the search from each spot, and a fix is checked from the rack's side", async () => {
+  const { scoreRackSpots, suggestLinkFixes } = await import("../src/infra/wifi/racks.js");
+  const { floorRoutingInput } = await import("../src/infra/core/planGeometry.js");
+  const { DEFAULT_WIFI_RULES } = await import("../src/infra/wifi/catalogue.js");
+  const p = four(["Office", "Store", "Meeting", "Lab"], one);
+  const rules = { ...DEFAULT_WIFI_RULES };
+  const input = floorRoutingInput(p, "f1", {});
+  const fast = scoreRackSpots(p, "f1", input, one, rules);
+  const reference = scoreRackSpots(p, "f1", input, one, rules, { perSpot: true });
+  assert.equal(fast.scored.length, reference.scored.length);
+  fast.scored.forEach((spot, i) => spot.links.forEach((l, k) => {
+    const r = reference.scored[i].links[k];
+    assert.equal(Number.isFinite(l), Number.isFinite(r));
+    if (Number.isFinite(l)) assert.ok(Math.abs(l - r) <= 1.5, `${spot.roomName} → ${one[k].id}: ${l} vs ${r}`);
+  }));
+  // a rack too far for one AP: the move offered keeps every AP within the limit when routed from the rack
+  const racks = [{ id: "rk", name: "Rack 1", floorId: "f1", x: 1, z: 1 }];
+  const tight = { maxPermanentLinkM: 18 };
+  const d = designWifiCabling({ plan: p, racks, rules: tight });
+  const fixes = suggestLinkFixes({ plan: p, racks, runs: d.runs, rules: tight });
+  assert.ok(d.runs.some((r) => r.permanentLinkM > 18)); // the corner rack fails
+  assert.ok(fixes[0]?.move, "a move is offered");
+  const moved = designWifiCabling({ plan: p, racks: [{ ...racks[0], x: fixes[0].move.x, z: fixes[0].move.z }], rules: tight });
+  assert.ok(moved.runs.every((r) => r.permanentLinkM <= 18), moved.runs.map((r) => r.permanentLinkM).join(", "));
+  assert.ok(Math.abs(Math.max(...moved.runs.map((r) => r.permanentLinkM)) - fixes[0].move.longestM) <= 0.1); // the length shown is the design's
+});

@@ -2,6 +2,10 @@
 // older answer that arrives late is discarded. Without Web Workers (or if one cannot
 // start) the design is calculated directly, so it always works.
 import { designWifiCabling } from "./design.js";
+import { applyRustRouteMetrics } from "./rustRouteMetrics.js";
+import { buildRustFloorGrids } from "./rustFloorGrid.js";
+import { DEFAULT_WIFI_RULES } from "./catalogue.js";
+import { assignRacksWithRust } from "./rustRackAssignment.js";
 
 let worker = null;
 let failed = false;
@@ -35,12 +39,27 @@ function start() {
 }
 
 // Resolves to { design } or { stale: true } when a newer request replaced this one.
-export function requestDesign(input) {
+export function requestDesign(input, { supersede = true, channel = "design" } = {}) {
   const id = ++counter;
   return new Promise((resolve, reject) => {
-    const direct = () => {
+    const direct = async () => {
       try {
-        resolve({ design: designWifiCabling(input) });
+        const routingGrids = await buildRustFloorGrids({ ...input, rules: { ...DEFAULT_WIFI_RULES, ...(input.rules || {}) } });
+        const rules = { ...DEFAULT_WIFI_RULES, ...(input.rules || {}) };
+        const useRustSharing = rules.trayShareFactor < 1 && routingGrids.size > 0;
+        const forcedRackByAp = await assignRacksWithRust(input, routingGrids);
+        const rustAuthority = routingGrids.size > 0 && forcedRackByAp != null;
+        let design = designWifiCabling({ ...input, routingGrids, forcedRackByAp, disableSharedRouting: useRustSharing,
+          deferRustLengths: rustAuthority, deferRustSwitchPacking: rustAuthority, deferRustNetworkTopology: rustAuthority });
+        design = await applyRustRouteMetrics(design, input, routingGrids);
+        if (design.__rustEngineeringFailed) design = designWifiCabling(input);
+        if (useRustSharing && design.__rustSharedApplied === false) {
+          design = await applyRustRouteMetrics(designWifiCabling({ ...input, routingGrids, forcedRackByAp }), input, routingGrids);
+          if (design.__rustEngineeringFailed) design = designWifiCabling(input);
+        }
+        delete design.__rustSharedApplied;
+        delete design.__rustEngineeringFailed;
+        resolve({ design });
       } catch (e) {
         reject(e);
       }
@@ -48,13 +67,11 @@ export function requestDesign(input) {
     const w = start();
     if (!w) return direct();
     // every older request is now out of date
-    for (const [oldId, job] of waiting) {
-      if (oldId < id) {
-        waiting.delete(oldId);
-        job.resolve({ stale: true });
-      }
+    if (supersede) for (const [oldId, job] of waiting) {
+      if (job.channel === channel && oldId < id) { waiting.delete(oldId); job.resolve({ stale: true }); }
     }
     waiting.set(id, {
+      channel,
       resolve: (design) => resolve({ design }),
       reject,
       fallback: direct,
@@ -66,4 +83,37 @@ export function requestDesign(input) {
       direct();
     }
   }).then((r) => (r.stale || r.design ? r : r));
+}
+
+// Check optimizer proposals through the same Rust-backed production design as
+// placed APs. The UI only formats the returned route facts and feasibility.
+export async function requestPositionsCabling({ plan, positions = [], ...options }) {
+  if (!positions.length) return [];
+  const probe = {
+    ...plan,
+    sources: positions.map((position, index) => ({
+      id: position.id ?? `pos-${index}`,
+      name: position.name ?? `Position ${index + 1}`,
+      kind: "wifi",
+      floorId: position.floorId,
+      x: position.x,
+      z: position.z,
+      heightM: position.heightM ?? 2.5,
+    })),
+  };
+  const result = await requestDesign({ plan: probe, ...options }, { supersede: true, channel: "positions" });
+  if (!result.design) return [];
+  const design = result.design;
+  const limit = design.rules.maxPermanentLinkM;
+  return probe.sources.map((source) => {
+    const run = design.runs.find((candidate) => candidate.apId === source.id);
+    return {
+      id: source.id,
+      name: source.name,
+      routed: Boolean(run),
+      permanentLinkM: run?.permanentLinkM ?? null,
+      rackId: run?.rackId ?? null,
+      feasible: Boolean(run) && run.permanentLinkM <= limit,
+    };
+  });
 }

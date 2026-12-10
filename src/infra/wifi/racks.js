@@ -228,27 +228,37 @@ function readableName(name) {
   return letters > 0 && letters > symbols * 2 && !/[<>]/.test(n) ? n : null;
 }
 
-function scoreRackSpots(plan, floorId, input, floorAps, rules) {
+// The permanent link from every candidate rack spot to every AP of the floor. A cable's route costs the same in
+// both directions, so one shortest-path search FROM EACH AP gives its route to every spot: a few searches (one per
+// AP) instead of one per candidate spot, which on a large floor is seconds of work on the page.
+// `perSpot: true` keeps the former search from each spot (reference, used by the tests to check the two agree).
+export function scoreRackSpots(plan, floorId, input, floorAps, rules, { perSpot = false } = {}) {
   const grid = buildRoutingGrid({ ...input, cellM: rules.cellM });
   const trayHeightM = input.ceilingM - rules.trayBelowCeilingM;
   const candidates = candidatesOnFloor(plan, floorId, input, floorAps, rules);
-  const scored = candidates.map((c) => {
-    const tree = shortestFrom(grid, c, {
-      crossPenaltyM: rules.crossPenaltyM,
-      permitPenaltyM: rules.permitPenaltyM,
-      trayFactor: rules.trayFactor,
-      turnPenaltyM: rules.turnPenaltyM,
-    });
-    const links = floorAps.map((ap) => {
-      const route = pathTo(grid, tree, c, ap);
-      if (!route) return Infinity;
-      // the AP's mounting height, else the same default as the design's route (route3d.js)
-      const apDropM = Math.abs(trayHeightM - (Number.isFinite(Number(ap.heightM)) && ap.heightM !== "" && ap.heightM != null ? Number(ap.heightM) : DEFAULT_AP_HEIGHT_M));
-      return permanentLinkLengthM(route.horizontalM, apDropM, rules);
-    });
-    return { ...c, links };
+  const costs = {
+    crossPenaltyM: rules.crossPenaltyM,
+    permitPenaltyM: rules.permitPenaltyM,
+    trayFactor: rules.trayFactor,
+    turnPenaltyM: rules.turnPenaltyM,
+  };
+  // the AP's mounting height, else the same default as the design's route (route3d.js)
+  const dropOf = (ap) => Math.abs(trayHeightM - (Number.isFinite(Number(ap.heightM)) && ap.heightM !== "" && ap.heightM != null ? Number(ap.heightM) : DEFAULT_AP_HEIGHT_M));
+  const link = (route, ap) => (route ? permanentLinkLengthM(route.horizontalM, dropOf(ap), rules) : Infinity);
+  // the links of one spot exactly as the design routes them (a search from the rack's spot)
+  const exact = (c) => {
+    const tree = shortestFrom(grid, c, costs);
+    return floorAps.map((ap) => link(pathTo(grid, tree, c, ap), ap));
+  };
+  if (perSpot) return { candidates, scored: candidates.map((c) => ({ ...c, links: exact(c) })), exact };
+  const trees = floorAps.map((ap) => {
+    try { return shortestFrom(grid, ap, costs); } catch { return null; } // an AP outside the routable area
   });
-  return { candidates, scored };
+  const scored = candidates.map((c) => ({
+    ...c,
+    links: floorAps.map((ap, i) => (trees[i] ? link(pathTo(grid, trees[i], ap, c), ap) : Infinity)),
+  }));
+  return { candidates, scored, exact };
 }
 
 // Fixes for copper links that break the permanent-link limit, with the racks you placed. Per floor that has APs
@@ -281,14 +291,21 @@ export function suggestLinkFixes({ plan, racks = [], runs = [], rules: overrides
     out.push(fix);
     const input = floorRoutingInput(plan, floor.id, pathway);
     if (!input) { fix.notes.push("No rooms or boundary on this floor to place a rack in."); continue; }
-    const { scored } = scoreRackSpots(plan, floor.id, input, floorAps, rules);
+    const { scored, exact } = scoreRackSpots(plan, floor.id, input, floorAps, rules);
     const capacity = Number.isFinite(rules.maxApsPerRack) ? rules.maxApsPerRack : Infinity;
     const round2 = (v) => Math.round(v * 100) / 100;
     // move: one spot that serves the whole floor
     const own = racks.filter((r) => r.floorId === floor.id);
     if (own.length === 1 && floorAps.length <= capacity) {
-      const fits = scored.filter((c) => c.links.every((l) => l <= limit));
-      const best = fits.sort((a, b) => a.links.reduce((x, y) => x + y, 0) - b.links.reduce((x, y) => x + y, 0))[0];
+      const fits = scored.filter((c) => c.links.every((l) => l <= limit))
+        .sort((a, b) => a.links.reduce((x, y) => x + y, 0) - b.links.reduce((x, y) => x + y, 0));
+      // the scores come from searches from each AP; the spot offered is re-routed from the rack's side, as the
+      // design will route it, so a spot within a metre of the limit is never offered as passing when it fails
+      let best = null;
+      for (const c of fits.slice(0, 12)) {
+        const links = exact(c);
+        if (links.every((l) => l <= limit)) { best = { ...c, links }; break; }
+      }
       if (best)
         fix.move = { rackId: own[0].id, rackName: own[0].name || own[0].id, x: round2(best.x), z: round2(best.z), roomName: best.roomName || null,
           longestM: Math.round(Math.max(...best.links) * 10) / 10, needsRoom: Boolean(best.fallback) };
@@ -302,6 +319,8 @@ export function suggestLinkFixes({ plan, racks = [], runs = [], rules: overrides
       const named = racks.filter((r) => r.floorId === floor.id).length;
       // each far AP goes to the floor room nearest to it
       const owner = far.map((_, k) => solved.reduce((best, c) => (c.links[k] < (best?.links[k] ?? Infinity) ? c : best), null));
+      // the lengths shown are the exact ones, routed from each new room as the design will route them
+      const exactOf = new Map(solved.map((c) => [c, exact(c)]));
       fix.idf = solved.map((c, i) => ({
         id: `idf-${floor.id}-${i + 1}`,
         name: `IDF ${named + i} (suggested)`,
@@ -313,8 +332,10 @@ export function suggestLinkFixes({ plan, racks = [], runs = [], rules: overrides
         suggested: true,
         needsRoom: Boolean(c.fallback),
         serves: far.filter((_, k) => owner[k] === c).map((i) => floorAps[i].name || floorAps[i].id),
-        longestM: Math.round(Math.max(0, ...far.map((_, k) => (owner[k] === c ? c.links[k] : 0))) * 10) / 10,
+        longestM: Math.round(Math.max(0, ...far.map((k, j) => (owner[j] === c ? exactOf.get(c)[k] : 0))) * 10) / 10,
       }));
+      if (fix.idf.some((r) => r.longestM > limit))
+        fix.notes.push(`A suggested floor room is within a metre of the ${limit} m limit: check its links after adding it.`);
     } else fix.notes.push(`The far APs on ${fix.floorName} cannot all be brought within ${limit} m with up to ${maxIdfsPerFloor} floor rooms: move these APs or add a riser.`);
   }
   return out;
