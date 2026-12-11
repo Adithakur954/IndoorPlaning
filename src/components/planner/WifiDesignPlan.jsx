@@ -1,4 +1,5 @@
 ﻿import React, { useMemo, useState } from "react";
+import { buildWifiBuildingSvg } from "../../infra/wifi/buildingSvg.js";
 import { buildFloorSvg } from "../../infra/wifi/floorSvg.js";
 import { buildRiserSvg } from "../../infra/wifi/riserSvg.js";
 import { buildWifiSchematic } from "../../infra/wifi/schematic.js";
@@ -6,7 +7,8 @@ import { mergeCatalogue } from "../../infra/wifi/catalogueEdit.js";
 import { wifiApLabels } from "../../utils/wifiApNames.js";
 
 const VIEWS = [
-  ["layout", "Floor layout"],
+  ["building", "All floors"],
+  ["floor", "Floor layout"],
   ["tree", "Network schematic"],
   ["risers", "Riser diagram"],
 ];
@@ -15,7 +17,7 @@ const floorName = (plan, floorId) => plan.floors.find((floor) => floor.id === fl
 const itemName = (item) => item?.name || item?.id || "Wi-Fi component";
 
 export default function WifiDesignPlan({ plan, floorId, projectName, cablingState, onOpenCabling, onOpenFloor, onExport }) {
-  const [view, setView] = useState("layout");
+  const [view, setView] = useState("building");
   const [selectedFloor, setSelectedFloor] = useState(floorId);
   const [fit, setFit] = useState(true);
   const [selected, setSelected] = useState(null);
@@ -34,6 +36,7 @@ export default function WifiDesignPlan({ plan, floorId, projectName, cablingStat
       sources: plan.sources.map((source) => labels.has(source.id) ? { ...source, name: labels.get(source.id) } : source),
     };
     const args = { plan: displayPlan, design, racks: plan.cabling?.racks || [], risers: plan.cabling?.risers || [] };
+    if (view === "building") return buildWifiBuildingSvg({ ...args, pathway });
     if (view === "risers") return buildRiserSvg(args);
     if (view === "tree") return design.runs.length ? buildWifiSchematic({
       ...args, catalogue: mergeCatalogue(plan.cabling?.catalogue), projectName,
@@ -41,7 +44,7 @@ export default function WifiDesignPlan({ plan, floorId, projectName, cablingStat
     return buildFloorSvg({ ...args, floorId: floor.id, pathway, title: floor.name });
   }, [design, floor, view, plan, pathway, projectName]);
 
-  const runs = (design?.runs || []).filter((run) => view !== "layout" || run.paths.some((path) => path.floorId === floor?.id));
+  const runs = (design?.runs || []).filter((run) => view !== "floor" || run.paths.some((path) => path.floorId === floor?.id));
   const labels = wifiApLabels(plan.sources);
   const issues = design?.violations || [];
   const selectedAp = selected?.type === "ap" ? aps.find((ap) => ap.id === selected.id) : null;
@@ -56,7 +59,7 @@ export default function WifiDesignPlan({ plan, floorId, projectName, cablingStat
   return (
     <section className="wifi-design-plan" aria-label="Wi-Fi Design Plan">
       <div className="das-schematic-toolbar wifi-design-toolbar" role="toolbar" aria-label="Wi-Fi Design Plan controls">
-        {view === "layout" && <label>
+        {view === "floor" && <label>
           Floor
           <select aria-label="Floor layout floor" value={floor?.id || ""} onChange={(event) => setSelectedFloor(event.target.value)}>
             {plan.floors.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
@@ -86,15 +89,15 @@ export default function WifiDesignPlan({ plan, floorId, projectName, cablingStat
             <div
               className={`wifi-design-diagram${fit ? " fit-svg" : ""}`}
               onClick={(event) => {
-                const ap = event.target.closest("[data-wifi-ap-id]");
-                if (ap) setSelected({ type: "ap", id: ap.dataset.wifiApId });
+                const ap = event.target.closest("[data-wifi-ap-id], [data-wifi-run-ap]");
+                if (ap) setSelected({ type: "ap", id: ap.dataset.wifiApId || ap.dataset.wifiRunAp });
               }}
               onKeyDown={(event) => {
                 if (event.key !== "Enter" && event.key !== " ") return;
-                const ap = event.target.closest("[data-wifi-ap-id]");
+                const ap = event.target.closest("[data-wifi-ap-id], [data-wifi-run-ap]");
                 if (ap) {
                   event.preventDefault();
-                  setSelected({ type: "ap", id: ap.dataset.wifiApId });
+                  setSelected({ type: "ap", id: ap.dataset.wifiApId || ap.dataset.wifiRunAp });
                 }
               }}
               dangerouslySetInnerHTML={{ __html: diagram.svg }}
@@ -146,7 +149,7 @@ export default function WifiDesignPlan({ plan, floorId, projectName, cablingStat
           </>}
         </aside>
       </div>
-      {view !== "layout" && runs.length > 0 && <div className="wifi-plan-run-strip" aria-label="Wi-Fi cable runs">
+      {view !== "building" && view !== "floor" && runs.length > 0 && <div className="wifi-plan-run-strip" aria-label="Wi-Fi cable runs">
         {runs.slice(0, 8).map((run) => <button key={run.apId} type="button" aria-pressed={selected?.id === run.apId} onClick={() => setSelected({ type: "ap", id: run.apId })}>
           {labels.get(run.apId) || run.apName} · {run.permanentLinkM.toFixed(1)} m · {run.check}
         </button>)}
