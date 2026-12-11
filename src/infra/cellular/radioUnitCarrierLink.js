@@ -44,14 +44,18 @@ export function carrierFromUnit(unit, id) {
   const u = normalizeRadioUnit(unit);
   const band = text(u.band);
   const info = BANDS[u.technology][band];
-  const freq = filled(u.freqMHz) ? Number(u.freqMHz) : (info.dl[0] + info.dl[1]) / 2;
+  // the unit's frequency and bandwidth only when they fit the band (a copied unit whose band
+  // was changed still carries the old band's values): else the band's usual values
+  const inBand = filled(u.freqMHz) && Number(u.freqMHz) >= info.dl[0] && Number(u.freqMHz) <= info.dl[1];
+  const freq = inBand ? Number(u.freqMHz) : (info.dl[0] + info.dl[1]) / 2;
   const preset = presetCarrierFields({ first: u.technology, [u.technology]: band, mhz: freq });
+  const bwFits = filled(u.bandwidthMHz) && Number(u.bandwidthMHz) > 0 && Number(u.bandwidthMHz) <= info.dl[1] - info.dl[0];
   return {
     ...newCarrier(u.technology, band),
     ...preset,
     ...(id && { id }),
     freqMHz: freq,
-    ...(filled(u.bandwidthMHz) && { bandwidthMHz: Number(u.bandwidthMHz) }),
+    ...(bwFits && { bandwidthMHz: Number(u.bandwidthMHz) }),
     name: `${text(u.operator)} ${band}`,
     operator: text(u.operator),
     source: FROM_RADIO_UNIT,

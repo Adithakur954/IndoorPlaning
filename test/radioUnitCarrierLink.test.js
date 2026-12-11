@@ -90,3 +90,13 @@ test("a carrier made from a unit takes its stated frequency and bandwidth", () =
   const c = carrierFromUnit({ id: "u", operator: "Jio", technology: "LTE", band: "B40", freqMHz: 2350, bandwidthMHz: 20 }, "k");
   assert.deepEqual([c.id, c.name, c.freqMHz, c.bandwidthMHz, c.technology], ["k", "Jio B40", 2350, 20, "LTE"]);
 });
+
+test("a copied unit whose band changed does not pass the old band's frequency and bandwidth to its new carrier", () => {
+  // RU1 (NR n78, 3500 MHz, 70 MHz) copied, then set to LTE B8 before its frequency was edited
+  const carrier = carrierFromUnit(ru({ operator: "bsnl", technology: "LTE", band: "B8", freqMHz: 3500, bandwidthMHz: 70 }), "c9");
+  assert.ok(carrier.freqMHz >= 925 && carrier.freqMHz <= 960);
+  assert.ok(carrier.bandwidthMHz <= 35);
+  // values that fit the band are kept
+  const kept = carrierFromUnit(ru({ operator: "bsnl", technology: "LTE", band: "B8", freqMHz: 942.5, bandwidthMHz: 10 }), "c10");
+  assert.deepEqual([kept.freqMHz, kept.bandwidthMHz], [942.5, 10]);
+});
