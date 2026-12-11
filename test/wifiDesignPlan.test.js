@@ -23,6 +23,43 @@ const axisSegments = (path) => {
     return segment;
   });
 };
+const assertLinesAvoidBoxes = (diagram) => {
+  for (const edge of diagram.edges) for (const segment of axisSegments(edge.path)) for (const node of diagram.nodes) {
+    const horizontal = segment.y1 === segment.y2 && segment.y1 > node.y + 0.1 && segment.y1 < node.y + node.h - 0.1
+      && Math.min(Math.max(segment.x1, segment.x2), node.x + node.w) - Math.max(Math.min(segment.x1, segment.x2), node.x) > 0.1;
+    const vertical = segment.x1 === segment.x2 && segment.x1 > node.x + 0.1 && segment.x1 < node.x + node.w - 0.1
+      && Math.min(Math.max(segment.y1, segment.y2), node.y + node.h) - Math.max(Math.min(segment.y1, segment.y2), node.y) > 0.1;
+    assert.equal(horizontal || vertical, false, `${edge.id} passes through ${node.key}`);
+  }
+};
+const assertLabelsClear = (diagram) => {
+  const labels = diagram.edges.map((edge) => ({ edge, left: edge.labelX - edge.label.length * 2.8, right: edge.labelX + edge.label.length * 2.8, top: edge.labelY - 10, bottom: edge.labelY + 2 }));
+  for (const label of labels) {
+    assert.ok(label.left >= 132, `${label.edge.id} label stays out of floor header`);
+    for (const node of diagram.nodes) {
+      const overlap = label.left < node.x + node.w && label.right > node.x && label.top < node.y + node.h && label.bottom > node.y;
+      assert.equal(overlap, false, `${label.edge.id} label overlaps ${node.key}`);
+    }
+  }
+  for (let i = 0; i < labels.length; i++) for (let j = i + 1; j < labels.length; j++) {
+    const a = labels[i], b = labels[j];
+    const overlap = a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top;
+    assert.equal(overlap, false, `${a.edge.id} label overlaps ${b.edge.id}`);
+  }
+};
+const multiApPlan = ({ rackFloor = "f1", apFloor = "f2", count = 1, floorCount = 2 } = {}) => {
+  const floors = [
+    { id: "f1", name: "Ground Floor", elevation: 0 },
+    { id: "f2", name: "Level 1", elevation: 4 },
+    { id: "f3", name: "Level 2", elevation: 8 },
+    { id: "f4", name: "Roof", elevation: 12 },
+  ].slice(0, floorCount);
+  const plan = { floors, sources: [], cabling: { racks: [{ id: "rack1", name: "Network Rack", floorId: rackFloor }], risers: [{ id: "rise1", name: "Main Riser", floorIds: floors.map((f) => f.id) }] } };
+  plan.sources = Array.from({ length: count }, (_, i) => ({ id: `ap-${i + 1}`, kind: "wifi", floorId: apFloor, name: `AP-${String(i + 1).padStart(2, "0")}` }));
+  const runs = plan.sources.map((ap, i) => ({ apId: ap.id, apName: ap.name, floorId: apFloor, rackId: "rack1", riserId: rackFloor === apFloor ? null : "rise1", cableName: "Cat6A", permanentLinkM: 35 + i, check: "ok", portPowerW: 17 }));
+  const design = { runs, racks: [{ rackId: "rack1", switches: 1, patchPanels: 2, apCount: count, poeAllocatedW: count * 17 }], riserUse: [{ id: "rise1", cables: count }] };
+  return { plan, design };
+};
 
 test("wifi design places stay presentation-only and floor-relative through save migration", () => {
   const base = planFixture();
@@ -63,22 +100,17 @@ test("all-floor Wi-Fi diagram uses cellular boxes and routes every cable through
   assert.ok(diagram.nodes.every((node) => ["ap", "riser", "rack"].includes(node.type)));
   const rack = diagram.nodes.find((node) => node.type === "rack");
   assert.deepEqual(rack.detailLines, ["Switches: 1", "Patch panels: 1"]);
-  const apPath = diagram.edges.filter((edge) => edge.apId === "ap1");
-  assert.deepEqual(apPath.map((edge) => edge.segment).sort(), ["between-floors", "rack-to-riser", "riser-to-ap"].sort());
-  assert.ok(!apPath.some((edge) => edge.from === "rack:rack1" && edge.to === "ap:ap1"), "cross-floor path never skips the riser");
-  assert.ok(apPath.some((edge) => edge.label === "62.0 m"));
-  assert.ok(apPath.find((edge) => edge.segment === "between-floors").crossFloor);
-  const linePaths = diagram.edges.map((edge) => edge.path);
-  assert.equal(new Set(linePaths).size, linePaths.length, "each cable segment gets a separate line path");
-  for (let i = 0; i < diagram.edges.length; i++) for (let j = i + 1; j < diagram.edges.length; j++) {
-    if (diagram.edges[i].apId === diagram.edges[j].apId) continue;
-    for (const a of axisSegments(diagram.edges[i].path)) for (const b of axisSegments(diagram.edges[j].path)) {
-      const horizontal = a.y1 === a.y2 && b.y1 === b.y2 && a.y1 === b.y1;
-      const vertical = a.x1 === a.x2 && b.x1 === b.x2 && a.x1 === b.x1;
-      if (horizontal) assert.ok(Math.min(Math.max(a.x1, a.x2), Math.max(b.x1, b.x2)) <= Math.max(Math.min(a.x1, a.x2), Math.min(b.x1, b.x2)), "different cables do not share horizontal lanes");
-      if (vertical) assert.ok(Math.min(Math.max(a.y1, a.y2), Math.max(b.y1, b.y2)) <= Math.max(Math.min(a.y1, a.y2), Math.min(b.y1, b.y2)), "different cables do not share vertical lanes");
-    }
-  }
+  const apPath = diagram.edges.filter((edge) => edge.apIds.includes("ap1"));
+  assert.ok(apPath.some((edge) => edge.segment === "rack-to-riser-trunk"));
+  assert.ok(apPath.some((edge) => edge.segment === "between-floors-trunk" && edge.crossFloor));
+  assert.ok(apPath.some((edge) => edge.segment === "riser-branch-trunk"));
+  assert.ok(apPath.some((edge) => edge.kind === "branch" && edge.label === "62.0 m"));
+  assert.ok(!diagram.edges.some((edge) => edge.from === "rack:rack1" && edge.to === "ap:ap1"), "cross-floor path never skips the riser");
+  assert.equal(diagram.edges.filter((edge) => edge.kind === "trunk" && edge.segment === "between-floors-trunk")[0].label, "6 cables");
+  assert.equal(diagram.edges.filter((edge) => edge.kind === "branch").length, 6);
+  assert.ok(diagram.svg.includes('data-wifi-cable-ids="ap1,ap2,ap3,ap4,ap5,ap6"'));
+  assertLinesAvoidBoxes(diagram);
+  assertLabelsClear(diagram);
   for (const band of diagram.bands) assert.ok(band.height >= 112);
   for (const band of diagram.bands) {
     const nodes = diagram.nodes.filter((node) => node.floorId === band.floorId);
@@ -88,6 +120,44 @@ test("all-floor Wi-Fi diagram uses cellular boxes and routes every cable through
       assert.equal(overlap, false, `${a.key} overlaps ${b.key}`);
     }
   }
+});
+
+test("same-floor Wi-Fi cables share one count-labelled trunk and separate AP branches", () => {
+  const { plan, design } = multiApPlan({ rackFloor: "f2", apFloor: "f2", count: 5 });
+  const diagram = buildWifiBuildingSvg({ plan, design, racks: plan.cabling.racks, risers: plan.cabling.risers });
+  const trunk = diagram.edges.find((edge) => edge.segment === "same-floor-trunk");
+  const branches = diagram.edges.filter((edge) => edge.kind === "branch");
+  assert.equal(trunk.label, "5 cables");
+  assert.equal(branches.length, 5);
+  assert.ok(branches.every((edge) => edge.segment === "same-floor-branch" && /^\d+\.\d m$/.test(edge.label)));
+  assertLinesAvoidBoxes(diagram);
+  assertLabelsClear(diagram);
+  const selected = buildWifiBuildingSvg({ plan, design, racks: plan.cabling.racks, risers: plan.cabling.risers, selected: { type: "ap", id: "ap-1" } });
+  assert.ok(selected.svg.includes('data-wifi-edge-id="trunk:same:rack1:f2"'));
+  assert.match(selected.svg, /data-wifi-edge-id="branch:ap-1"[^>]*opacity="1"/);
+  assert.match(selected.svg, /data-wifi-edge-id="branch:ap-2"[^>]*opacity="0\.18"/);
+});
+
+test("cross-floor cable trunks route through a riser with the rack above the AP floor", () => {
+  const { plan, design } = multiApPlan({ rackFloor: "f2", apFloor: "f1", count: 3 });
+  const diagram = buildWifiBuildingSvg({ plan, design, racks: plan.cabling.racks, risers: plan.cabling.risers });
+  assert.deepEqual(diagram.bands.map((band) => band.floorId), ["f2", "f1"]);
+  assert.ok(diagram.edges.some((edge) => edge.segment === "between-floors-trunk" && edge.label === "3 cables"));
+  assert.equal(diagram.edges.filter((edge) => edge.kind === "branch").length, 3);
+  assertLinesAvoidBoxes(diagram);
+  assertLabelsClear(diagram);
+});
+
+test("40 Wi-Fi AP branches keep their length labels separated from each other and the boxes", () => {
+  const { plan, design } = multiApPlan({ rackFloor: "f2", apFloor: "f2", count: 40 });
+  const diagram = buildWifiBuildingSvg({ plan, design, racks: plan.cabling.racks, risers: plan.cabling.risers });
+  assert.equal(diagram.edges.filter((edge) => edge.kind === "trunk").length, 1);
+  assert.equal(diagram.edges.find((edge) => edge.kind === "trunk").label, "40 cables");
+  assert.equal(diagram.edges.filter((edge) => edge.kind === "branch").length, 40);
+  assert.equal(new Set(diagram.edges.filter((edge) => edge.kind === "branch").map((edge) => edge.apId)).size, 40);
+  assert.ok(diagram.bands.find((band) => band.floorId === "f2").height > 3000);
+  assertLinesAvoidBoxes(diagram);
+  assertLabelsClear(diagram);
 });
 
 test("legacy cable and riser positions remain safe; new riser positions can be floor-scoped", () => {
