@@ -111,3 +111,17 @@ Desktop.ini
 *.orig
 *.rej
 worker/device.json
+
+# Browser test profiles and crash dumps (headless Edge/Chrome runs)
+artifacts/edge-*/
+**/Crashpad/
+*.dmp
+
+# Model weights and arrays (training output; ship models through worker/models, not git)
+*.pt
+*.pth
+*.ckpt
+*.safetensors
+*.onnx
+*.npy
+*.npz

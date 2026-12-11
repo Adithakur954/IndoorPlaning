@@ -18,7 +18,7 @@ IGNORE = 255
 # class weights for the label-aware shrink: thin classes win over the floor around them
 WEIGHTS = np.array([1.0, 2.5, 2.5, 2.5, 1.0, 2.5, 2.5,      # background, wall, door, window, floor, column, ap
                     2.0, 2.5, 2.0, 2.0, 2.0, 2.0, 2.0,      # desk, chair, table, sofa, plant, pod, storage
-                    2.0, 1.2], np.float32)                  # stairs, void
+                    2.0, 1.2, 2.5, 1.5], np.float32)        # stairs, void, rf_device, equipment (run 7)
 
 
 def shrink(img, mask, lines, f):

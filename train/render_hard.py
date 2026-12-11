@@ -35,9 +35,10 @@ from shapely.strtree import STRtree
 
 import render_plan as rp
 
-CLASSES = {**rp.CLASSES, "stairs": 14, "void": 15}
+CLASSES = {**rp.CLASSES, "stairs": 14, "void": 15, "rf_device": 16, "equipment": 17}   # 16/17: run 7 only
 BG, WALL, DOOR, WINDOW, FLOOR, COLUMN, AP, DESK, CHAIR, PLANT = 0, 1, 2, 3, 4, 5, 6, 7, 8, 11
 STAIRS, VOID = 14, 15
+RF_DEVICE, EQUIPMENT = 16, 17   # splitter/coupler/combiner/riser/BBU; machines, tanks, racks, beds, WC (run 7)
 IGNORE = 255
 MAX_SIDE = 2400
 
@@ -1074,6 +1075,8 @@ def draw_plan(plan, rng, np_rng, theme, diff):
     target = rng.choices([rng.uniform(650, 1150), rng.uniform(1150, 1700), rng.uniform(1700, MAX_SIDE)],
                          [35, 40, 25])[0]
     ppm = target / max(cw_m, ch_m)
+    if getattr(plan, "ppm_override", None):   # run 7 zoom tiles: a PDF sheet rendered at 200 dpi (rng use unchanged)
+        ppm = plan.ppm_override
     W, H = int(cw_m * ppm), int(ch_m * ppm)
     cv = Canvas(W, H, ppm, x0 - mx[0], y0 - mx[1], st["bg"])
     ink, faint, bg = st["ink"], st["faint"], st["bg"]

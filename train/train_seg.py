@@ -322,6 +322,63 @@ def centreline_loss(logit, lines, valid):
     return bce + dice
 
 
+def _gauss1d(sigma, device):
+    r = max(1, int(3 * sigma))
+    x = torch.arange(-r, r + 1, device=device, dtype=torch.float32)
+    k = torch.exp(-x ** 2 / (2 * sigma ** 2))
+    return k / k.sum(), r
+
+
+def _blur(t, sigma):
+    """Separable Gaussian blur of (B, 1, H, W)."""
+    k, r = _gauss1d(sigma, t.device)
+    t = F.conv2d(F.pad(t, (r, r, 0, 0), mode="replicate"), k.view(1, 1, 1, -1))
+    return F.conv2d(F.pad(t, (0, 0, r, r), mode="replicate"), k.view(1, 1, -1, 1))
+
+
+@torch.no_grad()
+def junction_target(lines, ratio=0.3):
+    """Run 7 preset D: where walls meet or end (L corners, T and X junctions, wall ends), from the centre-line map.
+    Shi-Tomasi corner test on the blurred centre-lines: along a straight wall one direction dominates the structure
+    tensor, at a corner / junction / end both do. Kept on the centre-lines, then grown to a small disc."""
+    l = _blur(lines[:, None].float(), 1.5)
+    sx = torch.tensor([[-1, 0, 1], [-2, 0, 2], [-1, 0, 1]], device=l.device, dtype=torch.float32).view(1, 1, 3, 3)
+    gx = F.conv2d(F.pad(l, (1, 1, 1, 1), mode="replicate"), sx)
+    gy = F.conv2d(F.pad(l, (1, 1, 1, 1), mode="replicate"), sx.transpose(2, 3))
+    jxx, jyy, jxy = _blur(gx * gx, 3.0), _blur(gy * gy, 3.0), _blur(gx * gy, 3.0)
+    half_tr = (jxx + jyy) / 2
+    root = torch.sqrt(((jxx - jyy) / 2) ** 2 + jxy ** 2)
+    lo, hi = half_tr - root, half_tr + root
+    on = (lines[:, None] > 0) & (lo > ratio * hi) & (hi > 1e-3)
+    return (F.max_pool2d(on.float(), 7, 1, 3)[:, 0] > 0).float()
+
+
+@torch.no_grad()
+def boundary_target(y):
+    """Run 7 preset E: every pixel where the label changes (room / wall / door / furniture outlines); pixels next to
+    'ignore' are not judged. Returns (target, valid)."""
+    yf = y.float()[:, None]
+    b = (F.max_pool2d(yf, 3, 1, 1) != -F.max_pool2d(-yf, 3, 1, 1))[:, 0]
+    near_ign = F.max_pool2d((y == IGNORE).float()[:, None], 3, 1, 1)[:, 0] > 0
+    return (b & ~near_ign).float(), (~near_ign).float()
+
+
+def aux_losses(logits, y, lines, n, line_head, junc_w, bnd_w):
+    """Extra heads after the classes (and the centre-line channel): junction (D), boundary (E)."""
+    total, parts = 0.0, {}
+    c = n + (1 if line_head else 0)
+    valid = (y != IGNORE).float()
+    if junc_w > 0 and lines is not None:
+        jt = junction_target(lines)
+        jl = centreline_loss(logits[:, c].float(), jt, valid)
+        total, parts["junc"], c = total + junc_w * jl, float(jl), c + 1
+    if bnd_w > 0:
+        bt, bv = boundary_target(y)
+        bl = centreline_loss(logits[:, c].float(), bt, bv)
+        total, parts["bnd"] = total + bnd_w * bl, float(bl)
+    return total, parts
+
+
 def loss_fn(logits, target, weight, n=len(CLASSES), lines=None, skel_w=0.0, line_w=0.0):
     """Cross entropy + Dice over the classes (as in run 1-5); optionally + Skeleton Recall Loss and the
     centre-line head. Returns (total, parts)."""
@@ -371,8 +428,11 @@ def main():
     ap.add_argument("--smoke", action="store_true", help="short speed/sanity run, nothing kept")
     # ---- run 6
     ap.add_argument("--mix", help="mix manifest (train/mix_v6.json): old + new data by share, 16 classes, centre-lines")
-    ap.add_argument("--preset", choices=["A", "B", "C"],
-                    help="A: CE+Dice  B: + Skeleton Recall Loss  C: + Skeleton Recall Loss + centre-line head")
+    ap.add_argument("--preset", choices=["A", "B", "C", "D", "E"],
+                    help="A: CE+Dice  B: + Skeleton Recall Loss  C: + Skeleton Recall Loss + centre-line head  "
+                         "D: C + junction head  E: C + boundary head (run 7)")
+    ap.add_argument("--junction-weight", type=float, default=0.0, help="weight of the junction head (preset D: 0.5)")
+    ap.add_argument("--boundary-weight", type=float, default=0.0, help="weight of the boundary head (preset E: 0.3)")
     ap.add_argument("--skel-weight", type=float, default=0.0, help="weight of the Skeleton Recall Loss")
     ap.add_argument("--line-head", action="store_true", help="add a wall centre-line output channel")
     ap.add_argument("--line-weight", type=float, default=0.5)
@@ -381,10 +441,15 @@ def main():
     ap.add_argument("--short", action="store_true", help="short comparison run: 12,000 steps, same budget for A/B/C")
     ap.add_argument("--dry-run", action="store_true", help="build everything, one forward pass + loss + scores, no training")
     args = ap.parse_args()
-    if args.preset in ("B", "C") and args.skel_weight == 0:
+    if args.preset in ("B", "C", "D", "E") and args.skel_weight == 0:
         args.skel_weight = 1.0
-    if args.preset == "C":
+    if args.preset in ("C", "D", "E"):
         args.line_head = True
+    if args.preset == "D" and args.junction_weight == 0:
+        args.junction_weight = 0.5
+    if args.preset == "E" and args.boundary_weight == 0:
+        args.boundary_weight = 0.3
+    n_extra = (1 if args.junction_weight > 0 else 0) + (1 if args.boundary_weight > 0 else 0)
     args.select = args.select or ("topo" if args.mix else "key")
     if args.short:
         args.max_steps, args.min_steps, args.patience = 12000, 12000, 10 ** 6
@@ -399,7 +464,7 @@ def main():
     if args.mix:
         import mix_v6
         manifest = mix_v6.read_manifest(args.mix)
-        classes = CLASSES_V6
+        classes = CLASSES_V6 + list(manifest.get("classes", CLASSES_V6))[len(CLASSES_V6):]   # run 7: + rf_device, equipment
         train_items = mix_v6.list_mix(manifest, "train")
         val_all = mix_v6.list_mix(manifest, "val")
         val_items = [it[:3] for it in val_all]
@@ -421,7 +486,7 @@ def main():
     print("class weights :", {c: round(float(x), 2) for c, x in zip(classes, w)})
     weight = torch.tensor(w, dtype=torch.float32, device=device)
 
-    model = make_model(args.encoder, n_cls + (1 if args.line_head else 0)).to(device).to(memory_format=torch.channels_last)
+    model = make_model(args.encoder, n_cls + (1 if args.line_head else 0) + n_extra).to(device).to(memory_format=torch.channels_last)
     model.n_classes = n_cls
     if args.init:
         model.load_state_dict(torch.load(args.init, map_location=device)["model"])
@@ -444,6 +509,18 @@ def main():
         with torch.no_grad(), torch.autocast("cuda", dtype=torch.bfloat16):
             logits = model(x.contiguous(memory_format=torch.channels_last))
         loss, parts = loss_fn(logits.float(), y, weight, n_cls, lines, args.skel_weight, args.line_weight if args.line_head else 0)
+        if n_extra:
+            al, ap_ = aux_losses(logits, y, lines, n_cls, args.line_head, args.junction_weight, args.boundary_weight)
+            loss, parts = loss + al, {**parts, **ap_}
+            if args.junction_weight > 0:
+                jt = junction_target(lines)
+                print(f"dry run: junction target {100 * float(jt.mean()):.3f} % of pixels")
+                vis = np.stack([(lines[0].cpu().numpy() > 0) * 255, jt[0].cpu().numpy() * 255, np.zeros(lines.shape[1:])], -1)
+                cv2.imwrite(os.path.join(args.out, "dry_junction.png"), vis.astype(np.uint8))
+            if args.boundary_weight > 0:
+                bt, _ = boundary_target(y)
+                print(f"dry run: boundary target {100 * float(bt.mean()):.3f} % of pixels")
+                cv2.imwrite(os.path.join(args.out, "dry_boundary.png"), (bt[0].cpu().numpy() * 255).astype(np.uint8))
         print(f"dry run: batch {tuple(x.shape)}  logits {tuple(logits.shape)}  loss {float(loss):.3f}  parts {parts}  "
               f"centre-line px in batch {int(lines.sum()) if lines is not None else 0}")
         sc, _ = evaluate(model, val_items, device, 3, n_cls)
@@ -473,6 +550,9 @@ def main():
             logits = model(x)
         loss, _parts = loss_fn(logits.float(), y, weight, n_cls, lines, args.skel_weight,
                                args.line_weight if args.line_head else 0.0)
+        if n_extra:
+            al, _ = aux_losses(logits, y, lines, n_cls, args.line_head, args.junction_weight, args.boundary_weight)
+            loss = loss + al
         opt.zero_grad(set_to_none=True)
         loss.backward()
         torch.nn.utils.clip_grad_norm_(model.parameters(), 2.0)
@@ -497,7 +577,8 @@ def main():
                 state["best"] = score
                 torch.save(dict(model=model.state_dict(), encoder=args.encoder, n_classes=n_cls, step=step, score=score,
                                 select=args.select, centreline=bool(args.line_head), classes=classes,
-                                preset=args.preset, skel_weight=args.skel_weight),
+                                preset=args.preset, skel_weight=args.skel_weight,
+                                junction_head=args.junction_weight > 0, boundary_head=args.boundary_weight > 0),
                            os.path.join(args.out, "best.pt"))
             if state["since_gain"] >= args.lr_patience and state["since_gain"] % args.lr_patience == 0 and state["lr"] > 2e-6:
                 state["lr"] /= 2

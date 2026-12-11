@@ -60,10 +60,12 @@ def _free_floor(mask, margin_px):
     return (~structure) & (dist >= margin_px)
 
 
-def _claim(mask, x, y, w, h):
-    """The rectangle now holds equipment: what was furniture there is floor (equipment is not furniture)."""
+def _claim(mask, x, y, w, h, cls=None):
+    """The rectangle now holds equipment (class 17, run 7): the floor and furniture under it become equipment.
+    Gang-way markings pass cls=FLOOR (a painted marking is floor)."""
+    cls = rh.EQUIPMENT if cls is None else cls
     sub = mask[y:y + h + 1, x:x + w + 1]
-    sub[np.isin(sub, FURNITURE)] = FLOOR
+    sub[np.isin(sub, [FLOOR, *FURNITURE])] = cls
 
 
 def _fit(free, wm, hm, ppm, rng, min_px=12):
@@ -237,7 +239,7 @@ def gangways(cv_texts, img, mask, rng, ppm, ink):
         if got is None:
             continue
         x, y, w, h = got
-        _claim(mask, x, y, w, h)
+        _claim(mask, x, y, w, h, cls=FLOOR)
         gap = h if horiz else w
         col = rng.choice([ink, (90, 90, 90), (40, 40, 160)])
         dash = (max(4, int(ppm * 0.8)), max(3, int(ppm * 0.5)))

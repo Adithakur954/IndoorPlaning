@@ -15,7 +15,11 @@ in the same 16 classes and file layout as dataset v6. What this adds over v6:
   sheets            single drawing sheets and presentation sheets with 2-5 buildings, each with its own frame,
                     caption and title strip
 
-Labels follow render_hard: building floor 4, walls 1, doors 2, windows 3, columns 5, stairs 14, atrium / shafts 15.
+Labels follow render_hard: building floor 4, walls 1, doors 2, windows 3, columns 5, AP / antenna 6, stairs 14,
+atrium / shafts 15, plus two run 7 classes: 16 RF device (splitter, coupler, combiner, riser, via, BBU / RRU box) and
+17 equipment / fixture (machines, tanks, vessels, skids, racks, shelves, beds, WC, conveyors).
+DAS drawings (draw_das): antennas, splitters, couplers, risers and cable runs as RF design tools export them,
+wall material colours, shaft call-outs, pictogram legend.
 Courtyards are holes in the building (background 0). Everything drawn on top (grid, dimensions, tanks, pipe racks,
 trees, roads, text, title block) never changes a label.
 """
@@ -31,15 +35,18 @@ from shapely import affinity
 from shapely.geometry import LineString, MultiPolygon, Point, Polygon, box
 from shapely.ops import polygonize, unary_union
 
+import audit_v6
 import damage_v6
 import render_hard as rh
+import render_programs as rprog
 
 BG, WALL, FLOOR, VOID, COLUMN = rh.BG, rh.WALL, rh.FLOOR, rh.VOID, rh.COLUMN
+RF_DEVICE, EQUIP = rh.RF_DEVICE, rh.EQUIPMENT
 CJK_FONT = next((p for p in (r"C:\Windows\Fonts\YuGothM.ttc", r"C:\Windows\Fonts\msyh.ttc",
                              r"C:\Windows\Fonts\SimsunExtG.ttf") if os.path.exists(p)), None)
 
 # ------------------------------------------------------------------ building types (drawing settings for render_hard)
-_BASE = dict(layout=("bsp",), rf=0.15, mep=0.25, void=0.05, cols=0.0)
+_BASE = dict(layout=("bsp",), rf=0.08, mep=0.2, void=0.05, cols=0.0)
 TYPES = {
     "c_hospital":    dict(_BASE, w=(90, 160), d=(35, 60), room=(14, 45), furn="hospital", w_ext=(0.3, 0.5), w_int=(0.1, 0.2)),
     "c_campus":      dict(_BASE, w=(110, 170), d=(45, 70), room=(20, 90), furn="school", w_ext=(0.3, 0.5), w_int=(0.1, 0.2)),
@@ -47,11 +54,12 @@ TYPES = {
     "c_terminal":    dict(_BASE, w=(200, 300), d=(40, 60), room=(40, 300), furn="retail", w_ext=(0.3, 0.55), w_int=(0.12, 0.25)),
     "c_plant":       dict(_BASE, w=(100, 150), d=(60, 100), room=(400, 2600), furn="industrial", w_ext=(0.3, 0.6), w_int=(0.15, 0.35)),
     "c_residential": dict(_BASE, w=(55, 90), d=(55, 90), room=(10, 30), furn="home", w_ext=(0.25, 0.45), w_int=(0.1, 0.18)),
-    "c_office":      dict(_BASE, w=(70, 130), d=(30, 55), room=(12, 60), furn="office", w_ext=(0.25, 0.45), w_int=(0.08, 0.16)),
+    "c_office":      dict(_BASE, w=(70, 130), d=(30, 55), room=(25, 180), furn="office", w_ext=(0.25, 0.45), w_int=(0.08, 0.16)),
+    "c_parking":     dict(_BASE, w=(90, 160), d=(45, 75), room=(500, 2400), furn="industrial", w_ext=(0.25, 0.45), w_int=(0.15, 0.3)),
 }
 for _k, _v in TYPES.items():
     rh.THEMES[_k] = _v
-TYPE_WEIGHTS = {"c_plant": 24, "c_hospital": 16, "c_campus": 14, "c_mall": 13, "c_terminal": 11, "c_office": 12,
+TYPE_WEIGHTS = {"c_plant": 24, "c_hospital": 16, "c_campus": 14, "c_mall": 13, "c_terminal": 11, "c_office": 12, "c_parking": 8,
                 "c_residential": 10}
 
 ROOM_NAMES = {
@@ -75,6 +83,8 @@ ROOM_NAMES = {
                 "ELECTRICAL ROOM", "UPS", "CIP", "FIRE PUMP", "WATER TREATMENT", "DISPATCH", "ADMINISTRATION",
                 "LOBBY", "TRAINING", "MEETING", "MIXING", "WAREHOUSE", "COMPRESSOR ROOM", "CHILLER PLANT"],
     "c_residential": ["BEDROOM", "LIVING / DINING", "KITCHEN", "BATH", "WC", "BALCONY", "STUDY", "UTILITY"],
+    "c_parking": ["ELECTRICAL ROOM", "PUMP ROOM", "STORE", "FIRE CONTROL ROOM", "DG ROOM", "HVAC SHAFT", "LIFT LOBBY",
+                  "SMOKE EXTRACT FAN ROOM", "SECURITY", "METER ROOM", "TOILET"],
     "c_office": ["OPEN OFFICE", "MEETING", "CONF. ROOM", "PANTRY", "SERVER ROOM", "HR", "RECEPTION", "BOARD ROOM",
                  "HUDDLE", "CABIN", "STORE", "TRAINING ROOM"],
 }
@@ -82,11 +92,11 @@ CJK_NAMES = ["作業廠房", "裝卸平台", "空調機房", "管理室", "垃�
 PROJECTS = {"c_hospital": "MULTI SPECIALITY HOSPITAL", "c_campus": "RESEARCH & INNOVATION CAMPUS",
             "c_mall": "MIXED-USE RETAIL & COMMERCIAL", "c_terminal": "AIRPORT TERMINAL / CONVENTION FACILITY",
             "c_plant": "INDUSTRIAL PROCESS PLANT", "c_residential": "RESIDENTIAL COURTYARD BLOCK",
-            "c_office": "CORPORATE OFFICE BUILDING"}
+            "c_office": "CORPORATE OFFICE BUILDING", "c_parking": "MULTI-LEVEL CAR PARK / PODIUM"}
 CAPTIONS = {"c_hospital": "HOSPITAL BUILDING - TYPICAL FLOOR PLAN (LEVEL {l})", "c_campus": "RESEARCH CAMPUS - FIRST FLOOR PLAN",
             "c_mall": "MIXED-USE BUILDING - GROUND FLOOR PLAN", "c_terminal": "TERMINAL & CONVENTION COMPLEX - GROUND FLOOR PLAN",
             "c_plant": "INDUSTRIAL PROCESS BUILDING - GROUND FLOOR PLAN", "c_residential": "RESIDENTIAL BLOCK - TYPICAL FLOOR PLAN",
-            "c_office": "OFFICE BUILDING - LEVEL {l} PLAN"}
+            "c_office": "OFFICE BUILDING - LEVEL {l} PLAN", "c_parking": "PODIUM-{l} PARKING PLAN"}
 
 
 # ------------------------------------------------------------------ helpers
@@ -243,6 +253,8 @@ def make_footprint(rng, typ):
         fp = faceted(rng, W, D) if rng.random() < 0.7 else organic_band(rng, W, D * 0.8, round_ends=False)
     elif typ == "c_residential":
         fp = courtyard_block(rng, W, D)
+    elif typ == "c_parking":   # podium: a long slab, often with one big rounded / curved end
+        fp = organic_band(rng, W, D, round_ends=rng.random() < 0.6) if rng.random() < 0.6 else faceted(rng, W, D)
     elif typ == "c_mall":
         fp = blob(rng, W, D) if rng.random() < 0.5 else organic_band(rng, W, D)
     else:
@@ -359,7 +371,7 @@ def layout_ring(fp, rng, typ, diff):
         corr += add(h.buffer(d1 + cw, join_style=jr).difference(h.buffer(d1, join_style=jr)), "corridor")
     core = _clean(fp.difference(taken))
     # facade rooms: cut perpendicular to the facade
-    step = (3.6, 9.0) if typ in ("c_hospital", "c_residential", "c_office") else (5.0, 16.0)
+    step = (3.6, 9.0) if typ in ("c_hospital", "c_residential") else (4.5, 14.0) if typ == "c_office" else (5.0, 16.0)
     cuts = _normal_cuts(fp.exterior, ext, step, d1 + 1.5, rng)
     band_rooms = []
     for p, _ in band:
@@ -470,6 +482,11 @@ def _special(rooms, rng, typ, diff):
                 if q.area > 1:
                     rooms.append(dict(poly=q, kind="corridor", name="LIFT LOBBY", part=0))
     names = ROOM_NAMES[typ]
+    if typ == "c_parking":
+        for r in rooms:
+            if r["kind"] in ("hall", "room") and r["poly"].area > 150 and not r["name"]:
+                r["name"] = rng.choice(["CAR PARKING", "PARKING", "PODIUM-1 PARKING", "CAR PARK (LEVEL 2)", "EV PARKING", ""])
+                r["program"] = "parking"
     for r in rooms:
         if r["name"]:
             continue
@@ -485,6 +502,33 @@ def _special(rooms, rng, typ, diff):
                 r["name"] = rng.choice(CJK_NAMES)
 
 
+FURN_MIX = {"c_hospital": {"hospital": 55, "office": 15, "none": 30},
+            "c_campus": {"office": 40, "school": 20, "none": 40},
+            "c_mall": {"retail": 60, "none": 40},
+            "c_terminal": {"retail": 35, "school": 15, "none": 50},
+            "c_plant": {"industrial": 75, "office": 10, "none": 15},
+            "c_residential": {"home": 70, "none": 30},
+            "c_office": {"office": 75, "none": 25},
+            "c_parking": {"industrial": 10, "none": 90}}
+
+
+def furnish_mixed(rooms, typ, th, rng, diff):
+    """Each room furnished in its own way (labs, offices, seating, empty), not one pattern everywhere."""
+    groups = {}
+    mix = FURN_MIX[typ]
+    for r in rooms:
+        f = rng.choices(list(mix), list(mix.values()))[0]
+        if r["kind"] in ("stair", "spiral", "lift", "toilet"):
+            f = th["furn"]
+        groups.setdefault(f, []).append(r)
+    items = []
+    for f, rs in groups.items():
+        if f == "none":
+            continue
+        items += rh.furnish(rs, dict(th, furn=f), rng, diff)
+    return items
+
+
 def build(rng, typ, diff):
     """A render_hard.Plan for one complex building."""
     th = TYPES[typ]
@@ -494,7 +538,7 @@ def build(rng, typ, diff):
     plan.t_int = rng.uniform(*th["w_int"])
     fp = make_footprint(rng, typ)
     plan.footprint = fp.buffer(0.001).buffer(-0.001)
-    if typ == "c_plant" and rng.random() < 0.75:
+    if typ == "c_parking" or (typ == "c_plant" and rng.random() < 0.75):
         lr = layout_plant(fp, rng, typ, diff)
     else:
         lr = layout_ring(fp, rng, typ, diff)
@@ -508,14 +552,17 @@ def build(rng, typ, diff):
     rooms = [r for r in rooms if isinstance(r["poly"], Polygon)]
     if typ == "c_office":
         for r in rooms:
-            if r["kind"] == "room" and r["poly"].area > 110:
+            if r["kind"] == "room" and r["poly"].area > 70:
                 r["kind"] = "open"
     if typ == "c_campus":
         for r in rooms:
             if r["kind"] == "room" and r["poly"].area > 140 and rng.random() < 0.4:
                 r["kind"] = "auditorium"
     _special(rooms, rng, typ, diff)
-    items = rh.furnish(rooms, th, rng, diff)
+    # most rooms get a coherent program (desk benches, meeting tables, toilets, bays, plant ...), the rest
+    # render_hard's own furnishing (stairs and lifts always)
+    items, rest = rprog.furnish_programs(rooms, typ, rng, diff, share=rng.uniform(0.7, 0.95))
+    items += furnish_mixed(rest, typ, th, rng, diff)
     plan.rooms = rooms
     plan.items = items
     # structural grid and columns on it
@@ -543,8 +590,11 @@ def _layer(shape):
 
 
 def _put(cv, layer, col, allow):
+    """Draws the layer in `col`, blended by its anti-aliasing (so 1 px lines stay thin), only where allowed."""
     on = (layer > 0) & allow
-    cv.img[on] = col
+    if on.any():
+        a = (layer[on].astype(np.float32) / 255.0)[:, None]
+        cv.img[on] = (cv.img[on] * (1 - a) + np.array(col, np.float32) * a).astype(np.uint8)
     return on
 
 
@@ -561,7 +611,9 @@ def draw_grid(cv, plan, rng, st):
     xs, ys, s = plan.grid
     H, W = cv.mask.shape
     ink = st["ink"]
-    col = ink if rng.random() < 0.55 else rng.choice([st["faint"], (90, 90, 90), (60, 60, 160)])
+    light = st["mode"] in ("white", "grey", "sepia")
+    col = rng.choice([(150, 150, 150), (120, 120, 120), (175, 175, 175), (90, 90, 90), (160, 110, 110)]) if light \
+        else st["faint"]
     x0, y0, x1, y1 = plan.footprint.bounds
     top, left = cv.p(x0, y0)[1], cv.p(x0, y0)[0]
     bottom, right = H - cv.p(x1, y1)[1], W - cv.p(x1, y1)[0]
@@ -718,6 +770,7 @@ def draw_plant(cv, plan, rng, st):
     free = _free(cv, 2)
     bg = cv.mask == BG
     lay_out, lay_in = _layer(cv.mask.shape), _layer(cv.mask.shape)
+    eq = _layer(cv.mask.shape)   # equipment footprints (class 17): tanks, vessels, skids
     x0, y0, x1, y1 = fp.bounds
     # tank farm beside the building (background)
     side_y = y0 - rng.uniform(6, 14) if rng.random() < 0.5 else y1 + rng.uniform(6, 14)
@@ -732,6 +785,7 @@ def draw_plant(cv, plan, rng, st):
         px, py = cv.p(cx, side_y)
         cv2.circle(lay_out, (int(px), int(py)), int(r * cv.ppm), 255, 1, cv2.LINE_AA)
         cv2.circle(lay_out, (int(px), int(py)), int(r * cv.ppm * 0.85), 255, 1, cv2.LINE_AA)
+        cv2.circle(eq, (int(px), int(py)), int(r * cv.ppm), 1, -1)
         rh.text(cv, px, py, f"T-0{i + 1}", max(7, r * cv.ppm * 0.35), ink)
     if rng.random() < 0.6:   # bund wall around the tanks
         b = box(xa - 3, side_y - 8, xa + n * 12, side_y + 8)
@@ -771,6 +825,7 @@ def draw_plant(cv, plan, rng, st):
                 s = rng.uniform(0.6, 1.8)
                 px, py = cv.p(p.x, p.y)
                 cv2.circle(lay_in, (int(px), int(py)), max(2, int(s * cv.ppm)), 255, 1, cv2.LINE_AA)
+                cv2.circle(eq, (int(px), int(py)), max(2, int(s * cv.ppm)), 1, -1)
                 if rng.random() < 0.5:
                     cv2.circle(lay_in, (int(px), int(py)), max(1, int(s * cv.ppm * 0.5)), 255, 1, cv2.LINE_AA)
             else:
@@ -778,6 +833,7 @@ def draw_plant(cv, plan, rng, st):
                 g = box(p.x - w_ / 2, p.y - h_ / 2, p.x + w_ / 2, p.y + h_ / 2)
                 if inner.contains(g):
                     rh.stroke(lay_in, G(g), 255, 1)
+                    rh.fill_geom(eq, G(g), 1)
                     if rng.random() < 0.6:
                         rh.stroke(lay_in, G(g.buffer(-0.3, join_style=2)), 255, 1)
                     if rng.random() < 0.5:   # pipe from the skid
@@ -787,6 +843,8 @@ def draw_plant(cv, plan, rng, st):
                         cv2.polylines(lay_in, [np.array([pa, pb, pc], np.int32)], False, 255, 1, cv2.LINE_AA)
     _put(cv, lay_out, ink, bg)
     _put(cv, lay_in, ink if rng.random() < 0.7 else rng.choice([(90, 90, 90), (60, 60, 160)]), free)
+    on = (eq > 0) & (((cv.mask == FLOOR) & free) | bg)
+    cv.mask[on] = rh.EQUIPMENT
 
 
 def draw_room_areas(cv, plan, rng, st):
@@ -804,9 +862,610 @@ def draw_room_areas(cv, plan, rng, st):
         rh.text(cv, x, y + size * 2.3, s, size, ink)
 
 
+_ORIG_DRAW_WALLS = rh.draw_walls
+
+
+def _draw_walls(cv, wc, fp, rng, st, lw, plan):
+    """Hairline walls: both faces of every wall as 1 px lines, the inside empty, light grey, lightly hatched or
+    dotted. The wall label is the band between the lines, as in every other style."""
+    if st.get("walls") != "hairline":
+        return _ORIG_DRAW_WALLS(cv, wc, fp, rng, st, lw, plan)
+    img = cv.img
+    reg = rh.region(img.shape[:2], wc)
+    fill = st.get("wall_fill", "none")
+    light = st["mode"] in ("white", "grey", "sepia")
+    if fill == "grey":
+        img[reg] = rng.choice([(215, 215, 215), (200, 200, 200), (230, 230, 230)]) if light else st["faint"]
+    elif fill == "hatch":
+        img[reg] = st["bg"]
+        hc = rng.choice([(150, 150, 150), (150, 150, 150), (170, 160, 235), (120, 120, 200), (190, 190, 190)]) if light else st["faint"]
+        rh.pattern(img, reg, rng.choice(["diag", "diag", "anti", "cross"]), rng.uniform(2.0, 4.5), hc, 1)
+    elif fill == "dots":
+        img[reg] = st["bg"]
+        rh.pattern(img, reg, "dots", rng.uniform(3, 5), (150, 150, 150) if light else st["faint"], 1)
+    else:
+        img[reg] = st["bg"]
+    rh.stroke(img, wc, st.get("wall_col", st["ink"]), 1)
+
+
+rh.draw_walls = _draw_walls
+
+
+def _offset_ring(poly, d, jr=2):
+    g = poly.buffer(d, join_style=jr, mitre_limit=4) if d > 0 else poly.buffer(d, join_style=jr)
+    return [LineString(p.exterior.coords) for p in rh.parts(g)]
+
+
+def _arrow(img, a, b, col):
+    """Leader: a line with a filled arrow head at a."""
+    cv2.line(img, (int(a[0]), int(a[1])), (int(b[0]), int(b[1])), col, 1, cv2.LINE_AA)
+    L = math.hypot(b[0] - a[0], b[1] - a[1]) or 1.0
+    ux, uy = (b[0] - a[0]) / L, (b[1] - a[1]) / L
+    h = 7
+    tri = [(a[0], a[1]), (a[0] + ux * h - uy * h * 0.35, a[1] + uy * h + ux * h * 0.35),
+           (a[0] + ux * h + uy * h * 0.35, a[1] + uy * h - ux * h * 0.35)]
+    cv2.fillPoly(img, [rh._ipts(tri)], col, cv2.LINE_AA, 4)
+
+
+NOTES = ["ROOF ABOVE", "CANOPY ABOVE LINE", "CORNICE BELOW LINE", "EDGE OF PLATFORM +354 (EQUAL TO ANNEX BUILDING)",
+         "BUILDING GUTTER 700 x 700 mm.", "AWNING ABOVE", "ACCESS FLOOR", "STEP TERRAIN SEE LANDSCAPE DRAWING",
+         "CTR WALL THICKNESS, SEE SE DRAWING", "FLOOR ACCESS PANEL 600 x 600 mm.", "WC & SHOWER AREA ABOVE",
+         "EL / ADMI RISER", "MEP FLOOR ACCESS PANEL", "DEMARCATION OF THE NEW BOUNDARY", "ROOF COVERAGE",
+         "FUEL UNDERGROUND STORAGE BELOW LINE", "SLOPE 1%", "HVAC CUTOUT", "ELV CUTOUT", "PASSAGE BELOW",
+         "REFER DRG. NO. M-A-101 / DETAIL-A FOR COLUMN SETTING OUT", "BEAM ABOVE", "FALSE CEILING LINE",
+         "Entrance Mat : 3 meters of Entryway systems."]
+
+
+def draw_cad_layers(cv, plan, rng, st):
+    """What makes real CAD sheets hard: line-work that looks like walls but is not. Roof / canopy / cornice /
+    gutter outlines parallel to the facade (dashed AND solid, single and double), beams between columns,
+    coloured cladding hairlines beside curved facades, entrance canopies, leaders with notes across the plan,
+    room tags. All in the same 1 px pen as the walls; no label changes."""
+    G = cv.g
+    ink = st["ink"]
+    light = st["mode"] in ("white", "grey", "sepia")
+    pen = st.get("wall_col", ink) if rng.random() < 0.6 else ink
+    allow = cv.mask != rh.WALL
+    fp = plan.footprint
+    lay = _layer(cv.mask.shape)
+    # facade look-alikes: outlines a little outside (roof, gutter, kerb) or inside (cornice, ceiling) the facade
+    for _ in range(rng.randint(1, 4)):
+        d = rng.choice([1, 1, -1]) * rng.uniform(0.25, 2.5)
+        dash = rng.choice([None, None, (10, 4), (14, 3, 2, 3)])
+        twin = rng.random() < 0.45      # a double line, like a wall
+        for ring in _offset_ring(Polygon(fp.exterior), d):
+            for r_ in ([ring] + (_offset_ring(Polygon(fp.exterior), d + rng.uniform(0.15, 0.4) * (1 if d > 0 else -1))
+                                 if twin else [])):
+                pts = list(G(r_).coords)
+                if dash is None:
+                    cv2.polylines(lay, [rh._ipts(pts)], True, 255, 1, cv2.LINE_AA, 4)
+                else:
+                    for a_, b_ in zip(pts, pts[1:]):
+                        _dash_line(lay, a_, b_, dash)
+    # coloured cladding / glazing hairlines hugging the facade (the red / yellow lines of real CAD layers)
+    if rng.random() < 0.6:
+        cl = _layer(cv.mask.shape)
+        for k in range(rng.randint(1, 3)):
+            off = (plan.t_ext / 2 + rng.uniform(0.05, 0.35)) * rng.choice([1, -1])
+            for ring in _offset_ring(Polygon(fp.exterior), off, jr=1):
+                cv2.polylines(cl, [rh._ipts(list(G(ring).coords))], True, 255, 1, cv2.LINE_AA, 4)
+            _put(cv, cl, rng.choice([(40, 40, 230), (0, 220, 230), (200, 120, 40), (60, 170, 60)]), allow)
+            cl[:] = 0
+    # beams between columns: dashed double lines along the grid, through rooms and across walls
+    xs, ys, _s = plan.grid
+    if rng.random() < 0.55:
+        bw = rng.uniform(0.3, 0.6)
+        x0, y0, x1, y1 = fp.bounds
+        for x in xs:
+            if rng.random() < 0.6:
+                for o in (-bw / 2, bw / 2):
+                    _dash_line(lay, cv.p(x + o, y0), cv.p(x + o, y1), (12, 5))
+        for y in ys:
+            if rng.random() < 0.6:
+                for o in (-bw / 2, bw / 2):
+                    _dash_line(lay, cv.p(x0, y + o), cv.p(x1, y + o), (12, 5))
+    # entrance canopies / awnings: dashed arcs or boxes outside the exterior doors; revolving door drums
+    for d in plan.doors:
+        if not d["exterior"] or rng.random() < 0.3:
+            continue
+        c = d["line"].centroid
+        r = rng.uniform(2.5, 6)
+        canopy = Point(c.x, c.y).buffer(r, 32).difference(fp)
+        for ring in [LineString(p.exterior.coords) for p in rh.parts(canopy)]:
+            pts = list(G(ring).coords)
+            for a_, b_ in zip(pts, pts[1:]):
+                _dash_line(lay, a_, b_, (8, 4))
+    _put(cv, lay, pen, allow)
+    # leaders with notes, from inside the building out to the margin
+    H, W = cv.mask.shape
+    size = max(7.0, min(cv.ppm * rng.uniform(0.6, 1.0), 14))
+    tcol = ink if not st.get("light_text") else (150, 150, 150) if light else ink
+    for _ in range(rng.randint(3, 12)):
+        p = rh.rand_point(fp, rng)
+        a = cv.p(p.x, p.y)
+        side = rng.choice([-1, 1])
+        b = (a[0] + side * rng.uniform(0.1, 0.35) * W, a[1] + rng.uniform(-0.25, 0.25) * H)
+        b = (min(max(b[0], 10), W - 10), min(max(b[1], 10), H - 10))
+        img2 = cv.img.copy()
+        _arrow(img2, a, b, ink)
+        e = (b[0] + side * size * 2, b[1])
+        cv2.line(img2, (int(b[0]), int(b[1])), (int(e[0]), int(e[1])), ink, 1, cv2.LINE_AA)
+        keep = cv.mask == rh.WALL
+        img2[keep] = cv.img[keep]
+        cv.img = img2
+        rh.text(cv, e[0] + side * size * 0.4, e[1], rng.choice(NOTES), size, tcol, anchor="lm" if side > 0 else "rm")
+    # room tags: name, boxed code, area, level, in light grey, often running over walls
+    for i, r in enumerate(plan.rooms):
+        if r["kind"] in ("void", "lift") or rng.random() < 0.45:
+            continue
+        q = r["poly"].representative_point()
+        x, y = cv.p(q.x, q.y)
+        ts = max(6.5, min(cv.ppm * 0.5, 12))
+        code = f"{rng.choice('GBFL')}{rng.randint(1, 60):02d}"
+        bx = ts * 2.6
+        cv2.rectangle(cv.img, (int(x - bx), int(y + ts * 0.6)), (int(x + bx), int(y + ts * 2.0)), tcol, 1)
+        rh.text(cv, x, y + ts * 1.3, code, ts, tcol)
+        rh.text(cv, x, y + ts * 2.8, f"{r['poly'].area:.2f} m²", ts * 0.9, tcol)
+        if rng.random() < 0.6:
+            rh.text(cv, x, y + ts * 4.2, rng.choice(["FFL +354.00", "FFL +353.95", "FFL ±0.000", "FFL +0.300"]), ts * 1.1, tcol)
+
+
+# ------------------------------------------------------------------ equipment labels for render_hard's items (run 7)
+EQUIP_KINDS = {"machine", "rack", "conveyor", "assembly", "bed", "wc", "shelf", "cabinet"}
+_ORIG_ITEM = rh.draw_item
+
+
+def _draw_item(cv, lab, kind, g, info, rng, st, lw):
+    """render_hard draws machines, racks, beds, WC ... but labels them floor; run 7 labels them equipment (17)."""
+    if kind.startswith("p_"):
+        return rprog.draw_item(cv, lab, kind, g, info, rng, st)
+    _ORIG_ITEM(cv, lab, kind, g, info, rng, st, lw)
+    if kind in EQUIP_KINDS:
+        try:
+            gp = cv.g(g)
+            if gp.geom_type in ("Polygon", "MultiPolygon") and gp.area > 0:
+                rh.fill_geom(lab, gp, EQUIP)
+        except Exception:
+            pass
+
+
+rh.draw_item = _draw_item
+
+
+# ------------------------------------------------------------------ DAS / RF design layer (like the Ravinder plans)
+BLUE, DBLUE, RED, BLACK = (205, 110, 20), (140, 60, 10), (40, 40, 220), (20, 20, 20)
+MATERIALS = [((230, 210, 40), "Brick"), ((60, 170, 40), "Concrete heavy"), ((40, 200, 235), "Wood"),
+             ((60, 60, 210), "Glass"), ((200, 120, 40), "Drywall"), ((170, 60, 170), "Metal")]
+
+
+def _win(shape, x, y, r):
+    H, W = shape[:2]
+    x0, y0, x1, y1 = int(x - r), int(y - r), int(x + r) + 1, int(y + r) + 1
+    if x0 < 0 or y0 < 0 or x1 > W or y1 > H:
+        return None
+    return x0, y0, x1, y1
+
+
+def _ok(free, x, y, r):
+    w = _win(free.shape, x, y, r + 2)
+    return w is not None and free[w[1]:w[3], w[0]:w[2]].all()
+
+
+def _label_sym(cv, x, y, r, cls, square=False, rw=None, rh_=None):
+    """The symbol's footprint gets the class (only over floor / furniture / equipment, never structure)."""
+    rw, rh_ = rw or r, rh_ or r
+    w = _win(cv.mask.shape, x, y, max(rw, rh_) + 1)
+    if w is None:
+        return
+    x0, y0, x1, y1 = w
+    m = np.zeros((y1 - y0, x1 - x0), np.uint8)
+    if square:
+        cv2.rectangle(m, (int(x - rw - x0), int(y - rh_ - y0)), (int(x + rw - x0), int(y + rh_ - y0)), 1, -1)
+    else:
+        cv2.circle(m, (int(x - x0), int(y - y0)), int(r), 1, -1)
+    sub = cv.mask[y0:y1, x0:x1]
+    ok = (m > 0) & ~np.isin(sub, [BG, WALL, rh.DOOR, rh.WINDOW, COLUMN, rh.STAIRS, VOID])
+    sub[ok] = cls
+
+
+def _tri(img, pts, col):
+    cv2.fillPoly(img, [np.array(pts, np.int32)], col, cv2.LINE_AA)
+
+
+def sym_antenna(img, x, y, r, style, col, bg):
+    """Ceiling antenna pictograms: bow-tie in a circle, circle with X, dot, panel with beam arc, Wi-Fi arcs."""
+    c, ri = (int(x), int(y)), int(r)
+    if style == "bowtie":
+        cv2.circle(img, c, ri, bg, -1, cv2.LINE_AA)
+        cv2.circle(img, c, ri, col, 1, cv2.LINE_AA)
+        k = r * 0.75
+        _tri(img, [(x, y), (x - k, y - k * 0.7), (x - k, y + k * 0.7)], col)
+        _tri(img, [(x, y), (x + k, y - k * 0.7), (x + k, y + k * 0.7)], col)
+    elif style == "cross":
+        cv2.circle(img, c, ri, col, max(1, ri // 6), cv2.LINE_AA)
+        k = r * 0.7
+        cv2.line(img, (int(x - k), int(y - k)), (int(x + k), int(y + k)), col, 1, cv2.LINE_AA)
+        cv2.line(img, (int(x - k), int(y + k)), (int(x + k), int(y - k)), col, 1, cv2.LINE_AA)
+    elif style == "filled":
+        cv2.circle(img, c, ri, col, -1, cv2.LINE_AA)
+        cv2.circle(img, c, max(1, int(r * 0.45)), bg, 1, cv2.LINE_AA)
+    elif style == "panel":
+        cv2.rectangle(img, (int(x - r * 0.9), int(y - r * 0.35)), (int(x + r * 0.9), int(y + r * 0.35)), col, -1)
+        cv2.ellipse(img, c, (ri, ri), 0, 200, 340, col, 1, cv2.LINE_AA)
+    else:   # wifi
+        cv2.circle(img, c, ri, col, 1, cv2.LINE_AA)
+        cv2.circle(img, (int(x), int(y + r * 0.45)), max(1, ri // 6), col, -1, cv2.LINE_AA)
+        for k in (0.35, 0.6):
+            cv2.ellipse(img, (int(x), int(y + r * 0.45)), (int(r * k * 1.4), int(r * k * 1.4)), 0, 225, 315, col, 1, cv2.LINE_AA)
+
+
+def sym_device(img, x, y, r, kind, col, bg):
+    """Passive DAS parts: splitter (black disc, 4 arrow tips), riser (black disc, plug), coupler (box with
+    diagonal), combiner (box with merging lines), via (outlined arrow), BBU / RRU (labelled box).
+    Returns the half sizes of its footprint (rw, rh) and whether it is square."""
+    c, ri = (int(x), int(y)), int(r)
+    if kind == "splitter":
+        cv2.circle(img, c, ri, col, -1, cv2.LINE_AA)
+        for a in range(4):
+            u = np.array([math.cos(a * math.pi / 2), math.sin(a * math.pi / 2)])
+            n = np.array([-u[1], u[0]])
+            p = np.array([x, y]) + u * r * 0.75
+            _tri(img, [p, p - u * r * 0.4 + n * r * 0.25, p - u * r * 0.4 - n * r * 0.25], bg)
+        return r, r, False
+    if kind == "riser":
+        cv2.circle(img, c, ri, col, -1, cv2.LINE_AA)
+        cv2.rectangle(img, (int(x - r * 0.35), int(y - r * 0.1)), (int(x + r * 0.35), int(y + r * 0.45)), bg, -1)
+        for dx in (-0.18, 0.18):
+            cv2.line(img, (int(x + dx * r), int(y - r * 0.1)), (int(x + dx * r), int(y - r * 0.5)), bg, max(1, ri // 6))
+        return r, r, False
+    if kind == "coupler":
+        rw, rh_ = r * 1.3, r * 0.7
+        cv2.rectangle(img, (int(x - rw), int(y - rh_)), (int(x + rw), int(y + rh_)), bg, -1)
+        cv2.rectangle(img, (int(x - rw), int(y - rh_)), (int(x + rw), int(y + rh_)), col, 1)
+        cv2.line(img, (int(x - rw), int(y + rh_)), (int(x + rw), int(y - rh_)), col, 1, cv2.LINE_AA)
+        return rw, rh_, True
+    if kind == "combiner":
+        rw = rh_ = r
+        cv2.rectangle(img, (int(x - rw), int(y - rh_)), (int(x + rw), int(y + rh_)), col, 1)
+        for dy in (-0.5, 0, 0.5):
+            cv2.line(img, (int(x - rw), int(y + dy * rh_)), (int(x + rw * 0.4), int(y)), col, 1, cv2.LINE_AA)
+        cv2.line(img, (int(x + rw * 0.4), int(y)), (int(x + rw), int(y)), col, 1)
+        return rw, rh_, True
+    if kind == "via":
+        up = 1 if (int(x) + int(y)) % 2 else -1
+        pts = [(x, y - up * r), (x + r * 0.8, y), (x + r * 0.3, y), (x + r * 0.3, y + up * r),
+               (x - r * 0.3, y + up * r), (x - r * 0.3, y), (x - r * 0.8, y)]
+        cv2.polylines(img, [np.array(pts, np.int32)], True, col, 1, cv2.LINE_AA)
+        return r, r, True
+    # bbu / rru cabinet
+    rw, rh_ = r * 1.8, r * 1.1
+    cv2.rectangle(img, (int(x - rw), int(y - rh_)), (int(x + rw), int(y + rh_)), bg, -1)
+    cv2.rectangle(img, (int(x - rw), int(y - rh_)), (int(x + rw), int(y + rh_)), col, 1)
+    return rw, rh_, True
+
+
+def _route(a, b, rng, mode=None):
+    mode = mode or rng.choice(["hv", "vh", "hv", "vh", "straight"])
+    if mode == "straight":
+        return [a, b]
+    if mode == "hv":
+        return [a, (b[0], a[1]), b]
+    return [a, (a[0], b[1]), b]
+
+
+def _cable(img, pts, col, lw, dashed):
+    pts = [(int(p[0]), int(p[1])) for p in pts]
+    if dashed:
+        for p, q in zip(pts, pts[1:]):
+            L = math.hypot(q[0] - p[0], q[1] - p[1])
+            n = int(L // 9)
+            for k in range(n):
+                t0, t1 = k * 9 / max(L, 1), min(1, (k * 9 + 6) / max(L, 1))
+                cv2.line(img, (int(p[0] + (q[0] - p[0]) * t0), int(p[1] + (q[1] - p[1]) * t0)),
+                         (int(p[0] + (q[0] - p[0]) * t1), int(p[1] + (q[1] - p[1]) * t1)), col, lw, cv2.LINE_AA)
+    else:
+        cv2.polylines(img, [np.array(pts, np.int32)], False, col, lw, cv2.LINE_AA)
+
+
+def wall_materials(cv, rng):
+    """RF tools colour every wall by its material (brick dashed cyan, concrete heavy green, wood yellow ...)."""
+    cl = (cv.lines > 0).astype(np.uint8)
+    if not cl.any():
+        return
+    t = rng.choice([2, 3, 3, 4, 5])
+    band = cv2.dilate(cl, np.ones((t, t), np.uint8)) > 0
+    band &= np.isin(cv.mask, [WALL, rh.WINDOW, COLUMN])
+    H, W = band.shape
+    xs = [0] + sorted(rng.sample(range(1, W - 1), min(W - 2, rng.randint(1, 4)))) + [W]
+    ys = [0] + sorted(rng.sample(range(1, H - 1), min(H - 2, rng.randint(1, 4)))) + [H]
+    yy, xx = np.mgrid[0:H, 0:W]
+    mats = rng.sample(MATERIALS, rng.randint(2, 4))
+    for i in range(len(xs) - 1):
+        for j in range(len(ys) - 1):
+            if rng.random() < 0.15:
+                continue
+            col, name = rng.choice(mats)
+            cell = band[ys[j]:ys[j + 1], xs[i]:xs[i + 1]]
+            if name == "Brick":   # dashed
+                d = rng.randint(5, 10)
+                cell = cell & ((((xx[ys[j]:ys[j + 1], xs[i]:xs[i + 1]] + yy[ys[j]:ys[j + 1], xs[i]:xs[i + 1]]) // d) % 2) == 0)
+            sub = cv.img[ys[j]:ys[j + 1], xs[i]:xs[i + 1]]
+            sub[cell] = (sub[cell] * 0.2 + np.array(col) * 0.8).astype(np.uint8)
+    return [n for _, n in mats]
+
+
+def legend_box(cv, rng, st, items, title, corner_free):
+    """A legend box drawn in an empty corner of the sheet (outside the building, background)."""
+    H, W = cv.mask.shape
+    fs = max(8, min(W, H) * 0.008)
+    row = fs * 1.9
+    bw, bh = int(fs * 13), int(row * (len(items) + 1.6))
+    for (x, y) in rng.sample([(8, 8), (W - bw - 8, 8), (8, H - bh - 8), (W - bw - 8, H - bh - 8)], 4):
+        if x < 0 or y < 0:
+            continue
+        if corner_free[y:y + bh, x:x + bw].all():
+            corner_free[max(0, y - 10):y + bh + 10, max(0, x - 10):x + bw + 10] = False   # the next legend goes elsewhere
+            cv2.rectangle(cv.img, (x, y), (x + bw, y + bh), (255, 255, 255), -1)
+            cv2.rectangle(cv.img, (x, y), (x + bw, y + bh), (60, 60, 60), 1)
+            rh.text(cv, x + 6, y + row * 0.6, title, fs * 1.05, BLACK, anchor="lm", bold=True)
+            for k, (draw, name) in enumerate(items):
+                cy = y + row * (k + 1.5)
+                draw(cv.img, x + 6 + fs * 0.8, cy, fs * 0.7)
+                rh.text(cv, x + 6 + fs * 2.4, cy, name, fs, BLACK, anchor="lm")
+            return True
+    return False
+
+
+APP_INK = (39, 24, 17)          # #111827 (BGR)
+APP_GREY = (81, 65, 55)         # #374151
+APP_BLUE = (138, 58, 30)        # #1e3a8a
+
+
+def _rrect(img, x0, y0, x1, y1, rad, col):
+    rad = int(max(0, min(rad, (x1 - x0) / 2, (y1 - y0) / 2)))
+    x0, y0, x1, y1 = int(x0), int(y0), int(x1), int(y1)
+    cv2.rectangle(img, (x0 + rad, y0), (x1 - rad, y1), col, -1)
+    cv2.rectangle(img, (x0, y0 + rad), (x1, y1 - rad), col, -1)
+    for cx, cy in ((x0 + rad, y0 + rad), (x1 - rad, y0 + rad), (x0 + rad, y1 - rad), (x1 - rad, y1 - rad)):
+        cv2.circle(img, (cx, cy), rad, col, -1, cv2.LINE_AA)
+
+
+def _small_text(img, x, y, s, r, col):
+    scale = max(0.2, r / 14)
+    th = max(1, int(round(r / 9)))
+    (tw, tht), _ = cv2.getTextSize(s, cv2.FONT_HERSHEY_SIMPLEX, scale, th)
+    while tw > 1.6 * r and scale > 0.2:   # the label fits inside the box
+        scale *= 0.85
+        (tw, tht), _ = cv2.getTextSize(s, cv2.FONT_HERSHEY_SIMPLEX, scale, th)
+    cv2.putText(img, s, (int(x - tw / 2), int(y + tht / 2)), cv2.FONT_HERSHEY_SIMPLEX, scale, col, th, cv2.LINE_AA)
+
+
+def sym_app(img, x, y, r, kind, rng, info=None):
+    """The app's own pictograms (src/infra/cellular/editorSymbols.js), so the model learns exactly what the
+    design plan / PDF / PNG exports draw: antenna = white circle with an X (wall panel: plus a pointing line),
+    riser = dark box with an up arrow, coupler = dark flat box with its dB, combiner = grey box "2x1",
+    splitter = dark circle, one input and a fan of outputs, source = blue box "BTS".
+    Returns (rw, rh, square) of the footprint."""
+    info = info or {}
+    w = max(1, int(round(r * 0.16)))
+    k = r * 0.62
+    if kind == "antenna":
+        cv2.circle(img, (int(x), int(y)), int(r), (255, 255, 255), -1, cv2.LINE_AA)
+        cv2.circle(img, (int(x), int(y)), int(r), APP_INK, w, cv2.LINE_AA)
+        for a, b in (((-k, -k), (k, k)), ((k, -k), (-k, k))):
+            cv2.line(img, (int(x + a[0]), int(y + a[1])), (int(x + b[0]), int(y + b[1])), APP_INK, max(1, int(w * 0.9)), cv2.LINE_AA)
+        if info.get("az") is not None:
+            az = info["az"]
+            cv2.line(img, (int(x), int(y)), (int(x + math.cos(az) * r * 1.9), int(y + math.sin(az) * r * 1.9)), APP_INK, w, cv2.LINE_AA)
+        return r, r, False
+    if kind in ("riser", "combiner", "bbu"):
+        fill = {"riser": APP_INK, "combiner": APP_GREY, "bbu": APP_BLUE}[kind]
+        _rrect(img, x - r - w, y - r - w, x + r + w, y + r + w, r * 0.3, (255, 255, 255))
+        _rrect(img, x - r, y - r, x + r, y + r, r * 0.25, fill)
+        if kind == "riser":
+            cv2.line(img, (int(x), int(y + k)), (int(x), int(y - k)), (255, 255, 255), w, cv2.LINE_AA)
+            cv2.polylines(img, [np.array([(x - k * 0.6, y - k * 0.3), (x, y - k), (x + k * 0.6, y - k * 0.3)], np.int32)],
+                          False, (255, 255, 255), w, cv2.LINE_AA)
+        else:
+            _small_text(img, x, y, "BTS" if kind == "bbu" else rng.choice(["2x1", "3x1", "4x1", "2x2", "CB"]), r * 0.85, (255, 255, 255))
+        return r + w, r + w, True
+    if kind == "coupler":
+        _rrect(img, x - r - w, y - r * 0.7 - w, x + r + w, y + r * 0.7 + w, r * 0.25, (255, 255, 255))
+        _rrect(img, x - r, y - r * 0.7, x + r, y + r * 0.7, r * 0.2, APP_INK)
+        _small_text(img, x, y, str(rng.choice([3, 5, 6, 7, 10, 15, 20])), r * 0.95, (255, 255, 255))
+        return r + w, r * 0.7 + w, True
+    # splitter (and via): dark circle, input on the left, one line per output
+    ways = rng.choice([2, 2, 3, 4])
+    cv2.circle(img, (int(x), int(y)), int(r) + w, (255, 255, 255), -1, cv2.LINE_AA)
+    cv2.circle(img, (int(x), int(y)), int(r), APP_INK, -1, cv2.LINE_AA)
+    lw = max(1, int(w * 0.9))
+    cv2.line(img, (int(x - k), int(y)), (int(x - k * 0.1), int(y)), (255, 255, 255), lw, cv2.LINE_AA)
+    for i in range(ways):
+        t = (i / (ways - 1)) * 2 - 1
+        cv2.line(img, (int(x - k * 0.1), int(y)), (int(x + k), int(y + t * k * 0.8)), (255, 255, 255), lw, cv2.LINE_AA)
+    return r + w, r + w, False
+
+
+def draw_das(cv, plan, rng, st):
+    """A DAS / Wi-Fi design over the floor plan, as RF design tools export it: antennas in rooms and corridors,
+    cables (blue / green / red, solid or dashed) from a riser through couplers and splitters to every antenna,
+    antenna tags (GF-A01 ...), part tags, wall material colours, a cyan shaft call-out, yellow room names and
+    pictogram / material legends. Antennas are class 6, passive parts and risers class 16."""
+    img = cv.img
+    free = _free(cv, 3) & np.isin(cv.mask, [FLOOR, rh.DESK, rh.CHAIR, rh.PLANT, EQUIP])
+    bgc = tuple(int(v) for v in st["bg"])
+    light = sum(bgc) > 380
+    a_col = rng.choice([BLUE, BLUE, DBLUE, RED, (30, 30, 30)]) if light else rng.choice([(255, 200, 80), (80, 80, 255)])
+    a_bg = rng.choice([(255, 255, 255), (250, 230, 200)]) if light else bgc
+    a_style = rng.choice(["bowtie", "bowtie", "cross", "filled", "panel", "wifi"])
+    d_col = BLACK if light else (240, 240, 240)
+    c_col = rng.choice([BLUE, BLUE, (40, 150, 40), RED, (0, 140, 255)]) if light else (255, 220, 120)
+    c_lw = rng.choice([1, 1, 2])
+    dashed = rng.random() < 0.25
+    r_a = rng.uniform(5, 12) * min(2.5, max(1.0, cv.ppm / 12))   # a fixed size on paper: bigger on zoomed sheets
+    r_d = r_a * rng.uniform(0.8, 1.2)
+    fs = max(7, r_a * rng.uniform(0.9, 1.4))
+    floor_tag = rng.choice(["GF", "1F", "2F", "B1", "L3", "FF"])
+    app = rng.random() < 0.5           # the app's own symbol set (editorSymbols.js) half of the time
+    if app:
+        r_a = rng.uniform(6, 14) * min(2.0, max(1.0, cv.ppm / 15))
+        r_d = r_a * rng.uniform(0.85, 1.1)
+        c_col = rng.choice([(60, 60, 60), (120, 120, 120), BLUE, (40, 40, 40)]) if light else c_col   # never purple
+        dashed = False
+    if rng.random() < 0.55 and light:
+        wall_materials(cv, rng)
+    # antennas: about one per 60-180 m2, in rooms and corridors
+    per = rng.uniform(60, 180)
+    ants = []
+    rooms = [r for r in plan.rooms if r["kind"] not in ("stairs", "lift", "void", "shaft") and r["poly"].area > 6]
+    rng.shuffle(rooms)
+    for r in rooms:
+        n = int(r["poly"].area / per + rng.random())
+        if r["kind"] == "corridor":
+            n = max(n, 1 if rng.random() < 0.7 else 0)
+        for _ in range(min(n, 6)):
+            for _try in range(8):
+                p = rh.rand_point(r["poly"], rng)
+                x, y = cv.p(p.x, p.y)
+                if _ok(free, x, y, r_a) and all(math.hypot(x - a[0], y - a[1]) > r_a * 6 for a in ants):
+                    ants.append((x, y))
+                    break
+        if len(ants) >= rng.randint(18, 60):
+            break
+    if not ants:
+        return 0
+    # riser near a shaft / lift / stair core
+    core = [r for r in plan.rooms if r["kind"] in ("shaft", "lift", "stairs", "void")]
+    riser = None
+    for r in (core * 3 if core else []) + rooms[:10]:
+        c = r["poly"].buffer(2.5).difference(r["poly"]) if r in core else r["poly"]
+        if c.is_empty:
+            continue
+        for _try in range(10):
+            p = rh.rand_point(c, rng)
+            x, y = cv.p(p.x, p.y)
+            if _ok(free, x, y, r_d) and all(math.hypot(x - a[0], y - a[1]) > r_a * 3 for a in ants):
+                riser = (x, y)
+                break
+        if riser:
+            break
+    if riser is None:
+        riser = ants.pop(0)
+    # groups of 2-4 antennas around a splitter
+    ants.sort(key=lambda a: math.atan2(a[1] - riser[1], a[0] - riser[0]))
+    groups, i = [], 0
+    while i < len(ants):
+        k = rng.randint(1, 4)
+        groups.append(ants[i:i + k])
+        i += k
+    parts, taken = [], [riser] + ants
+    lay_c = np.zeros_like(img)
+    for g in groups:
+        if len(g) == 1:
+            path = _route(riser, g[0], rng)
+            _cable(img, path, c_col, c_lw, dashed)
+            continue
+        mx, my = np.mean([a[0] for a in g]), np.mean([a[1] for a in g])
+        sp = None
+        for _try in range(25):
+            x, y = mx + rng.gauss(0, r_a * 4 * (1 + _try / 5)), my + rng.gauss(0, r_a * 4 * (1 + _try / 5))
+            if _ok(free, x, y, r_d) and all(math.hypot(x - t[0], y - t[1]) > r_a * 3 for t in taken):
+                sp = (x, y)
+                break
+        if sp is None:
+            for a in g:
+                _cable(img, _route(riser, a, rng), c_col, c_lw, dashed)
+            continue
+        taken.append(sp)
+        trunk = _route(riser, sp, rng)
+        _cable(img, trunk, c_col, c_lw + (1 if rng.random() < 0.4 else 0), dashed)
+        for a in g:
+            _cable(img, _route(sp, a, rng), c_col, c_lw, dashed)
+        kind = rng.choice(["splitter", "splitter", "combiner"]) if len(g) > 2 else "splitter"
+        parts.append((sp, kind))
+        # a coupler on the trunk, at its corner or halfway
+        if rng.random() < 0.55 and len(trunk) == 3:
+            q = trunk[1]
+            if _ok(free, q[0], q[1], r_d * 1.3) and all(math.hypot(q[0] - t[0], q[1] - t[1]) > r_a * 3 for t in taken):
+                parts.append((q, "coupler"))
+                taken.append(q)
+    parts.append((riser, "riser"))
+    if rng.random() < 0.5:   # a via (cable to the floor above / below) next to the riser
+        for _try in range(10):
+            x, y = riser[0] + rng.uniform(-6, 6) * r_d, riser[1] + rng.uniform(-6, 6) * r_d
+            if _ok(free, x, y, r_d) and all(math.hypot(x - t[0], y - t[1]) > r_a * 2.5 for t in taken):
+                _cable(img, [riser, (x, y)], c_col, c_lw, False)
+                parts.append(((x, y), "via"))
+                taken.append((x, y))
+                break
+    if rng.random() < 0.35:   # BBU / RRU cabinet in an equipment room
+        for _try in range(15):
+            r = rng.choice(rooms)
+            p = rh.rand_point(r["poly"], rng)
+            x, y = cv.p(p.x, p.y)
+            if _ok(free, x, y, r_d * 2) and all(math.hypot(x - t[0], y - t[1]) > r_a * 4 for t in taken):
+                _cable(img, _route((x, y), riser, rng), c_col, c_lw + 1, False)
+                parts.append(((x, y), "bbu"))
+                taken.append((x, y))
+                break
+    # symbols on top of the cables, with their labels
+    for k, (x, y) in enumerate(ants):
+        if app:
+            sym_app(img, x, y, r_a, "antenna", rng, dict(az=rng.uniform(0, 2 * math.pi) if rng.random() < 0.2 else None))
+        else:
+            sym_antenna(img, x, y, r_a, a_style, a_col, a_bg)
+        _label_sym(cv, x, y, r_a + 1, rh.CLASSES["ap"])
+        if rng.random() < (0.5 if app else 0.9):
+            dx, dy = rng.choice([(1, -1), (1, 1), (-1, -1), (0, -1.6)])
+            rh.text(cv, x + dx * r_a * 1.3, y + dy * r_a * 1.3, f"{floor_tag}-A{k + 1:02d}", fs,
+                    rng.choice([RED, RED, a_col]) if light else (120, 120, 255), anchor="lm" if dx > 0 else "rm" if dx < 0 else "mm")
+    dbs = {"coupler": ["6dB", "7dB", "10dB", "15dB", "20dB"], "splitter": ["2 WAY", "3 WAY", "4 WAY"],
+           "combiner": ["COMB"], "riser": ["RISER"], "via": ["VIA"], "bbu": ["BBU", "RRU", "DAS HE"]}
+    for k, ((x, y), kind) in enumerate(parts):
+        if app:
+            rw, rh_, sq = sym_app(img, x, y, r_d, kind, rng)
+            _label_sym(cv, x, y, max(rw, rh_) + 1, RF_DEVICE, square=sq, rw=rw + 1, rh_=rh_ + 1)
+            if kind == "riser" and rng.random() < 0.7:
+                rh.text(cv, x + r_d * 1.6, y + r_d * 1.8, rng.choice(["To Ground Floor ↓", "From 2nd Floor ↓", "From Terrace ↓",
+                                                                       "To 1st Floor ↑", "From Basement ↑"]), fs, (200, 110, 30), anchor="lm")
+            continue
+        rw, rh_, sq = sym_device(img, x, y, r_d, kind, d_col, a_bg if kind in ("coupler", "bbu") else bgc)
+        _label_sym(cv, x, y, max(rw, rh_) + 1, RF_DEVICE, square=sq, rw=rw + 1, rh_=rh_ + 1)
+        if kind == "bbu":
+            rh.text(cv, x, y, rng.choice(dbs["bbu"]), fs * 0.9, d_col)
+        elif rng.random() < 0.8:
+            rh.text(cv, x + r_d * 1.6, y + r_d * 1.4, f"{rng.choice(dbs[kind])}", fs * 0.85, d_col, anchor="lm")
+    # shaft call-out: cyan box, dashed leader to the riser
+    if rng.random() < 0.6:
+        bx, by = riser[0] + rng.choice([-1, 1]) * rng.uniform(6, 12) * r_d, riser[1] + rng.choice([-1, 1]) * rng.uniform(5, 10) * r_d
+        H, W = cv.mask.shape
+        if 40 < bx < W - 120 and 20 < by < H - 20:
+            _cable(img, [(bx, by), riser], (30, 30, 30), 1, True)
+            rh.text(cv, bx, by, rng.choice(["Shaft", "Riser Shaft", "Electrical Shaft", "IBS Shaft"]), fs * 1.1,
+                    (30, 30, 30), box_col=(250, 240, 150))
+    # yellow-highlighted room names (the tool highlights the names it reads)
+    if rng.random() < 0.5 and light:
+        names = {r["name"] for r in plan.rooms if r["name"]}
+        cv.texts = [t if (t[2] not in names or rng.random() < 0.4) else (*t[:7], (90, 250, 255), t[8]) for t in cv.texts]
+    # legends in an empty corner (background: a legend symbol is not a part on the plan)
+    if rng.random() < 0.6:
+        corner = cv.mask == BG
+        items = [(lambda im, x, y, r: sym_antenna(im, x, y, r, a_style, a_col, a_bg), "Antenna"),
+                 (lambda im, x, y, r: sym_device(im, x, y, r, "riser", d_col, bgc), "Riser"),
+                 (lambda im, x, y, r: sym_device(im, x, y, r, "splitter", d_col, bgc), "Splitter"),
+                 (lambda im, x, y, r: sym_device(im, x, y, r, "via", d_col, bgc), "Via"),
+                 (lambda im, x, y, r: sym_device(im, x, y, r, "coupler", d_col, a_bg), "Coupler")]
+        legend_box(cv, rng, st, items, "Pictograms legend", corner)
+        if rng.random() < 0.5:
+            mats = [(lambda im, x, y, r, c=c: cv2.line(im, (int(x - r), int(y)), (int(x + r), int(y)), c, 3), n)
+                    for c, n in rng.sample(MATERIALS, 4)]
+            legend_box(cv, rng, st, mats, "Materials legend", corner)
+    return len(ants)
+
+
 _ORIG_DRAW_SHEET = rh.draw_sheet
 _ORIG_SHEET_STYLE = rh.sheet_style
-_FORCE = {"mode": None}
+_FORCE = {"mode": None, "das": False}
 
 
 def _draw_sheet(cv, plan, rng, st, diff):
@@ -819,8 +1478,14 @@ def _draw_sheet(cv, plan, rng, st, diff):
         draw_plant(cv, plan, rng, st)
     if rng.random() < 0.9:
         draw_grid(cv, plan, rng, st)
-    draw_room_areas(cv, plan, rng, st)
-    if rng.random() < 0.25:
+    das = _FORCE["das"] or rng.random() < 0.2
+    if st.get("walls") == "hairline" or rng.random() < (0.25 if das else 0.45):
+        draw_cad_layers(cv, plan, rng, st)
+    else:
+        draw_room_areas(cv, plan, rng, st)
+    if das:
+        v7["das_antennas"] = draw_das(cv, plan, rng, st)
+    if rng.random() < 0.08:
         _ORIG_DRAW_SHEET(cv, plan, rng, st, diff)
 
 
@@ -839,14 +1504,50 @@ def _sheet_style(rng, theme, diff):
             st.update(mode="dark", bg=(22, 20, 18), ink=(235, 235, 235), faint=(90, 90, 90))
         else:
             st.update(mode="blueprint", bg=(120, 60, 20), ink=(250, 240, 230), faint=(170, 120, 80))
-        st["walls"] = rng.choices(["outline_hatch", "poche", "solid", "mixed", "outline", "thin", "cad_colour", "material"],
-                                  [18, 16, 16, 16, 12, 8, 10, 4])[0]
+        # real CAD exports: walls are two hairlines (same pen as furniture, grid and leaders), not dark bands
+        st["walls"] = rng.choices(["hairline", "outline_hatch", "poche", "solid", "mixed", "outline", "thin", "cad_colour",
+                                   "material"], [55, 9, 9, 6, 6, 6, 3, 5, 1])[0]
+        if st["walls"] == "hairline" and mode in ("white", "grey", "sepia"):
+            light = rng.random() < 0.35      # some sheets are drawn almost entirely in light grey
+            g = rng.randint(110, 160) if light else rng.randint(0, 80)
+            st["ink"] = (g, g, g)
+            st["wall_col"] = rng.choice([(0, 0, 0), (40, 40, 40), (g, g, g), (g, g, g), (90, 90, 90),
+                                         (60, 60, 200), (170, 80, 40), (40, 140, 40)])
+            st["wall_fill"] = rng.choices(["none", "grey", "hatch", "dots"], [50, 22, 22, 6])[0]
+            st["light_text"] = rng.random() < 0.7
+        elif st["walls"] == "hairline":
+            st["wall_col"], st["wall_fill"], st["light_text"] = st["ink"], "none", False
         if st["walls"] in ("material", "cad_colour") and mode not in ("white", "grey"):
             st["walls"] = "solid"
         st["fills"] = rng.random() < 0.06
     return st
 
 
+_ORIG_SITE = rh.draw_site
+
+
+def _site(cv, plan, rng, st):
+    if getattr(plan, "v7", None) is None:
+        _ORIG_SITE(cv, plan, rng, st)
+
+
+_ORIG_GRID = rh.draw_grid_lines
+_ORIG_DIMS = rh.draw_dimensions
+
+
+def _grid_lines(cv, plan, rng, st):
+    if getattr(plan, "v7", None) is None:   # v7 buildings draw their own structural grid (draw_grid)
+        _ORIG_GRID(cv, plan, rng, st)
+
+
+def _dims(cv, plan, rng, st):
+    if getattr(plan, "v7", None) is None or rng.random() < 0.35:
+        _ORIG_DIMS(cv, plan, rng, st)
+
+
+rh.draw_grid_lines = _grid_lines
+rh.draw_dimensions = _dims
+rh.draw_site = _site
 rh.draw_sheet = _draw_sheet
 rh.sheet_style = _sheet_style
 
@@ -969,12 +1670,13 @@ def caption(img, x, y, num, s, scale, size, ink, rng):
     return cv.img
 
 
-def render_building(rng, np_rng, typ=None, diff=None, mode=None):
+def render_building(rng, np_rng, typ=None, diff=None, mode=None, ppm=None):
     typ = typ or rng.choices(list(TYPE_WEIGHTS), list(TYPE_WEIGHTS.values()))[0]
     diff = diff or rng.choices([3, 4, 5], [25, 40, 35])[0]
     _FORCE["mode"] = mode
     try:
         plan = build(rng, typ, diff)
+        plan.ppm_override = ppm
         img, mask, lines, meta, gt = rh.draw_plan(plan, rng, np_rng, typ, diff)
     finally:
         _FORCE["mode"] = None
@@ -992,7 +1694,25 @@ def single_sheet(rng, np_rng, typ=None):
     if rng.random() < 0.85:
         tw = int(W * rng.uniform(0.16, 0.22))
         m = int(min(W, H) * 0.015) + 4
-        img, mask, lines, gt = _pad(img, mask, lines, gt, m, m, tw + 2 * m, m, bg)
+        if rng.random() < 0.4:   # issued A1 sheet: the building is a small part of a big, mostly empty page
+            ex, ey = int(W * rng.uniform(0.1, 0.4)), int(H * rng.uniform(0.15, 0.5))
+            img, mask, lines, gt = _pad(img, mask, lines, gt, m + ex // 2, m + ey // 3, tw + 2 * m + ex // 2,
+                                        m + ey - ey // 3, bg)
+            cv = _canvas(img)
+            fs = max(9, min(img.shape[1] * 0.009, 18))
+            y = img.shape[0] - m - ey * 0.45
+            rh.text(cv, m + ex // 2 + 10, y, "REMARK", fs * 1.3, (160, 160, 160), anchor="lm")
+            for k, ln in enumerate(rng.sample(["1. THE NUMBER OF FURNITURE ITEMS IS SUBJECT TO CONFIRMATION BY THE OWNER.",
+                                               "2. ALL LEVELS ARE IN METRES ABOVE DATUM.",
+                                               "3. Provide individual occupant-controlled desk fan and task lighting.",
+                                               "4. REFER LANDSCAPE DRAWINGS FOR EXTERNAL WORKS."], rng.randint(1, 3))):
+                rh.text(cv, m + ex // 2 + 10, y + fs * 1.8 * (k + 1), ln, fs, (165, 165, 165), anchor="lm")
+            rh.text(cv, img.shape[1] / 2 - tw / 2, y - fs * 4, f"{CAPTIONS[meta['building']].format(l='01')}  SCALE 1 : 200",
+                    fs, (150, 150, 150))
+            rh.render_texts(cv, rng)
+            img = cv.img
+        else:
+            img, mask, lines, gt = _pad(img, mask, lines, gt, m, m, tw + 2 * m, m, bg)
         H2, W2 = mask.shape
         cv2.rectangle(img, (m // 2, m // 2), (W2 - m // 2, H2 - m // 2), ink, 2)
         img = title_strip(img, mask, W2 - tw - m, m, tw, H2 - 2 * m, rng, meta["building"], ink)
@@ -1000,9 +1720,9 @@ def single_sheet(rng, np_rng, typ=None):
     return img, mask, lines, meta, gt
 
 
-def presentation_sheet(rng, np_rng, out_w=2400, out_h=1600):
+def presentation_sheet(rng, np_rng, out_w=2400, out_h=1600, layout=None):
     """2-5 buildings on one sheet, each in its own frame with caption and title strip (like the samples)."""
-    layout = rng.choice(["5", "5", "4", "3", "2"])
+    layout = layout or rng.choice(["5", "5", "4", "3", "2"])
     gap = 8
     if layout == "5":
         cells = [(0, 0, 0.5, 0.33), (0.5, 0, 0.5, 0.33), (0, 0.33, 0.5, 0.33), (0.5, 0.33, 0.5, 0.33), (0, 0.66, 1.0, 0.34)]
@@ -1011,7 +1731,7 @@ def presentation_sheet(rng, np_rng, out_w=2400, out_h=1600):
     elif layout == "3":
         cells = [(0, 0, 1.0, 0.33), (0, 0.33, 1.0, 0.33), (0, 0.66, 1.0, 0.34)]
     else:
-        cells = [(0, 0, 0.5, 1.0), (0.5, 0, 0.5, 1.0)] if rng.random() < 0.5 else [(0, 0, 1.0, 0.5), (0, 0.5, 1.0, 0.5)]
+        cells = [(0, 0, 1.0, 0.5), (0, 0.5, 1.0, 0.5)]
     sheet = np.full((out_h, out_w, 3), 255, np.uint8)
     smask = np.zeros((out_h, out_w), np.uint8)
     slines = np.zeros((out_h, out_w), np.uint8)
@@ -1023,9 +1743,12 @@ def presentation_sheet(rng, np_rng, out_w=2400, out_h=1600):
         x, y = int(cx * out_w) + gap, int(cy * out_h) + gap
         w, h = int(cw * out_w) - 2 * gap, int(ch * out_h) - 2 * gap
         typ = "c_terminal" if (cw > 0.9 and rng.random() < 0.6) else types[i % len(types)]
-        img, mask, lines, meta, gt = render_building(rng, np_rng, typ, mode="white")
+        for _try in range(4):   # every building on the sheet must pass the door-path check on its own
+            img, mask, lines, meta, gt = render_building(rng, np_rng, typ, mode="white")
+            if audit_v6.reachable(gt) >= 0.999:
+                break
         tw = int(w * (0.13 if cw > 0.9 else 0.2))
-        cap_h = int(max(22, h * 0.09))
+        cap_h = int(min(max(22, h * 0.09), 46))
         aw, ah = w - tw - 12, h - cap_h - 8
         f = min(aw / mask.shape[1], ah / mask.shape[0])
         if f < 1:
@@ -1044,7 +1767,7 @@ def presentation_sheet(rng, np_rng, out_w=2400, out_h=1600):
         sheet = title_strip(sheet, sub_mask, x + w - tw, y, tw, h, rng, typ, ink, small=True)
         sheet = caption(sheet, x + 10, y + h - cap_h / 2 - 2, i + 1,
                         CAPTIONS[typ].format(l=f"{rng.randint(1, 5):02d}"), rng.choice([200, 250, 300, 400]),
-                        max(9, cap_h * 0.38), ink, rng)
+                        min(max(9, cap_h * 0.38), 17), ink, rng)
         meta["panel_scale"] = round(f, 3)
         metas.append(meta)
     # merge the vector truth of all panels (room indices of doors move with each panel)
@@ -1066,8 +1789,47 @@ def presentation_sheet(rng, np_rng, out_w=2400, out_h=1600):
     return sheet, smask, slines, meta, gt
 
 
+def zoom_tile(rng, np_rng, typ=None):
+    """A piece of a big CAD sheet at the resolution the importer reads PDFs (200 dpi, 1:100-1:200: 20-50 px per
+    metre): walls as two fine strokes several pixels apart, single-stroke furniture, small text and dimension
+    numbers, grid lines, leaders. The importer reads such drawings in 1,536 px tiles, so the model must too."""
+    typ = typ or rng.choices(list(TYPE_WEIGHTS), list(TYPE_WEIGHTS.values()))[0]
+    ppm = rng.uniform(18, 45)
+    img, mask, lines, meta, gt = render_building(rng, np_rng, typ, ppm=ppm)
+    H, W = mask.shape
+    tw, th_ = min(W, rng.randint(1536, 2400)), min(H, rng.randint(1100, 2000))
+    inside = np.argwhere(mask != BG)
+    for _ in range(20):   # a window centred somewhere in the building, with walls and doors in it
+        cy, cx = inside[rng.randrange(len(inside))] if len(inside) else (H // 2, W // 2)
+        x0 = int(min(max(cx - tw // 2, 0), W - tw))
+        y0 = int(min(max(cy - th_ // 2, 0), H - th_))
+        sub = mask[y0:y0 + th_, x0:x0 + tw]
+        if (sub == rh.WALL).mean() > 0.01 and (sub == rh.DOOR).any():
+            break
+    img, mask, lines = img[y0:y0 + th_, x0:x0 + tw].copy(), mask[y0:y0 + th_, x0:x0 + tw].copy(), lines[y0:y0 + th_, x0:x0 + tw].copy()
+    meta["kind"] = "complex_v7_zoom"
+    meta["crop"] = [x0, y0, tw, th_]
+    return img, mask, lines, meta, gt_affine(gt, 1.0, -x0, -y0)
+
+
 def render(rng, np_rng, theme=None):
-    """(image, mask, centre-lines, meta, vector truth) for one v7 complex drawing."""
-    if theme == "sheet" or (theme is None and rng.random() < 0.3):
-        return presentation_sheet(rng, np_rng)
+    """(image, mask, centre-lines, meta, vector truth) for one v7 complex drawing:
+    20 % presentation sheets, 20 % zoomed PDF tiles, 25 % DAS / antenna designs, 35 % single complex sheets
+    (a further ~12 % of the others carry a DAS layer too)."""
+    r = rng.random()
+    if theme in ("sheet", "sheet5") or (theme is None and r < 0.20):
+        return presentation_sheet(rng, np_rng, layout="5" if theme == "sheet5" else None)
+    if theme == "zoom" or (theme is None and r < 0.40):
+        return zoom_tile(rng, np_rng)
+    if theme in ("das", "das_zoom") or (theme is None and r < 0.65):
+        _FORCE["das"] = True
+        try:
+            if theme == "das_zoom":
+                out = zoom_tile(rng, np_rng)
+            else:
+                out = single_sheet(rng, np_rng, None)
+        finally:
+            _FORCE["das"] = False
+        out[3]["das"] = True
+        return out
     return single_sheet(rng, np_rng, theme)
