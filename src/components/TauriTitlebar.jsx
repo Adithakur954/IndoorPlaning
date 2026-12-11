@@ -13,8 +13,13 @@ function invoke(action) {
 export default function TauriTitlebar() {
   const { projectName, setProjectName, saveState } = useWindowTitlebar();
 
+  const startDragging = (event) => {
+    if (event.button !== 0 || event.target.closest("button, input, a, [role='button']")) return;
+    invoke("start-dragging");
+  };
+
   return (
-    <header className="tauri-titlebar" data-tauri-drag-region>
+    <header className="tauri-titlebar" data-tauri-drag-region onPointerDown={startDragging}>
       <div className="tauri-titlebar-project" data-tauri-drag-region>
         {projectName ? (
           <>

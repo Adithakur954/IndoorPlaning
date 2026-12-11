@@ -28,6 +28,7 @@ fn set_window_title(window: tauri::WebviewWindow, title: String) -> Result<(), S
 #[tauri::command]
 fn window_action(window: tauri::WebviewWindow, action: String) -> Result<(), String> {
     let result = match action.as_str() {
+        "start-dragging" => window.start_dragging(),
         "minimize" => window.minimize(),
         "toggle-maximize" => {
             if window.is_maximized().map_err(|error| error.to_string())? {
