@@ -25,9 +25,9 @@ export function buildWifiBuildingSvg({ plan, design, racks = [], risers = [], se
     return sum + 1 + (summary?.switches || 0) + (summary?.patchPanels || 0);
   }, 0);
   const maxRows = Math.max(1, ...floors.map((floor) => Math.max(aps.filter((a) => a.floorId === floor.id).length, componentRows(floor))));
-  const X = { floor: 18, rack: 190, switch: 360, patchPanel: 530, riser: 704, cable: 770, ap: 940 };
-  const width = 1120;
-  const header = 58;
+  const X = { floor: 18, rack: 190, switch: 382, patchPanel: 570, riser: 822, cable: 900, ap: 1110 };
+  const width = 1420;
+  const header = 0;
   const floorMap = new Map();
   let y = header;
   floors.forEach((floor) => {
@@ -49,7 +49,7 @@ export function buildWifiBuildingSvg({ plan, design, racks = [], risers = [], se
     matched.forEach((run) => selectedRunIds.add(run.apId));
   }
   const visibleFloor = (id) => !filter.floorId || filter.floorId === "all" || filter.floorId === id;
-  const visibleRun = (run) => visibleFloor(run.floorId) && (!filter.status || filter.status === "all" || (run.check || "unrouted") === filter.status) && (!filter.rackId || filter.rackId === "all" || run.rackId === filter.rackId);
+  const visibleRun = (run) => visibleFloor(run.floorId) && (!filter.status || filter.status === "all" || (run.check || "unrouted") === filter.status) && (!filter.rackId || filter.rackId === "all" || run.rackId === filter.rackId) && (!filter.branchOnly || selectedRunIds.has(run.apId));
   const visibleType = (type) => !filter.type || filter.type === "all" || filter.type === type || (type === "cable" && filter.type === "cable");
   const componentPosition = (type, id, floorId, index, yFloor) => {
     const [w, h] = dims[type];
@@ -150,11 +150,16 @@ export function buildWifiBuildingSvg({ plan, design, racks = [], risers = [], se
     const x1 = edge.from.x + edge.from.w; const y1 = edge.from.y + edge.from.h / 2;
     const x2 = edge.to.x; const y2 = edge.to.y + edge.to.h / 2;
     const bend = (x1 + x2) / 2;
-    const active = !selected || (edge.apId && selectedPath.has(edge.apId)) || (selected.type === "rack" && selected.id === edge.rackId);
+    const active = !selected || (edge.apId && selectedPath.has(edge.apId)) || (selected.type === "rack" && selected.id === edge.rackId) || (selectedPath && [...selectedPath].some((apId) => runByAp.get(apId)?.rackId === edge.rackId));
+    if (filter.branchOnly && !active) return "";
     const cableEdge = edge.apId ? `data-wifi-cable-id="${esc(edge.apId)}"` : "";
-    return `<path data-wifi-edge-id="${esc(edge.id)}" ${cableEdge} d="M ${x1} ${y1} H ${bend} V ${y2} H ${x2}" fill="none" stroke="${edge.color}" stroke-width="${active ? 3 : 1.5}" opacity="${active ? 1 : .16}" stroke-linecap="round" stroke-linejoin="round"/>`;
+    return `<path data-wifi-edge-id="${esc(edge.id)}" ${cableEdge} d="M ${x1} ${y1} H ${bend} V ${y2} H ${x2}" fill="none" stroke="${edge.color}" stroke-width="${active ? 3 : 1.5}"${edge.vertical ? ' stroke-dasharray="8 5"' : ""} opacity="${active ? 1 : .16}" stroke-linecap="round" stroke-linejoin="round"/>`;
   }).join("");
-  const nodeMarkup = nodes.map((node) => {
+  const shownNodes = filter.branchOnly && selected ? nodes.filter((node) => !nodeMarkupIsDim(node)) : nodes;
+  function nodeMarkupIsDim(node) {
+    return selected && !((selected.type === node.type && selected.id === node.id) || (node.run && selectedPath?.has(node.run.apId)) || (["switch", "patchPanel", "rack"].includes(node.type) && selectedPath && [...selectedPath].some((apId) => runByAp.get(apId)?.rackId === node.id)) || (node.type === "riser" && selectedPath && [...selectedPath].some((apId) => runByAp.get(apId)?.riserId === node.id)));
+  }
+  const nodeMarkup = shownNodes.map((node) => {
     const [w, h] = dims[node.type];
     const k = node.key;
     const active = !selected || (selected.type === node.type && selected.id === node.id) || (node.run && selectedPath?.has(node.run.apId)) || (["switch", "patchPanel", "rack"].includes(node.type) && selectedPath && [...selectedPath].some((apId) => runByAp.get(apId)?.rackId === node.id)) || (node.type === "riser" && selectedPath && [...selectedPath].some((apId) => runByAp.get(apId)?.riserId === node.id));
@@ -165,8 +170,9 @@ export function buildWifiBuildingSvg({ plan, design, racks = [], risers = [], se
     const titleColor = node.type === "rack" ? "#fff" : "#1e293b";
     const subColor = node.type === "rack" ? "#dbe7ed" : color;
     const floorX = node.x; const floorY = node.y;
-    const badge = node.type === "riser" ? `<path d="M ${floorX + 15} ${floorY} l 15 15 -15 15 -15 -15 Z" fill="#7c3aed" stroke="#fff" stroke-width="2"/>` : `<rect x="${floorX}" y="${floorY}" width="${w}" height="${h}" rx="7" fill="${fill}" stroke="${selectedStroke ? "#0d7662" : color}" stroke-width="${selectedStroke ? 3.5 : 2}"/>`;
-    const textX = node.type === "riser" ? floorX + 15 : floorX + 9;
+    const icon = ({ rack: "R", switch: "SW", patchPanel: "PP", riser: "↑", cable: "C", ap: "AP" })[node.type];
+    const badge = node.type === "riser" ? `<path d="M ${floorX + 15} ${floorY} l 15 15 -15 15 -15 -15 Z" fill="#7c3aed" stroke="#fff" stroke-width="2"/>` : `<rect x="${floorX}" y="${floorY}" width="${w}" height="${h}" rx="7" fill="${fill}" stroke="${selectedStroke ? "#0d7662" : color}" stroke-width="${selectedStroke ? 3.5 : 2}"/><path d="M ${floorX + 6} ${floorY + 1} V ${floorY + h - 1}" stroke="${color}" stroke-width="6" stroke-linecap="round"/><rect x="${floorX + 13}" y="${floorY + 10}" width="22" height="22" rx="4" fill="#334155"/><text x="${floorX + 24}" y="${floorY + 24}" text-anchor="middle" font-size="${icon.length > 1 ? 7 : 9}" font-weight="700" fill="#fff" pointer-events="none">${icon}</text>`;
+    const textX = node.type === "riser" ? floorX + 15 : floorX + 42;
     const textY = node.type === "riser" ? floorY + 48 : floorY + 17;
     return `<g data-wifi-node-key="${esc(k)}" data-wifi-type="${esc(node.type)}" data-wifi-id="${esc(node.id)}" data-wifi-floor-id="${esc(node.floorId)}" data-x="${floorX}" data-y="${floorY}" role="button" tabindex="0" aria-label="${label(node.type)} ${label(node.title)}" opacity="${opacity}" style="cursor:grab"><title>${label(node.title)} · ${label(node.subtitle)}</title>${badge}<text x="${textX}" y="${textY}" font-size="10.5" font-weight="700" fill="${titleColor}" pointer-events="none">${label(node.title)}</text><text x="${textX}" y="${textY + 15}" font-size="9" fill="${subColor}" pointer-events="none">${label(node.subtitle)}</text></g>`;
   }).join("");
@@ -175,12 +181,14 @@ export function buildWifiBuildingSvg({ plan, design, racks = [], risers = [], se
   const vbW = width / Math.max(.4, zoom); const vbH = height / Math.max(.4, zoom);
   const vbX = Math.max(0, Math.min(width - vbW, (width - vbW) / 2 + (pan.x || 0)));
   const vbY = Math.max(0, Math.min(height - vbH, (height - vbH) / 2 + (pan.y || 0)));
-  const out = [`<svg xmlns="http://www.w3.org/2000/svg" viewBox="${vbX} ${vbY} ${vbW} ${vbH}" width="${width}" height="${height}" font-family="Arial, Helvetica, sans-serif">`, `<rect width="${width}" height="${height}" fill="#fff"/>`, `<text x="18" y="30" font-size="19" font-weight="700" fill="#173b33">Wi-Fi Design Plan · All floors</text>`, `<text x="${width - 16}" y="29" text-anchor="end" font-size="11" fill="#607970">${floors.length} floors · ${aps.length} APs · ${racks.length} racks · ${visibleRuns.length} cable runs</text>`];
+  const out = [`<svg xmlns="http://www.w3.org/2000/svg" viewBox="${vbX} ${vbY} ${vbW} ${vbH}" width="${width}" height="${height}" font-family="Arial, Helvetica, sans-serif">`, `<rect width="${width}" height="${height}" fill="#fff"/>`];
   for (const info of floorMap.values()) {
     if (!visibleFloor(info.floor.id)) continue;
-    out.push(`<rect x="8" y="${info.y}" width="${width - 16}" height="${info.height}" rx="7" fill="#${floors.indexOf(info.floor) % 2 ? "f8faf9" : "ffffff"}" stroke="#dce7e2"/>`);
-    out.push(`<text x="20" y="${info.y + 24}" font-size="15" font-weight="700" fill="#24443b">${label(info.floor.name || info.floor.id)}</text><text x="20" y="${info.y + 42}" font-size="10" fill="#71877f">${(+info.floor.elevation || 0).toFixed(1)} m</text>`);
+    out.push(`<rect x="0" y="${info.y}" width="${width}" height="${info.height}" fill="#${floors.indexOf(info.floor) % 2 ? "f7faf9" : "ffffff"}" data-band="${esc(info.floor.id)}"/>`);
+    out.push(`<rect x="165" y="${info.y}" width="${width - 165}" height="${info.height}" fill="none" stroke="#dce7e2"/>`);
+    out.push(`<text x="14" y="${info.y + 28}" font-size="15" font-weight="700" fill="#24443b">${label(info.floor.name || info.floor.id)}</text><text x="14" y="${info.y + 47}" font-size="11" fill="#71877f">${(+info.floor.elevation || 0).toFixed(1)} m</text>`);
   }
+  out.push(`<line x1="165" y1="0" x2="165" y2="${height}" stroke="#dce7e2"/>`);
   out.push(edgesMarkup, nodeMarkup, "</svg>");
   return { svg: out.join("\n"), width, height, floors: floorMap.size, nodes, edges, bands: [...floorMap.values()].map(({ floor, y, height }) => ({ floorId: floor.id, y, height })) };
 }

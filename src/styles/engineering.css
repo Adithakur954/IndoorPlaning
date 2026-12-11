@@ -152,6 +152,32 @@
   color: #155442;
 }
 .wifi-design-toolbar { flex: none; }
+.wifi-design-filterbar {
+  flex: none;
+  min-height: 48px;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 10px;
+  padding: 6px 14px;
+  border-bottom: 1px solid #dce7e2;
+  background: #fff;
+  color: #47645c;
+  font-size: 12px;
+}
+.wifi-design-filterbar > strong { margin-right: 2px; color: #344d46; }
+.wifi-design-filterbar select {
+  min-width: 150px;
+  height: 34px;
+  padding: 0 28px 0 12px;
+  border: 1px solid #d1dfd9;
+  border-radius: 10px;
+  background: #fff;
+  color: #263f37;
+}
+.wifi-plan-branch-filter { display: inline-flex; align-items: center; gap: 7px; padding: 0 5px; white-space: nowrap; }
+.wifi-plan-branch-filter input { width: 15px; height: 15px; accent-color: #0d7662; }
+.wifi-filter-clear { border: 0; background: none; color: #0b7660; cursor: pointer; font-weight: 600; }
 .wifi-plan-legend {
   flex: none;
   display: flex;
@@ -168,6 +194,8 @@
 .wifi-plan-legend i { width: 18px; border-top: 3px solid #1f8a4c; }
 .wifi-plan-legend i.is-near { border-color: #d98200; }
 .wifi-plan-legend i.is-error { border-color: #c0392b; }
+.wifi-plan-legend i.is-same-floor { border-color: #52766d; }
+.wifi-plan-legend i.is-between-floors { border-top-style: dashed; border-color: #52766d; }
 .wifi-plan-legend .wifi-plan-legend-summary { margin-left: auto; color: #718b82; }
 .wifi-design-body { flex: 1; }
 .wifi-design-canvas { overflow: auto; background: #f8faf9; }

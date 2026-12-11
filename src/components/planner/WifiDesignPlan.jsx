@@ -17,7 +17,7 @@ export default function WifiDesignPlan({ plan, mutate, floorId, projectName, cab
   const [view, setView] = useState("building");
   const [selectedFloor, setSelectedFloor] = useState(floorId);
   const [selected, setSelected] = useState(null);
-  const [filter, setFilter] = useState({ floorId: "all", type: "all", rackId: "all", status: "all" });
+  const [filter, setFilter] = useState({ floorId: "all", type: "all", rackId: "all", status: "all", branchOnly: false });
   const [zoom, setZoom] = useState(1);
   const [pan, setPan] = useState({ x: 0, y: 0 });
   const [busy, setBusy] = useState(false);
@@ -124,14 +124,19 @@ export default function WifiDesignPlan({ plan, mutate, floorId, projectName, cab
 
   const inspectorTitle = selectedAp ? labels.get(activeId) || selectedAp.name || "Access point" : selectedCableRun ? selectedCableRun.cableName || "Ethernet cable" : selectedRack ? nameOf(racks, activeId) : selectedRiser ? nameOf(risers, activeId) : "Wi-Fi components";
   return <section className="wifi-design-plan" aria-label="Wi-Fi Design Plan">
+    {view === "building" && <div className="wifi-design-filterbar" role="group" aria-label="Wi-Fi design plan visibility filters">
+      <strong>Show</strong>
+      <label><span className="sr-only">Floor</span><select aria-label="Floor filter" value={filter.floorId} onChange={(e) => setFilter((f) => ({ ...f, floorId: e.target.value }))}><option value="all">All floors</option>{plan.floors.map((f) => <option key={f.id} value={f.id}>{f.name}</option>)}</select></label>
+      <label><span className="sr-only">Equipment</span><select aria-label="Equipment filter" value={filter.type} onChange={(e) => setFilter((f) => ({ ...f, type: e.target.value }))}><option value="all">All equipment</option>{[["ap", "Access points"], ["rack", "Racks"], ["switch", "Switches"], ["patchPanel", "Patch panels"], ["riser", "Risers"], ["cable", "Cables"]].map(([v, t]) => <option key={v} value={v}>{t}</option>)}</select></label>
+      <label><span className="sr-only">Rack</span><select aria-label="Rack filter" value={filter.rackId} onChange={(e) => setFilter((f) => ({ ...f, rackId: e.target.value }))}><option value="all">Every rack</option>{racks.map((r) => <option key={r.id} value={r.id}>{r.name || r.id}</option>)}</select></label>
+      <label><span className="sr-only">Cable status</span><select aria-label="Cable status filter" value={filter.status} onChange={(e) => setFilter((f) => ({ ...f, status: e.target.value }))}><option value="all">Every cable status</option>{[...new Set((design?.runs || []).map((r) => r.check || "unrouted"))].map((s) => <option key={s} value={s}>{s}</option>)}</select></label>
+      <label className="wifi-plan-branch-filter"><input type="checkbox" checked={filter.branchOnly} disabled={!selected} onChange={(e) => setFilter((f) => ({ ...f, branchOnly: e.target.checked }))} />Selected branch only</label>
+      {(filter.floorId !== "all" || filter.type !== "all" || filter.rackId !== "all" || filter.status !== "all" || filter.branchOnly) && <button type="button" className="wifi-filter-clear" onClick={() => setFilter({ floorId: "all", type: "all", rackId: "all", status: "all", branchOnly: false })}>Clear filters</button>}
+    </div>}
     <div className="das-schematic-toolbar wifi-design-toolbar" role="toolbar" aria-label="Wi-Fi Design Plan controls">
       {view === "floor" && <label>Floor <select aria-label="Floor layout floor" value={floor?.id || ""} onChange={(e) => setSelectedFloor(e.target.value)}>{plan.floors.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label>}
       <span className="das-schematic-sep" />{VIEWS.map(([id, label]) => <button key={id} type="button" className={id === view ? "active" : ""} aria-pressed={id === view} onClick={() => setView(id)}>{label}</button>)}
       {view === "building" && <>
-        <label>Floor <select value={filter.floorId} onChange={(e) => setFilter((f) => ({ ...f, floorId: e.target.value }))}><option value="all">All floors</option>{plan.floors.map((f) => <option key={f.id} value={f.id}>{f.name}</option>)}</select></label>
-        <label>Type <select value={filter.type} onChange={(e) => setFilter((f) => ({ ...f, type: e.target.value }))}><option value="all">All types</option>{[["ap", "AP"], ["rack", "Rack"], ["switch", "Switch"], ["patchPanel", "Patch panel"], ["riser", "Riser"], ["cable", "Cable"]].map(([v, t]) => <option value={v} key={v}>{t}</option>)}</select></label>
-        <label>Rack <select value={filter.rackId} onChange={(e) => setFilter((f) => ({ ...f, rackId: e.target.value }))}><option value="all">All racks</option>{racks.map((r) => <option value={r.id} key={r.id}>{r.name || r.id}</option>)}</select></label>
-        <label>Cable status <select value={filter.status} onChange={(e) => setFilter((f) => ({ ...f, status: e.target.value }))}><option value="all">All statuses</option>{[...new Set((design?.runs || []).map((r) => r.check || "unrouted"))].map((s) => <option value={s} key={s}>{s}</option>)}</select></label>
         <button type="button" onClick={autoArrange}>Auto arrange</button><button type="button" onClick={() => setZoom((z) => Math.min(2.5, +(z + .1).toFixed(2)))} aria-label="Zoom in">+</button><button type="button" onClick={() => setZoom((z) => Math.max(.5, +(z - .1).toFixed(2)))} aria-label="Zoom out">-</button><button type="button" onClick={() => { setZoom(1); setPan({ x: 0, y: 0 }); }}>Fit</button>
       </>}
       <span className="das-schematic-fill" /><span className="das-schematic-band">{aps.length} APs · {racks.length} racks · {risers.length} risers</span>
@@ -139,7 +144,7 @@ export default function WifiDesignPlan({ plan, mutate, floorId, projectName, cab
       <details className="wifi-plan-export"><summary>Export</summary><div><button disabled={busy} onClick={() => doExport("png")}>PNG</button><button disabled={busy} onClick={() => doExport("pdf")}>PDF</button></div></details>
       <button type="button" onClick={onOpenCabling}>Open Cabling</button><button type="button" onClick={onExport}>Export reports</button>
     </div>
-    <div className="wifi-plan-legend" role="group" aria-label="Wi-Fi cabling status legend"><span><i className="is-ok" /> Within cable limits</span><span><i className="is-near" /> Near cable limit</span><span><i className="is-error" /> Cable or PoE issue</span>{design && <span className="wifi-plan-legend-summary">{design.status} · {design.runs.length} routed APs · {issues.length} issues · {itemCount} components</span>}</div>
+    <div className="wifi-plan-legend" role="group" aria-label="Wi-Fi cabling status legend"><span><i className="is-ok" /> Within limits</span><span><i className="is-near" /> Near limit</span><span><i className="is-error" /> Cable / PoE issue</span><span><i className="is-same-floor" /> Same floor</span><span><i className="is-between-floors" /> Between floors</span>{design && <span className="wifi-plan-legend-summary">{design.status} · {design.runs.length} routed APs · {issues.length} issues · {itemCount} components</span>}</div>
     <div className="das-schematic-body wifi-design-body">
       <div className="das-schematic-canvas wifi-design-canvas" role="region" aria-label="Scrollable Wi-Fi design plan" tabIndex={0} onWheel={(e) => { if (view === "building") { e.preventDefault(); setZoom((z) => Math.max(.5, Math.min(2.5, +(z * (e.deltaY < 0 ? 1.08 : .92)).toFixed(2)))); } }}>
         {diagram ? <div ref={svgHost} className="wifi-design-diagram" onPointerDown={onPointerDown} onPointerMove={onPointerMove} onPointerUp={onPointerUp} onPointerCancel={onPointerUp} onClick={(e) => { if (suppressClick.current) return; const item = handleSelect(e.target); if (item) setSelected(item); }} onKeyDown={(e) => { if (["Enter", " "].includes(e.key)) { const item = handleSelect(e.target); if (item) { e.preventDefault(); setSelected(item); } } }} dangerouslySetInnerHTML={{ __html: diagram.svg }} /> : <div className="das-schematic-empty" role={error ? "alert" : "status"}>{error || (!racks.length ? <>Add a <strong>rack</strong> in Cabling to start the Wi-Fi design plan.</> : "No cable runs to display. Place Wi-Fi APs and a rack, then calculate cabling.")}</div>}
