@@ -3599,7 +3599,7 @@ export default function PlannerPage() {
             <div className="main-editor-content" hidden={tab !== "design" || showPlan}>
               <DesignPanel {...panelProps} onCatalogueDialogChange={setCatalogueDialogOpen} />
             </div>
-            {workspace === "wifi" && showPlan && (
+            {workspace === "wifi" && <div className="main-editor-content" hidden={!showPlan}>
               <WifiDesignPlan
                 plan={plan}
                 floorId={floorId}
@@ -3609,7 +3609,7 @@ export default function PlannerPage() {
                 onExport={() => setWifiReportsOpen(true)}
                 onOpenFloor={(id, sourceId) => { openFloor(id); selectEntity({ type: "source", id: sourceId }); }}
               />
-            )}
+            </div>}
             {workspace === "cellular" && <div className="main-editor-content" hidden={!showPlan}>
               <DasSchematic
                 plan={plan}

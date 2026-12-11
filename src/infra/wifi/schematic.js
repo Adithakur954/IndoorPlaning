@@ -164,12 +164,14 @@ export function buildWifiSchematic({
       for (const c of n.children) draw(c.node, n, c.lengthM);
       if (n.run) {
         const run = n.run;
+        add(`<g data-wifi-ap-id="${esc(run.apId)}" role="button" tabindex="0" aria-label="Access point ${esc(run.apName)}">`);
         add(`<circle cx="${n.px}" cy="${n.py + 14}" r="14" fill="#2563eb"/>`);
         add(`<path d="M ${n.px - 8} ${n.py + 10} a 11 11 0 0 1 16 0 M ${n.px - 4} ${n.py + 15} a 6 6 0 0 1 8 0" fill="none" stroke="#fff" stroke-width="2"/>`);
         add(`<text x="${n.px}" y="${n.py + 44}" font-size="13" font-weight="700" fill="#7f1d1d" text-anchor="middle">${esc(run.apName)}</text>`);
         add(`<text x="${n.px}" y="${n.py + 59}" font-size="10.5" fill="#475569" text-anchor="middle">${run.portPowerW} W · ${esc(run.cablePartId === "cat6a" ? "Cat6A" : run.cablePartId === "cat6" ? "Cat6" : run.cableName)}</text>`);
         add(`<text x="${n.px}" y="${n.py + 74}" font-size="11" font-weight="700" fill="${COLOUR[run.check] || COLOUR.ok}" text-anchor="middle">cable ${run.permanentLinkM} m</text>`);
         nodes.push({ type: "ap", id: run.apId, label: run.apName, lengthM: run.permanentLinkM, check: run.check });
+        add(`</g>`);
       }
     };
     draw(root, null, 0);

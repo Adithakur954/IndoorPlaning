@@ -47,7 +47,7 @@ export function buildFloorSvg({ plan, floorId, design, racks = [], risers = [], 
       out.push(`<text x="${end.x - k * 4}" y="${end.z - k * 7}" font-size="${k * 8}" fill="#14532d" text-anchor="end">${run.permanentLinkM} m</text>`);
     }
   for (const ap of (plan.sources || []).filter((s) => s.kind === "wifi" && s.floorId === floorId))
-    out.push(`<circle cx="${ap.x}" cy="${ap.z}" r="${k * 5}" fill="#2563eb"/><text x="${ap.x + k * 7}" y="${ap.z + k * 3}" font-size="${k * 9}" fill="#1e293b">${esc(ap.name || "AP")}</text>`);
+    out.push(`<g data-wifi-ap-id="${esc(ap.id)}" role="button" tabindex="0" aria-label="Access point ${esc(ap.name || "AP")}"><circle cx="${ap.x}" cy="${ap.z}" r="${k * 5}" fill="#2563eb"/><text x="${ap.x + k * 7}" y="${ap.z + k * 3}" font-size="${k * 9}" fill="#1e293b">${esc(ap.name || "AP")}</text></g>`);
   for (const r of risers.filter((x) => !x.floorIds || x.floorIds.includes(floorId)))
     out.push(`<rect x="${r.x - k * 5}" y="${r.z - k * 5}" width="${k * 10}" height="${k * 10}" transform="rotate(45 ${r.x} ${r.z})" fill="#7c3aed"/><text x="${r.x + k * 8}" y="${r.z}" font-size="${k * 9}" fill="#4c1d95">${esc(r.name || "Riser")}</text>`);
   for (const r of racks.filter((x) => x.floorId === floorId))

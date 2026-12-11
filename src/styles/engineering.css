@@ -137,27 +137,98 @@
   font-weight: 700;
 }
 
-.wifi-design-plan { overflow: auto; }
-.wifi-design-plan header {
+.wifi-design-plan {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
   display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
+  flex-direction: column;
+  overflow: hidden;
+  background: #fff;
 }
 .wifi-design-plan button[aria-pressed="true"] {
-  background: #e5f3ed;
-  border-color: #46917b;
+  background: #eff5f2;
+  border-color: #0d7662;
   color: #155442;
 }
+.wifi-design-toolbar { flex: none; }
+.wifi-plan-legend {
+  flex: none;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 18px;
+  padding: 6px 12px;
+  border-bottom: 1px solid #e6eeeb;
+  background: #f8faf9;
+  color: #46605a;
+  font-size: 12px;
+}
+.wifi-plan-legend > span { display: inline-flex; align-items: center; gap: 6px; }
+.wifi-plan-legend i { width: 18px; border-top: 3px solid #1f8a4c; }
+.wifi-plan-legend i.is-near { border-color: #d98200; }
+.wifi-plan-legend i.is-error { border-color: #c0392b; }
+.wifi-plan-legend .wifi-plan-legend-summary { margin-left: auto; color: #718b82; }
+.wifi-design-body { flex: 1; }
+.wifi-design-canvas { overflow: auto; background: #f8faf9; }
 .wifi-design-diagram {
-  margin: 12px 0;
-  overflow: auto;
-  max-height: 65vh;
-  border: 1px solid #d2e1dc;
-  border-radius: 8px;
+  min-width: min-content;
+  min-height: 100%;
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
   background: white;
 }
+.wifi-design-diagram svg { display: block; max-width: none; }
+.wifi-design-diagram [data-wifi-ap-id] { cursor: pointer; }
+.wifi-design-diagram [data-wifi-ap-id]:hover circle { stroke: #0d7662; stroke-width: 3; }
+.wifi-design-diagram [data-wifi-ap-id]:focus-visible { outline: 2px solid #0d7662; outline-offset: 3px; }
+.wifi-design-diagram.fit-svg { min-width: 100%; align-items: center; }
+.wifi-design-diagram.fit-svg svg { width: 100%; height: auto; max-height: 100%; }
+.wifi-design-inspector { width: min(320px, 42%); }
+.wifi-plan-component-list { display: grid; gap: 4px; min-height: 0; overflow-y: auto; }
+.wifi-plan-component-list > strong { padding-top: 6px; color: #47645c; font-size: 11px; text-transform: uppercase; letter-spacing: .04em; }
+.wifi-plan-component-list button {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  padding: 6px 8px;
+  border: 1px solid #e2ebe7;
+  border-radius: 5px;
+  background: #fff;
+  color: #263f38;
+  text-align: left;
+  cursor: pointer;
+}
+.wifi-plan-component-list button:hover { background: #f3f8f6; }
+.wifi-plan-component-list button small { flex: none; color: #758981; }
+.wifi-plan-issue { margin: 0; padding: 7px 8px; border-left: 3px solid #c0392b; background: #fff5f3; color: #8d3025; font-size: 12px; }
+.wifi-plan-issues { font-size: 12px; color: #8d3025; }
+.wifi-plan-issues ul { margin: 6px 0 0; padding-left: 18px; }
+.wifi-plan-issues li + li { margin-top: 6px; }
+.wifi-plan-run-strip {
+  flex: none;
+  display: flex;
+  gap: 6px;
+  overflow-x: auto;
+  padding: 6px 10px;
+  border-top: 1px solid #e6eeeb;
+  background: #fafcfb;
+}
+.wifi-plan-run-strip button,
+.wifi-plan-run-strip span {
+  flex: none;
+  padding: 5px 8px;
+  border: 1px solid #d3dfda;
+  border-radius: 5px;
+  background: #fff;
+  color: #46605a;
+  font-size: 11px;
+}
+.wifi-plan-run-strip button { cursor: pointer; }
+.wifi-plan-run-strip button[aria-pressed="true"] { border-color: #0d7662; color: #155442; }
 .wifi-design-schedule { overflow: auto; margin-top: 12px; }
 .wifi-design-schedule table { width: 100%; border-collapse: collapse; }
 .wifi-design-schedule caption { text-align: left; font-weight: 700; }
