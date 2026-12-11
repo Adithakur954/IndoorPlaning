@@ -56,6 +56,7 @@ export default function DesignPanel({
   selectionActions = null,
   toggleMulti,
   boxSelect,
+  rfBoxSelect,
   cadPick = null,
   isStatic,
   showRoomNames,
@@ -409,6 +410,7 @@ export default function DesignPanel({
                 onToggleMulti: toggleMulti,
                 onDimensionPoint: moveDimensionPoint,
                 onBoxSelect: boxSelect,
+                onRfBoxSelect: rfBoxSelect,
                 cadPick,
                 isStatic,
                 showRoomNames,
@@ -463,6 +465,8 @@ export default function DesignPanel({
           {(view === "3d" || view === "split") && (
             <Plan3D
               {...{
+                zoom,
+                onZoom: setZoom,
                 plan,
                 floorId,
                 tool,
@@ -859,6 +863,10 @@ export default function DesignPanel({
                         : `${multi.length} items selected`}
                     </small>
                     <div className="button-row">
+                      {multi.every((item) => item.type === "source") && <>
+                        <button type="button" title="Place all selected RF elements on one horizontal line" onClick={selectionActions.alignHorizontal}>Horizontal line</button>
+                        <button type="button" title="Place all selected RF elements on one vertical line" onClick={selectionActions.alignVertical}>Vertical line</button>
+                      </>}
                       {selectionActions.groupName ? (
                         <button type="button" onClick={selectionActions.ungroup}>Ungroup</button>
                       ) : (

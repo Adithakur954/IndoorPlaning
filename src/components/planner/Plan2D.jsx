@@ -329,6 +329,7 @@ export default function Plan2D({
   multi = [],
   onToggleMulti,
   onBoxSelect,
+  onRfBoxSelect,
   // the points a CAD tool (curved wall, mirror line ...) has collected so far
   cadPick = null,
   // a stored dimension's point dragged: (id, index, point, continuing)
@@ -339,6 +340,8 @@ export default function Plan2D({
   const svg = useRef(),
     drag = useRef(null),
     panDrag = useRef(null),
+    rfBoxDraft = useRef(null),
+    rfMarquee = useRef(null),
     [wallStart, setWallStart] = useState(null),
     // continuous wall drawing: where the chain began, the snapped pointer, typed dimensions
     [chainStart, setChainStart] = useState(null),
@@ -586,6 +589,15 @@ export default function Plan2D({
       x: on ? onGrid(q.x) : q.x,
       z: on ? onGrid(q.y) : q.y,
     };
+  };
+  const updateRfMarquee = (start, end) => {
+    const el = rfMarquee.current;
+    if (!el) return;
+    el.setAttribute("x", String(Math.min(start.x, end.x)));
+    el.setAttribute("y", String(Math.min(start.z, end.z)));
+    el.setAttribute("width", String(Math.abs(end.x - start.x)));
+    el.setAttribute("height", String(Math.abs(end.z - start.z)));
+    el.style.display = "block";
   };
   // ---- CAD snapping (walls, polygon rooms, boundary) -----------------------------
   const targets = useMemo(
@@ -842,6 +854,12 @@ export default function Plan2D({
       });
       return;
     }
+    if (rfBoxDraft.current) {
+      const end = point(e, false);
+      rfBoxDraft.current.end = end;
+      updateRfMarquee(rfBoxDraft.current.start, end);
+      return;
+    }
     if (rectDraft) {
       const p = point(e, rectDraft.box ? false : snap);
       setRectDraft((d) => (d ? { ...d, end: p } : d));
@@ -942,6 +960,22 @@ export default function Plan2D({
       if (e?.type !== "pointercancel" && (x || z)) onMove(ended.type, ended.id, x, z);
     }
     if (ended?.moved) onDragEnd?.(ended.type === "shape-part" ? ended.partType : ended.type === "curve-control" ? "wall" : ended.type, ended.id);
+    if (rfBoxDraft.current) {
+      const draft = rfBoxDraft.current;
+      rfBoxDraft.current = null;
+      const end = e && e.type !== "pointercancel" ? point(e, false) : draft.end;
+      const x = Math.min(draft.start.x, end.x),
+        z = Math.min(draft.start.z, end.z),
+        w = Math.abs(end.x - draft.start.x),
+        d = Math.abs(end.z - draft.start.z);
+      if (rfMarquee.current) rfMarquee.current.style.display = "none";
+      if (e && svg.current.hasPointerCapture(e.pointerId))
+        svg.current.releasePointerCapture(e.pointerId);
+      if (w > 4 * mPerPx || d > 4 * mPerPx)
+        onRfBoxSelect?.({ minX: x, minZ: z, maxX: x + w, maxZ: z + d });
+      else onRfBoxSelect?.(null);
+      return;
+    }
     if (rectDraft) {
       const end = e && e.type !== "pointercancel" ? point(e, rectDraft.box ? false : snap) : rectDraft.end;
       const x = Math.min(rectDraft.start.x, end.x),
@@ -952,7 +986,9 @@ export default function Plan2D({
       if (e && svg.current.hasPointerCapture(e.pointerId))
         svg.current.releasePointerCapture(e.pointerId);
       if (rectDraft.box) {
-        if (w > 0 || d > 0) onBoxSelect?.({ minX: x, minZ: z, maxX: x + w, maxZ: z + d });
+        if (w > 0 || d > 0) {
+          onBoxSelect?.({ minX: x, minZ: z, maxX: x + w, maxZ: z + d });
+        }
         return;
       }
       // a click without a real drag draws nothing
@@ -1004,6 +1040,15 @@ export default function Plan2D({
     if (tool === "select" && e.shiftKey && onBoxSelect) {
       const raw = point(e, false);
       setRectDraft({ start: raw, end: raw, box: true });
+      svg.current.setPointerCapture(e.pointerId);
+      return;
+    }
+    // Plain drag on empty plan space is an RF-only marquee. A simple click
+    // follows the same path and clears the selection when released.
+    if (tool === "select" && onRfBoxSelect) {
+      const raw = point(e, false);
+      rfBoxDraft.current = { start: raw, end: raw };
+      updateRfMarquee(raw, raw);
       svg.current.setPointerCapture(e.pointerId);
       return;
     }
@@ -1398,7 +1443,7 @@ export default function Plan2D({
         onPointerMove={move}
         onPointerUp={up}
         onPointerCancel={up}
-        onLostPointerCapture={(event) => { if (drag.current?.preview) up({ type: "pointercancel", pointerId: event.pointerId }); }}
+        onLostPointerCapture={(event) => { if (drag.current?.preview || rfBoxDraft.current) up({ type: "pointercancel", pointerId: event.pointerId }); }}
         onPointerLeave={() => {
           if (tool === "wall") setWallCursor(null);
           if (drawingCable) setCableCursor(null);
@@ -2409,6 +2454,19 @@ export default function Plan2D({
             />
           </g>
         )}
+        <rect
+          ref={rfMarquee}
+          x="0"
+          y="0"
+          width="0"
+          height="0"
+          style={{ display: "none" }}
+          fill="rgba(232,121,10,.12)"
+          stroke="#e8790a"
+          strokeWidth={onScreen(0.08, 2)}
+          strokeDasharray={`${4 * mPerPx} ${3 * mPerPx}`}
+          pointerEvents="none"
+        />
       </svg>
       {zoom > 1.01 && (
         <>
