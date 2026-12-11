@@ -89,6 +89,7 @@ import {
 import { migratePlan } from "../utils/planSchema.js";
 import { linkRadioUnitCarriers } from "../infra/cellular/radioUnitCarrierLink.js";
 import { cleanDesignPlan } from "../infra/cellular/designPlanView.js";
+import { cleanWifiDesignPlan } from "../infra/wifi/wifiDesignPlanView.js";
 import { misplacedItems, placementResolvedMessage } from "../infra/cellular/floorReassignment.js";
 import { parseThickness } from "../utils/wallSolids.js";
 import { applyWallConstraints, createWallConstraint } from "../utils/cadConstraints.js";
@@ -1572,7 +1573,7 @@ export default function PlannerPage() {
       ])
         next[key] = p[key].filter((x) => x.floorId !== floorId);
       // the Design Plan drops its places / hidden marks of what was deleted
-      return cleanDesignPlan(withoutLooseCables(next));
+      return cleanWifiDesignPlan(cleanDesignPlan(withoutLooseCables(next)));
     });
     setSelected(null);
     setPanelMode("selection");
@@ -3602,9 +3603,11 @@ export default function PlannerPage() {
             {workspace === "wifi" && <div className="main-editor-content" hidden={!showPlan}>
               <WifiDesignPlan
                 plan={plan}
+                mutate={mutate}
                 floorId={floorId}
                 projectName={projectName}
                 cablingState={wifiCablingState}
+                setMessage={setMessage}
                 onOpenCabling={() => setTab("cabling")}
                 onExport={() => setWifiReportsOpen(true)}
                 onOpenFloor={(id, sourceId) => { openFloor(id); selectEntity({ type: "source", id: sourceId }); }}

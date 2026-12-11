@@ -183,6 +183,11 @@
 .wifi-design-diagram [data-wifi-ap-id] { cursor: pointer; }
 .wifi-design-diagram [data-wifi-ap-id]:hover circle { stroke: #0d7662; stroke-width: 3; }
 .wifi-design-diagram [data-wifi-ap-id]:focus-visible { outline: 2px solid #0d7662; outline-offset: 3px; }
+.wifi-design-diagram [data-wifi-node-key] { touch-action: none; user-select: none; }
+.wifi-design-diagram [data-wifi-node-key]:hover rect { stroke-width: 3; }
+.wifi-design-diagram [data-wifi-cable-id] { cursor: pointer; }
+.wifi-plan-export { position: relative; }
+.wifi-plan-export > div { position: absolute; z-index: 4; right: 0; top: 100%; display: flex; gap: 4px; padding: 6px; background: #fff; border: 1px solid #d8e2de; border-radius: 6px; box-shadow: 0 3px 12px #0002; }
 .wifi-design-diagram.fit-svg { min-width: 100%; align-items: center; }
 .wifi-design-diagram.fit-svg svg { width: 100%; height: auto; max-height: 100%; }
 .wifi-design-inspector { width: min(320px, 42%); }

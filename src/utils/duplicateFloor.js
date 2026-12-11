@@ -1,4 +1,5 @@
 import { remapCopiedCable, withFreshRadioUnitIds } from "../infra/cellular/radioUnits.js";
+import { cleanWifiDesignPlan, duplicateWifiDesignPlan } from "../infra/wifi/wifiDesignPlanView.js";
 
 // A new floor copied from an existing one: its rooms, walls, doors, windows,
 // furniture and building outline, its antennas / access points and DAS parts
@@ -24,7 +25,7 @@ export function duplicateFloor(plan, sourceFloorId, { id, name, elevation, build
     if (!ids.has(oldId)) ids.set(oldId, newId());
     return ids.get(oldId);
   };
-  const next = { ...plan };
+  let next = { ...plan };
   const copyList = (key) => {
     const list = Array.isArray(plan[key]) ? plan[key] : [];
     const copies = list.filter((x) => x.floorId === sourceFloorId).map((x) => ({ ...x, id: fresh(x.id), floorId: id }));
@@ -97,5 +98,6 @@ export function duplicateFloor(plan, sourceFloorId, { id, name, elevation, build
   if (image && plan.images?.[sourceFloorId]) next.images = { ...plan.images, [id]: { ...plan.images[sourceFloorId] } };
 
   next.floors = [...plan.floors, { ...source, id, name, elevation }];
-  return next;
+  if (components) next = duplicateWifiDesignPlan(next, ids, sourceFloorId, id);
+  return cleanWifiDesignPlan(next);
 }
