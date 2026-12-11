@@ -1133,6 +1133,35 @@ export default function PlannerPage() {
     setSelected(all[0] || null);
     setMessage(all.length ? `${all.length} item(s) selected. Delete removes them; Ctrl+G groups them; Mirror, Offset and Align use the walls.` : "Nothing lies fully inside the box.");
   };
+  // A plain click-drag selects only RF sources (Wi-Fi APs, cellular antennas
+  // and DAS equipment); Shift-drag remains the general plan selection.
+  const rfBoxSelect = (box) => {
+    if (!box) {
+      setMulti([]);
+      setSelected(null);
+      return;
+    }
+    const found = planRef.current.sources
+      .filter((s) => s.floorId === floorId && +s.x >= box.minX && +s.x <= box.maxX && +s.z >= box.minZ && +s.z <= box.maxZ)
+      .map((s) => ({ type: "source", id: s.id }));
+    setMulti(found);
+    setSelected(found[0] || null);
+    setMessage(found.length ? `${found.length} RF element(s) selected.` : "No RF elements lie inside the selection box.");
+  };
+  const alignSelectedSources = (axis) => {
+    const ids = multi.filter((item) => item.type === "source").map((item) => item.id);
+    if (ids.length < 2 || ids.length !== multi.length) return;
+    const reference = planRef.current.sources.find((source) => source.id === ids[0]);
+    if (!reference) return;
+    const coordinate = axis === "x" ? +reference.x : +reference.z;
+    mutate((p) => ({
+      ...p,
+      sources: p.sources.map((source) => ids.includes(source.id)
+        ? { ...source, [axis]: coordinate }
+        : source),
+    }));
+    setMessage(axis === "x" ? "RF elements aligned vertically." : "RF elements aligned horizontally.");
+  };
   // Delete with several items selected (or a group): one topology transaction
   const deleteMulti = () => {
     const next = deleteItems(planRef.current, multi, uid);
@@ -3133,6 +3162,7 @@ export default function PlannerPage() {
     multi,
     toggleMulti,
     boxSelect,
+    rfBoxSelect,
     cadPick,
     // a dimension's point dragged to p (snapped in Plan2D); one undo step per drag
     moveDimensionPoint: (id, index, p, continuing) =>
@@ -3148,6 +3178,8 @@ export default function PlannerPage() {
       group: groupSel,
       ungroup: ungroupSel,
       remove: deleteObj,
+      alignHorizontal: () => alignSelectedSources("z"),
+      alignVertical: () => alignSelectedSources("x"),
       groupName: selectedGroup?.name || null,
     },
     isStatic: plan.property?.static !== false,

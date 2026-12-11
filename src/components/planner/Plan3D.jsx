@@ -967,6 +967,8 @@ function Scene({
   maxAnisotropy = 1,
   navApi,
   compassRef,
+  zoom = 1,
+  onZoom,
   // "floor": the edited floor only; "building": every floor at its level;
   // "exploded": floors pulled apart
   stackMode = "floor",
@@ -1408,6 +1410,8 @@ function Scene({
         compassRef={compassRef}
         box={fitBox}
         fitKey={`${floorId}|${fitBox ? 1 : 0}`}
+        zoom={zoom}
+        onZoom={onZoom}
       />
     </>
   );

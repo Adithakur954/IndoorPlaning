@@ -40,3 +40,18 @@
   frequencies. Wi-Fi retains its existing 2.4, 5 and 6 GHz reference choices.
 - Production build passed. Computer-use visual inspection could not run because
   the Windows computer-use native pipe and browser host are unavailable here.
+
+## RF multi-selection and alignment — 2026-12-11
+
+- In the 2D plan's Select tool, dragging on empty space draws a marquee and
+  selects RF source elements whose positions fall inside it. A click without a
+  drag clears the selection. Shift-drag retains the general selection behavior
+  for walls, rooms, furniture and sources.
+- The marquee preview updates one SVG rectangle directly and commits selection
+  once on release, avoiding a full plan render for every pointer movement.
+- Multi-selected RF elements can be grouped, duplicated, copied or deleted.
+  The selection panel also aligns all selected elements on one horizontal or
+  vertical line, using the first selected element as the reference coordinate.
+- Keep selection instructions out of the editor canvas; this behavior is
+  recorded here for project context. A future straight-wire action needs a
+  defined meaning (DAS cable between compatible ports or a visual line).

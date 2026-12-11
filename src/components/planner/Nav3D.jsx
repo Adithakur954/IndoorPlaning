@@ -30,9 +30,10 @@ function readPose(camera, controls) {
   return { target, radius: s.radius, theta: s.theta, phi: s.phi };
 }
 
-export function CameraRig({ apiRef, compassRef, box, fitKey }) {
+export function CameraRig({ apiRef, compassRef, box, fitKey, zoom = 1, onZoom }) {
   const { camera, controls, invalidate, size } = useThree();
   const anim = useRef(null);
+  const previousZoom = useRef(zoom);
 
   const apply = (pose) => {
     const offset = new THREE.Vector3().setFromSpherical(
@@ -104,9 +105,9 @@ export function CameraRig({ apiRef, compassRef, box, fitKey }) {
     const vfov = THREE.MathUtils.degToRad(camera.fov || 45);
     const hfov = 2 * Math.atan(Math.tan(vfov / 2) * (size.width / Math.max(1, size.height)));
     const radius =
-      1.15 *
+      (1.15 *
       Math.max(w / 2 / Math.tan(hfov / 2), d / 2 / Math.tan(vfov / 2)) +
-      3;
+      3) / Math.max(0.25, zoom);
     return {
       target: new THREE.Vector3((box.minX + box.maxX) / 2, 0, (box.minZ + box.maxZ) / 2),
       radius,
@@ -122,6 +123,19 @@ export function CameraRig({ apiRef, compassRef, box, fitKey }) {
     if (pose) go(pose, 0);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [controls, fitKey]);
+
+  // The workspace zoom control is shared with the 2D plan. Apply its relative
+  // change to the current camera distance so it also works in 3D and split view.
+  useEffect(() => {
+    const previous = previousZoom.current;
+    previousZoom.current = zoom;
+    if (!controls || !Number.isFinite(zoom) || zoom <= 0 || previous === zoom) return;
+    const { radius } = readPose(camera, controls);
+    go({ radius: radius * previous / zoom }, 0);
+    // go reads the current camera and controls; this effect runs only when the
+    // shared zoom value changes.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [controls, camera, zoom]);
 
   // Keep the compass (heading + tilt) in sync with the camera, without
   // re-rendering React.
@@ -145,7 +159,10 @@ export function CameraRig({ apiRef, compassRef, box, fitKey }) {
   useEffect(() => {
     if (!controls) return;
     apiRef.current = {
-      zoom: (factor) => go({ radius: readPose(camera, controls).radius * factor }),
+      zoom: (factor) => {
+        if (onZoom) onZoom(Math.max(0.25, Math.min(4, zoom / factor)));
+        else go({ radius: readPose(camera, controls).radius * factor });
+      },
       rotate: (deg) =>
         go({ theta: readPose(camera, controls).theta + THREE.MathUtils.degToRad(deg) }),
       tilt: (deg) =>
@@ -172,7 +189,7 @@ export function CameraRig({ apiRef, compassRef, box, fitKey }) {
       apiRef.current = null;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [controls, camera, box, size.width, size.height]);
+  }, [controls, camera, box, size.width, size.height, onZoom, zoom]);
 
   return null;
 }
