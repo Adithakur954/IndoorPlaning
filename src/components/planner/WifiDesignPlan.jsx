@@ -6,7 +6,6 @@ import { exportDesignPlan } from "../../infra/cellular/designPlanExport.js";
 
 const floorName = (plan, id) => plan.floors.find((floor) => floor.id === id)?.name || "Unknown floor";
 const nameOf = (items, id) => items.find((item) => item.id === id)?.name || id || "—";
-const titleCase = (s) => s.replace(/[A-Z]/g, (m) => ` ${m.toLowerCase()}`).replace(/^./, (m) => m.toUpperCase());
 
 export default function WifiDesignPlan({ plan, mutate, floorId, projectName, cablingState, onOpenCabling, onOpenFloor, onExport, setMessage }) {
   const [selected, setSelected] = useState(null);
@@ -31,11 +30,11 @@ export default function WifiDesignPlan({ plan, mutate, floorId, projectName, cab
   const activeId = selected?.id;
   const selectedAp = selected?.type === "ap" ? aps.find((ap) => ap.id === activeId) : null;
   const selectedRun = selectedAp ? design?.runs.find((run) => run.apId === activeId) : selected?.type === "cable" ? design?.runs.find((run) => run.apId === activeId) : null;
-  const selectedRack = ["rack", "switch", "patchPanel"].includes(selected?.type) ? racks.find((rack) => rack.id === activeId) : null;
+  const selectedRack = selected?.type === "rack" ? racks.find((rack) => rack.id === activeId) : null;
   const selectedRiser = selected?.type === "riser" ? risers.find((item) => item.id === activeId) : null;
   const selectedCableRun = selected?.type === "cable" ? design?.runs.find((run) => run.apId === activeId) : null;
   const selectedIssues = selectedAp ? issues.filter((issue) => issue.item === (labels.get(activeId) || selectedAp.name)) : [];
-  const itemCount = aps.length + racks.length * 3 + risers.length + (design?.runs.length || 0);
+  const itemCount = aps.length + racks.length + risers.length;
   const handleSelect = (target) => {
     const node = target.closest("[data-wifi-node-key]");
     if (node) return { type: node.dataset.wifiType, id: node.dataset.wifiId };
@@ -85,11 +84,11 @@ export default function WifiDesignPlan({ plan, mutate, floorId, projectName, cab
     const point = svgPoint(event); if (!point) return;
     const info = diagram.bands.find((band) => band.floorId === active.floorId);
     const width = diagram.width;
-    let x = Math.max(172, Math.min(width - 170, Math.round(active.x0 + point.x - active.pointX)));
-    let dy = Math.max(36, Math.round(active.y0 + point.y - active.pointY - (info?.y || 0)));
     const nodeDesc = diagram.nodes.find((item) => item.key === active.key);
-    const dims = { rack: [150, 48], switch: [152, 42], patchPanel: [152, 42], riser: [30, 30], cable: [152, 38], ap: [152, 42] };
-    const [w, h] = dims[nodeDesc.type];
+    let x = Math.max(144, Math.min(width - (nodeDesc?.w || 140) - 12, Math.round(active.x0 + point.x - active.pointX)));
+    let dy = Math.max(36, Math.round(active.y0 + point.y - active.pointY - (info?.y || 0)));
+    const w = nodeDesc?.w || 140;
+    const h = nodeDesc?.h || 46;
     const collisions = diagram.nodes.filter((item) => item.key !== active.key && item.floorId === active.floorId);
     let attempts = 0;
     while (collisions.some((item) => x < item.x + item.w && x + w > item.x && dy + info.y < item.y + item.h && dy + info.y + h > item.y) && attempts++ < 80) dy += 12;
@@ -134,9 +133,9 @@ export default function WifiDesignPlan({ plan, mutate, floorId, projectName, cab
       <aside className="das-schematic-inspector wifi-design-inspector" aria-label="Wi-Fi design components"><h4>{inspectorTitle}</h4>
         {selectedAp && <><p className="das-inspector-note">Access point · {floorName(plan, selectedAp.floorId)}</p>{selectedRun ? <><p className="das-inspector-note">Cable · {selectedRun.cableName} · {selectedRun.permanentLinkM.toFixed(1)} m · {selectedRun.check}</p><p className="das-inspector-note">Riser · {nameOf(risers, selectedRun.riserId)}</p><p className="das-inspector-note">Patch panel · {nameOf(racks, selectedRun.rackId)} · Switch · {nameOf(racks, selectedRun.rackId)} · Rack · {nameOf(racks, selectedRun.rackId)}</p><p className="das-inspector-note">PoE · {selectedRun.portPowerW} W · {selectedRun.pathwayStatus || "Pathway assigned"}</p></> : <p className="das-inspector-note">No rack route is assigned yet.</p>}{selectedIssues.map((item, i) => <p className="wifi-plan-issue" key={i}>{item.message}</p>)}<div className="das-inspector-actions"><button onClick={() => onOpenFloor(selectedAp.floorId, selectedAp.id)}>Show on floor</button></div></>}
         {selectedCableRun && <><p className="das-inspector-note">Cable run · AP {labels.get(activeId) || selectedCableRun.apName}</p><p className="das-inspector-note">{selectedCableRun.cableName} · {selectedCableRun.permanentLinkM.toFixed(1)} m · {selectedCableRun.check}</p><p className="das-inspector-note">Rack · {nameOf(racks, selectedCableRun.rackId)} · Riser · {nameOf(risers, selectedCableRun.riserId)}</p><p className="das-inspector-note">Cable calculations are provided by Wi-Fi cabling.</p></>}
-        {selectedRack && <><p className="das-inspector-note">{titleCase(selected.type)} · {floorName(plan, selectedRack.floorId)}</p><p className="das-inspector-note">{design?.runs.filter((r) => r.rackId === activeId).length || 0} routed APs · {design?.racks.find((r) => r.rackId === activeId)?.poeAllocatedW || 0} W PoE</p><div className="das-inspector-actions"><button onClick={onOpenCabling}>Open Cabling</button></div></>}
+        {selectedRack && <><p className="das-inspector-note">Equipment rack · {floorName(plan, selectedRack.floorId)}</p><p className="das-inspector-note">{design?.racks.find((r) => r.rackId === activeId)?.switches || 0} switches · {design?.racks.find((r) => r.rackId === activeId)?.patchPanels || 0} patch panels</p><p className="das-inspector-note">{design?.runs.filter((r) => r.rackId === activeId).length || 0} routed APs · {design?.racks.find((r) => r.rackId === activeId)?.poeAllocatedW || 0} W PoE</p><div className="das-inspector-actions"><button onClick={onOpenCabling}>Open Cabling</button></div></>}
         {selectedRiser && <><p className="das-inspector-note">Riser · {(design?.riserUse.find((r) => r.id === activeId)?.cables || 0)} cables</p><p className="das-inspector-note">Serves {selectedRiser.floorIds?.map((id) => floorName(plan, id)).join(", ") || "all floors"}</p></>}
-        {!selected && <><p className="das-inspector-note">Select any AP, cable, riser, patch panel, switch or rack. Drag components within their floor band to adjust this view.</p><div className="wifi-plan-component-list"><strong>Access points ({aps.length})</strong>{aps.slice(0, 40).map((ap) => <button key={ap.id} onClick={() => setSelected({ type: "ap", id: ap.id })}>{labels.get(ap.id) || ap.name || "AP"}<small>{floorName(plan, ap.floorId)}</small></button>)}<strong>Racks / switches / panels ({racks.length})</strong>{racks.flatMap((rack) => ["rack", "switch", "patchPanel"].map((type) => <button key={`${type}:${rack.id}`} onClick={() => setSelected({ type, id: rack.id })}>{titleCase(type)} · {rack.name || rack.id}<small>{floorName(plan, rack.floorId)}</small></button>))}<strong>Risers ({risers.length})</strong>{risers.map((riser) => <button key={riser.id} onClick={() => setSelected({ type: "riser", id: riser.id })}>{riser.name || "Riser"}<small>{riser.floorIds?.length || plan.floors.length} floors</small></button>)}</div>{issues.length > 0 && <details className="wifi-plan-issues"><summary>{issues.length} cabling issues</summary><ul>{issues.slice(0, 12).map((issue, i) => <li key={i}>{issue.item} · {issue.message}</li>)}</ul></details>}</>}
+        {!selected && <><p className="das-inspector-note">Select an AP, cable line, riser or rack. Rack, switch and patch panel details are combined in one box. Drag boxes within their floor band to adjust this view.</p><div className="wifi-plan-component-list"><strong>Access points ({aps.length})</strong>{aps.slice(0, 40).map((ap) => <button key={ap.id} onClick={() => setSelected({ type: "ap", id: ap.id })}>{labels.get(ap.id) || ap.name || "AP"}<small>{floorName(plan, ap.floorId)}</small></button>)}<strong>Racks ({racks.length})</strong>{racks.map((rack) => <button key={rack.id} onClick={() => setSelected({ type: "rack", id: rack.id })}>{rack.name || rack.id}<small>{floorName(plan, rack.floorId)}</small></button>)}<strong>Risers ({risers.length})</strong>{risers.map((riser) => <button key={riser.id} onClick={() => setSelected({ type: "riser", id: riser.id })}>{riser.name || "Riser"}<small>{riser.floorIds?.length || plan.floors.length} floors</small></button>)}</div>{issues.length > 0 && <details className="wifi-plan-issues"><summary>{issues.length} cabling issues</summary><ul>{issues.slice(0, 12).map((issue, i) => <li key={i}>{issue.item} · {issue.message}</li>)}</ul></details>}</>}
       </aside>
     </div>
   </section>;

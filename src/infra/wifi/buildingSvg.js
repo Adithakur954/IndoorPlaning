@@ -1,212 +1,308 @@
-﻿import { designPlanLayout } from "../cellular/designPlanView.js";
-const esc = (value) => String(value ?? "").replace(/[&<>\"']/g, (char) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&apos;" })[char]);
-const COLORS = { ok: "#1f8a4c", "near limit": "#d98200", PoE: "#c0392b", "too long": "#c0392b" };
-const orderFloors = (floors) => [...floors].sort((a, b) => (+b.elevation || 0) - (+a.elevation || 0));
-const dims = { rack: [150, 48], switch: [152, 42], patchPanel: [152, 42], riser: [30, 30], cable: [152, 38], ap: [152, 42] };
-const label = (s) => esc(s || "");
-const key = (type, id) => `${type}:${id}`;
+﻿import { designPlanLayout, LABEL_W, NODE_H, NODE_W, nodeHeight } from "../cellular/designPlanView.js";
+import { schematicWireLanes } from "../cellular/schematicWires.js";
 
-/** Build a component-only, editable schematic. Coordinates are plan-relative view positions. */
+const esc = (value) => String(value ?? "").replace(/[&<>\"']/g, (char) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", "\"": "&quot;", "'": "&apos;" })[char]);
+const orderFloors = (floors) => [...floors].sort((a, b) => (+b.elevation || 0) - (+a.elevation || 0));
+const key = (type, id) => `${type}:${id}`;
+const positionKey = (type, id, floorId) => type === "riser" ? `${type}:${id}@${floorId}` : key(type, id);
+const statusColor = (check) => ({ ok: "#0b7660", "near limit": "#d98200", "too long": "#c0392b", "PoE issue": "#c0392b", "unrouted": "#6b8079" })[check] || "#6b8079";
+const clampIndex = (index, count) => (index + 1) / (count + 1);
+
+function nodeAdapter(type, id, floorId, name, subtitle, color, detailLines = []) {
+  return {
+    id,
+    kind: "das",
+    dasType: type === "rack" ? "source" : type,
+    floorId,
+    name,
+    color,
+    wifiType: type,
+    wifiName: name,
+    wifiSubtitle: subtitle,
+    wifiDetailLines: detailLines,
+    radioUnits: detailLines.map((text, index) => ({ id: `${id}-detail-${index}`, name: text, operator: "", band: "", enabled: true })),
+  };
+}
+
+function edgePath(a, b, lane, fromHeight = NODE_H) {
+  if (!a || !b) return null;
+  if (lane?.down) {
+    const x1 = Math.min(a.x + NODE_W / 2 + lane.downIndex * 8, a.x + NODE_W - 8);
+    const y1 = a.y + fromHeight;
+    const x2 = b.x + NODE_W / 2;
+    const straight = Math.abs(x2 - x1) < 1;
+    const d = straight ? `M${x1},${y1} V${b.y}` : `M${x1},${y1} V${y1 + 10 + lane.downIndex * 3} H${x2} V${b.y}`;
+    return { d, right: Math.max(x1, x2) + 20, label: null };
+  }
+  const outputIndex = lane?.outputIndex || 0;
+  const outputCount = lane?.outputCount || 1;
+  const laneOffset = lane?.lane ?? 12 + outputIndex * 8;
+  const x1 = a.x + NODE_W;
+  const y1 = a.y + Math.max(6, Math.min(fromHeight - 6, fromHeight * clampIndex(outputIndex, outputCount)));
+  const x2 = b.x;
+  const y2 = b.y + Math.max(6, Math.min(NODE_H - 6, NODE_H * clampIndex(lane?.inputIndex || 0, lane?.inputCount || 1)));
+  if (x2 - x1 >= Math.max(24, laneOffset + 12)) {
+    const mx = x1 + laneOffset;
+    return { d: `M${x1},${y1} H${mx} V${y2} H${x2}`, right: x2, label: { x: mx + 4, y: (y1 + y2) / 2 - 4 } };
+  }
+  const mx = x1 + laneOffset;
+  const midY = Math.abs(y2 - y1) > NODE_H + 8 ? (y1 + y2) / 2 : Math.max(y1, y2) + NODE_H + outputIndex * 3;
+  const approach = x2 - 14 - Math.max(0, laneOffset - 24);
+  return { d: `M${x1},${y1} H${mx} V${midY} H${Math.max(0, approach)} V${y2} H${x2}`, right: Math.max(mx, approach), label: { x: mx + 4, y: midY - 4 } };
+}
+
+function shaftPath(a, b, lane) {
+  if (!a || !b) return null;
+  const down = b.y > a.y;
+  const index = lane?.downIndex ?? lane?.outputIndex ?? 0;
+  const count = lane?.downCount ?? lane?.outputCount ?? 1;
+  const xLane = Math.max(a.x + NODE_W, b.x + NODE_W) + 22 + index * 9;
+  const y1 = a.y + Math.max(6, Math.min(NODE_H - 6, NODE_H * clampIndex(index, count)));
+  const y2 = b.y + Math.max(6, Math.min(NODE_H - 6, NODE_H * clampIndex(lane?.inputIndex || 0, lane?.inputCount || 1)));
+  const sideA = a.x + NODE_W;
+  const sideB = b.x + NODE_W;
+  const d = `M${sideA},${y1} H${xLane} V${y2} H${sideB}`;
+  return { d, right: xLane + 18, label: null };
+}
+
+/** Build the Wi-Fi all-floor plan using the cellular riser grid and node spacing. */
 export function buildWifiBuildingSvg({ plan, design, racks = [], risers = [], selected = null, filter = {}, zoom = 1, pan = { x: 0, y: 0 } }) {
   const floors = orderFloors(plan.floors || []);
   if (!floors.length) return null;
-  const aps = (plan.sources || []).filter((item) => item.kind === "wifi");
+  const aps = (plan.sources || []).filter((item) => item.kind === "wifi" && floors.some((f) => f.id === item.floorId));
   const runs = design?.runs || [];
-  const apById = new Map(aps.map((item) => [item.id, item]));
+  const runByAp = new Map(runs.map((run) => [run.apId, run]));
   const rackById = new Map(racks.map((item) => [item.id, item]));
-  const runByAp = new Map(runs.map((item) => [item.apId, item]));
-  const riserIds = [...new Set([...risers.map((item) => item.id), ...runs.map((run) => run.riserId).filter(Boolean)])];
-  const riserById = new Map([...risers, ...riserIds.filter((id) => !risers.some((r) => r.id === id)).map((id) => ({ id, name: "Riser" }))].map((item) => [item.id, item]));
-  const saved = plan.wifiDesignPlan || {};
-  const positions = saved.pos || {};
-  const hidden = new Set(saved.hidden || []);
-  const hiddenCables = new Set((saved.hiddenCables || []).map((item) => String(item).startsWith("cable:") ? item : `cable:${item}`));
-  const componentRows = (floor) => racks.filter((rack) => rack.floorId === floor.id).reduce((sum, rack) => {
-    const summary = (design?.racks || []).find((item) => item.rackId === rack.id);
-    return sum + 1 + (summary?.switches || 0) + (summary?.patchPanels || 0);
-  }, 0);
-  const maxRows = Math.max(1, ...floors.map((floor) => Math.max(aps.filter((a) => a.floorId === floor.id).length, componentRows(floor))));
-  const X = { floor: 18, rack: 190, switch: 382, patchPanel: 570, riser: 822, cable: 900, ap: 1110 };
-  let width = 1420;
-  const header = 0;
-  const floorMap = new Map();
-  let y = header;
-  floors.forEach((floor) => {
-    const floorAps = aps.filter((ap) => ap.floorId === floor.id).sort((a, b) => String(a.name || a.id).localeCompare(String(b.name || b.id), undefined, { numeric: true }));
-    const floorRacks = racks.filter((rack) => rack.floorId === floor.id);
-    const floorRuns = runs.filter((run) => run.floorId === floor.id).sort((a, b) => String(a.apName || a.apId).localeCompare(String(b.apName || b.apId), undefined, { numeric: true }));
-    const rows = Math.max(1, floorAps.length, componentRows(floor), floorRuns.length);
-    floorMap.set(floor.id, { floor, y, oldY: y, floorAps, floorRacks, floorRuns, baseHeight: 52 + rows * 58 });
-    y += 52 + rows * 58 + 10;
-  });
-  const nodes = [];
-  const edges = [];
-  const selectedRunIds = new Set();
-  const selectedId = selected && ["switch", "patchPanel"].includes(selected.type) ? selected.id.split("~", 1)[0] : selected?.id;
-  if (selected) {
-    const matched = selected.type === "ap" || selected.type === "cable" ? runs.filter((run) => run.apId === selectedId)
-      : selected.type === "riser" ? runs.filter((run) => run.riserId === selectedId)
-        : ["rack", "switch", "patchPanel"].includes(selected.type) ? runs.filter((run) => run.rackId === selectedId) : [];
-    matched.forEach((run) => selectedRunIds.add(run.apId));
-  }
+  const riserById = new Map(risers.map((item) => [item.id, item]));
+  const positions = plan.wifiDesignPlan?.pos || {};
+  const hidden = new Set(plan.wifiDesignPlan?.hidden || []);
+  const hiddenCables = new Set((plan.wifiDesignPlan?.hiddenCables || []).map((item) => String(item).startsWith("cable:") ? item : `cable:${item}`));
   const visibleFloor = (id) => !filter.floorId || filter.floorId === "all" || filter.floorId === id;
-  const visibleRun = (run) => visibleFloor(run.floorId) && (!filter.status || filter.status === "all" || (run.check || "unrouted") === filter.status) && (!filter.rackId || filter.rackId === "all" || run.rackId === filter.rackId) && (!filter.branchOnly || selectedRunIds.has(run.apId));
-  const visibleType = (type) => !filter.type || filter.type === "all" || filter.type === type || (type === "cable" && filter.type === "cable");
-  const componentPosition = (type, id, floorId, index, yFloor) => {
-    const [w, h] = dims[type];
-    const stored = positions[key(type, id)];
-    const x = stored && stored.floorId === floorId ? Number(stored.x) : X[type];
-    const py = stored && stored.floorId === floorId ? yFloor + Number(stored.dy) : yFloor + 44 + index * 58;
-    return { x: Math.max(172, Math.min(width - w - 12, x)), y: Math.max(yFloor + 36, py), w, h };
-  };
-  const addNode = (type, id, floorId, index, floorInfo, title, subtitle, color, options = {}) => {
-    const k = key(type, id);
-    const p = componentPosition(type, id, floorId, index, floorInfo.y);
-    const node = { key: k, layoutId: type === "riser" ? `${k}@${floorId}` : k, type, id, floorId, ...p, title, subtitle, color, ...options };
-    nodes.push(node);
-    return node;
-  };
-  for (const info of floorMap.values()) {
-    if (!visibleFloor(info.floor.id)) continue;
-    const { floor, y: fy, floorAps, floorRacks, floorRuns } = info;
-    const visibleRunList = floorRuns.filter((run) => (visibleType("cable") || visibleType("ap")) && visibleRun(run));
-    for (const rack of floorRacks.filter((item) => (!filter.rackId || filter.rackId === "all" || filter.rackId === item.id))) {
-      const idx = floorRacks.findIndex((item) => item.id === rack.id);
-      const summary = (design?.racks || []).find((item) => item.rackId === rack.id) || {};
-      const made = {};
-      if (visibleType("rack") && !hidden.has(key("rack", rack.id))) made.rack = addNode("rack", rack.id, floor.id, idx, info, rack.name || "Rack", "Equipment rack", "#0d7662", { summary });
-      if (visibleType("switch") && !hidden.has(key("switch", rack.id))) made.switch = addNode("switch", rack.id, floor.id, idx, info, `${summary.switches || 0} × PoE switch`, `${summary.poeAllocatedW || 0} W allocated`, "#4c8073", { summary });
-      if (visibleType("patchPanel") && !hidden.has(key("patchPanel", rack.id))) made.patchPanel = addNode("patchPanel", rack.id, floor.id, idx, info, `${summary.patchPanels || 0} × patch panel`, `${summary.apCount || 0} AP drops`, "#8170ad", { summary });
-      if (made.rack && made.switch) edges.push({ id: `rack-switch:${rack.id}`, from: made.rack, to: made.switch, color: "#497369", rackId: rack.id });
-      if (made.switch && made.patchPanel) edges.push({ id: `switch-panel:${rack.id}`, from: made.switch, to: made.patchPanel, color: "#497369", rackId: rack.id });
-    }
-    for (const run of visibleRunList) {
-      const ap = apById.get(run.apId);
-      if (!ap) continue;
-      const i = floorRuns.findIndex((item) => item.apId === run.apId);
-      const color = COLORS[run.check] || "#87968f";
-      const cableVisible = visibleType("cable") && !hiddenCables.has(key("cable", run.apId));
-      const apVisible = visibleType("ap") && !hidden.has(key("ap", ap.id));
-      const cable = cableVisible ? addNode("cable", run.apId, floor.id, i, info, run.cableName || "Ethernet cable", `${Number(run.permanentLinkM || 0).toFixed(1)} m · ${run.check || "unrouted"}`, color, { run }) : null;
-      const apNode = apVisible ? addNode("ap", ap.id, floor.id, i, info, ap.name || "Access point", `${Number(run.portPowerW || 0)} W PoE`, color, { run }) : null;
-      const rack = rackById.get(run.rackId);
-      const panel = nodes.find((node) => node.type === "patchPanel" && node.id === run.rackId && node.floorId === rack?.floorId);
-      if (panel && cable) edges.push({ id: `cable:${run.apId}`, from: panel, to: cable, color, apId: run.apId, rackId: run.rackId });
-      if (run.riserId) {
-        const riser = riserById.get(run.riserId);
-        const riserFloor = floorMap.get(floor.id);
-        if (riser && riserFloor && cable && visibleType("riser") && !hidden.has(key("riser", riser.id))) {
-          const ri = Math.max(0, risers.findIndex((item) => item.id === riser.id));
-          const riserNode = nodes.find((node) => node.type === "riser" && node.id === riser.id && node.floorId === floor.id) || addNode("riser", riser.id, floor.id, ri, riserFloor, riser.name || "Riser", "Vertical pathway", "#7c3aed", { riser });
-          edges.push({ id: `riser:${run.apId}`, from: cable, to: riserNode, color, apId: run.apId, rackId: run.rackId });
-        }
-      }
-      if (cable && apNode) edges.push({ id: `ap:${run.apId}`, from: cable, to: apNode, color, apId: run.apId, rackId: run.rackId });
-    }
-    for (const ap of floorAps.filter((item) => !runByAp.has(item.id) && visibleType("ap") && !hidden.has(key("ap", item.id)))) {
-      const idx = floorAps.findIndex((item) => item.id === ap.id);
-      addNode("ap", ap.id, floor.id, idx, info, ap.name || "Access point", "Not routed", "#87968f");
-    }
+  const rackAllowed = (rack) => (!filter.rackId || filter.rackId === "all" || filter.rackId === rack.id);
+  const statusAllowed = (run) => (!filter.status || filter.status === "all" || (run.check || "unrouted") === filter.status);
+  const type = filter.type || "all";
+  const showWires = type === "all" || type === "cable";
+  const constrainedRuns = (filter.rackId && filter.rackId !== "all") || (filter.status && filter.status !== "all");
+  const showApNodes = type === "all" || type === "ap" || type === "cable";
+  const showRackNodes = type === "all" || type === "rack" || type === "switch" || type === "patchPanel" || type === "cable";
+  const showRiserNodes = type === "all" || type === "riser" || type === "cable";
+  const selectedRackId = selected && ["rack", "switch", "patchPanel"].includes(selected.type) ? selected.id.split("~", 1)[0] : null;
+  const selectedRunIds = new Set();
+  if (selected) {
+    if (["ap", "cable"].includes(selected.type)) runs.filter((run) => run.apId === selected.id).forEach((run) => selectedRunIds.add(run.apId));
+    else if (selected.type === "riser") runs.filter((run) => run.riserId === selected.id).forEach((run) => selectedRunIds.add(run.apId));
+    else if (selectedRackId) runs.filter((run) => run.rackId === selectedRackId).forEach((run) => selectedRunIds.add(run.apId));
   }
-  for (const run of runs.filter((item) => item.riserId)) {
+  const visibleRun = (run) => {
+    const ap = aps.find((item) => item.id === run.apId);
     const rack = rackById.get(run.rackId);
-    if (rack?.floorId === run.floorId) continue;
-    const rackInfo = rack && floorMap.get(rack.floorId);
-    const apInfo = floorMap.get(run.floorId);
-    const panel = nodes.find((node) => node.type === "patchPanel" && node.id === run.rackId && node.floorId === rack?.floorId);
-    if (!rackInfo || !apInfo || !panel || !visibleFloor(rack.floorId) || !visibleFloor(run.floorId) || !visibleType("riser")) continue;
-    const riser = riserById.get(run.riserId);
-    if (!riser || hidden.has(key("riser", riser.id))) continue;
-    const i = Math.max(0, risers.findIndex((item) => item.id === riser.id));
-    const source = nodes.find((node) => node.type === "riser" && node.id === riser.id && node.floorId === run.floorId);
-    const dest = nodes.find((node) => node.type === "riser" && node.id === riser.id && node.floorId === rack.floorId)
-      || addNode("riser", riser.id, rack.floorId, i, rackInfo, riser.name || "Riser", "Vertical pathway", "#7c3aed", { riser });
-    const color = COLORS[run.check] || "#87968f";
-    edges.push({ id: `riser-rack:${run.apId}`, from: panel, to: dest, color, apId: run.apId, rackId: run.rackId });
-    if (source) edges.push({ id: `riser-span:${run.apId}`, from: dest, to: source, color, apId: run.apId, rackId: run.rackId, vertical: true });
-  }
-  // Include risers even when no current cable uses them, so they remain selectable.
-  for (const riser of risers) {
-    if (!visibleType("riser") || hidden.has(key("riser", riser.id))) continue;
-    for (const info of floorMap.values()) {
-      if (riser.floorIds?.length && !riser.floorIds.includes(info.floor.id)) continue;
-      if (!visibleFloor(info.floor.id)) continue;
-      if (!nodes.some((node) => node.type === "riser" && node.id === riser.id && node.floorId === info.floor.id)) addNode("riser", riser.id, info.floor.id, 0, info, riser.name || "Riser", "Vertical pathway", "#7c3aed", { riser });
-    }
-  }
-  // Reuse cellular's floor-band/riser-grid layout with an adapter graph. Only
-  // presentation records are adapted; canonical Wi-Fi plan and cabling stay untouched.
-  const layoutSources = nodes.map((node) => ({ id: node.layoutId, kind: "das", dasType: "coupler", floorId: node.floorId, name: node.title }));
-  // Lay Wi-Fi's rack-to-AP path through the same floor-band grid used by cellular.
-  const layoutCables = edges.map((edge, index) => ({ id: `edge-${index}`, from: edge.from.layoutId, to: edge.to.layoutId, port: String(index), lengthM: 0 }));
-  const layoutPos = {};
-  for (const node of nodes) {
-    const savedPlace = positions[node.key];
-    if (savedPlace && savedPlace.floorId === node.floorId) layoutPos[node.layoutId] = savedPlace;
-  }
-  const layoutPlan = {
-    floors,
-    sources: layoutSources,
-    cellular: { cables: layoutCables },
-    designPlan: { version: 2, pos: layoutPos, hidden: [], hiddenCables: [] },
+    if (!ap || !rack || !statusAllowed(run) || !rackAllowed(rack)) return false;
+    if (!showWires || hiddenCables.has(key("cable", run.apId)) || hidden.has(key("ap", ap.id)) || hidden.has(key("rack", rack.id))) return false;
+    if (run.riserId && hidden.has(key("riser", run.riserId))) return false;
+    if (filter.floorId && filter.floorId !== "all" && ap.floorId !== filter.floorId) return false;
+    if (filter.branchOnly && selected && !selectedRunIds.has(run.apId)) return false;
+    return true;
   };
-  const arranged = designPlanLayout(layoutPlan, new Set(layoutSources.map((item) => item.id)), new Set(layoutCables.map((item) => item.id)));
-  for (const node of nodes) {
-    const p = arranged.pos.get(node.layoutId);
-    if (p) {
-      node.x = p.x;
-      node.y = p.y;
+  const activeRun = (run) => !selected || selectedRunIds.has(run.apId);
+  const floorIds = new Set(floors.map((f) => f.id));
+  const nodes = [];
+  const addNode = (node) => { if (!nodes.some((item) => item.layoutId === node.layoutId)) nodes.push(node); };
+  const adapters = [];
+  const runVisible = runs.filter(visibleRun);
+  const visibleRackIds = new Set();
+  if (showRackNodes) {
+    for (const rack of racks) {
+      if (!floorIds.has(rack.floorId) || !visibleFloor(rack.floorId) || !rackAllowed(rack) || hidden.has(key("rack", rack.id))) continue;
+      const summary = (design?.racks || []).find((item) => item.rackId === rack.id) || {};
+      const rackRuns = runVisible.filter((run) => run.rackId === rack.id);
+      if ((type === "cable" || filter.branchOnly || constrainedRuns) && !rackRuns.length) continue;
+      const lines = [];
+      if (type === "all" || type === "rack" || type === "switch" || type === "cable") {
+        if (!hidden.has(key("switch", rack.id))) lines.push(`Switches: ${summary.switches || 0}`);
+      }
+      if (type === "all" || type === "rack" || type === "patchPanel" || type === "cable") {
+        if (!hidden.has(key("patchPanel", rack.id))) lines.push(`Patch panels: ${summary.patchPanels || 0}`);
+      }
+      const adapter = nodeAdapter("rack", `rack:${rack.id}`, rack.floorId, rack.name || "Rack", `${summary.apCount || rackRuns.length} APs · ${summary.poeAllocatedW || 0} W PoE`, "#c2410c", lines);
+      const layoutId = adapter.id;
+      const position = positions[key("rack", rack.id)] || positions[key("switch", rack.id)] || positions[key("patchPanel", rack.id)];
+      if (position && position.floorId === rack.floorId) adapter.wifiPosition = position;
+      adapters.push(adapter);
+      addNode({ key: key("rack", rack.id), layoutId, id: rack.id, type: "rack", floorId: rack.floorId, title: adapter.wifiName, subtitle: adapter.wifiSubtitle, color: adapter.color, detailLines: lines, rack, summary, w: NODE_W, h: nodeHeight(adapter) });
+      visibleRackIds.add(rack.id);
     }
   }
-  width = Math.max(width, ...nodes.map((node) => node.x + node.w + 50));
-  for (const band of arranged.bands) {
-    const info = floorMap.get(band.floor.id);
-    if (info) { info.y = band.y; info.height = band.h; }
+  // Each physical shaft has one display node on every floor it serves. A floor-specific
+  // saved position wins; old global/floor-scoped riser positions remain readable.
+  const riserNodes = new Map();
+  if (showRiserNodes) {
+    for (const riser of risers) {
+      const served = riser.floorIds?.length ? floors.filter((f) => riser.floorIds.includes(f.id)) : floors;
+      for (const floor of served) {
+        if (!visibleFloor(floor.id) || hidden.has(key("riser", riser.id))) continue;
+        const id = `riser:${riser.id}@${floor.id}`;
+        const adapter = nodeAdapter("riser", id, floor.id, riser.name || "Riser", "Vertical pathway", "#57534e");
+        const specific = positions[positionKey("riser", riser.id, floor.id)];
+        const legacy = positions[key("riser", riser.id)];
+        adapter.wifiPosition = specific || (legacy?.floorId === floor.id ? legacy : null);
+        adapters.push(adapter);
+        const nodeKey = key("riser", riser.id);
+        const node = { key: positionKey("riser", riser.id, floor.id), layoutId: id, id: riser.id, type: "riser", floorId: floor.id, title: adapter.wifiName, subtitle: adapter.wifiSubtitle, color: adapter.color, riser, w: NODE_W, h: NODE_H };
+        addNode(node);
+        if (!riserNodes.has(riser.id)) riserNodes.set(riser.id, new Map());
+        riserNodes.get(riser.id).set(floor.id, node);
+      }
+    }
   }
-  const selectedPath = selected ? new Set(selectedRunIds) : null;
-  const edgesMarkup = edges.map((edge) => {
-    const x1 = edge.from.x + edge.from.w; const y1 = edge.from.y + edge.from.h / 2;
-    const x2 = edge.to.x; const y2 = edge.to.y + edge.to.h / 2;
-    const bend = (x1 + x2) / 2;
-    const active = !selected || (edge.apId && selectedPath.has(edge.apId)) || (selected.type === "rack" && selected.id === edge.rackId) || (selectedPath && [...selectedPath].some((apId) => runByAp.get(apId)?.rackId === edge.rackId));
-    if (filter.branchOnly && !active) return "";
-    const cableEdge = edge.apId ? `data-wifi-cable-id="${esc(edge.apId)}"` : "";
-    return `<path data-wifi-edge-id="${esc(edge.id)}" ${cableEdge} d="M ${x1} ${y1} H ${bend} V ${y2} H ${x2}" fill="none" stroke="${edge.color}" stroke-width="${active ? 3 : 1.5}"${edge.vertical ? ' stroke-dasharray="8 5"' : ""} opacity="${active ? 1 : .16}" stroke-linecap="round" stroke-linejoin="round"/>`;
-  }).join("");
-  const shownNodes = filter.branchOnly && selected ? nodes.filter((node) => !nodeMarkupIsDim(node)) : nodes;
-  function nodeMarkupIsDim(node) {
-    return selected && !((selected.type === node.type && selected.id === node.id) || (node.run && selectedPath?.has(node.run.apId)) || (["switch", "patchPanel", "rack"].includes(node.type) && selectedPath && [...selectedPath].some((apId) => runByAp.get(apId)?.rackId === node.id)) || (node.type === "riser" && selectedPath && [...selectedPath].some((apId) => runByAp.get(apId)?.riserId === node.id)));
+  if (showApNodes) {
+    for (const ap of aps) {
+      if (!visibleFloor(ap.floorId) || hidden.has(key("ap", ap.id))) continue;
+      const run = runByAp.get(ap.id);
+      if ((type === "cable" || filter.branchOnly || constrainedRuns) && !runVisible.some((item) => item.apId === ap.id)) continue;
+      const adapter = nodeAdapter("ap", `ap:${ap.id}`, ap.floorId, ap.name || "Access point", run ? `${Number(run.portPowerW || 0)} W PoE` : "Not routed", "#0e7490");
+      adapters.push(adapter);
+      addNode({ key: key("ap", ap.id), layoutId: adapter.id, id: ap.id, type: "ap", floorId: ap.floorId, title: adapter.wifiName, subtitle: adapter.wifiSubtitle, color: adapter.color, ap, run, w: NODE_W, h: NODE_H });
+    }
   }
-  const nodeMarkup = shownNodes.map((node) => {
-    const [w, h] = dims[node.type];
-    const k = node.key;
-    const active = !selected || (selected.type === node.type && selected.id === node.id) || (node.run && selectedPath?.has(node.run.apId)) || (["switch", "patchPanel", "rack"].includes(node.type) && selectedPath && [...selectedPath].some((apId) => runByAp.get(apId)?.rackId === node.id)) || (node.type === "riser" && selectedPath && [...selectedPath].some((apId) => runByAp.get(apId)?.riserId === node.id));
-    const selectedStroke = selected?.type === node.type && selected.id === node.id;
-    const opacity = active ? 1 : .2;
-    const color = node.color;
-    const fill = node.type === "rack" ? "#172c3a" : node.type === "switch" ? "#e8f2ef" : node.type === "patchPanel" ? "#f0edfa" : "#fff";
-    const titleColor = node.type === "rack" ? "#fff" : "#1e293b";
-    const subColor = node.type === "rack" ? "#dbe7ed" : color;
-    const floorX = node.x; const floorY = node.y;
-    const icon = ({ rack: "R", switch: "SW", patchPanel: "PP", riser: "↑", cable: "C", ap: "AP" })[node.type];
-    const badge = node.type === "riser" ? `<path d="M ${floorX + 15} ${floorY} l 15 15 -15 15 -15 -15 Z" fill="#7c3aed" stroke="#fff" stroke-width="2"/>` : `<rect x="${floorX}" y="${floorY}" width="${w}" height="${h}" rx="7" fill="${fill}" stroke="${selectedStroke ? "#0d7662" : color}" stroke-width="${selectedStroke ? 3.5 : 2}"/><path d="M ${floorX + 6} ${floorY + 1} V ${floorY + h - 1}" stroke="${color}" stroke-width="6" stroke-linecap="round"/><rect x="${floorX + 13}" y="${floorY + 10}" width="22" height="22" rx="4" fill="#334155"/><text x="${floorX + 24}" y="${floorY + 24}" text-anchor="middle" font-size="${icon.length > 1 ? 7 : 9}" font-weight="700" fill="#fff" pointer-events="none">${icon}</text>`;
-    const textX = node.type === "riser" ? floorX + 15 : floorX + 42;
-    const textY = node.type === "riser" ? floorY + 48 : floorY + 17;
-    return `<g data-wifi-node-key="${esc(k)}" data-wifi-type="${esc(node.type)}" data-wifi-id="${esc(node.id)}" data-wifi-floor-id="${esc(node.floorId)}" data-x="${floorX}" data-y="${floorY}" role="button" tabindex="0" aria-label="${label(node.type)} ${label(node.title)}" opacity="${opacity}" style="cursor:grab"><title>${label(node.title)} · ${label(node.subtitle)}</title>${badge}<text x="${textX}" y="${textY}" font-size="10.5" font-weight="700" fill="${titleColor}" pointer-events="none">${label(node.title)}</text><text x="${textX}" y="${textY + 15}" font-size="9" fill="${subColor}" pointer-events="none">${label(node.subtitle)}</text></g>`;
+  const layoutById = new Map(adapters.map((item) => [item.id, item]));
+  const synthetic = [];
+  const syntheticKeys = new Set();
+  const addLayoutEdge = (from, to, port) => {
+    if (!layoutById.has(from) || !layoutById.has(to)) return;
+    const pair = `${from}>${to}`;
+    if (syntheticKeys.has(pair)) return;
+    syntheticKeys.add(pair);
+    synthetic.push({ id: `layout-${synthetic.length}`, from, to, port: String(port ?? synthetic.length), lengthM: 0 });
+  };
+  for (const run of runVisible) {
+    const rack = rackById.get(run.rackId);
+    const ap = aps.find((item) => item.id === run.apId);
+    if (!rack || !ap || !visibleRackIds.has(rack.id) || !nodes.some((n) => n.type === "ap" && n.id === ap.id)) continue;
+    if (rack.floorId === ap.floorId) {
+      addLayoutEdge(`rack:${rack.id}`, `ap:${ap.id}`, ap.name || ap.id);
+      continue;
+    }
+    const riser = riserById.get(run.riserId);
+    const rackRiser = riserNodes.get(riser?.id)?.get(rack.floorId);
+    const apRiser = riserNodes.get(riser?.id)?.get(ap.floorId);
+    if (!riser || !rackRiser || !apRiser) continue;
+    addLayoutEdge(`rack:${rack.id}`, rackRiser.layoutId, ap.name || ap.id);
+    addLayoutEdge(rackRiser.layoutId, apRiser.layoutId, ap.name || ap.id);
+    addLayoutEdge(apRiser.layoutId, `ap:${ap.id}`, ap.name || ap.id);
+  }
+  const layoutPositions = {};
+  for (const adapter of adapters) {
+    const place = adapter.wifiPosition;
+    if (place) layoutPositions[adapter.id] = place;
+  }
+  const layoutPlan = { floors, sources: adapters, cellular: { cables: synthetic }, designPlan: { version: 2, pos: layoutPositions } };
+  const arranged = designPlanLayout(layoutPlan, new Set(adapters.map((item) => item.id)), new Set(synthetic.map((item) => item.id)));
+  const positionsByLayout = arranged.pos;
+  for (const node of nodes) {
+    const p = positionsByLayout.get(node.layoutId);
+    if (p) { node.x = p.x; node.y = p.y; }
+  }
+  const bandMap = new Map(arranged.bands.map((band) => [band.floor.id, band]));
+  let width = Math.max(LABEL_W + 24 + 210 + 40, ...nodes.map((node) => (node.x || 0) + node.w + 100));
+  const edges = [];
+  const cableRuns = runVisible.filter((run) => {
+    const ap = aps.find((item) => item.id === run.apId);
+    return ap && visibleFloor(ap.floorId) && nodes.some((n) => n.type === "ap" && n.id === ap.id);
+  });
+  const runByRack = new Map();
+  const runByRiserFloor = new Map();
+  for (const run of cableRuns) {
+    const rack = rackById.get(run.rackId);
+    const ap = aps.find((item) => item.id === run.apId);
+    if (!rack || !ap || !nodes.some((n) => n.type === "rack" && n.id === rack.id)) continue;
+    if (rack.floorId === ap.floorId) {
+      edges.push({ id: `cable:${run.apId}`, apId: run.apId, from: `rack:${rack.id}`, to: `ap:${ap.id}`, segment: "same-floor", crossFloor: false, run, color: statusColor(run.check) });
+      continue;
+    }
+    const riser = riserById.get(run.riserId);
+    const a = riserNodes.get(riser?.id)?.get(rack.floorId);
+    const b = riserNodes.get(riser?.id)?.get(ap.floorId);
+    if (!riser || !a || !b) continue; // never draw a cross-floor cable that skips its riser
+    const rackKey = `rack-riser:${rack.id}:${riser.id}:${rack.floorId}`;
+    if (!runByRack.has(rackKey)) runByRack.set(rackKey, []);
+    runByRack.get(rackKey).push(run);
+    const riserKey = `riser-span:${riser.id}:${rack.floorId}:${ap.floorId}`;
+    if (!runByRiserFloor.has(riserKey)) runByRiserFloor.set(riserKey, []);
+    runByRiserFloor.get(riserKey).push(run);
+    edges.push({ id: `riser-ap:${run.apId}`, apId: run.apId, from: `riser:${riser.id}@${ap.floorId}`, to: `ap:${ap.id}`, segment: "riser-to-ap", crossFloor: false, run, color: statusColor(run.check) });
+  }
+  for (const [groupKey, groupRuns] of runByRack) {
+    const [, rackId, riserId, floorId] = groupKey.split(":");
+    for (const run of groupRuns) edges.push({ id: `rack-riser:${run.apId}`, apId: run.apId, from: `rack:${rackId}`, to: `riser:${riserId}@${floorId}`, segment: "rack-to-riser", crossFloor: false, run, color: statusColor(run.check) });
+  }
+  for (const [groupKey, groupRuns] of runByRiserFloor) {
+    const [, riserId, fromFloor, toFloor] = groupKey.split(":");
+    for (const run of groupRuns) edges.push({ id: `riser-span:${run.apId}`, apId: run.apId, from: `riser:${riserId}@${fromFloor}`, to: `riser:${riserId}@${toFloor}`, segment: "between-floors", crossFloor: true, vertical: true, run, color: statusColor(run.check) });
+  }
+  const wireNodes = new Map(nodes.map((node) => [node.layoutId, node]));
+  const wirePositions = new Map(nodes.map((node) => [node.layoutId, { x: node.x, y: node.y }]));
+  const wireItems = new Map(nodes.map((node) => [node.layoutId, { id: node.layoutId, floorId: node.floorId }]));
+  const incomingCount = new Map();
+  for (const edge of edges) incomingCount.set(edge.to, (incomingCount.get(edge.to) || 0) + 1);
+  const incomingIndex = new Map();
+  const laneEdges = edges.map((edge) => {
+    const inputIndex = incomingIndex.get(edge.to) || 0;
+    incomingIndex.set(edge.to, inputIndex + 1);
+    return { id: edge.id, from: edge.from, to: edge.to, inputIndex, inputCount: incomingCount.get(edge.to) };
+  });
+  const lanes = schematicWireLanes(laneEdges, wirePositions, wireItems);
+  for (const edge of laneEdges) Object.assign(lanes.get(edge.id) || {}, { inputIndex: edge.inputIndex, inputCount: edge.inputCount });
+  const edgeMarkup = edges.map((edge) => {
+    const from = wireNodes.get(edge.from), to = wireNodes.get(edge.to);
+    if (!from || !to) return "";
+    const lane = lanes.get(edge.id) || { outputIndex: 0, outputCount: 1 };
+    const path = edge.vertical ? shaftPath(from, to, lane) : edgePath(from, to, lane, from.h || nodeHeight(layoutById.get(from.layoutId)));
+    if (!path) return "";
+    edge.path = path.d;
+    edge.pathRight = path.right;
+    edge.label = edge.segment === "same-floor" || edge.segment === "riser-to-ap" ? `${Number(edge.run.permanentLinkM || 0).toFixed(1)} m` : "";
+    const isActive = activeRun(edge.run);
+    const dim = selected && !isActive;
+    const stroke = isActive ? 3 : 1.8;
+    const dash = edge.crossFloor ? ' stroke-dasharray="7 4"' : "";
+    const labelX = path.label?.x ?? (from.x + NODE_W + to.x) / 2;
+    const labelY = path.label?.y ?? (from.y + NODE_H / 2 + to.y + NODE_H / 2) / 2 - 4;
+    const text = edge.label ? `<text x="${labelX}" y="${labelY}" class="das-edge-len" text-anchor="middle">${esc(edge.label)}</text>` : "";
+    return `<g data-wifi-cable-id="${esc(edge.apId)}" data-wifi-edge-id="${esc(edge.id)}" role="button" tabindex="0" aria-label="Cable ${esc(edge.run.apName || edge.apId)} ${esc(edge.label || "between floors")}" opacity="${dim ? 0.18 : 1}"><title>${esc(edge.run.apName || edge.apId)} · ${esc(edge.run.cableName || "Ethernet cable")} · ${Number(edge.run.permanentLinkM || 0).toFixed(1)} m · ${esc(edge.run.check || "unrouted")}</title><path d="${path.d}" fill="none" stroke="transparent" stroke-width="12"/><path d="${path.d}" fill="none" stroke="#fff" stroke-width="${stroke + 3}"${dash}/><path d="${path.d}" fill="none" stroke="${edge.color}" stroke-width="${stroke}"${dash} stroke-linecap="round" stroke-linejoin="round" pointer-events="none"/>${text}</g>`;
   }).join("");
-  const visibleRuns = runs.filter(visibleRun);
-  const height = Math.max(header + 40, [...floorMap.values()].reduce((max, info) => Math.max(max, info.y + info.height + 10), 0));
-  const vbW = width / Math.max(.4, zoom); const vbH = height / Math.max(.4, zoom);
+  width = Math.max(width, ...edges.map((edge) => (edge.pathRight || 0) + 32));
+  const selectedVisibleRunIds = new Set(cableRuns.filter(activeRun).map((run) => run.apId));
+  const nodeMarkup = nodes.map((node) => {
+    const selectedNode = selected?.type === node.type && selected.id === node.id;
+    const onSelectedPath = [...selectedRunIds].some((apId) => {
+      const run = runByAp.get(apId);
+      return node.type === "rack" ? run?.rackId === node.id : node.type === "riser" ? run?.riserId === node.id : false;
+    });
+    const active = !selected || selectedNode || (node.run && selectedVisibleRunIds.has(node.run.apId)) || onSelectedPath || (node.type === "rack" && selectedRackId === node.id && selectedVisibleRunIds.size > 0);
+    const lines = node.type === "rack" ? node.detailLines : [];
+    const h = node.h;
+    const icon = node.type === "rack" ? "R" : node.type === "riser" ? "↑" : "AP";
+    const iconWidth = icon.length > 1 ? 22 : 20;
+    const iconFont = icon.length > 1 ? 7.5 : 10;
+    const lineY = NODE_H;
+    const titleX = 40;
+    const typeLabel = node.type === "rack" ? "rack" : node.type === "riser" ? "riser" : "ap";
+    const subtitle = node.subtitle || "";
+    const textLines = lines.map((line, index) => `<text x="12" y="${NODE_H + 2 + (index + 1) * 13 - 3}" class="das-node-ru"><title>${esc(line)}</title>${esc(line.length > 22 ? `${line.slice(0, 21)}…` : line)}</text>`).join("");
+    const divider = lines.length ? `<line x1="10" x2="${NODE_W - 6}" y1="${lineY}" y2="${lineY}" class="das-node-ru-rule"/>` : "";
+    const dash = node.type === "riser" ? ' stroke-dasharray="4 3"' : "";
+    return `<g data-wifi-node-key="${esc(node.key)}" data-wifi-type="${typeLabel}" data-wifi-id="${esc(node.id)}" data-wifi-floor-id="${esc(node.floorId)}" data-x="${node.x}" data-y="${node.y}" role="button" tabindex="0" aria-label="${esc(typeLabel)} ${esc(node.title)}" opacity="${active ? 1 : 0.25}" style="cursor:grab"><title>${esc(node.title)} · ${esc(subtitle)}</title><rect class="das-node-box" x="${node.x}" y="${node.y}" width="${NODE_W}" height="${h}" rx="7" fill="#fff" stroke="${selectedNode ? "#ea580c" : node.color}" stroke-width="${selectedNode ? 2.5 : 1.4}"${dash}/><rect x="${node.x}" y="${node.y}" width="6" height="${h}" rx="3" fill="${node.color}"/><rect x="${node.x + 10}" y="${node.y + 12}" width="${iconWidth}" height="20" rx="4" fill="${node.type === "riser" ? "#57534e" : "#334155"}"/><text x="${node.x + 10 + iconWidth / 2}" y="${node.y + 25.5}" text-anchor="middle" font-size="${iconFont}" font-weight="700" fill="#fff" pointer-events="none">${esc(icon)}</text><text x="${node.x + titleX}" y="${node.y + 18}" class="das-node-name" pointer-events="none">${esc(String(node.title).slice(0, 15))}</text><text x="${node.x + titleX}" y="${node.y + 34}" class="das-node-sub" pointer-events="none">${esc(String(subtitle).slice(0, 16))}</text>${divider}${textLines}</g>`;
+  }).join("");
+  const height = Math.max(120, arranged.height + 10);
+  const vbW = width / Math.max(.4, zoom), vbH = height / Math.max(.4, zoom);
   const vbX = Math.max(0, Math.min(width - vbW, (width - vbW) / 2 + (pan.x || 0)));
   const vbY = Math.max(0, Math.min(height - vbH, (height - vbH) / 2 + (pan.y || 0)));
-  const out = [`<svg xmlns="http://www.w3.org/2000/svg" viewBox="${vbX} ${vbY} ${vbW} ${vbH}" width="${width}" height="${height}" font-family="Arial, Helvetica, sans-serif">`, `<rect width="${width}" height="${height}" fill="#fff"/>`];
-  for (const info of floorMap.values()) {
-    if (!visibleFloor(info.floor.id)) continue;
-    out.push(`<rect x="0" y="${info.y}" width="${width}" height="${info.height}" fill="#${floors.indexOf(info.floor) % 2 ? "f7faf9" : "ffffff"}" data-band="${esc(info.floor.id)}"/>`);
-    out.push(`<rect x="165" y="${info.y}" width="${width - 165}" height="${info.height}" fill="none" stroke="#dce7e2"/>`);
-    out.push(`<text x="14" y="${info.y + 28}" font-size="15" font-weight="700" fill="#24443b">${label(info.floor.name || info.floor.id)}</text><text x="14" y="${info.y + 47}" font-size="11" fill="#71877f">${(+info.floor.elevation || 0).toFixed(1)} m</text>`);
+  const out = [`<svg xmlns="http://www.w3.org/2000/svg" viewBox="${vbX} ${vbY} ${vbW} ${vbH}" width="${width}" height="${height}" font-family="Inter, Arial, Helvetica, sans-serif">`, `<rect width="${width}" height="${height}" fill="#fff"/>`];
+  for (const band of arranged.bands) {
+    if (!visibleFloor(band.floor.id)) continue;
+    const fill = arranged.bands.indexOf(band) % 2 ? "#f7faf9" : "#ffffff";
+    out.push(`<rect x="0" y="${band.y}" width="${width}" height="${band.h}" fill="${fill}" data-band="${esc(band.floor.id)}"/><line x1="0" y1="${band.y + band.h}" x2="${width}" y2="${band.y + band.h}" stroke="#dce7e2"/><text x="14" y="${band.y + 26}" class="das-band-name">${esc(band.floor.name || band.floor.id)}</text><text x="14" y="${band.y + 44}" class="das-band-sub">${(+band.floor.elevation || 0).toFixed(1)} m</text><line x1="${LABEL_W}" y1="${band.y}" x2="${LABEL_W}" y2="${band.y + band.h}" stroke="#e6eeeb"/>`);
   }
-  out.push(`<line x1="165" y1="0" x2="165" y2="${height}" stroke="#dce7e2"/>`);
-  out.push(edgesMarkup, nodeMarkup, "</svg>");
-  return { svg: out.join("\n"), width, height, floors: floorMap.size, nodes, edges, bands: [...floorMap.values()].map(({ floor, y, height }) => ({ floorId: floor.id, y, height })) };
+  out.push(edgeMarkup, nodeMarkup, "</svg>");
+  return { svg: out.join("\n"), width, height, floors: arranged.bands.length, nodes, edges, bands: arranged.bands.map(({ floor, y, h }) => ({ floorId: floor.id, y, height: h })) };
 }

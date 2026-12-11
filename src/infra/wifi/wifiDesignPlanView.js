@@ -6,11 +6,19 @@ const knownWifiKey = (plan, key) => {
   const source = (plan.sources || []).find((item) => item.id === id && item.kind === "wifi");
   const parentId = ["switch", "patchPanel"].includes(type) ? id.split("~", 1)[0] : id;
   const rack = (plan.cabling?.racks || []).find((item) => item.id === parentId);
-  const riser = (plan.cabling?.risers || []).find((item) => item.id === id);
+  const [riserId, positionFloorId] = type === "riser" && id.includes("@") ? [id.slice(0, id.lastIndexOf("@")), id.slice(id.lastIndexOf("@") + 1)] : [id, null];
+  const riser = (plan.cabling?.risers || []).find((item) => item.id === riserId);
   const floorIds = new Set((plan.floors || []).map((floor) => floor.id));
   if (type === "ap" || type === "cable") return source?.floorId && floorIds.has(source.floorId) ? { type, floorId: source.floorId } : null;
   if (["rack", "switch", "patchPanel"].includes(type)) return rack && floorIds.has(rack.floorId) ? { type, floorId: rack.floorId } : null;
-  if (type === "riser") return riser ? { type, floorId: null } : null;
+  if (type === "riser") {
+    if (!riser) return null;
+    if (positionFloorId) {
+      const floor = floorIds.has(positionFloorId) && (!riser.floorIds?.length || riser.floorIds.includes(positionFloorId));
+      return floor ? { type, floorId: positionFloorId } : null;
+    }
+    return { type, floorId: null };
+  }
   return null;
 };
 

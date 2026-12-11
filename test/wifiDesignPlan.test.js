@@ -11,6 +11,18 @@ const planFixture = () => ({
   cabling: { racks: [{ id: "rack1", name: "IDF", floorId: "f1" }], risers: [{ id: "rise1", name: "Riser A", floorIds: ["f1", "f2"] }] },
 });
 const designFixture = { runs: [{ apId: "ap1", apName: "AP-1", floorId: "f2", rackId: "rack1", riserId: "rise1", cableName: "Cat6", permanentLinkM: 62, check: "near limit", portPowerW: 17 }], racks: [{ rackId: "rack1", switches: 1, patchPanels: 1, apCount: 1, poeAllocatedW: 17 }], riserUse: [{ id: "rise1", cables: 1 }] };
+const axisSegments = (path) => {
+  const commands = [...path.matchAll(/[MHV](-?\d+(?:\.\d+)?),?(-?\d+(?:\.\d+)?)?/g)];
+  let x = 0, y = 0;
+  return commands.flatMap((match) => {
+    const command = match[0][0], a = Number(match[1]), b = match[2] == null ? null : Number(match[2]);
+    const nx = command === "M" || command === "H" ? a : x;
+    const ny = command === "M" ? b : command === "V" ? a : y;
+    const segment = command === "M" ? [] : [{ x1: x, y1: y, x2: nx, y2: ny }];
+    x = nx; y = ny;
+    return segment;
+  });
+};
 
 test("wifi design places stay presentation-only and floor-relative through save migration", () => {
   const base = planFixture();
@@ -41,17 +53,33 @@ test("duplicating a floor remaps AP positions and visibility to the copied AP id
   assert.ok(copied.wifiDesignPlan.hiddenCables.includes("cable:new-1"));
 });
 
-test("all-floor Wi-Fi diagram has top-first bands, selectable path nodes, cable lanes, and dynamic height", () => {
+test("all-floor Wi-Fi diagram uses cellular boxes and routes every cable through risers", () => {
   const plan = planFixture();
   const moreAps = Array.from({ length: 5 }, (_, i) => ({ id: `ap${i + 2}`, kind: "wifi", floorId: "f2", name: `AP-${i + 2}` }));
   const manyRuns = [...designFixture.runs, ...moreAps.map((ap) => ({ ...designFixture.runs[0], apId: ap.id, apName: ap.name }))];
   const diagram = buildWifiBuildingSvg({ plan: { ...plan, sources: [...plan.sources, ...moreAps] }, design: { ...designFixture, runs: manyRuns }, racks: plan.cabling.racks, risers: plan.cabling.risers });
   assert.deepEqual(diagram.bands.map((band) => band.floorId), ["f2", "f1"]);
-  for (const type of ["ap", "cable", "riser", "patchPanel", "switch", "rack"]) assert.ok(diagram.nodes.some((node) => node.type === type), `has ${type}`);
-  assert.ok(diagram.edges.some((edge) => edge.id === "riser-rack:ap1"));
-  const cableLanes = diagram.nodes.filter((node) => node.type === "cable").map((node) => node.y);
-  assert.equal(new Set(cableLanes).size, cableLanes.length);
-  for (const band of diagram.bands) assert.ok(band.height >= 52 + 5 * 58 || band.floorId === "f1");
+  for (const type of ["ap", "riser", "rack"]) assert.ok(diagram.nodes.some((node) => node.type === type), `has ${type}`);
+  assert.ok(diagram.nodes.every((node) => ["ap", "riser", "rack"].includes(node.type)));
+  const rack = diagram.nodes.find((node) => node.type === "rack");
+  assert.deepEqual(rack.detailLines, ["Switches: 1", "Patch panels: 1"]);
+  const apPath = diagram.edges.filter((edge) => edge.apId === "ap1");
+  assert.deepEqual(apPath.map((edge) => edge.segment).sort(), ["between-floors", "rack-to-riser", "riser-to-ap"].sort());
+  assert.ok(!apPath.some((edge) => edge.from === "rack:rack1" && edge.to === "ap:ap1"), "cross-floor path never skips the riser");
+  assert.ok(apPath.some((edge) => edge.label === "62.0 m"));
+  assert.ok(apPath.find((edge) => edge.segment === "between-floors").crossFloor);
+  const linePaths = diagram.edges.map((edge) => edge.path);
+  assert.equal(new Set(linePaths).size, linePaths.length, "each cable segment gets a separate line path");
+  for (let i = 0; i < diagram.edges.length; i++) for (let j = i + 1; j < diagram.edges.length; j++) {
+    if (diagram.edges[i].apId === diagram.edges[j].apId) continue;
+    for (const a of axisSegments(diagram.edges[i].path)) for (const b of axisSegments(diagram.edges[j].path)) {
+      const horizontal = a.y1 === a.y2 && b.y1 === b.y2 && a.y1 === b.y1;
+      const vertical = a.x1 === a.x2 && b.x1 === b.x2 && a.x1 === b.x1;
+      if (horizontal) assert.ok(Math.min(Math.max(a.x1, a.x2), Math.max(b.x1, b.x2)) <= Math.max(Math.min(a.x1, a.x2), Math.min(b.x1, b.x2)), "different cables do not share horizontal lanes");
+      if (vertical) assert.ok(Math.min(Math.max(a.y1, a.y2), Math.max(b.y1, b.y2)) <= Math.max(Math.min(a.y1, a.y2), Math.min(b.y1, b.y2)), "different cables do not share vertical lanes");
+    }
+  }
+  for (const band of diagram.bands) assert.ok(band.height >= 112);
   for (const band of diagram.bands) {
     const nodes = diagram.nodes.filter((node) => node.floorId === band.floorId);
     for (let i = 0; i < nodes.length; i++) for (let j = i + 1; j < nodes.length; j++) {
@@ -60,6 +88,29 @@ test("all-floor Wi-Fi diagram has top-first bands, selectable path nodes, cable 
       assert.equal(overlap, false, `${a.key} overlaps ${b.key}`);
     }
   }
+});
+
+test("legacy cable and riser positions remain safe; new riser positions can be floor-scoped", () => {
+  const plan = { ...planFixture(), wifiDesignPlan: { version: 1, pos: {
+    "ap:ap1": { floorId: "f2", x: 970, dy: 75 },
+    "cable:ap1": { floorId: "f2", x: 780, dy: 75 },
+    "riser:rise1": { floorId: "f1", x: 400, dy: 64 },
+  }, hidden: [], hiddenCables: ["cable:ap1"] } };
+  const loaded = cleanWifiDesignPlan(plan).wifiDesignPlan;
+  assert.deepEqual(loaded.pos["cable:ap1"], { floorId: "f2", x: 780, dy: 75 });
+  assert.deepEqual(loaded.pos["riser:rise1"], { floorId: "f1", x: 400, dy: 64 });
+  const moved = withWifiDesignPosition(plan, "riser:rise1@f2", { floorId: "f2", x: 520, dy: 88 });
+  assert.deepEqual(cleanWifiDesignPlan(moved).wifiDesignPlan.pos["riser:rise1@f2"], { floorId: "f2", x: 520, dy: 88 });
+});
+
+test("missing cross-floor riser data never falls back to a direct rack-to-AP cable", () => {
+  const plan = planFixture();
+  const run = { ...designFixture.runs[0], riserId: null };
+  const diagram = buildWifiBuildingSvg({ plan, design: { ...designFixture, runs: [run] }, racks: plan.cabling.racks, risers: plan.cabling.risers });
+  assert.equal(diagram.edges.length, 0);
+  assert.ok(diagram.nodes.some((node) => node.type === "rack"));
+  assert.ok(diagram.nodes.some((node) => node.type === "ap"));
+  assert.doesNotMatch(diagram.svg, /data-wifi-type="cable"/);
 });
 
 test("all-floor Wi-Fi diagram keeps an empty band for every floor before equipment is added", () => {
