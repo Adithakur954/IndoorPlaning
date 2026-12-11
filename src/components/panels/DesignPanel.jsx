@@ -36,6 +36,7 @@ import { num } from "../../utils/number.js";
 import { ownThickness, wallThicknessOf } from "../../utils/wallSolids.js";
 import { distanceAlongWall, mergeableWalls, roomOutlineFromWalls } from "../../utils/wallRoom.js";
 import { applyGeometryFixes } from "../../utils/buildingValidation.js";
+import { wifiRiserCableCount, wifiRiserServedFloors } from "../../infra/wifi/floorPlanOverlay.js";
 
 export default function DesignPanel({
   wifiBand,
@@ -68,6 +69,8 @@ export default function DesignPanel({
   showDasCableLengths = false,
   showMeasurements = false,
   cableDesign = null,
+  wifiCablingVisible = false,
+  wifiCablingMessage = "",
   selected,
   setSelected,
   place,
@@ -424,6 +427,9 @@ export default function DesignPanel({
                 showMeasurements,
                 cables: cableDesign,
                 racks: plan.cabling?.racks,
+                risers: plan.cabling?.risers || [],
+                wifiCablingVisible,
+                wifiCablingMessage,
                 selected,
                 onSelect: setSelected,
                 onPlace: place,
@@ -486,6 +492,9 @@ export default function DesignPanel({
                 showMeasurements,
                 cables: cableDesign,
                 racks: plan.cabling?.racks,
+                risers: plan.cabling?.risers || [],
+                wifiCablingVisible,
+                wifiCablingMessage,
                 selected,
                 onSelect: setSelected,
                 onPlace: place,
@@ -535,6 +544,8 @@ export default function DesignPanel({
                     ? "Prediction"
                   : panelMode === "optimize"
                     ? "Optimise AP placement"
+                    : selected?.type === "wifiRiser"
+                      ? "Wi-Fi riser properties"
                     : obj && selected.type === "dascable"
                       ? "Cable properties"
                     : obj && obj.kind === "das"
@@ -616,6 +627,12 @@ export default function DesignPanel({
                 setTool={setTool}
                 floorId={floorId}
               />
+            ) : selected?.type === "wifiRiser" && obj ? (
+              <div className="inspector-fields">
+                <strong>{obj.name || "Wi-Fi riser"}</strong>
+                <p>Floors served: {wifiRiserServedFloors(obj, plan.floors).map((item) => item.name || item.id).join(", ") || "None"}</p>
+                <p>Cables routed through this riser: {wifiRiserCableCount(obj, cableDesign)}</p>
+              </div>
             ) : obj ? (
               <>
                 {selected.type === "source" && obj.kind === "cellular" && (

@@ -62,6 +62,7 @@ import DataPanel from "../components/panels/DataPanel.jsx";
 import AlignmentPanel from "../components/panels/AlignmentPanel.jsx";
 import CablingPanel from "../components/panels/CablingPanel.jsx";
 import useCableOverlay from "../hooks/useCableOverlay.js";
+import { resolveWifiCablingVisible, wifiRiserCableCount, wifiRiserServedFloors } from "../infra/wifi/floorPlanOverlay.js";
 import CapacityPanel from "../components/panels/CapacityPanel.jsx";
 import { useRayTracedPrediction } from "../hooks/useRayTracedPrediction.js";
 import { useApOptimization } from "../hooks/useApOptimization.js";
@@ -307,9 +308,10 @@ export default function PlannerPage() {
     [showAntennaPortPower, setShowAntennaPortPower] = useState(true),
     [showDasCableLengths, setShowDasCableLengths] = useState(false),
     [showMeasurements, setShowMeasurements] = useState(false),
-    [showCables, setShowCables] = useState(false),
+    [showCablesChoice, setShowCablesChoice] = useState(null),
     [message, setMessage] = useState(""),
     [busy, setBusy] = useState(false);
+  const showCables = resolveWifiCablingVisible(showCablesChoice, workspace, plan.cabling?.racks || []);
   useEffect(() => {
     setTauriWindowTitle(projectName.trim() || "Indoor Planner");
   }, [projectName]);
@@ -864,6 +866,8 @@ export default function PlannerPage() {
                 ? plan.sources.find((x) => x.id === selected.id)
                 : selected?.type === "dascable"
                   ? (plan.cellular?.cables || []).find((x) => x.id === selected.id)
+                : selected?.type === "wifiRiser"
+                  ? (plan.cabling?.risers || []).find((x) => x.id === selected.id)
                 : selected?.type === "boundary"
                   ? (plan.boundaries || []).find((x) => x.id === selected.id)
                   : selected?.type === "dimension"
@@ -3023,6 +3027,13 @@ export default function PlannerPage() {
   ]);
   const wifiCablingState = useCableOverlay(plan, workspace === "wifi" && tab === "design" && (showCables || showPlan));
   const cableDesign = wifiCablingState.design;
+  const wifiCablingMessage = workspace === "wifi"
+    ? !plan.cabling?.racks?.length
+      ? "Add a Wi-Fi rack to show cable routes and risers."
+      : wifiCablingState.error
+        ? `Wi-Fi cable drawing unavailable: ${wifiCablingState.error}`
+        : ""
+    : "";
   useEffect(() => {
     if (tool !== "dascable") draftCable({ type: "cancel" });
   }, [tool]);
@@ -3209,6 +3220,8 @@ export default function PlannerPage() {
     showDasCableLengths,
     showMeasurements,
     cableDesign,
+    wifiCablingVisible: workspace === "wifi" && showCables,
+    wifiCablingMessage,
     selected,
     setSelected: selectEntity,
     panelMode,
@@ -3521,8 +3534,8 @@ export default function PlannerPage() {
                     id: "cables",
                     label: "Cables (Wi-Fi cabling)",
                     checked: showCables,
-                    onChange: setShowCables,
-                    defaultOn: false,
+                    onChange: setShowCablesChoice,
+                    defaultOn: Boolean(plan.cabling?.racks?.length),
                   },
                 ].filter(Boolean)}
               heatmapOpacity={heatmapOpacity}

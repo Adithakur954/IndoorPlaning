@@ -22,6 +22,7 @@ import PredictionTooltip from "./PredictionTooltip.jsx";
 import { Heatmap2D } from "./SmoothHeatmap.jsx";
 import { layoutLabels } from "../../utils/labelLayout.js";
 import { floorImageTiles } from "../../utils/floorRegistration.js";
+import { wifiFloorCableTransitions, wifiRiserCableCount, wifiRiserServedFloors } from "../../infra/wifi/floorPlanOverlay.js";
 import {
   getFloorLogs,
   getLogGridCells,
@@ -269,6 +270,9 @@ export default function Plan2D({
   showMeasurements = false,
   cables = null,
   racks = null,
+  risers = [],
+  wifiCablingVisible = false,
+  wifiCablingMessage = "",
   selected,
   onSelect,
   onPlace,
@@ -1369,6 +1373,7 @@ export default function Plan2D({
   };
   return (
     <div className="plan2d" ref={root}>
+      {wifiCablingMessage && <div className={`map-status${plan.cabling?.racks?.length ? " error" : ""}`} role="status">{wifiCablingMessage}</div>}
       {shown("compass") && <PlanCompass alignment={plan.alignment} />}
       {(poly.length > 0 || wallStart || tool === "rectangle" || splitTarget) && (
         <div className="plan-canvas-actions">
@@ -2264,6 +2269,34 @@ export default function Plan2D({
                 <text x={r.x} y={r.z + 0.14} textAnchor="middle" fontSize=".4" fontWeight="700" fill="#1d4ed8">R</text>
               </g>
             ))}
+          </g>
+        )}
+        {wifiCablingVisible && (
+          <g className="wifi-floor-risers">
+            {(risers || []).filter((riser) => wifiRiserServedFloors(riser, plan.floors).some((floor) => floor.id === floorId)).map((riser) => {
+              const count = wifiRiserCableCount(riser, cables);
+              const active = selected?.type === "wifiRiser" && selected.id === riser.id;
+              const name = riser.name || "Wi-Fi riser";
+              return (
+                <g key={`wifi-riser-${riser.id}`} role="button" tabIndex="0" aria-label={`${name}, ${count} cables`}
+                  style={{ cursor: "pointer" }} onPointerDown={(event) => {
+                    if (event.button !== 0) return;
+                    event.stopPropagation();
+                    onSelect?.({ type: "wifiRiser", id: riser.id });
+                  }} onKeyDown={(event) => {
+                    if (event.key === "Enter" || event.key === " ") { event.preventDefault(); onSelect?.({ type: "wifiRiser", id: riser.id }); }
+                  }}>
+                  <title>{`${name} · ${wifiRiserServedFloors(riser, plan.floors).map((floor) => floor.name || floor.id).join(", ")} · ${count} cables`}</title>
+                  <polygon points={`${riser.x},${riser.z - .42} ${riser.x + .42},${riser.z} ${riser.x},${riser.z + .42} ${riser.x - .42},${riser.z}`} fill="#ecfeff" stroke={active ? "#ea580c" : "#0f766e"} strokeWidth={active ? ".14" : ".1"} />
+                  <path d={`M${riser.x},${riser.z - .23}V${riser.z + .23}M${riser.x - .16},${riser.z}H${riser.x + .16}`} stroke="#0f766e" strokeWidth=".08" pointerEvents="none" />
+                  <text x={riser.x + .52} y={riser.z - .12} fontSize=".34" fontWeight="700" fill="#115e59" stroke="white" strokeWidth=".08" paintOrder="stroke" pointerEvents="none">{name}</text>
+                  {cables && cables.runs.filter((run) => run.riserId === riser.id).flatMap((run) => wifiFloorCableTransitions(run, plan.floors))
+                    .filter((transition) => transition.floorId === floorId && transition.riserId === riser.id)
+                    .filter((transition, index, list) => list.findIndex((item) => item.label === transition.label) === index)
+                    .map((transition) => <text key={transition.label} x={riser.x + .52} y={riser.z + .3} fontSize=".29" fill="#334155" stroke="white" strokeWidth=".08" paintOrder="stroke" pointerEvents="none">{transition.label}</text>)}
+                </g>
+              );
+            })}
           </g>
         )}
         {measureLabels.length > 0 && (

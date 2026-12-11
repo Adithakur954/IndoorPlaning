@@ -3,6 +3,7 @@ import { snapPoint, snapSettings, snapTargets } from "../../utils/cadSnap.js";
 import { floorDrawOffset, floorStack } from "../../utils/buildingCoords.js";
 import { cableRoute3D, DEFAULT_ROUTE_HEIGHT_M, dasCatalogue } from "../../infra/cellular/das.js";
 import { wifiApLabels } from "../../utils/wifiApNames.js";
+import { wifiFloorCableTransitions, wifiRiserCableCount, wifiRiserServedFloors } from "../../infra/wifi/floorPlanOverlay.js";
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { Canvas, useThree } from "@react-three/fiber";
 import {
@@ -202,6 +203,60 @@ function WifiApMarker({ name, scale, proposed = false }) {
         {name && <span>{name}</span>}
       </div>
     </Html>
+  );
+}
+
+function WifiRiserShafts({ plan, floorId, mode, risers = [], cables, visible, selected, onSelect, tool, labelScale = 1 }) {
+  if (!visible) return null;
+  const floorNames = new Map((plan.floors || []).map((floor) => [floor.id, floor.name || floor.id]));
+  const shafts = (risers || []).flatMap((riser) => {
+    const served = wifiRiserServedFloors(riser, floorStack(plan));
+    const levels = served.map((floor) => ({ floor, y: floorDrawOffset(plan, floor.id, floorId, mode) }))
+      .filter((item) => item.y != null).sort((a, b) => a.y - b.y);
+    if (!levels.length) return [];
+    const bottom = levels[0].y + 0.08;
+    const top = Math.max(bottom + 2.6, levels.at(-1).y + 0.35);
+    return [{ riser, bottom, top, name: riser.name || "Wi-Fi riser", count: wifiRiserCableCount(riser, cables) }];
+  });
+  const transitions = new Map();
+  for (const run of cables?.runs || []) {
+    for (const item of wifiFloorCableTransitions(run, plan.floors)) {
+      if (!risers.some((riser) => riser.id === item.riserId)) continue;
+      const key = `${item.riserId}:${item.floorId}:${item.label}`;
+      if (!transitions.has(key)) transitions.set(key, item);
+    }
+  }
+  return (
+    <group>
+      {shafts.map(({ riser, bottom, top, name, count }) => {
+        const active = selected?.type === "wifiRiser" && selected.id === riser.id;
+        const height = top - bottom;
+        return (
+          <group key={`wifi-riser-3d-${riser.id}`}>
+            <mesh position={[+riser.x, bottom + height / 2, +riser.z]}
+              onPointerDown={(event) => {
+                if (event.button !== 0) return;
+                event.stopPropagation();
+                if (tool === "select") onSelect?.({ type: "wifiRiser", id: riser.id });
+              }}>
+              <cylinderGeometry args={[0.18, 0.18, height, 8]} />
+              <meshStandardMaterial color={active ? "#ea580c" : "#0f766e"} transparent opacity={0.34} wireframe />
+              <Html position={[0, height / 2 + 0.18, 0]} center style={{ whiteSpace: "nowrap", fontSize: 11 * labelScale, color: active ? "#9a3412" : "#115e59", pointerEvents: "none", textShadow: "0 1px white" }}>
+                {name}
+              </Html>
+              <Html position={[0, height / 2 - 0.08, 0]} center style={{ whiteSpace: "nowrap", fontSize: 9 * labelScale, color: "#334155", pointerEvents: "none", textShadow: "0 1px white" }}>
+                {count} cables
+              </Html>
+            </mesh>
+          </group>
+        );
+      })}
+      {[...transitions.values()].map((item) => {
+        const y = floorDrawOffset(plan, item.floorId, floorId, mode);
+        if (y == null) return null;
+        return <Html key={`${item.riserId}:${item.floorId}:${item.label}`} position={[item.x + 0.45, y + 2.8, item.z]} center style={{ whiteSpace: "nowrap", fontSize: 10 * labelScale, color: "#334155", pointerEvents: "none", textShadow: "0 1px white" }}>{item.label}</Html>;
+      })}
+    </group>
   );
 }
 
@@ -961,6 +1016,9 @@ function Scene({
   showMeasurements = false,
   cables = null,
   racks = null,
+  risers = [],
+  wifiCablingVisible = false,
+  wifiCablingMessage = "",
   isStatic = true,
   hiddenLayers = [],
   quality = "high",
@@ -1212,6 +1270,7 @@ function Scene({
       {shown("sources") && (
         <Das3D plan={plan} floorId={floorId} mode={stackMode} onSelect={onSelect} onPlace={onPlace} snapAt={snapAt} tool={tool} showNames={showDasNames} labelMode={labelMode} labelScale={labelScale} dasPorts={dasPorts} cablePick={cablePick} cableStartPort={cableStartPort} />
       )}
+      {wifiCablingVisible && <WifiRiserShafts plan={plan} floorId={floorId} mode={stackMode} risers={risers} cables={cables} visible={wifiCablingVisible} selected={selected} onSelect={onSelect} tool={tool} labelScale={labelScale} />}
       {showMeasurements && (
         <Measurements3D plan={plan} floorId={floorId} rooms={rooms} walls={walls} shown={shown} />
       )}
@@ -1464,6 +1523,7 @@ export default function Plan3D(props) {
       onKeyDown={onKeyDown}
       aria-label="3D view. Arrow keys pan, Shift+arrows rotate and tilt, + and - zoom, N faces north, F fits the floor."
     >
+      {props.wifiCablingMessage && <div className="map-status" role="status">{props.wifiCablingMessage}</div>}
       <Plan3DErrorBoundary>
         <Canvas
           frameloop="demand"
