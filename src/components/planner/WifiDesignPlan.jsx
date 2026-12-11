@@ -1,7 +1,8 @@
-﻿import React, { useMemo, useRef, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import { buildWifiBuildingSvg } from "../../infra/wifi/buildingSvg.js";
 import { wifiApLabels } from "../../utils/wifiApNames.js";
-import { currentWifiDesignPlan, withWifiDesignVisibility } from "../../infra/wifi/wifiDesignPlanView.js";
+import { currentWifiDesignPlan, withWifiDesignPosition, withWifiDesignVisibility } from "../../infra/wifi/wifiDesignPlanView.js";
+import { reassignWifiApFloor, wifiFloorMoveWarnings } from "../../infra/wifi/floorReassignment.js";
 import { exportDesignPlan } from "../../infra/cellular/designPlanExport.js";
 
 const floorName = (plan, id) => plan.floors.find((floor) => floor.id === id)?.name || "Unknown floor";
@@ -16,6 +17,7 @@ export default function WifiDesignPlan({ plan, mutate, floorId, projectName, cab
   const [dragPosition, setDragPosition] = useState(null);
   const svgHost = useRef(null);
   const drag = useRef(null);
+  const pendingFloorMove = useRef(null);
   const suppressClick = useRef(false);
   const { design, error } = cablingState;
   const racks = plan.cabling?.racks || [];
@@ -35,6 +37,21 @@ export default function WifiDesignPlan({ plan, mutate, floorId, projectName, cab
   const selectedRiser = selected?.type === "riser" ? risers.find((item) => item.id === activeId) : null;
   const selectedCableRun = selected?.type === "cable" ? design?.runs.find((run) => run.apId === activeId) : null;
   const selectedIssues = selectedAp ? issues.filter((issue) => issue.item === (labels.get(activeId) || selectedAp.name)) : [];
+  useEffect(() => {
+    const pending = pendingFloorMove.current;
+    if (!pending) return;
+    if (error) {
+      pendingFloorMove.current = null;
+      setMessage?.(`The AP moved to ${floorName(plan, pending.floorId)}, but cabling recalculation failed: ${error}. Review its rack and route; RF coverage is out of date.`);
+      return;
+    }
+    if (!design) return;
+    pendingFloorMove.current = null;
+    const warnings = wifiFloorMoveWarnings(plan, pending.apId, pending.previousRuns, design);
+    const ap = plan.sources.find((source) => source.id === pending.apId);
+    const status = `Moved ${ap?.name || "access point"} to ${floorName(plan, pending.floorId)}. Cable route, length and PoE were recalculated; RF coverage is out of date.`;
+    setMessage?.([status, ...warnings].join(" "));
+  }, [design, error, plan, setMessage]);
   const itemCount = aps.length + racks.length + risers.length;
   const handleSelect = (target) => {
     const node = target.closest("[data-wifi-node-key]");
@@ -61,8 +78,7 @@ export default function WifiDesignPlan({ plan, mutate, floorId, projectName, cab
     const key = node.dataset.wifiNodeKey;
     const descriptor = diagram?.nodes.find((item) => item.key === key);
     if (!descriptor) return;
-    if (descriptor.type !== "ap") return;
-    drag.current = { kind: "node", key, floorId: descriptor.floorId, x0: descriptor.x, y0: descriptor.y, pointX: point.x, pointY: point.y, moved: false };
+    drag.current = { kind: "node", key, type: descriptor.type, id: descriptor.id, floorId: descriptor.floorId, x0: descriptor.x, y0: descriptor.y, pointX: point.x, pointY: point.y, moved: false };
     event.currentTarget.setPointerCapture?.(event.pointerId); event.preventDefault();
   };
   const onPointerMove = (event) => {
@@ -74,8 +90,8 @@ export default function WifiDesignPlan({ plan, mutate, floorId, projectName, cab
     const dx = point.x - active.pointX, dy = point.y - active.pointY;
     if (Math.abs(dx) + Math.abs(dy) > 2) active.moved = true;
     const band = diagram.bands.find((item) => item.floorId === active.floorId);
-    const slotIndex = Math.round((active.y0 + dy - (band?.y || 0) - 84 - 23) / 64);
-    setDragPosition({ key: active.key, floorId: active.floorId, slotIndex });
+    const target = diagram.bands.find((item) => point.y >= item.y && point.y <= item.y + item.height);
+    setDragPosition({ key: active.key, type: active.type, floorId: active.floorId, targetFloorId: active.type === "ap" ? target?.floorId || active.floorId : active.floorId, x: Math.max(132, active.x0 + dx), y: Math.max(band?.y || 0, active.y0 + dy) });
   };
   const onPointerUp = (event) => {
     const active = drag.current; if (!active) return;
@@ -85,17 +101,24 @@ export default function WifiDesignPlan({ plan, mutate, floorId, projectName, cab
     suppressClick.current = true; window.setTimeout(() => { suppressClick.current = false; }, 0);
     const point = svgPoint(event); if (!point) { setDragPosition(null); return; }
     const info = diagram.bands.find((band) => band.floorId === active.floorId);
-    const slotIndex = Math.max(0, Math.round((point.y - (info?.y || 0) - 84 - 23) / 64));
-    const orderedIds = diagram.nodes.filter((item) => item.type === "ap" && item.floorId === active.floorId).sort((a, b) => a.y - b.y).map((item) => item.id);
-    const apId = active.key.slice(3);
-    const previousIndex = orderedIds.indexOf(apId);
-    if (previousIndex >= 0) orderedIds.splice(previousIndex, 1);
-    orderedIds.splice(Math.min(slotIndex, orderedIds.length), 0, apId);
+    const target = diagram.bands.find((band) => point.y >= band.y && point.y <= band.y + band.height);
+    const x = Math.max(132, active.x0 + point.x - active.pointX);
+    const y = Math.max(info?.y || 0, active.y0 + point.y - active.pointY);
     setDragPosition(null);
-    mutate((p) => {
-      const current = currentWifiDesignPlan(p);
-      return { ...p, wifiDesignPlan: { ...current, apOrder: { ...(current.apOrder || {}), [active.floorId]: orderedIds } } };
-    });
+    if (active.type === "ap" && target && target.floorId !== active.floorId) {
+      const apId = active.id;
+      const previousRuns = design?.runs || [];
+      const result = reassignWifiApFloor(plan, apId, target.floorId);
+      if (result.problem || !result.changed) { setMessage?.(result.problem || "That access point could not be moved."); return; }
+      pendingFloorMove.current = { apId, floorId: target.floorId, previousRuns };
+      mutate((p) => reassignWifiApFloor(p, apId, target.floorId).plan);
+      setSelected({ type: "ap", id: apId });
+      setMessage?.(`Moving ${plan.sources.find((source) => source.id === apId)?.name || "access point"} to ${floorName(plan, target.floorId)}. Recalculating its route, cable length and PoE; RF coverage will need recalculation.`);
+      return;
+    }
+    if (active.type !== "ap" && target && target.floorId !== active.floorId) { setMessage?.("Racks and risers stay on their assigned floors."); return; }
+    mutate((p) => withWifiDesignPosition(p, active.key, { floorId: active.floorId, x, dy: y - (info?.y || 0) }));
+    setSelected({ type: active.type, id: active.id });
   };
   const hideSelected = () => {
     if (!selected) return;

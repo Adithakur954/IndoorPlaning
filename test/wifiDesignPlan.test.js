@@ -1,9 +1,10 @@
-﻿import test from "node:test";
+import test from "node:test";
 import assert from "node:assert/strict";
 import { buildWifiBuildingSvg } from "../src/infra/wifi/buildingSvg.js";
 import { currentWifiDesignPlan, cleanWifiDesignPlan, withWifiDesignPosition, withWifiDesignVisibility } from "../src/infra/wifi/wifiDesignPlanView.js";
 import { duplicateFloor } from "../src/utils/duplicateFloor.js";
 import { migratePlan } from "../src/utils/planSchema.js";
+import { reassignWifiApFloor, wifiFloorMoveWarnings } from "../src/infra/wifi/floorReassignment.js";
 
 const planFixture = () => ({
   floors: [{ id: "f1", name: "Ground", elevation: 0 }, { id: "f2", name: "First", elevation: 3 }],
@@ -155,6 +156,38 @@ test("duplicating a floor remaps AP positions and visibility to the copied AP id
   assert.ok(copied.wifiDesignPlan.hiddenCables.includes("cable:new-1"));
 });
 
+test("moving a Wi-Fi AP to another floor preserves identity and plan coordinates in one source update", () => {
+  const source = { ...planFixture(), sources: [{ id: "ap1", kind: "wifi", floorId: "f1", name: "GF-AP-04", modelId: "ap-model", x: 12.5, z: 7.25 }], wifiDesignPlan: { version: 1, pos: { "ap:ap1": { floorId: "f1", x: 800, dy: 50 }, "rack:rack1": { floorId: "f1", x: 900, dy: 30 } } } };
+  const moved = reassignWifiApFloor(source, "ap1", "f2");
+  assert.equal(moved.changed, true);
+  assert.deepEqual(moved.plan.sources[0], { id: "ap1", kind: "wifi", floorId: "f2", name: "GF-AP-04", modelId: "ap-model", x: 12.5, z: 7.25 });
+  assert.deepEqual(moved.plan.wifiDesignPlan.apOrder.f2, ["ap1"]);
+  assert.equal(moved.plan.wifiDesignPlan.pos["ap:ap1"], undefined, "old floor-specific drawing position is removed");
+  assert.deepEqual(moved.plan.wifiDesignPlan.pos["rack:rack1"], { floorId: "f1", x: 900, dy: 30 }, "other drawing positions remain intact");
+  assert.equal(reassignWifiApFloor(moved.plan, "missing", "f2").problem, "That access point is not in the project.");
+  assert.equal(reassignWifiApFloor(moved.plan, "ap1", "missing").problem, "Choose an existing floor.");
+});
+
+test("Wi-Fi floor reassignment review flags placement, route, length, rack and manual-route changes", () => {
+  const plan = {
+    ...planFixture(),
+    sources: [{ id: "ap1", kind: "wifi", floorId: "f2", name: "GF-AP-04", x: 100, z: 100 }],
+    rooms: [{ id: "r1", floorId: "f2", points: [{ x: 0, z: 0 }, { x: 5, z: 0 }, { x: 5, z: 5 }, { x: 0, z: 5 }] }],
+    cabling: { ...planFixture().cabling, pathway: { routeEdits: { ap1: { waypoints: [{ x: 3, z: 3 }] } } } },
+  };
+  const warnings = wifiFloorMoveWarnings(plan, "ap1", [{ apId: "ap1", rackId: "rack-old", riserId: "rise-old" }, { apId: "ap2", apName: "AP-2", rackId: "rack1", riserId: "rise1", permanentLinkM: 32 }], {
+    runs: [{ apId: "ap1", apName: "GF-AP-04", rackId: "rack-new", riserId: "rise-new", check: "too long", permanentLinkM: 103.4 }, { apId: "ap2", apName: "AP-2", rackId: "rack1", riserId: "rise1", permanentLinkM: 45, check: "ok" }],
+    violations: [{ item: "GF-AP-04", message: "the edited route cannot be followed (a waypoint cannot be reached)" }],
+  });
+  assert.ok(warnings.some((message) => /outside every room/.test(message)));
+  assert.ok(warnings.some((message) => /too long/.test(message)));
+  assert.ok(warnings.some((message) => /different rack/.test(message)));
+  assert.ok(warnings.some((message) => /riser assignment/.test(message)));
+  assert.ok(warnings.some((message) => /Manual route review/.test(message)));
+  assert.ok(warnings.some((message) => /Other AP cable routes changed/.test(message)));
+  assert.ok(wifiFloorMoveWarnings(plan, "ap1", null, { runs: [], violations: [] }).some((message) => /No cable route to a rack/.test(message)));
+});
+
 test("all-floor Wi-Fi diagram uses cellular boxes and routes every cable through risers", () => {
   const plan = planFixture();
   const moreAps = Array.from({ length: 5 }, (_, i) => ({ id: `ap${i + 2}`, kind: "wifi", floorId: "f2", name: `AP-${i + 2}` }));
@@ -231,6 +264,29 @@ test("every AP route stays continuous when APs reorder above or below their slot
   }
 });
 
+test("unobstructed AP cable branches use direct runs instead of looping around the whole floor", () => {
+  const { plan, design } = multiApPlan({ rackFloor: "f1", apFloor: "f2", count: 5 });
+  const wifiDesignPlan = { version: 1, pos: {
+    "ap:ap-1": { floorId: "f2", x: 311, dy: 300 },
+    "ap:ap-2": { floorId: "f2", x: 477, dy: 260 },
+    "ap:ap-3": { floorId: "f2", x: 598, dy: 420 },
+    "ap:ap-4": { floorId: "f2", x: 881, dy: 140 },
+    "ap:ap-5": { floorId: "f2", x: 598, dy: 500 },
+  } };
+  const savedPlan = { ...plan, wifiDesignPlan };
+  const diagram = buildWifiBuildingSvg({ plan: savedPlan, design, racks: plan.cabling.racks, risers: plan.cabling.risers, selected: { type: "ap", id: "ap-4" } });
+  const branch = diagram.edges.find((edge) => edge.id === "branch:ap-4");
+  const apColumn = diagram.edges.find((edge) => edge.id === "trunk:ap-column:f2");
+  assert.ok(branch);
+  assert.ok(apColumn);
+  assert.match(branch.path, /^M-?\d+(?:\.\d+)?,\d+(?:\.\d+)? H-?\d+(?:\.\d+)?$/);
+  const apCenters = diagram.nodes.filter((node) => node.type === "ap" && node.floorId === "f2").map((node) => node.y + node.h / 2);
+  const trunkYs = axisSegments(apColumn.path).flatMap((segment) => [segment.y1, segment.y2]);
+  assert.equal(Math.min(...trunkYs), Math.min(...apCenters), "shared AP trunk starts at the first AP branch");
+  assert.equal(Math.max(...trunkYs), Math.max(...apCenters), "shared AP trunk ends at the last AP branch instead of looping to the floor bottom");
+  assertLinesAvoidBoxes(diagram);
+  assertLabelsClear(diagram);
+});
 test("long Wi-Fi component names are ellipsized within their boxes", () => {
   const { plan, design } = multiApPlan({ rackFloor: "f1", apFloor: "f2", count: 1 });
   const longPlan = { ...plan, sources: plan.sources.map((ap) => ({ ...ap, name: "Very Long Access Point Name" })) };
@@ -276,10 +332,11 @@ test("a routed AP with an invalid riser id uses a valid shared riser instead of 
   assert.equal(diagram.edges.find((edge) => edge.segment === "ap-column-trunk").label, "1 cable");
 });
 
-test("Wi-Fi boxes use fixed columns, ignore old free positions, and snap AP order", () => {
+test("Wi-Fi saved positions move rack, riser and AP boxes without changing the automatic default layout", () => {
   const { plan, design } = multiApPlan({ rackFloor: "f1", apFloor: "f2", count: 5 });
   const saved = { ...plan, wifiDesignPlan: { version: 1, pos: {
-    "ap:ap-1": { floorId: "f2", x: 1800, dy: 700 },
+    "ap:ap-1": { floorId: "f2", x: 150, dy: 700 },
+    "ap:ap-2": { floorId: "f2", x: 760, dy: 40 },
     "rack:rack1": { floorId: "f1", x: 900, dy: 300 },
     "riser:rise1@f1": { floorId: "f1", x: 1200, dy: 240 },
   }, apOrder: { f2: ["ap-3", "ap-1", "ap-5", "ap-2", "ap-4"] } } };
@@ -288,20 +345,25 @@ test("Wi-Fi boxes use fixed columns, ignore old free positions, and snap AP orde
   const risers = diagram.nodes.filter((node) => node.type === "riser");
   const rack = diagram.nodes.find((node) => node.type === "rack" && node.floorId === "f1");
   const rackRiser = risers.find((node) => node.floorId === "f1");
-  assert.equal(new Set(aps.map((node) => node.x)).size, 1);
-  assert.ok(aps.every((node) => node.x > diagram.edges.find((edge) => edge.segment === "ap-column-trunk").path.match(/M([\d.]+)/)[1]));
-  assert.deepEqual(aps.map((node) => node.id), saved.wifiDesignPlan.apOrder.f2);
-  assert.ok(risers.every((node) => node.x === risers[0].x), "the riser stays in one vertical column on every floor");
-  assert.equal(rackRiser.x, rack.x + rack.w + 18, "rack and riser keep fixed adjacent places despite legacy positions");
+  assert.equal(aps.find((node) => node.id === "ap-1").x, 150);
+  assert.ok(aps.filter((node) => node.id !== "ap-1").every((node) => node.x > 700));
+  assert.equal(aps.find((node) => node.id === "ap-2").y, diagram.bands.find((band) => band.floorId === "f2").y + 40);
+  assert.deepEqual(aps.filter((node) => !["ap-1", "ap-2"].includes(node.id)).map((node) => node.id), ["ap-3", "ap-5", "ap-4"]);
+  assertLinesAvoidBoxes(diagram);
+  for (const run of design.runs) assert.ok(routeIsContinuous(diagram, run.apId), `${run.apId} remains wired after saved component movement`);
+  assert.equal(rack.x, 900);
+  assert.equal(rackRiser.x, 1200);
   for (const edge of diagram.edges.filter((item) => item.segment === "between-floors-trunk")) {
-    assert.ok(axisSegments(edge.path).every((segment) => segment.x1 === segment.x2), "vertical riser runs do not jog between floors");
+    assert.ok(edge.path.includes("H"), "riser routes jog to connect floor-specific drawing positions");
   }
-  assert.doesNotMatch(diagram.svg, /data-wifi-type="rack"[^>]*cursor:grab/);
-  assert.doesNotMatch(diagram.svg, /data-wifi-type="riser"[^>]*cursor:grab/);
-  assert.ok(aps.every((node, i) => i === 0 || node.y - aps[i - 1].y === 64));
+  assert.match(diagram.svg, /data-wifi-type="rack"[^>]*cursor:grab/);
+  assert.match(diagram.svg, /data-wifi-type="riser"[^>]*cursor:grab/);
 
-  const preview = buildWifiBuildingSvg({ plan: saved, design, racks: saved.cabling.racks, risers: saved.cabling.risers, dragPosition: { key: "ap:ap-4", floorId: "f2", slotIndex: 0 } });
-  assert.equal(preview.nodes.filter((node) => node.type === "ap" && node.floorId === "f2").sort((a, b) => a.y - b.y)[0].id, "ap-4");
+  const preview = buildWifiBuildingSvg({ plan: saved, design, racks: saved.cabling.racks, risers: saved.cabling.risers, dragPosition: { key: "ap:ap-4", type: "ap", floorId: "f2", targetFloorId: "f1", x: 700, y: diagram.bands.find((band) => band.floorId === "f2").y + 24 } });
+  const previewAp = preview.nodes.find((node) => node.id === "ap-4");
+  assert.equal(previewAp.x, 700);
+  assert.equal(previewAp.y, diagram.bands.find((band) => band.floorId === "f2").y + 24);
+  assert.match(preview.svg, /stroke="#2563eb"/);
 });
 
 test("all-floor Wi-Fi diagram keeps an empty band for every floor before equipment is added", () => {
