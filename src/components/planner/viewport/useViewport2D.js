@@ -77,6 +77,9 @@ export function useViewport2D({ svgRef, bounds, zoom: propZoom = 1, onZoom, onZo
     }
     clearTimeout(settleTimer.current);
     settleTimer.current = 0;
+    // Re-render once after the live viewBox animation so edit handles and hit
+    // areas, which depend on screen scale, catch up with the settled camera.
+    setPanState(viewport.current.pan);
     onZoomCommitRef.current?.(viewport.current.zoom);
   }, [flushWheel]);
 

@@ -325,8 +325,6 @@ export default function PlannerPage() {
     [aggregation, setAggregation] = useState("mean");
   const [zoom, setZoomState] = useState(1);
   const zoomRef = useRef(1);
-  const viewRef = useRef(view);
-  viewRef.current = view;
   const setZoom = useCallback((nextOrUpdate) => {
     const next = typeof nextOrUpdate === "function" ? nextOrUpdate(zoomRef.current) : nextOrUpdate;
     zoomRef.current = next;
@@ -334,8 +332,9 @@ export default function PlannerPage() {
   }, []);
   const commitViewportZoom = useCallback((next) => {
     zoomRef.current = next;
-    // 2D owns its camera during navigation. Keep 3D/split in sync when it is visible.
-    if (viewRef.current !== "2d") setZoomState(next);
+    // Commit once after the 2D wheel gesture so the screen-sized handles update;
+    // this also keeps 3D/split and the reset controls in sync with the camera.
+    setZoomState(next);
   }, []);
   const setView = useCallback((next) => {
     // Sync the settled 2D camera when switching to a view that reads React zoom state.

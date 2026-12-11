@@ -479,10 +479,13 @@ export default function Plan2D({
     panLimitX = Math.max(0, (width - viewWidth) / 2),
     panLimitZ = Math.max(0, (height - viewHeight) / 2);
   const mPerPx = Math.max(viewWidth / Math.max(svgPx.w, 1), viewHeight / Math.max(svgPx.h, 1));
-  const apR = Math.max(0.38, 7 * mPerPx);
+  // RF marks are plan geometry: let the SVG viewBox scale them with the floor.
+  // Only edit handles and hit areas below use the zoom-adjusted mPerPx.
+  const planMPerPx = Math.max(width / Math.max(svgPx.w, 1), height / Math.max(svgPx.h, 1));
+  const apR = Math.max(0.38, 7 * planMPerPx);
   const antennaMarkers = floorAntennaMarkers(sources, apR);
-  const apFont = Math.max(AP_FONT, 12 * mPerPx);
-  const apStroke = Math.max(0.12, 2 * mPerPx);
+  const apFont = Math.max(AP_FONT, 12 * planMPerPx);
+  const apStroke = Math.max(0.12, 2 * planMPerPx);
   const displayCables = useMemo(() => floorCableDisplay(dasCables, apStroke * 4), [dasCables, apStroke]);
   // ---- Cable tool: ports, their connectors and port snapping ------------------
   const drawingCable = tool === "dascable";
