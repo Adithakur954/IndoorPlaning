@@ -62,6 +62,15 @@ test("all-floor Wi-Fi diagram has top-first bands, selectable path nodes, cable 
   }
 });
 
+test("all-floor Wi-Fi diagram keeps an empty band for every floor before equipment is added", () => {
+  const plan = { floors: [{ id: "l1", name: "Ground", elevation: 0 }, { id: "l2", name: "Level 2", elevation: 3 }, { id: "l3", name: "Terrace", elevation: 6 }], sources: [] };
+  const diagram = buildWifiBuildingSvg({ plan, design: { runs: [], racks: [], riserUse: [] } });
+  assert.deepEqual(diagram.bands.map((band) => band.floorId), ["l3", "l2", "l1"]);
+  assert.equal(diagram.nodes.length, 0);
+  for (const band of diagram.bands) assert.ok(band.height > 90);
+  for (const floor of plan.floors) assert.match(diagram.svg, new RegExp(`>${floor.name}<`));
+});
+
 test("visibility changes are isolated to wifi design presentation state", () => {
   const plan = planFixture();
   const hidden = withWifiDesignVisibility(plan, { hide: ["ap:ap1"], hideCables: ["ap1"] });

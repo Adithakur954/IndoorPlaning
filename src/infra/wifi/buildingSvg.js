@@ -1,4 +1,5 @@
-﻿const esc = (value) => String(value ?? "").replace(/[&<>\"']/g, (char) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&apos;" })[char]);
+﻿import { designPlanLayout } from "../cellular/designPlanView.js";
+const esc = (value) => String(value ?? "").replace(/[&<>\"']/g, (char) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&apos;" })[char]);
 const COLORS = { ok: "#1f8a4c", "near limit": "#d98200", PoE: "#c0392b", "too long": "#c0392b" };
 const orderFloors = (floors) => [...floors].sort((a, b) => (+b.elevation || 0) - (+a.elevation || 0));
 const dims = { rack: [150, 48], switch: [152, 42], patchPanel: [152, 42], riser: [30, 30], cable: [152, 38], ap: [152, 42] };
@@ -26,7 +27,7 @@ export function buildWifiBuildingSvg({ plan, design, racks = [], risers = [], se
   }, 0);
   const maxRows = Math.max(1, ...floors.map((floor) => Math.max(aps.filter((a) => a.floorId === floor.id).length, componentRows(floor))));
   const X = { floor: 18, rack: 190, switch: 382, patchPanel: 570, riser: 822, cable: 900, ap: 1110 };
-  const width = 1420;
+  let width = 1420;
   const header = 0;
   const floorMap = new Map();
   let y = header;
@@ -61,7 +62,7 @@ export function buildWifiBuildingSvg({ plan, design, racks = [], risers = [], se
   const addNode = (type, id, floorId, index, floorInfo, title, subtitle, color, options = {}) => {
     const k = key(type, id);
     const p = componentPosition(type, id, floorId, index, floorInfo.y);
-    const node = { key: k, type, id, floorId, ...p, title, subtitle, color, ...options };
+    const node = { key: k, layoutId: type === "riser" ? `${k}@${floorId}` : k, type, id, floorId, ...p, title, subtitle, color, ...options };
     nodes.push(node);
     return node;
   };
@@ -133,17 +134,34 @@ export function buildWifiBuildingSvg({ plan, design, racks = [], risers = [], se
       if (!nodes.some((node) => node.type === "riser" && node.id === riser.id && node.floorId === info.floor.id)) addNode("riser", riser.id, info.floor.id, 0, info, riser.name || "Riser", "Vertical pathway", "#7c3aed", { riser });
     }
   }
-  // Expand each floor band to contain all saved positions and all auto-arranged rows.
-  for (const info of floorMap.values()) {
-    const bottom = nodes.filter((node) => node.floorId === info.floor.id).reduce((max, node) => Math.max(max, node.y + node.h), info.y + info.baseHeight - 10);
-    info.height = bottom - info.y + 18;
+  // Reuse cellular's floor-band/riser-grid layout with an adapter graph. Only
+  // presentation records are adapted; canonical Wi-Fi plan and cabling stay untouched.
+  const layoutSources = nodes.map((node) => ({ id: node.layoutId, kind: "das", dasType: "coupler", floorId: node.floorId, name: node.title }));
+  // Lay Wi-Fi's rack-to-AP path through the same floor-band grid used by cellular.
+  const layoutCables = edges.map((edge, index) => ({ id: `edge-${index}`, from: edge.from.layoutId, to: edge.to.layoutId, port: String(index), lengthM: 0 }));
+  const layoutPos = {};
+  for (const node of nodes) {
+    const savedPlace = positions[node.key];
+    if (savedPlace && savedPlace.floorId === node.floorId) layoutPos[node.layoutId] = savedPlace;
   }
-  y = header;
-  for (const info of floorMap.values()) {
-    info.y = y;
-    const delta = y - info.oldY;
-    for (const node of nodes.filter((item) => item.floorId === info.floor.id)) node.y += delta;
-    y += info.height + 10;
+  const layoutPlan = {
+    floors,
+    sources: layoutSources,
+    cellular: { cables: layoutCables },
+    designPlan: { version: 2, pos: layoutPos, hidden: [], hiddenCables: [] },
+  };
+  const arranged = designPlanLayout(layoutPlan, new Set(layoutSources.map((item) => item.id)), new Set(layoutCables.map((item) => item.id)));
+  for (const node of nodes) {
+    const p = arranged.pos.get(node.layoutId);
+    if (p) {
+      node.x = p.x;
+      node.y = p.y;
+    }
+  }
+  width = Math.max(width, ...nodes.map((node) => node.x + node.w + 50));
+  for (const band of arranged.bands) {
+    const info = floorMap.get(band.floor.id);
+    if (info) { info.y = band.y; info.height = band.h; }
   }
   const selectedPath = selected ? new Set(selectedRunIds) : null;
   const edgesMarkup = edges.map((edge) => {
