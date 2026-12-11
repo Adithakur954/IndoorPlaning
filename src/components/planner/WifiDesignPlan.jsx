@@ -1,7 +1,7 @@
 ﻿import React, { useMemo, useRef, useState } from "react";
 import { buildWifiBuildingSvg } from "../../infra/wifi/buildingSvg.js";
 import { wifiApLabels } from "../../utils/wifiApNames.js";
-import { currentWifiDesignPlan, withWifiDesignPosition, withWifiDesignVisibility } from "../../infra/wifi/wifiDesignPlanView.js";
+import { currentWifiDesignPlan, withWifiDesignVisibility } from "../../infra/wifi/wifiDesignPlanView.js";
 import { exportDesignPlan } from "../../infra/cellular/designPlanExport.js";
 
 const floorName = (plan, id) => plan.floors.find((floor) => floor.id === id)?.name || "Unknown floor";
@@ -61,6 +61,7 @@ export default function WifiDesignPlan({ plan, mutate, floorId, projectName, cab
     const key = node.dataset.wifiNodeKey;
     const descriptor = diagram?.nodes.find((item) => item.key === key);
     if (!descriptor) return;
+    if (descriptor.type !== "ap") return;
     drag.current = { kind: "node", key, floorId: descriptor.floorId, x0: descriptor.x, y0: descriptor.y, pointX: point.x, pointY: point.y, moved: false };
     event.currentTarget.setPointerCapture?.(event.pointerId); event.preventDefault();
   };
@@ -72,7 +73,9 @@ export default function WifiDesignPlan({ plan, mutate, floorId, projectName, cab
     const point = svgPoint(event); if (!point) return;
     const dx = point.x - active.pointX, dy = point.y - active.pointY;
     if (Math.abs(dx) + Math.abs(dy) > 2) active.moved = true;
-    setDragPosition({ key: active.key, x: active.x0 + dx, y: active.y0 + dy });
+    const band = diagram.bands.find((item) => item.floorId === active.floorId);
+    const slotIndex = Math.round((active.y0 + dy - (band?.y || 0) - 84 - 23) / 64);
+    setDragPosition({ key: active.key, floorId: active.floorId, slotIndex });
   };
   const onPointerUp = (event) => {
     const active = drag.current; if (!active) return;
@@ -80,26 +83,26 @@ export default function WifiDesignPlan({ plan, mutate, floorId, projectName, cab
     if (active.kind === "pan") return;
     if (!active.moved) { setDragPosition(null); return; }
     suppressClick.current = true; window.setTimeout(() => { suppressClick.current = false; }, 0);
-    const point = svgPoint(event); if (!point) return;
+    const point = svgPoint(event); if (!point) { setDragPosition(null); return; }
     const info = diagram.bands.find((band) => band.floorId === active.floorId);
-    const width = diagram.width;
-    const nodeDesc = diagram.nodes.find((item) => item.key === active.key);
-    let x = Math.max(144, Math.min(width - (nodeDesc?.w || 140) - 12, Math.round(active.x0 + point.x - active.pointX)));
-    let dy = Math.max(36, Math.round(active.y0 + point.y - active.pointY - (info?.y || 0)));
-    const w = nodeDesc?.w || 140;
-    const h = nodeDesc?.h || 46;
-    const collisions = diagram.nodes.filter((item) => item.key !== active.key && item.floorId === active.floorId);
-    let attempts = 0;
-    while (collisions.some((item) => x < item.x + item.w && x + w > item.x && dy + info.y < item.y + item.h && dy + info.y + h > item.y) && attempts++ < 80) dy += 12;
+    const slotIndex = Math.max(0, Math.round((point.y - (info?.y || 0) - 84 - 23) / 64));
+    const orderedIds = diagram.nodes.filter((item) => item.type === "ap" && item.floorId === active.floorId).sort((a, b) => a.y - b.y).map((item) => item.id);
+    const apId = active.key.slice(3);
+    const previousIndex = orderedIds.indexOf(apId);
+    if (previousIndex >= 0) orderedIds.splice(previousIndex, 1);
+    orderedIds.splice(Math.min(slotIndex, orderedIds.length), 0, apId);
     setDragPosition(null);
-    mutate((p) => withWifiDesignPosition(p, active.key, { floorId: active.floorId, x, dy }));
+    mutate((p) => {
+      const current = currentWifiDesignPlan(p);
+      return { ...p, wifiDesignPlan: { ...current, apOrder: { ...(current.apOrder || {}), [active.floorId]: orderedIds } } };
+    });
   };
   const hideSelected = () => {
     if (!selected) return;
     mutate((p) => withWifiDesignVisibility(p, selected.type === "cable" ? { hideCables: [selected.id] } : { hide: [`${selected.type}:${selected.id}`] }));
     setSelected(null);
   };
-  const autoArrange = () => mutate((p) => ({ ...p, wifiDesignPlan: { ...currentWifiDesignPlan(p), pos: {} } }));
+  const autoArrange = () => mutate((p) => ({ ...p, wifiDesignPlan: { ...currentWifiDesignPlan(p), pos: {}, apOrder: {} } }));
   const showAll = () => mutate((p) => withWifiDesignVisibility(p, { showAll: true }));
   const doExport = async (format) => {
     try { setBusy(true); await exportDesignPlan(svgHost.current?.querySelector("svg"), projectName, format); }

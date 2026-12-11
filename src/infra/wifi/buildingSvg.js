@@ -1,10 +1,8 @@
-﻿import { designPlanLayout, LABEL_W, NODE_H, NODE_W, nodeHeight } from "../cellular/designPlanView.js";
-import { schematicWireLanes } from "../cellular/schematicWires.js";
+import { LABEL_W, NODE_H, NODE_W, nodeHeight } from "../cellular/designPlanView.js";
 
 const esc = (value) => String(value ?? "").replace(/[&<>\"']/g, (char) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", "\"": "&quot;", "'": "&apos;" })[char]);
 const orderFloors = (floors) => [...floors].sort((a, b) => (+b.elevation || 0) - (+a.elevation || 0));
 const key = (type, id) => `${type}:${id}`;
-const positionKey = (type, id, floorId) => type === "riser" ? `${type}:${id}@${floorId}` : key(type, id);
 const statusColor = (check) => ({ ok: "#0b7660", "near limit": "#d98200", "too long": "#c0392b", "PoE issue": "#c0392b", "unrouted": "#6b8079" })[check] || "#6b8079";
 const clampIndex = (index, count) => (index + 1) / (count + 1);
 
@@ -33,7 +31,7 @@ export function buildWifiBuildingSvg({ plan, design, racks = [], risers = [], se
   const runByAp = new Map(runs.map((run) => [run.apId, run]));
   const rackById = new Map(racks.map((item) => [item.id, item]));
   const riserById = new Map(risers.map((item) => [item.id, item]));
-  const positions = plan.wifiDesignPlan?.pos || {};
+  const savedOrder = plan.wifiDesignPlan?.apOrder || {};
   const hidden = new Set(plan.wifiDesignPlan?.hidden || []);
   const hiddenCables = new Set((plan.wifiDesignPlan?.hiddenCables || []).map((item) => String(item).startsWith("cable:") ? item : `cable:${item}`));
   const visibleFloor = (id) => !filter.floorId || filter.floorId === "all" || filter.floorId === id;
@@ -84,8 +82,6 @@ export function buildWifiBuildingSvg({ plan, design, racks = [], risers = [], se
       }
       const adapter = nodeAdapter("rack", `rack:${rack.id}`, rack.floorId, rack.name || "Rack", `${summary.apCount || rackRuns.length} APs · ${summary.poeAllocatedW || 0} W PoE`, "#c2410c", lines);
       const layoutId = adapter.id;
-      const position = positions[key("rack", rack.id)] || positions[key("switch", rack.id)] || positions[key("patchPanel", rack.id)];
-      if (position && position.floorId === rack.floorId) adapter.wifiPosition = position;
       adapters.push(adapter);
       addNode({ key: key("rack", rack.id), layoutId, id: rack.id, type: "rack", floorId: rack.floorId, title: adapter.wifiName, subtitle: adapter.wifiSubtitle, color: adapter.color, detailLines: lines, rack, summary, w: NODE_W, h: nodeHeight(adapter) });
       visibleRackIds.add(rack.id);
@@ -101,12 +97,8 @@ export function buildWifiBuildingSvg({ plan, design, racks = [], risers = [], se
         if (!visibleFloor(floor.id) || hidden.has(key("riser", riser.id))) continue;
         const id = `riser:${riser.id}@${floor.id}`;
         const adapter = nodeAdapter("riser", id, floor.id, riser.name || "Riser", "Vertical pathway", "#57534e");
-        const specific = positions[positionKey("riser", riser.id, floor.id)];
-        const legacy = positions[key("riser", riser.id)];
-        adapter.wifiPosition = specific || (legacy?.floorId === floor.id ? legacy : null);
         adapters.push(adapter);
-        const nodeKey = key("riser", riser.id);
-        const node = { key: positionKey("riser", riser.id, floor.id), layoutId: id, id: riser.id, type: "riser", floorId: floor.id, title: adapter.wifiName, subtitle: adapter.wifiSubtitle, color: adapter.color, riser, w: NODE_W, h: NODE_H };
+        const node = { key: `${key("riser", riser.id)}@${floor.id}`, layoutId: id, id: riser.id, type: "riser", floorId: floor.id, title: adapter.wifiName, subtitle: adapter.wifiSubtitle, color: adapter.color, riser, w: NODE_W, h: NODE_H };
         addNode(node);
         if (!riserNodes.has(riser.id)) riserNodes.set(riser.id, new Map());
         riserNodes.get(riser.id).set(floor.id, node);
@@ -119,8 +111,6 @@ export function buildWifiBuildingSvg({ plan, design, racks = [], risers = [], se
       const run = runByAp.get(ap.id);
       if ((type === "cable" || filter.branchOnly || constrainedRuns) && !runVisible.some((item) => item.apId === ap.id)) continue;
       const adapter = nodeAdapter("ap", `ap:${ap.id}`, ap.floorId, ap.name || "Access point", run ? `${Number(run.portPowerW || 0)} W PoE` : "Not routed", "#0e7490");
-      const position = positions[key("ap", ap.id)];
-      if (position && position.floorId === ap.floorId) adapter.wifiPosition = position;
       adapters.push(adapter);
       addNode({ key: key("ap", ap.id), layoutId: adapter.id, id: ap.id, type: "ap", floorId: ap.floorId, title: adapter.wifiName, subtitle: adapter.wifiSubtitle, color: adapter.color, ap, run, w: NODE_W, h: NODE_H });
     }
@@ -136,29 +126,26 @@ export function buildWifiBuildingSvg({ plan, design, racks = [], risers = [], se
   const rackRiserGroups = new Map();
   const branchGroups = new Map();
   const riserSpanGroups = new Map();
-  const layoutOnly = [];
-  const branchAdapter = (id, floorId) => {
-    const item = nodeAdapter("branch", id, floorId, "", "", "#6b8079");
-    layoutOnly.push(item);
-    return item.id;
-  };
   for (const run of runVisible) {
     const rack = rackById.get(run.rackId);
     const ap = aps.find((item) => item.id === run.apId);
     if (!rack || !ap || !visibleRackIds.has(rack.id) || !nodes.some((node) => node.type === "ap" && node.id === ap.id)) continue;
-    if (rack.floorId === ap.floorId) {
+    const servesRoute = (candidate) => {
+      if (!candidate) return false;
+      const served = candidate?.floorIds?.length ? candidate.floorIds : floors.map((floor) => floor.id);
+      return served.includes(rack.floorId) && served.includes(ap.floorId);
+    };
+    const riser = servesRoute(riserById.get(run.riserId)) ? riserById.get(run.riserId) : risers.find(servesRoute);
+    if (rack.floorId === ap.floorId && !riser) {
       const id = groupKey("same", rack.id, rack.floorId);
-      const group = addRun(sameFloorGroups, id, { rackId: rack.id, floorId: rack.floorId }, run);
-      group.anchorId ||= branchAdapter(`branch:${id}`, rack.floorId);
+      addRun(sameFloorGroups, id, { rackId: rack.id, floorId: rack.floorId }, run);
       continue;
     }
-    const riser = riserById.get(run.riserId);
     if (!riser || !riserNodes.get(riser.id)?.has(rack.floorId) || !riserNodes.get(riser.id)?.has(ap.floorId)) continue;
     const rackKey = groupKey("rack-riser", rack.id, riser.id, rack.floorId);
     addRun(rackRiserGroups, rackKey, { rackId: rack.id, riserId: riser.id, floorId: rack.floorId }, run);
     const branchKey = groupKey("branch", rack.id, riser.id, ap.floorId);
-    const branch = addRun(branchGroups, branchKey, { rackId: rack.id, riserId: riser.id, floorId: ap.floorId }, run);
-    branch.anchorId ||= branchAdapter(`branch:${branchKey}`, ap.floorId);
+    addRun(branchGroups, branchKey, { rackId: rack.id, riserId: riser.id, floorId: ap.floorId }, run);
     const from = floors.findIndex((floor) => floor.id === rack.floorId);
     const to = floors.findIndex((floor) => floor.id === ap.floorId);
     const first = Math.min(from, to), last = Math.max(from, to);
@@ -168,67 +155,52 @@ export function buildWifiBuildingSvg({ plan, design, racks = [], risers = [], se
       addRun(riserSpanGroups, groupKey("span", riser.id, upper.id, lower.id), { riserId: riser.id, upperFloorId: upper.id, lowerFloorId: lower.id }, run);
     }
   }
-  const layoutById = new Map([...adapters, ...layoutOnly].map((item) => [item.id, item]));
-  const synthetic = [];
-  const syntheticKeys = new Set();
-  const addLayoutEdge = (from, to, port) => {
-    if (!layoutById.has(from) || !layoutById.has(to)) return;
-    const pair = `${from}>${to}`;
-    if (syntheticKeys.has(pair)) return;
-    syntheticKeys.add(pair);
-    synthetic.push({ id: `layout-${synthetic.length}`, from, to, port: String(port ?? synthetic.length), lengthM: 0 });
-  };
-  for (const group of sameFloorGroups.values()) {
-    addLayoutEdge(`rack:${group.rackId}`, group.anchorId, group.rackId);
-    for (const run of group.runs) addLayoutEdge(group.anchorId, `ap:${run.apId}`, run.apName || run.apId);
+  const floorRackCount = Math.max(0, ...floors.map((floor) => racks.filter((rack) => rack.floorId === floor.id).length));
+  const rackColumnX = LABEL_W + 12;
+  const riserColumnX = rackColumnX + Math.max(1, floorRackCount) * (NODE_W + 18);
+  const riserColumnIndex = new Map(risers.map((riser, index) => [riser.id, index]));
+  const apColumnX = riserColumnX + Math.max(1, risers.length) * (NODE_W + 18) + 350;
+  const apFirstY = 112;
+  const apStep = 64;
+  const fixedBands = [];
+  let fixedHeight = 0;
+  const floorApOrder = new Map();
+  for (const floor of floors) {
+    const apNodes = nodes.filter((node) => node.type === "ap" && node.floorId === floor.id);
+    const sourceOrder = apNodes.map((node) => node.id);
+    const saved = (savedOrder[floor.id] || []).filter((id) => sourceOrder.includes(id));
+    const ordered = [...saved, ...sourceOrder.filter((id) => !saved.includes(id))];
+    if (dragPosition?.floorId === floor.id) {
+      const apId = String(dragPosition.key || "").slice(3);
+      const current = ordered.indexOf(apId);
+      if (current >= 0) {
+        ordered.splice(current, 1);
+        ordered.splice(Math.max(0, Math.min(ordered.length, dragPosition.slotIndex)), 0, apId);
+      }
+    }
+    floorApOrder.set(floor.id, ordered);
+    const rackCount = racks.filter((rack) => rack.floorId === floor.id).length;
+    const h = Math.max(160, apFirstY + Math.max(1, ordered.length) * apStep + 18, 18 + Math.max(1, rackCount) * (NODE_H + 18) + 20);
+    fixedBands.push({ floor, y: fixedHeight, h });
+    fixedHeight += h;
   }
-  for (const group of rackRiserGroups.values()) {
-    addLayoutEdge(`rack:${group.rackId}`, `riser:${group.riserId}@${group.floorId}`, group.rackId);
+  for (const band of fixedBands) {
+    const racksOnFloor = racks.filter((rack) => rack.floorId === band.floor.id);
+    for (const node of nodes.filter((item) => item.type === "rack" && item.floorId === band.floor.id)) {
+      const index = racksOnFloor.findIndex((rack) => rack.id === node.id);
+      node.x = rackColumnX + index * (NODE_W + 18); node.y = band.y + 18 + index * (NODE_H + 18);
+    }
+    for (const node of nodes.filter((item) => item.type === "riser" && item.floorId === band.floor.id)) {
+      node.x = riserColumnX + (riserColumnIndex.get(node.id) || 0) * (NODE_W + 18);
+      node.y = band.y + 18;
+    }
+    const apsOnFloor = floorApOrder.get(band.floor.id) || [];
+    apsOnFloor.forEach((id, index) => {
+      const node = nodes.find((item) => item.type === "ap" && item.id === id && item.floorId === band.floor.id);
+      if (node) { node.x = apColumnX; node.y = band.y + apFirstY + index * apStep; }
+    });
   }
-  // Arrange each shaft from the top floor down, regardless of which end is the rack.
-  // This gives the cellular layout a clear, reserved vertical riser lane in both cases.
-  for (const group of riserSpanGroups.values()) {
-    addLayoutEdge(`riser:${group.riserId}@${group.upperFloorId}`, `riser:${group.riserId}@${group.lowerFloorId}`, group.riserId);
-  }
-  for (const group of branchGroups.values()) {
-    addLayoutEdge(`riser:${group.riserId}@${group.floorId}`, group.anchorId, group.riserId);
-    for (const run of group.runs) addLayoutEdge(group.anchorId, `ap:${run.apId}`, run.apName || run.apId);
-  }
-  const layoutPositions = {};
-  for (const adapter of adapters) {
-    const place = adapter.wifiPosition;
-    if (place) layoutPositions[adapter.id] = place;
-  }
-  const layoutPlan = { floors, sources: [...adapters, ...layoutOnly], cellular: { cables: synthetic }, designPlan: { version: 2, pos: layoutPositions } };
-  const arranged = designPlanLayout(layoutPlan, new Set([...adapters, ...layoutOnly].map((item) => item.id)), new Set(synthetic.map((item) => item.id)));
-  const positionsByLayout = arranged.pos;
-  let width = Math.max(LABEL_W + 24 + 210 + 40, ...nodes.map((node) => (positionsByLayout.get(node.layoutId)?.x || 0) + node.w + 100));
-  for (const node of nodes) {
-    const place = positionsByLayout.get(node.layoutId);
-    if (place) { node.x = place.x; node.y = place.y; }
-  }
-  // Keep the riser immediately beside its rack on the rack floor. APs are laid
-  // out to the right of their physical source, leaving a clear cable lane.
-  for (const group of rackRiserGroups.values()) {
-    const rack = nodes.find((node) => node.type === "rack" && node.id === group.rackId);
-    const riser = nodes.find((node) => node.type === "riser" && node.id === group.riserId && node.floorId === group.floorId);
-    if (!rack || !riser) continue;
-    rack.x = Math.max(LABEL_W + 12 + NODE_W + 18, rack.x);
-    riser.x = rack.x - NODE_W - 18;
-    riser.y = rack.y;
-  }
-  if (dragPosition) {
-    const dragged = nodes.find((node) => node.key === dragPosition.key);
-    if (dragged) { dragged.x = dragPosition.x; dragged.y = dragPosition.y; }
-  }
-  for (const node of nodes.filter((item) => item.type === "ap")) {
-    const run = runByAp.get(node.id);
-    const rack = run && rackNodeFor(run.rackId);
-    const riser = run?.riserId && nodes.find((item) => item.type === "riser" && item.id === run.riserId && item.floorId === node.floorId);
-    const source = rack?.floorId === node.floorId ? rack : riser;
-    if (source) node.x = Math.max(node.x, source.x + NODE_W + 72, rack?.floorId === node.floorId ? rack.x + NODE_W + 72 : 0);
-  }
-  function rackNodeFor(id) { return nodes.find((node) => node.type === "rack" && node.id === id); }
+  let width = Math.max(LABEL_W + 24 + 210 + 40, apColumnX + NODE_W + 100, ...nodes.map((node) => node.x + node.w + 100));
   const nodeByLayout = new Map(nodes.map((node) => [node.layoutId, node]));
   const apNode = (run) => nodeByLayout.get(`ap:${run.apId}`);
   const rackNode = (group) => nodeByLayout.get(`rack:${group.rackId}`);
@@ -272,32 +244,32 @@ export function buildWifiBuildingSvg({ plan, design, racks = [], risers = [], se
     if (!path) return;
     edges.push({ id: `branch:${run.apId}`, kind: "branch", segment, apId: run.apId, apIds: [run.apId], run, runs: [run], color: statusColor(run.check), path, label: `${Number(run.permanentLinkM || 0).toFixed(1)} m`, labelX, labelY, crossFloor: false });
   };
+  const apTrunkX = apColumnX - 150;
+  const corridorForFloor = (floorId) => Math.max(0, ...nodes.filter((node) => node.floorId === floorId && node.type !== "ap").map((node) => node.y + node.h)) + 12;
+  const apRunsByFloor = new Map();
+  const addFloorRun = (run) => {
+    const ap = apNode(run);
+    if (!ap) return;
+    if (!apRunsByFloor.has(ap.floorId)) apRunsByFloor.set(ap.floorId, []);
+    const group = apRunsByFloor.get(ap.floorId);
+    if (!group.some((item) => item.apId === run.apId)) group.push(run);
+  };
   for (const group of sameFloorGroups.values()) {
     const rack = rackNode(group);
     const apsForGroup = group.runs.map(apNode).filter(Boolean);
     if (!rack || !apsForGroup.length) continue;
-    const branchX = rack.x + NODE_W + 18;
+    const y = corridorForFloor(group.floorId);
     const rackY = portY(rack, group.sourcePortIndex, group.sourcePortCount);
-    const branchYs = apsForGroup.map((node) => node.y + node.h / 2);
-    const low = Math.min(rackY, ...branchYs), high = Math.max(rackY, ...branchYs);
-    addTrunk({ id: `trunk:same:${group.rackId}:${group.floorId}`, segment: "same-floor-trunk", path: `M${rack.x + NODE_W},${rackY} H${branchX} V${low} V${high}`, runs: group.runs, color: groupColor(group), labelX: branchX + 38, labelY: rack.y - 6 });
-    for (const run of group.runs) {
-      const ap = apNode(run);
-      if (!ap) continue;
-      const cy = ap.y + NODE_H / 2;
-      const endX = ap.x;
-      const d = `M${branchX},${cy} H${endX}`;
-      addBranch(run, d, (branchX + endX) / 2, cy - 6, "same-floor-branch");
-    }
+    addTrunk({ id: `trunk:same:${group.rackId}:${group.floorId}`, segment: "same-floor-trunk", path: `M${rack.x + NODE_W},${rackY} V${y} H${apTrunkX}`, runs: group.runs, color: groupColor(group), labelX: (rack.x + NODE_W + apTrunkX) / 2, labelY: y - 6 });
+    group.runs.forEach(addFloorRun);
   }
   for (const group of rackRiserGroups.values()) {
     const rack = rackNode(group), riser = riserNode(group.riserId, group.floorId);
     if (!rack || !riser) continue;
-    const x1 = rack.x, x2 = riser.x + NODE_W;
+    const x1 = rack.x + NODE_W, x2 = riser.x + NODE_W / 2;
     const y1 = portY(rack, group.sourcePortIndex, group.sourcePortCount);
-    const y2 = portY(riser, group.targetPortIndex, group.targetPortCount);
-    const mx = (x1 + x2) / 2;
-    addTrunk({ id: `trunk:rack-riser:${group.rackId}:${group.riserId}:${group.floorId}`, segment: "rack-to-riser-trunk", path: `M${x1},${y1} H${mx} V${y2} H${x2}`, runs: group.runs, color: groupColor(group), labelX: (x1 + x2) / 2, labelY: Math.min(rack.y, riser.y) - 6 });
+    const corridorY = corridorForFloor(group.floorId);
+    addTrunk({ id: `trunk:rack-riser:${group.rackId}:${group.riserId}:${group.floorId}`, segment: "rack-to-riser-trunk", path: `M${x1},${y1} V${corridorY} H${x2} V${riser.y + riser.h}`, runs: group.runs, color: groupColor(group), labelX: (x1 + x2) / 2, labelY: corridorY - 6 });
   }
   for (const group of riserSpanGroups.values()) {
     const upper = riserNode(group.riserId, group.upperFloorId), lower = riserNode(group.riserId, group.lowerFloorId);
@@ -305,27 +277,27 @@ export function buildWifiBuildingSvg({ plan, design, racks = [], risers = [], se
     const upperX = upper.x + NODE_W / 2, lowerX = lower.x + NODE_W / 2;
     const upperBottom = upper.y + NODE_H, lowerTop = lower.y;
     const gapY = (upperBottom + lowerTop) / 2;
-    addTrunk({ id: `trunk:riser:${group.riserId}:${group.upperFloorId}:${group.lowerFloorId}`, segment: "between-floors-trunk", path: `M${upperX},${upperBottom} V${gapY} H${lowerX} V${lowerTop}`, runs: group.runs, color: groupColor(group), labelX: upperX + 40, labelY: gapY - 10, crossFloor: true });
+    addTrunk({ id: `trunk:riser:${group.riserId}:${group.upperFloorId}:${group.lowerFloorId}`, segment: "between-floors-trunk", path: `M${upperX},${upperBottom} V${lowerTop}`, runs: group.runs, color: groupColor(group), labelX: upperX + 40, labelY: gapY - 10, crossFloor: true });
   }
   for (const group of branchGroups.values()) {
     const riser = riserNode(group.riserId, group.floorId);
-    const apsForGroup = group.runs.map(apNode).filter(Boolean);
-    if (!riser || !apsForGroup.length) continue;
-    const rack = rackNode(group);
-    const sameFloorRackRight = rack?.floorId === group.floorId ? rack.x + NODE_W : 0;
-    const branchX = Math.max(riser.x + NODE_W, sameFloorRackRight) + 18;
+    if (!riser) continue;
     const y1 = portY(riser, group.sourcePortIndex, group.sourcePortCount);
-    const branchYs = apsForGroup.map((node) => node.y + node.h / 2);
-    const low = Math.min(...branchYs), high = Math.max(...branchYs);
-    const blockers = nodes.filter((node) => node.floorId === group.floorId && node.type !== "ap");
-    const corridorY = Math.max(riser.y + riser.h, ...blockers.map((node) => node.y + node.h)) + 12;
-    addTrunk({ id: `trunk:riser-branch:${group.riserId}:${group.floorId}:${group.rackId}`, segment: "riser-branch-trunk", path: `M${riser.x + NODE_W},${y1} V${corridorY} H${branchX} V${low} V${high}`, runs: group.runs, color: groupColor(group), labelX: branchX + 38, labelY: corridorY - 6 });
-    for (const run of group.runs) {
+    const corridorY = corridorForFloor(group.floorId);
+    addTrunk({ id: `trunk:riser-branch:${group.riserId}:${group.floorId}:${group.rackId}`, segment: "riser-branch-trunk", path: `M${riser.x + NODE_W},${y1} V${corridorY} H${apTrunkX}`, runs: group.runs, color: groupColor(group), labelX: riser.x + NODE_W + 52, labelY: corridorY - 6 });
+    group.runs.forEach(addFloorRun);
+  }
+  for (const [floorId, floorRuns] of apRunsByFloor) {
+    const apsOnFloor = floorRuns.map(apNode).filter(Boolean);
+    if (!apsOnFloor.length) continue;
+    const corridorY = corridorForFloor(floorId);
+    const branchYs = apsOnFloor.map((node) => node.y + node.h / 2);
+    const low = Math.min(corridorY, ...branchYs), high = Math.max(corridorY, ...branchYs);
+    addTrunk({ id: `trunk:ap-column:${floorId}`, segment: "ap-column-trunk", path: `M${apTrunkX},${low} V${high}`, runs: floorRuns, color: groupColor({ runs: floorRuns }), labelX: apTrunkX + 42, labelY: corridorY - 6 });
+    for (const run of floorRuns) {
       const ap = apNode(run);
-      if (!ap) continue;
-      const cy = ap.y + NODE_H / 2;
-      const endX = ap.x;
-      addBranch(run, `M${branchX},${cy} H${endX}`, (branchX + endX) / 2, cy - 6, "riser-to-ap-branch");
+      const cy = ap.y + ap.h / 2;
+      addBranch(run, `M${apTrunkX},${cy} H${ap.x}`, (apTrunkX + ap.x) / 2, cy - 6, "ap-column-branch");
     }
   }
   const edgeMarkup = edges.map((edge) => {
@@ -364,18 +336,18 @@ export function buildWifiBuildingSvg({ plan, design, racks = [], risers = [], se
     const textLines = lines.map((line, index) => `<text x="12" y="${NODE_H + 2 + (index + 1) * 13 - 3}" class="das-node-ru"><title>${esc(line)}</title>${esc(line.length > 22 ? `${line.slice(0, 21)}…` : line)}</text>`).join("");
     const divider = lines.length ? `<line x1="10" x2="${NODE_W - 6}" y1="${lineY}" y2="${lineY}" class="das-node-ru-rule"/>` : "";
     const dash = node.type === "riser" ? ' stroke-dasharray="4 3"' : "";
-    return `<g data-wifi-node-key="${esc(node.key)}" data-wifi-type="${typeLabel}" data-wifi-id="${esc(node.id)}" data-wifi-floor-id="${esc(node.floorId)}" data-x="${node.x}" data-y="${node.y}" role="button" tabindex="0" aria-label="${esc(typeLabel)} ${esc(node.title)}" opacity="${active ? 1 : 0.25}" style="cursor:grab"><title>${esc(node.title)} · ${esc(subtitle)}</title><rect class="das-node-box" x="${node.x}" y="${node.y}" width="${NODE_W}" height="${h}" rx="7" fill="#fff" stroke="${selectedNode ? "#ea580c" : node.color}" stroke-width="${selectedNode ? 2.5 : 1.4}"${dash}/><rect x="${node.x}" y="${node.y}" width="6" height="${h}" rx="3" fill="${node.color}"/><rect x="${node.x + 10}" y="${node.y + 12}" width="${iconWidth}" height="20" rx="4" fill="${node.type === "riser" ? "#57534e" : "#334155"}"/><text x="${node.x + 10 + iconWidth / 2}" y="${node.y + 25.5}" text-anchor="middle" font-size="${iconFont}" font-weight="700" fill="#fff" pointer-events="none">${esc(icon)}</text><text x="${node.x + titleX}" y="${node.y + 18}" class="das-node-name"${titleFit} pointer-events="none"><title>${esc(node.title)}</title>${esc(displayTitle)}</text><text x="${node.x + titleX}" y="${node.y + 34}" class="das-node-sub"${subtitleFit} pointer-events="none"><title>${esc(subtitle)}</title>${esc(displaySubtitle)}</text>${divider}${textLines}</g>`;
+    return `<g data-wifi-node-key="${esc(node.key)}" data-wifi-type="${typeLabel}" data-wifi-id="${esc(node.id)}" data-wifi-floor-id="${esc(node.floorId)}" data-x="${node.x}" data-y="${node.y}" role="button" tabindex="0" aria-label="${esc(typeLabel)} ${esc(node.title)}" opacity="${active ? 1 : 0.25}" style="cursor:${node.type === "ap" ? "grab" : "default"}"><title>${esc(node.title)} · ${esc(subtitle)}</title><rect class="das-node-box" x="${node.x}" y="${node.y}" width="${NODE_W}" height="${h}" rx="7" fill="#fff" stroke="${selectedNode ? "#ea580c" : node.color}" stroke-width="${selectedNode ? 2.5 : 1.4}"${dash}/><rect x="${node.x}" y="${node.y}" width="6" height="${h}" rx="3" fill="${node.color}"/><rect x="${node.x + 10}" y="${node.y + 12}" width="${iconWidth}" height="20" rx="4" fill="${node.type === "riser" ? "#57534e" : "#334155"}"/><text x="${node.x + 10 + iconWidth / 2}" y="${node.y + 25.5}" text-anchor="middle" font-size="${iconFont}" font-weight="700" fill="#fff" pointer-events="none">${esc(icon)}</text><text x="${node.x + titleX}" y="${node.y + 18}" class="das-node-name"${titleFit} pointer-events="none"><title>${esc(node.title)}</title>${esc(displayTitle)}</text><text x="${node.x + titleX}" y="${node.y + 34}" class="das-node-sub"${subtitleFit} pointer-events="none"><title>${esc(subtitle)}</title>${esc(displaySubtitle)}</text>${divider}${textLines}</g>`;
   }).join("");
-  const height = Math.max(120, arranged.height + 10);
+  const height = Math.max(120, fixedHeight + 10);
   const vbW = width / Math.max(.4, zoom), vbH = height / Math.max(.4, zoom);
   const vbX = Math.max(0, Math.min(width - vbW, (width - vbW) / 2 + (pan.x || 0)));
   const vbY = Math.max(0, Math.min(height - vbH, (height - vbH) / 2 + (pan.y || 0)));
   const out = [`<svg xmlns="http://www.w3.org/2000/svg" viewBox="${vbX} ${vbY} ${vbW} ${vbH}" width="${width}" height="${height}" font-family="Inter, Arial, Helvetica, sans-serif">`, `<rect width="${width}" height="${height}" fill="#fff"/>`];
-  for (const band of arranged.bands) {
+  for (const band of fixedBands) {
     if (!visibleFloor(band.floor.id)) continue;
-    const fill = arranged.bands.indexOf(band) % 2 ? "#f7faf9" : "#ffffff";
+    const fill = fixedBands.indexOf(band) % 2 ? "#f7faf9" : "#ffffff";
     out.push(`<rect x="0" y="${band.y}" width="${width}" height="${band.h}" fill="${fill}" data-band="${esc(band.floor.id)}"/><line x1="0" y1="${band.y + band.h}" x2="${width}" y2="${band.y + band.h}" stroke="#dce7e2"/><text x="14" y="${band.y + 26}" class="das-band-name" textLength="110" lengthAdjust="spacingAndGlyphs"><title>${esc(band.floor.name || band.floor.id)}</title>${esc(String(band.floor.name || band.floor.id).slice(0, 24))}</text><text x="14" y="${band.y + 44}" class="das-band-sub">${(+band.floor.elevation || 0).toFixed(1)} m</text><line x1="${LABEL_W}" y1="${band.y}" x2="${LABEL_W}" y2="${band.y + band.h}" stroke="#e6eeeb"/>`);
   }
   out.push(edgeMarkup, nodeMarkup, "</svg>");
-  return { svg: out.join("\n"), width, height, floors: arranged.bands.length, nodes, edges, bands: arranged.bands.map(({ floor, y, h }) => ({ floorId: floor.id, y, height: h })) };
+  return { svg: out.join("\n"), width, height, floors: fixedBands.length, nodes, edges, bands: fixedBands.map(({ floor, y, h }) => ({ floorId: floor.id, y, height: h })) };
 }
