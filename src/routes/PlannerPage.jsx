@@ -286,7 +286,7 @@ export default function PlannerPage() {
       [type, dasPlacementModel(plan, type, chosenDasOptions[type])],
     )),
   }), [plan, chosenDasOptions]);
-  const [view, setView] = useState("2d"),
+  const [view, setViewState] = useState("2d"),
     [tool, setTool] = useState("select"),
     [selected, setSelected] = useState(null),
     [panelMode, setPanelMode] = useState("selection"),
@@ -323,7 +323,25 @@ export default function PlannerPage() {
     [collisionFocus, setCollisionFocus] = useState(null),
     [gridSize, setGridSize] = useState(1),
     [aggregation, setAggregation] = useState("mean");
-  const [zoom, setZoom] = useState(1);
+  const [zoom, setZoomState] = useState(1);
+  const zoomRef = useRef(1);
+  const viewRef = useRef(view);
+  viewRef.current = view;
+  const setZoom = useCallback((nextOrUpdate) => {
+    const next = typeof nextOrUpdate === "function" ? nextOrUpdate(zoomRef.current) : nextOrUpdate;
+    zoomRef.current = next;
+    setZoomState(next);
+  }, []);
+  const commitViewportZoom = useCallback((next) => {
+    zoomRef.current = next;
+    // 2D owns its camera during navigation. Keep 3D/split in sync when it is visible.
+    if (viewRef.current !== "2d") setZoomState(next);
+  }, []);
+  const setView = useCallback((next) => {
+    // Sync the settled 2D camera when switching to a view that reads React zoom state.
+    setZoomState(zoomRef.current);
+    setViewState(next);
+  }, []);
   const [draftRooms, setDraftRooms] = useState(null),
     [draftWalls, setDraftWalls] = useState([]),
     [draftFurniture, setDraftFurniture] = useState([]),
@@ -3364,6 +3382,7 @@ export default function PlannerPage() {
     applyAlignment,
     zoom,
     setZoom,
+    onZoomCommit: commitViewportZoom,
   };
   if (!project)
     return <div className="empty">{message || "Loading project..."}</div>;

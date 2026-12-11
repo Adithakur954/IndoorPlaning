@@ -28,6 +28,47 @@ const overlap = (a, b) => {
   return w > 0 && h > 0 ? w * h : 0;
 };
 
+// Large drawings can have thousands of markers and labels. A uniform spatial
+// index keeps each collision query local while preserving insertion order so
+// placement remains deterministic.
+function boxIndex(cellSize = 4) {
+  const cells = new Map();
+  let serial = 0;
+  const keysFor = (box) => {
+    const keys = [];
+    for (let x = Math.floor(box.x0 / cellSize); x <= Math.floor(box.x1 / cellSize); x++) {
+      for (let y = Math.floor(box.y0 / cellSize); y <= Math.floor(box.y1 / cellSize); y++) keys.push(`${x}:${y}`);
+    }
+    return keys;
+  };
+  return {
+    add(box, owner) {
+      const item = { box, owner, serial: serial++ };
+      for (const key of keysFor(box)) {
+        const list = cells.get(key) || [];
+        list.push(item);
+        cells.set(key, list);
+      }
+    },
+    overlapCost(box, ignoredOwner) {
+      const seen = new Set();
+      const candidates = [];
+      for (const key of keysFor(box)) {
+        for (const item of cells.get(key) || []) {
+          if (item.owner !== ignoredOwner && !seen.has(item.serial)) {
+            seen.add(item.serial);
+            candidates.push(item);
+          }
+        }
+      }
+      candidates.sort((a, b) => a.serial - b.serial);
+      let cost = 0;
+      for (const item of candidates) cost += overlap(box, item.box);
+      return cost;
+    },
+  };
+}
+
 // candidate centres around an anchor rectangle { x0, y0, x1, y1 }
 export function aroundCandidates(anchor, w, h) {
   const cx = (anchor.x0 + anchor.x1) / 2,
@@ -51,7 +92,12 @@ export function aroundCandidates(anchor, w, h) {
 //            an obstacle whose `owner` equals the label id is ignored for it.
 // Returns { [id]: { x, y } }.
 export function layoutLabels(labels, obstacles = []) {
-  const placed = [];
+  const largeLayout = labels.length * (labels.length + obstacles.length) > 4000;
+  const placed = largeLayout ? boxIndex() : [];
+  const obstacleIndex = largeLayout ? boxIndex() : null;
+  if (largeLayout) {
+    for (const obstacle of obstacles) obstacleIndex.add(obstacle, obstacle.owner);
+  }
   const result = {};
   const ordered = [...labels].sort((a, b) => a.priority - b.priority);
   for (const label of ordered) {
@@ -65,9 +111,13 @@ export function layoutLabels(labels, obstacles = []) {
     for (const c of candidates) {
       const box = boxAt(c.x, c.y, w, h);
       let cost = 0;
-      for (const p of placed) cost += overlap(box, p);
-      for (const o of obstacles)
-        if (o.owner !== label.id) cost += overlap(box, o);
+      if (largeLayout) {
+        cost = placed.overlapCost(box, label.id) + obstacleIndex.overlapCost(box, label.id);
+      } else {
+        for (const p of placed) cost += overlap(box, p);
+        for (const o of obstacles)
+          if (o.owner !== label.id) cost += overlap(box, o);
+      }
       if (cost === 0) {
         best = { c, box };
         break;
@@ -75,7 +125,8 @@ export function layoutLabels(labels, obstacles = []) {
       if (!best || cost < best.cost) best = { c, box, cost };
     }
     result[label.id] = best.c;
-    placed.push(best.box);
+    if (largeLayout) placed.add(best.box, label.id);
+    else placed.push(best.box);
   }
   return result;
 }

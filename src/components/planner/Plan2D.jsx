@@ -1,5 +1,6 @@
 import { wifiApLabels } from "../../utils/wifiApNames.js";
 import React, { useDeferredValue, useEffect, useId, useMemo, useRef, useState } from "react";
+import { useViewport2D } from "./viewport/useViewport2D.js";
 import EquipmentSymbol from "./EquipmentSymbol.jsx";
 import {
   areaOf,
@@ -286,8 +287,9 @@ export default function Plan2D({
   aggregation,
   draft,
   hiddenLayers = [],
-  zoom = 1,
+  zoom: propZoom = 1,
   onZoom,
+  onZoomCommit,
   // DAS network (cellular): cables drawn on this floor, the part a new cable starts from
   dasCables = [],
   cableFrom = null,
@@ -339,7 +341,6 @@ export default function Plan2D({
   const shown = (id) => !hiddenLayers.includes(id);
   const svg = useRef(),
     drag = useRef(null),
-    panDrag = useRef(null),
     rfBoxDraft = useRef(null),
     rfMarquee = useRef(null),
     [wallStart, setWallStart] = useState(null),
@@ -351,7 +352,6 @@ export default function Plan2D({
     [polyCursor, setPolyCursor] = useState(null),
     // rectangle being drawn: press at one corner, drag to the opposite corner
     [rectDraft, setRectDraft] = useState(null),
-    [pan, setPan] = useState({ x: 0, z: 0 }),
     // the DAS part or antenna under the pointer while drawing a cable
     [hoverId, setHoverId] = useState(null),
     // where the wall being split would be cut, under the pointer
@@ -372,11 +372,6 @@ export default function Plan2D({
   ]));
   const equipment = useMemo(() => dasCatalogue(plan), [plan]);
   const cableLabelText = (c) => [`${c.isTap ? "tap " : ""}${formatLength(c.lengthM, unit)}`, c.floorLink].filter(Boolean).join(" · ");
-  useEffect(() => {
-    // a different floor starts framed on its own content
-    setPan({ x: 0, z: 0 });
-    onZoom?.(1);
-  }, [floorId]);
   useEffect(() => {
     if (tool !== "polygon" && tool !== "boundary") {
       setPoly([]);
@@ -459,11 +454,7 @@ export default function Plan2D({
   const minX = (box.minX + box.maxX) / 2 - spanX / 2 - margin,
     minZ = (box.minZ + box.maxZ) / 2 - spanZ / 2 - margin,
     width = spanX + 2 * margin,
-    height = spanZ + 2 * margin,
-    viewWidth = width / zoom,
-    viewHeight = height / zoom,
-    panLimitX = Math.max(0, (width - viewWidth) / 2),
-    panLimitZ = Math.max(0, (height - viewHeight) / 2);
+    height = spanZ + 2 * margin;
   // AP markers and their names keep a readable size on screen (at least 14 px dot, 12 px text) on any size of
   // building: a fixed size in metres becomes a speck on a 190 m factory
   const [svgPx, setSvgPx] = useState({ w: 900, h: 600 });
@@ -474,6 +465,19 @@ export default function Plan2D({
     ro.observe(el);
     return () => ro.disconnect();
   }, []);
+  const viewport = useViewport2D({
+    svgRef: svg,
+    bounds: { minX, minZ, width, height },
+    zoom: propZoom,
+    onZoom,
+    onZoomCommit,
+    floorId,
+  });
+  const { zoom, pan, setPan, viewBox: currentViewBox } = viewport;
+  const viewWidth = width / zoom,
+    viewHeight = height / zoom,
+    panLimitX = Math.max(0, (width - viewWidth) / 2),
+    panLimitZ = Math.max(0, (height - viewHeight) / 2);
   const mPerPx = Math.max(viewWidth / Math.max(svgPx.w, 1), viewHeight / Math.max(svgPx.h, 1));
   const apR = Math.max(0.38, 7 * mPerPx);
   const antennaMarkers = floorAntennaMarkers(sources, apR);
@@ -830,30 +834,23 @@ export default function Plan2D({
     return { x: x1 + dx * t, z: z1 + dz * t };
   };
   const move = (e) => {
-    if (drawingCable && !panDrag.current && !drag.current) {
+    const panning = viewport.isPanning();
+    if (drawingCable && !panning && !drag.current) {
       const c = cablePointAt(e);
       setCableCursor((old) => (old && old.x === c.x && old.z === c.z && old.spot?.key === c.spot?.key ? old : c));
     }
-    if (tool === "wall" && !panDrag.current) {
+    if (tool === "wall" && !panning) {
       const c = cadPoint(e, wallStart);
       setWallCursor((old) =>
         old && old.x === c.x && old.z === c.z && old.kind === c.kind ? old : c,
       );
     }
-    if (splitTarget && !panDrag.current) {
+    if (splitTarget && !panning) {
       setSplitCursor(splitPoint(e));
       svg.current.style.cursor = "crosshair";
       return;
     }
-    if (panDrag.current) {
-      const { startX, startY, origin, unitXPerPixel, unitYPerPixel } =
-        panDrag.current;
-      setPan({
-        x: origin.x - (e.clientX - startX) * unitXPerPixel,
-        z: origin.z - (e.clientY - startY) * unitYPerPixel,
-      });
-      return;
-    }
+    if (viewport.movePan(e)) return;
     if (rfBoxDraft.current) {
       const end = point(e, false);
       rfBoxDraft.current.end = end;
@@ -936,17 +933,7 @@ export default function Plan2D({
     }
   };
   const startPan = (e) => {
-    if (!e.ctrlKey || e.button !== 0) return;
-    e.preventDefault();
-    e.stopPropagation();
-    const inverse = svg.current.getScreenCTM().inverse();
-    panDrag.current = {
-      startX: e.clientX,
-      startY: e.clientY,
-      origin: pan,
-      unitXPerPixel: inverse.a,
-      unitYPerPixel: inverse.d,
-    };
+    if (!viewport.beginPan(e)) return;
     svg.current.style.cursor = "grabbing";
     svg.current.setPointerCapture(e.pointerId);
   };
@@ -996,11 +983,8 @@ export default function Plan2D({
         onPlace("rectangle", { x, z, width: w, depth: d });
       return;
     }
-    if (panDrag.current) {
-      panDrag.current = null;
+    if (viewport.endPan(e)) {
       svg.current.style.cursor = e?.ctrlKey ? "grab" : "auto";
-      if (e && svg.current.hasPointerCapture(e.pointerId))
-        svg.current.releasePointerCapture(e.pointerId);
     }
   };
   const background = (e) => {
@@ -1420,9 +1404,7 @@ export default function Plan2D({
       <svg
         ref={svg}
         className="plan-svg"
-        viewBox={`${minX + (width - viewWidth) / 2 + pan.x} ${
-          minZ + (height - viewHeight) / 2 + pan.z
-        } ${viewWidth} ${viewHeight}`}
+        viewBox={currentViewBox}
         onPointerDownCapture={(e) => {
           if (splitTarget && !e.ctrlKey && e.button === 0) {
             // the click says where the wall splits; nothing else is picked
@@ -1434,16 +1416,11 @@ export default function Plan2D({
           }
           startPan(e);
         }}
-        onWheel={(e) => {
-          e.preventDefault();
-          onZoom?.(
-            Math.max(0.25, Math.min(4, zoom * (e.deltaY < 0 ? 1.1 : 0.9))),
-          );
-        }}
+        onWheel={viewport.handleWheel}
         onPointerMove={move}
         onPointerUp={up}
         onPointerCancel={up}
-        onLostPointerCapture={(event) => { if (drag.current?.preview || rfBoxDraft.current) up({ type: "pointercancel", pointerId: event.pointerId }); }}
+        onLostPointerCapture={(event) => { if (drag.current?.preview || rfBoxDraft.current || viewport.isPanning()) up({ type: "pointercancel", pointerId: event.pointerId }); }}
         onPointerLeave={() => {
           if (tool === "wall") setWallCursor(null);
           if (drawingCable) setCableCursor(null);

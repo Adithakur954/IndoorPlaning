@@ -41,6 +41,7 @@ export default function DesignPanel({
   wifiBand,
   zoom,
   setZoom,
+  onZoomCommit,
   tool,
   setTool,
   view,
@@ -398,6 +399,7 @@ export default function DesignPanel({
               {...{
                 zoom,
                 onZoom: setZoom,
+                onZoomCommit,
                 plan,
                 floorId,
                 tool,

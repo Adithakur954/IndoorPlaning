@@ -1,11 +1,11 @@
 // The editor's status bar (a thin strip like a word processor's): what the plan
 // holds on the left; quick switches, the view and the zoom on the right.
-import React from "react";
+import React, { useEffect, useState } from "react";
 import { formatArea } from "../../utils/measurementUnits.jsx";
 import { Icon } from "./Ribbon.jsx";
+import { ZOOM_PREVIEW_EVENT, ZOOM_MAX, ZOOM_MIN } from "./viewport/viewportConstants.js";
 
-export const ZOOM_MIN = 0.25;
-export const ZOOM_MAX = 4;
+export { ZOOM_MIN, ZOOM_MAX } from "./viewport/viewportConstants.js";
 
 const clamp = (v) => Math.max(ZOOM_MIN, Math.min(ZOOM_MAX, v));
 const toPercent = (z) => Math.round(z * 100);
@@ -81,6 +81,21 @@ export default function WorkspaceFooter({
   onStaticChange,
   sourcesLabel = "Sources",
 }) {
+  const [displayZoom, setDisplayZoom] = useState(zoom);
+  useEffect(() => setDisplayZoom(zoom), [zoom]);
+  useEffect(() => {
+    const preview = (event) => {
+      const next = Number(event.detail?.zoom);
+      if (Number.isFinite(next)) setDisplayZoom(clamp(next));
+    };
+    window.addEventListener(ZOOM_PREVIEW_EVENT, preview);
+    return () => window.removeEventListener(ZOOM_PREVIEW_EVENT, preview);
+  }, []);
+  const changeZoom = (value) => {
+    const next = clamp(value);
+    setDisplayZoom(next);
+    onZoom(next);
+  };
   const failed = saveState === "Save failed";
   return (
     <footer className="statusbar">
@@ -151,7 +166,7 @@ export default function WorkspaceFooter({
           ))}
         </span>
         <span className="sb-zoom" title="Zoom (the mouse wheel on the plan does the same)">
-          <button type="button" aria-label="Zoom out" disabled={zoom <= ZOOM_MIN} onClick={() => onZoom(clamp(zoom / 1.1))}>
+          <button type="button" aria-label="Zoom out" disabled={displayZoom <= ZOOM_MIN} onClick={() => changeZoom(displayZoom / 1.1)}>
             −
           </button>
           <span className="sb-zoom-track">
@@ -160,21 +175,21 @@ export default function WorkspaceFooter({
               min="0"
               max="100"
               step="0.5"
-              value={toSlider(zoom)}
+              value={toSlider(displayZoom)}
               aria-label="Zoom"
-              aria-valuetext={`${toPercent(zoom)}%`}
+              aria-valuetext={`${toPercent(displayZoom)}%`}
               onChange={(e) => {
                 // a small pull towards the middle mark makes 100% easy to hit
                 const v = Number(e.target.value);
-                onZoom(Math.abs(v - 50) < 2 ? 1 : fromSlider(v));
+                changeZoom(Math.abs(v - 50) < 2 ? 1 : fromSlider(v));
               }}
             />
           </span>
-          <button type="button" aria-label="Zoom in" disabled={zoom >= ZOOM_MAX} onClick={() => onZoom(clamp(zoom * 1.1))}>
+          <button type="button" aria-label="Zoom in" disabled={displayZoom >= ZOOM_MAX} onClick={() => changeZoom(displayZoom * 1.1)}>
             +
           </button>
-          <button type="button" className="sb-percent" title="Back to 100%" onClick={() => onZoom(1)}>
-            {toPercent(zoom)}%
+          <button type="button" className="sb-percent" title="Back to 100%" onClick={() => changeZoom(1)}>
+            {toPercent(displayZoom)}%
           </button>
         </span>
       </div>

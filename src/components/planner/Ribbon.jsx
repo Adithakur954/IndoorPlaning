@@ -5,6 +5,7 @@
 import React, { useEffect, useState } from "react";
 import { LAYERS } from "../../config/layers.js";
 import { LegendMenu } from "./EditorMenu.jsx";
+import { ZOOM_PREVIEW_EVENT } from "./viewport/viewportConstants.js";
 
 const ICON_PATHS = {
   undo: "M9 14 4 9l5-5M4 9h10a6 6 0 0 1 0 12h-3",
@@ -218,6 +219,13 @@ export default function Ribbon(props) {
     imageBusy,
     onWifiReports,
   } = props;
+  const [ribbonZoom, setRibbonZoom] = useState(zoom);
+  useEffect(() => setRibbonZoom(zoom), [zoom]);
+  useEffect(() => {
+    const onPreview = (event) => setRibbonZoom(event.detail?.zoom ?? zoom);
+    window.addEventListener(ZOOM_PREVIEW_EVENT, onPreview);
+    return () => window.removeEventListener(ZOOM_PREVIEW_EVENT, onPreview);
+  }, [zoom]);
   const [tab, setTab] = useState(() => {
     try {
       return localStorage.getItem("ribbon.tab") || "home";
@@ -457,9 +465,9 @@ export default function Ribbon(props) {
                 <Big icon="split" label="Side by side" active={view === "split"} onClick={() => setView("split")} />
               </Group>
               <Group label="Zoom">
-                <Big icon="zoomOut" label="Out" onClick={() => setZoom(Math.max(0.25, zoom / 1.2))} />
-                <Big icon="zoomIn" label="In" onClick={() => setZoom(Math.min(4, zoom * 1.2))} />
-                <Big icon="fit" label={`${Math.round(zoom * 100)}%`} title="Back to 100%" onClick={() => setZoom(1)} />
+                <Big icon="zoomOut" label="Out" onClick={() => setZoom(Math.max(0.25, ribbonZoom / 1.2))} />
+                <Big icon="zoomIn" label="In" onClick={() => setZoom(Math.min(4, ribbonZoom * 1.2))} />
+                <Big icon="fit" label={`${Math.round(ribbonZoom * 100)}%`} title="Back to 100%" onClick={() => setZoom(1)} />
               </Group>
               <Group label="Plan layers" stack>
                 <div className="ribbon-checks">
