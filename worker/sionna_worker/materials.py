@@ -33,6 +33,23 @@ ITU = {
 }
 
 
+LOW_BAND_FLOOR_GHZ = 0.3
+
+
+def extend_itu_below_1ghz() -> None:
+    """Sionna's ITU table starts most materials (concrete, brick, plasterboard,
+    metal, ...) at 1 GHz, so a 700/800/900 MHz carrier fails with "Properties of
+    ITU material ... are not defined for this frequency". Extend each material's
+    lowest range down to 300 MHz with the same P.2040 coefficients (the usual
+    extrapolation of the model). Idempotent; call before loading a scene."""
+    from sionna.rt.radio_materials import itu
+
+    for props in itu.ITU_MATERIALS_PROPERTIES.values():
+        lowest = min(props, key=lambda r: r[0])
+        if lowest[0] > LOW_BAND_FLOOR_GHZ:
+            props[(LOW_BAND_FLOOR_GHZ, lowest[0])] = props[lowest]
+
+
 def itu_properties(itu_type: str, freq_mhz: float) -> tuple[float, float]:
     a, b, c, d = ITU[itu_type]
     f_ghz = freq_mhz / 1000.0

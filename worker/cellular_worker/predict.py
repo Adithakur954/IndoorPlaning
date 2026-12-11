@@ -20,6 +20,7 @@ from pathlib import Path
 import numpy as np
 
 from sionna_worker.runtime import select_backend
+from sionna_worker.materials import extend_itu_below_1ghz
 from sionna_worker.simulate import apply_materials, load_export
 
 from . import patterns as pattern_mod
@@ -65,6 +66,7 @@ def run(job: CellularJob, session: dict | None = None) -> dict:
         raise CellularJobError(f"Antennas on floors the scene does not have: {', '.join(stray[:5])}")
 
     if "scene" not in session:
+        extend_itu_below_1ghz()  # 700/800/900 MHz carriers
         scene = rt.load_scene(str(scene_dir / "scene.xml"), merge_shapes=False)
         scene.frequency = job.carrier.freq_mhz * 1e6
         report = apply_materials(scene, config, job.carrier.freq_mhz)

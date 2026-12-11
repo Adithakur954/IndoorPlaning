@@ -16,6 +16,7 @@ import psutil
 
 from .adaptive import solve_adaptive, trace_missing_cells
 from .job import MAX_CELLS_PER_MAP, JobError, JobSettings, band_of
+from .materials import extend_itu_below_1ghz
 from .runtime import select_backend
 from .snr import ap_bandwidth_mhz, noise_floor_dbm, snr_grid
 from .version import model_info
@@ -135,6 +136,7 @@ def run(settings: JobSettings) -> dict:
     import mitsuba as mi
     import sionna.rt as rt
 
+    extend_itu_below_1ghz()
     scene = rt.load_scene(str(scene_dir / "scene.xml"), merge_shapes=False)
     _apply_material_thickness(scene, config)
     scene.tx_array = rt.PlanarArray(num_rows=1, num_cols=1, pattern="iso", polarization="V")

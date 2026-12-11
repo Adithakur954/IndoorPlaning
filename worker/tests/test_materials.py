@@ -110,3 +110,19 @@ class MaterialOverrideTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class LowBandTest(unittest.TestCase):
+    def test_sub_1ghz_carriers_get_itu_properties(self):
+        try:
+            from sionna.rt.radio_materials import itu
+        except Exception:  # sionna not installed
+            self.skipTest("sionna not available")
+        from sionna_worker.materials import extend_itu_below_1ghz
+        extend_itu_below_1ghz()
+        extend_itu_below_1ghz()  # idempotent
+        for name in ("concrete", "brick", "plasterboard", "metal"):
+            eps, sigma = itu.itu_material(name, 942.5e6)
+            self.assertGreater(float(eps[0] if hasattr(eps, "__getitem__") else eps), 0)
+        eps, _ = itu.itu_material("concrete", 942.5e6)
+        self.assertAlmostEqual(float(eps[0] if hasattr(eps, "__getitem__") else eps), 5.24, places=3)

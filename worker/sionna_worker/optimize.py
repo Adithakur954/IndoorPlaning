@@ -26,6 +26,7 @@ from . import apsearch
 from .optimizer import Problem, breakdown, deficit_priority, range_separation, select
 from .runtime import select_backend
 from .version import model_info, model_version
+from .materials import extend_itu_below_1ghz
 from .simulate import FLOOR_DBM, _gpu_memory_mb, apply_materials, load_export
 from .snr import ap_bandwidth_mhz, noise_floor_dbm, strongest_snr
 
@@ -259,6 +260,7 @@ def run_optimize(job: OptimizeJob) -> dict:
     import mitsuba as mi
     import sionna.rt as rt
 
+    extend_itu_below_1ghz()
     scene = rt.load_scene(str(Path(job.scene_dir) / "scene.xml"), merge_shapes=False)
     apply_materials(scene, config)
     scene.tx_array = rt.PlanarArray(num_rows=1, num_cols=1, pattern="iso", polarization="V")
