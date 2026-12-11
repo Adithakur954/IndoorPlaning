@@ -13,6 +13,7 @@ export default function WifiDesignPlan({ plan, mutate, floorId, projectName, cab
   const [zoom, setZoom] = useState(1);
   const [pan, setPan] = useState({ x: 0, y: 0 });
   const [busy, setBusy] = useState(false);
+  const [dragPosition, setDragPosition] = useState(null);
   const svgHost = useRef(null);
   const drag = useRef(null);
   const suppressClick = useRef(false);
@@ -25,8 +26,8 @@ export default function WifiDesignPlan({ plan, mutate, floorId, projectName, cab
   const diagram = useMemo(() => {
     const network = design || { runs: [], racks: [], riserUse: [] };
     const displayPlan = { ...plan, sources: plan.sources.map((source) => labels.has(source.id) ? { ...source, name: labels.get(source.id) } : source) };
-    return buildWifiBuildingSvg({ plan: displayPlan, design: network, racks, risers, selected, filter, zoom, pan });
-  }, [design, plan, racks, risers, labels, selected, filter, zoom, pan]);
+    return buildWifiBuildingSvg({ plan: displayPlan, design: network, racks, risers, selected, filter, zoom, pan, dragPosition });
+  }, [design, plan, racks, risers, labels, selected, filter, zoom, pan, dragPosition]);
   const activeId = selected?.id;
   const selectedAp = selected?.type === "ap" ? aps.find((ap) => ap.id === activeId) : null;
   const selectedRun = selectedAp ? design?.runs.find((run) => run.apId === activeId) : selected?.type === "cable" ? design?.runs.find((run) => run.apId === activeId) : null;
@@ -60,8 +61,7 @@ export default function WifiDesignPlan({ plan, mutate, floorId, projectName, cab
     const key = node.dataset.wifiNodeKey;
     const descriptor = diagram?.nodes.find((item) => item.key === key);
     if (!descriptor) return;
-    drag.current = { kind: "node", key, floorId: descriptor.floorId, x0: descriptor.x, y0: descriptor.y, pointX: point.x, pointY: point.y, node, moved: false };
-    node.style.cursor = "grabbing";
+    drag.current = { kind: "node", key, floorId: descriptor.floorId, x0: descriptor.x, y0: descriptor.y, pointX: point.x, pointY: point.y, moved: false };
     event.currentTarget.setPointerCapture?.(event.pointerId); event.preventDefault();
   };
   const onPointerMove = (event) => {
@@ -72,14 +72,13 @@ export default function WifiDesignPlan({ plan, mutate, floorId, projectName, cab
     const point = svgPoint(event); if (!point) return;
     const dx = point.x - active.pointX, dy = point.y - active.pointY;
     if (Math.abs(dx) + Math.abs(dy) > 2) active.moved = true;
-    active.node.setAttribute("transform", `translate(${dx} ${dy})`);
+    setDragPosition({ key: active.key, x: active.x0 + dx, y: active.y0 + dy });
   };
   const onPointerUp = (event) => {
     const active = drag.current; if (!active) return;
     drag.current = null;
     if (active.kind === "pan") return;
-    active.node.style.cursor = "grab";
-    if (!active.moved) return;
+    if (!active.moved) { setDragPosition(null); return; }
     suppressClick.current = true; window.setTimeout(() => { suppressClick.current = false; }, 0);
     const point = svgPoint(event); if (!point) return;
     const info = diagram.bands.find((band) => band.floorId === active.floorId);
@@ -92,6 +91,7 @@ export default function WifiDesignPlan({ plan, mutate, floorId, projectName, cab
     const collisions = diagram.nodes.filter((item) => item.key !== active.key && item.floorId === active.floorId);
     let attempts = 0;
     while (collisions.some((item) => x < item.x + item.w && x + w > item.x && dy + info.y < item.y + item.h && dy + info.y + h > item.y) && attempts++ < 80) dy += 12;
+    setDragPosition(null);
     mutate((p) => withWifiDesignPosition(p, active.key, { floorId: active.floorId, x, dy }));
   };
   const hideSelected = () => {

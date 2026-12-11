@@ -23,6 +23,64 @@ const axisSegments = (path) => {
     return segment;
   });
 };
+const routeIsContinuous = (diagram, apId) => {
+  const route = diagram.edges.filter((edge) => edge.apIds.includes(apId));
+  const segments = route.flatMap((edge) => axisSegments(edge.path));
+  if (!segments.length) return false;
+  const points = segments.map((segment) => [{ x: segment.x1, y: segment.y1 }, { x: segment.x2, y: segment.y2 }]);
+  const key = (p) => `${Math.round(p.x * 100) / 100},${Math.round(p.y * 100) / 100}`;
+  const graph = new Map();
+  const connect = (a, b) => {
+    const ka = key(a), kb = key(b);
+    if (!graph.has(ka)) graph.set(ka, new Set());
+    if (!graph.has(kb)) graph.set(kb, new Set());
+    graph.get(ka).add(kb); graph.get(kb).add(ka);
+  };
+  const onSegment = (p, segment) => segment.x1 === segment.x2
+    ? p.x === segment.x1 && p.y >= Math.min(segment.y1, segment.y2) && p.y <= Math.max(segment.y1, segment.y2)
+    : p.y === segment.y1 && p.x >= Math.min(segment.x1, segment.x2) && p.x <= Math.max(segment.x1, segment.x2);
+  const all = new Set(points.flat().map(key));
+  segments.forEach((segment, i) => segments.slice(i + 1).forEach((other) => {
+    const a = { x: segment.x1, y: segment.y1 }, b = { x: segment.x2, y: segment.y2 };
+    const c = { x: other.x1, y: other.y1 }, d = { x: other.x2, y: other.y2 };
+    if (segment.x1 === segment.x2 && other.y1 === other.y2) {
+      const p = { x: segment.x1, y: other.y1 };
+      if (onSegment(p, segment) && onSegment(p, other)) all.add(key(p));
+    } else if (segment.y1 === segment.y2 && other.x1 === other.x2) {
+      const p = { x: other.x1, y: segment.y1 };
+      if (onSegment(p, segment) && onSegment(p, other)) all.add(key(p));
+    }
+    if (key(a) === key(c) || key(a) === key(d)) all.add(key(a));
+    if (key(b) === key(c) || key(b) === key(d)) all.add(key(b));
+  }));
+  segments.forEach((segment) => {
+    const on = [...all].map((value) => { const [x, y] = value.split(",").map(Number); return { x, y }; }).filter((p) => onSegment(p, segment));
+    on.sort((a, b) => segment.x1 === segment.x2 ? a.y - b.y : a.x - b.x);
+    for (let i = 1; i < on.length; i++) connect(on[i - 1], on[i]);
+  });
+  const rackId = route.find((edge) => edge.run)?.run.rackId;
+  const rack = diagram.nodes.find((node) => node.type === "rack" && node.id === rackId);
+  const ap = diagram.nodes.find((node) => node.type === "ap" && node.id === apId);
+  if (!rack || !ap) return false;
+  const boundaryPoints = (node) => [...all].filter((value) => {
+    const [x, y] = value.split(",").map(Number);
+    return x >= node.x - .01 && x <= node.x + node.w + .01 && y >= node.y - .01 && y <= node.y + node.h + .01
+      && (Math.abs(x - node.x) < .01 || Math.abs(x - (node.x + node.w)) < .01 || Math.abs(y - node.y) < .01 || Math.abs(y - (node.y + node.h)) < .01);
+  });
+  for (const node of diagram.nodes) {
+    const boundary = boundaryPoints(node);
+    const point = (value) => { const [x, y] = value.split(",").map(Number); return { x, y }; };
+    for (let i = 1; i < boundary.length; i++) connect(point(boundary[i - 1]), point(boundary[i]));
+  }
+  const starts = boundaryPoints(rack), targets = new Set(boundaryPoints(ap));
+  const seen = new Set(starts), pending = [...starts];
+  while (pending.length) {
+    const at = pending.pop();
+    if (targets.has(at)) return true;
+    for (const next of graph.get(at) || []) if (!seen.has(next)) { seen.add(next); pending.push(next); }
+  }
+  return false;
+};
 const assertLinesAvoidBoxes = (diagram) => {
   for (const edge of diagram.edges) for (const segment of axisSegments(edge.path)) for (const node of diagram.nodes) {
     const horizontal = segment.y1 === segment.y2 && segment.y1 > node.y + 0.1 && segment.y1 < node.y + node.h - 0.1
@@ -36,6 +94,13 @@ const assertLabelsClear = (diagram) => {
   const labels = diagram.edges.map((edge) => ({ edge, left: edge.labelX - edge.label.length * 2.8, right: edge.labelX + edge.label.length * 2.8, top: edge.labelY - 10, bottom: edge.labelY + 2 }));
   for (const label of labels) {
     assert.ok(label.left >= 132, `${label.edge.id} label stays out of floor header`);
+    for (const edge of diagram.edges) for (const segment of axisSegments(edge.path)) {
+      const horizontalCrosses = segment.y1 === segment.y2 && segment.y1 > label.top && segment.y1 < label.bottom
+        && Math.min(Math.max(segment.x1, segment.x2), label.right) - Math.max(Math.min(segment.x1, segment.x2), label.left) > 0.1;
+      const verticalCrosses = segment.x1 === segment.x2 && segment.x1 > label.left && segment.x1 < label.right
+        && Math.min(Math.max(segment.y1, segment.y2), label.bottom) - Math.max(Math.min(segment.y1, segment.y2), label.top) > 0.1;
+      assert.equal(horizontalCrosses || verticalCrosses, false, `${edge.id} wire passes through ${label.edge.id} label`);
+    }
     for (const node of diagram.nodes) {
       const overlap = label.left < node.x + node.w && label.right > node.x && label.top < node.y + node.h && label.bottom > node.y;
       assert.equal(overlap, false, `${label.edge.id} label overlaps ${node.key}`);
@@ -108,6 +173,9 @@ test("all-floor Wi-Fi diagram uses cellular boxes and routes every cable through
   assert.ok(!diagram.edges.some((edge) => edge.from === "rack:rack1" && edge.to === "ap:ap1"), "cross-floor path never skips the riser");
   assert.equal(diagram.edges.filter((edge) => edge.kind === "trunk" && edge.segment === "between-floors-trunk")[0].label, "6 cables");
   assert.equal(diagram.edges.filter((edge) => edge.kind === "branch").length, 6);
+  const rackFloorRiser = diagram.nodes.find((node) => node.type === "riser" && node.floorId === "f1");
+  assert.equal(rackFloorRiser.x + rackFloorRiser.w + 18, rack.x, "riser sits immediately beside the rack");
+  assert.equal(rackFloorRiser.y, rack.y);
   assert.ok(diagram.svg.includes('data-wifi-cable-ids="ap1,ap2,ap3,ap4,ap5,ap6"'));
   assertLinesAvoidBoxes(diagram);
   assertLabelsClear(diagram);
@@ -146,6 +214,35 @@ test("cross-floor cable trunks route through a riser with the rack above the AP 
   assert.equal(diagram.edges.filter((edge) => edge.kind === "branch").length, 3);
   assertLinesAvoidBoxes(diagram);
   assertLabelsClear(diagram);
+});
+
+test("every AP route stays continuous from the rack when an AP is moved above, below or left", () => {
+  const { plan, design } = multiApPlan({ rackFloor: "f1", apFloor: "f2", count: 3 });
+  const args = { plan, design, racks: plan.cabling.racks, risers: plan.cabling.risers };
+  const baseline = buildWifiBuildingSvg(args);
+  for (const run of design.runs) assert.ok(routeIsContinuous(baseline, run.apId), `${run.apId} starts at rack and reaches its AP`);
+  const ap = baseline.nodes.find((node) => node.type === "ap" && node.id === "ap-1");
+  const band = baseline.bands.find((item) => item.floorId === "f2");
+  for (const [label, x, dy] of [
+    ["above", ap.x, ap.y - band.y - 55],
+    ["below", ap.x, ap.y - band.y + 55],
+    ["left", ap.x - 80, ap.y - band.y],
+  ]) {
+    const movedPlan = { ...plan, wifiDesignPlan: { version: 1, pos: { "ap:ap-1": { floorId: "f2", x, dy } } } };
+    const moved = buildWifiBuildingSvg({ ...args, plan: movedPlan });
+    assert.ok(routeIsContinuous(moved, "ap-1"), `AP route stays continuous when moved ${label}`);
+    assertLinesAvoidBoxes(moved);
+    assert.ok(moved.nodes.find((node) => node.type === "ap" && node.id === "ap-1").x < ap.x || label !== "left", "leftward move is retained when it remains right of its source");
+  }
+});
+
+test("long Wi-Fi component names are ellipsized within their boxes", () => {
+  const { plan, design } = multiApPlan({ rackFloor: "f1", apFloor: "f2", count: 1 });
+  const longPlan = { ...plan, sources: plan.sources.map((ap) => ({ ...ap, name: "Very Long Access Point Name" })) };
+  const longDesign = { ...design, runs: design.runs.map((run) => ({ ...run, portPowerW: 987654321 })) };
+  const diagram = buildWifiBuildingSvg({ plan: longPlan, design: longDesign, racks: plan.cabling.racks, risers: plan.cabling.risers });
+  assert.match(diagram.svg, /Very Long Ac…/);
+  assert.match(diagram.svg, /987654321 W …/);
 });
 
 test("40 Wi-Fi AP branches keep their length labels separated from each other and the boxes", () => {
