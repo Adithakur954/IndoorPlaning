@@ -90,3 +90,55 @@ test("open outputs and parts that feed nothing are reported before optimising", 
   const none = { ...p, cellular: { ...p.cellular, cables: p.cellular.cables.filter((c) => c.from !== "cp1") } };
   assert.ok(connectionChecks(none).some((c) => c.level === "error" && /feeds nothing/.test(c.text)));
 });
+
+// two floors: on the ground floor the BTS feeds splitter SP0 (A0 on one output);
+// its other output goes up the riser to coupler CP2 on the first floor (A1 through, A2 tap)
+function twoFloors() {
+  let n = 0;
+  const unit = {
+    id: "ru1", name: "RU1", operator: "Op", technology: "LTE", band: "B3", freqMHz: 1842.5, bandwidthMHz: 20,
+    power: { value: 40, unit: "dBm", basis: "total" }, ports: [{ id: "ru1-p1", name: "P1" }],
+  };
+  const base = {
+    floors: [{ id: "f1", name: "Ground", elevation: 0 }, { id: "f2", name: "First", elevation: 4 }], selectedFloorId: "f2", rooms: [], rf: {},
+    sources: [
+      { id: "bts", name: "BTS1", kind: "das", dasType: "source", floorId: "f1", x: 0, z: 0, radioUnits: [unit] },
+      { id: "sp0", name: "SP0", kind: "das", dasType: "splitter", partId: "s2", floorId: "f1", x: 2, z: 0 },
+      { id: "a0", name: "A0", kind: "cellular", floorId: "f1", x: 12, z: 0, heightM: 3, antennaModelId: "builtin-omni-siso" },
+      { id: "cp2", name: "CP2", kind: "das", dasType: "coupler", partId: "c10", floorId: "f2", x: 2, z: 0 },
+      { id: "a1", name: "A1", kind: "cellular", floorId: "f2", x: 12, z: 0, heightM: 3, antennaModelId: "builtin-omni-siso" },
+      { id: "a2", name: "A2", kind: "cellular", floorId: "f2", x: 2, z: 25, heightM: 3, antennaModelId: "builtin-omni-siso" },
+    ],
+    cellular: {
+      carriers: [],
+      cables: [
+        { id: "k0", from: "bts", fromUnitId: "ru1", port: "ru1-p1", to: "sp0", toPort: "in", cableId: "1/2", connectors: 2, extraM: 0 },
+        { id: "k1", from: "sp0", port: "out1", to: "a0", toPort: "ant", cableId: "1/2", connectors: 2, extraM: 0 },
+        { id: "k2", from: "sp0", port: "out2", to: "cp2", toPort: "in", cableId: "7/8", connectors: 2, extraM: 0 },
+        { id: "k3", from: "cp2", port: "through", to: "a1", toPort: "ant", cableId: "1/2", connectors: 2, extraM: 0 },
+        { id: "k4", from: "cp2", port: "tap", to: "a2", toPort: "ant", cableId: "1/2", connectors: 2, extraM: 0 },
+      ],
+    },
+  };
+  return linkRadioUnitCarriers(base, { newId: () => `c${++n}` });
+}
+
+test("a floor run changes only that floor: the riser feed and the other floors stay as they are", async () => {
+  const p = twoFloors();
+  const a0 = eirp(p, "A0"), a2 = eirp(p, "A2");
+  const r = await optimizeEirp(p, { min: a2 + 2, max: eirp(p, "A1") + 1, floorIds: ["f2"] });
+  assert.ok(r.changes.length > 0);
+  const onF2 = new Set(p.sources.filter((s) => s.floorId === "f2").map((s) => s.id));
+  for (const c of r.changes)
+    for (const patch of c.patches) {
+      if (patch.target === "source") assert.ok(onF2.has(patch.id), c.text);
+      else {
+        const cable = p.cellular.cables.find((k) => k.id === patch.id);
+        assert.ok(onF2.has(cable.from) && onF2.has(cable.to), c.text);
+      }
+    }
+  assert.ok(Math.abs(eirp(applyEirpChanges(p, r.changes), "A0") - a0) < 0.01, "the ground floor is untouched");
+  assert.ok(r.before.every((row) => row.floorId === "f2"));
+  const feed = r.feeds.find((f) => f.into === "CP2" && f.from === "SP0");
+  assert.ok(feed && Number.isFinite(feed.dbm), JSON.stringify(r.feeds));
+});

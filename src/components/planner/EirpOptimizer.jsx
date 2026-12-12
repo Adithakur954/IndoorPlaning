@@ -59,7 +59,7 @@ export default function EirpOptimizer({ plan, mutate, floorId }) {
           label="Antennas"
           value={scope}
           options={["all", "floor"]}
-          optionLabels={{ all: "All floors", floor: `Only ${floorName}` }}
+          optionLabels={{ all: "All floors (riser and floors can change)", floor: `Only ${floorName} (the riser feed stays as it is)` }}
           onChange={setScope}
         />
       </div>
@@ -110,6 +110,19 @@ export function EirpResult({ result, sameDesign, onApply, onDiscard }) {
         </p>
       )}
 
+      {result.feeds?.length > 0 && (
+        <details open>
+          <summary>Power into this floor (fixed)</summary>
+          <ul className="hint">
+            {result.feeds.map((f) => (
+              <li key={`${f.into}|${f.from}|${f.band}`}>
+                {f.from} → {f.into} · {f.band}: {Number.isFinite(f.dbm) ? `${f.dbm.toFixed(1)} dBm` : "not calculated"}
+              </li>
+            ))}
+          </ul>
+          <small className="hint">Only parts and cables on this floor are changed; other floors stay exactly as they are.</small>
+        </details>
+      )}
       {result.checks?.length > 0 && (
         <details open={result.checks.some((c) => c.level === "error")}>
           <summary>Connection checks ({result.checks.length})</summary>

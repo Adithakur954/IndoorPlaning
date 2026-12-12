@@ -75,9 +75,11 @@ export function eirpRows(plan, { carriers = sentCarriers(plan), floorIds = null 
   const rows = [];
   const errors = [];
   const inputW = new Map();
+  const inputDbm = {}; // carrierId -> { nodeId: dBm at its input }
   for (const carrier of carriers) {
     const budget = dasPowers(plan, carrier);
     errors.push(...(budget.errors || []));
+    inputDbm[carrier.id] = budget.nodeInputDbm || {};
     for (const [id, dbm] of Object.entries(budget.nodeInputDbm || {}))
       if (Number.isFinite(dbm)) inputW.set(id, (inputW.get(id) || 0) + dbmToW(dbm));
     for (const a of antennas) {
@@ -97,7 +99,7 @@ export function eirpRows(plan, { carriers = sentCarriers(plan), floorIds = null 
     const w = group && catalogue[group]?.[s.partId]?.maxPowerW;
     if (Number.isFinite(w)) ratings.set(s.id, w);
   }
-  return { rows, errors: [...new Set(errors)], inputW, ratings };
+  return { rows, errors: [...new Set(errors)], inputW, ratings, inputDbm };
 }
 
 const outside = (eirp, { min, max }) => (eirp == null ? 0 : Math.max(0, min - eirp, eirp - max));
@@ -106,9 +108,10 @@ const outside = (eirp, { min, max }) => (eirp == null ? 0 : Math.max(0, min - ei
  * Wiring that should be fixed by hand before optimising: open outputs and parts
  * that feed nothing. [{ level, id, text }]
  */
-export function connectionChecks(plan) {
+export function connectionChecks(plan, { floorIds = null } = {}) {
   const out = [];
-  for (const part of plan.sources.filter((s) => s.kind === "das" && ["splitter", "coupler", "combiner"].includes(s.dasType))) {
+  for (const part of plan.sources.filter((s) => s.kind === "das" && ["splitter", "coupler", "combiner"].includes(s.dasType) &&
+    (!floorIds || floorIds.includes(s.floorId)))) {
     const ports = componentPorts(plan, part).filter((p) => p.direction === "out" && p.enabled !== false);
     const used = ports.filter((p) => p.cableIds.length);
     const name = part.name || part.id;
@@ -122,12 +125,23 @@ export function connectionChecks(plan) {
   return out;
 }
 
-// the parts and cables on the paths from the BTS to these antennas
-function pathItems(plan, antennaIds) {
+// The parts and cables on the paths from the BTS to these antennas. With
+// floorIds, only what is on those floors: the walk stops where the feed enters
+// the floor (from the riser, the BTS or another floor), and that feed is
+// returned as fixed: { parts, cables, feeds: [{ nodeId, fromId }] }.
+function pathItems(plan, antennaIds, floorIds = null) {
+  const byId = new Map(plan.sources.map((s) => [s.id, s]));
+  const onFloor = (id) => {
+    const n = byId.get(id);
+    return Boolean(n) && (!floorIds || floorIds.includes(n.floorId));
+  };
+  // a riser and the BTS are the floor's feed, never changed by a floor run
+  const fixedFeed = (id) => floorIds && ["riser", "source"].includes(byId.get(id)?.dasType);
   const incoming = new Map();
   for (const c of cellularOf(plan).cables) incoming.set(c.to, [...(incoming.get(c.to) || []), c]);
   const parts = new Set();
   const cables = new Set();
+  const feeds = [];
   const stack = [...antennaIds];
   const seen = new Set();
   while (stack.length) {
@@ -135,12 +149,16 @@ function pathItems(plan, antennaIds) {
     if (seen.has(id)) continue;
     seen.add(id);
     for (const c of incoming.get(id) || []) {
+      if (floorIds && (!onFloor(c.from) || fixedFeed(c.from))) {
+        feeds.push({ nodeId: id, fromId: c.from });
+        continue;
+      }
       cables.add(c.id);
       parts.add(c.from);
       stack.push(c.from);
     }
   }
-  return { parts, cables };
+  return { parts, cables, feeds };
 }
 
 // every single change of one part or cable that the options allow
@@ -251,7 +269,7 @@ export async function optimizeEirp(plan, options) {
   if (!Number.isFinite(target.min) || !Number.isFinite(target.max) || target.min > target.max)
     throw new Error("Enter a minimum EIRP at or below the maximum.");
   const carriers = sentCarriers(plan);
-  const checks = connectionChecks(plan);
+  const checks = connectionChecks(plan, { floorIds });
   if (!carriers.length) return { status: "blocked", problems: ["No band is sent: give the BTS radio units an operator, 4G/5G and a band."], checks };
   const readiness = rfReadiness(plan);
   if (!readiness.ready) return { status: "blocked", problems: readiness.problems, checks };
@@ -273,6 +291,8 @@ export async function optimizeEirp(plan, options) {
       const now = byKey.get(key);
       if (!now) return null; // an antenna lost its feed
       const e = outside(now.eirpDbm, target);
+      // a floor run leaves every other floor exactly as it was
+      if (!inScope(old) && Math.abs((now.eirpDbm ?? 0) - (old.eirpDbm ?? 0)) > 0.01) return null;
       // no antenna on any band ends further outside the range than it was: a
       // change fixes some antennas without trading others away
       if (e > outside(old.eirpDbm, target) + EPS) return null;
@@ -290,10 +310,23 @@ export async function optimizeEirp(plan, options) {
   };
   const baseScore = evaluate(plan).score;
   const outKeys = before.filter((r) => inScope(r) && outside(r.eirpDbm, target) > EPS);
+  const shown = before.filter(inScope);
+  // what reaches the floor from the riser (or the BTS / another floor), per band: fixed in a floor run
+  const floorFeeds = () => {
+    if (!floorIds) return [];
+    const scoped = new Set(shown.map((r) => r.antennaId));
+    const byId = new Map(plan.sources.map((x) => [x.id, x]));
+    const seen = new Set();
+    return pathItems(plan, [...scoped], floorIds).feeds.filter((f) => !seen.has(f.nodeId + f.fromId) && seen.add(f.nodeId + f.fromId))
+      .flatMap((f) => carriers.map((c) => ({
+        into: byId.get(f.nodeId)?.name || f.nodeId, from: byId.get(f.fromId)?.name || f.fromId,
+        band: carrierLabel(c), dbm: all.inputDbm[c.id]?.[f.nodeId] ?? null,
+      })));
+  };
   if (!outKeys.length)
-    return { status: "in-range", problems: [], checks, changes: [], before, after: before, unmet: [], plan, target };
+    return { status: "in-range", problems: [], checks, changes: [], before: shown, after: shown, unmet: [], plan, target, feeds: floorFeeds() };
 
-  const items = pathItems(plan, [...new Set(outKeys.map((r) => r.antennaId))]);
+  const items = pathItems(plan, [...new Set(outKeys.map((r) => r.antennaId))], floorIds);
   const options1 = variants(plan, items, allow, policy, bands);
   const better = (a, b) => {
     for (let i = 0; i < a.length; i++) if (Math.abs(a[i] - b[i]) > EPS) return a[i] < b[i];
@@ -331,19 +364,21 @@ export async function optimizeEirp(plan, options) {
     if (best.score[0] === 0) break; // every antenna in range: more changes cannot be fewer
   }
 
-  const after = best.rows;
+  const after = best.rows.filter(inScope);
   const unmet = after.filter((r) => inScope(r) && outside(r.eirpDbm, target) > EPS).map((r) => {
     const low = r.eirpDbm < target.min;
     const gap = round(low ? target.min - r.eirpDbm : r.eirpDbm - target.max, 1);
     return {
       ...r, before: baseByKey.get(r.key)?.eirpDbm ?? null, gapDb: gap, low,
       advice: low
-        ? `${gap} dB short with the allowed changes. Options: raise the radio unit power, feed this branch earlier (nearer the BTS or riser), or add a line amplifier.`
+        ? floorIds
+          ? `${gap} dB short with the allowed changes on this floor. The riser feed into the floor is the limit: run the optimiser for all floors, raise the radio unit power, or add a line amplifier.`
+          : `${gap} dB short with the allowed changes. Options: raise the radio unit power, feed this branch earlier (nearer the BTS or riser), or add a line amplifier.`
         : `${gap} dB too strong with the allowed changes. Add an attenuator of at least ${Math.ceil(gap)} dB before ${r.name}.`,
     };
   });
   return {
-    status: unmet.length ? "partial" : "fixed", problems: [], checks, changes: best.changes, before, after, unmet,
+    status: unmet.length ? "partial" : "fixed", problems: [], checks, changes: best.changes, before: shown, after, unmet, feeds: floorFeeds(),
     plan: applyEirpChanges(plan, best.changes), target, evaluated: done,
   };
 }
