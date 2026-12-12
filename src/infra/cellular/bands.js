@@ -6,29 +6,30 @@
 // starting point (the middle of the downlink range) and checks that a typed
 // frequency sits inside the band.
 
-// downlink range in MHz; duplex "FDD" or "TDD"
+// downlink range in MHz; duplex "FDD" or "TDD"; ul: the FDD duplex spacing
+// (uplink = downlink - ul, TS 36.101 / 38.101-1 Table 5.5-1; negative for band 20)
 export const BANDS = {
   LTE: {
-    B1: { dl: [2110, 2170], duplex: "FDD", name: "2100" },
-    B3: { dl: [1805, 1880], duplex: "FDD", name: "1800" },
-    B5: { dl: [869, 894], duplex: "FDD", name: "850" },
-    B7: { dl: [2620, 2690], duplex: "FDD", name: "2600" },
-    B8: { dl: [925, 960], duplex: "FDD", name: "900" },
-    B20: { dl: [791, 821], duplex: "FDD", name: "800" },
-    B28: { dl: [758, 803], duplex: "FDD", name: "700" },
+    B1: { dl: [2110, 2170], duplex: "FDD", ul: 190, name: "2100" },
+    B3: { dl: [1805, 1880], duplex: "FDD", ul: 95, name: "1800" },
+    B5: { dl: [869, 894], duplex: "FDD", ul: 45, name: "850" },
+    B7: { dl: [2620, 2690], duplex: "FDD", ul: 120, name: "2600" },
+    B8: { dl: [925, 960], duplex: "FDD", ul: 45, name: "900" },
+    B20: { dl: [791, 821], duplex: "FDD", ul: -41, name: "800" },
+    B28: { dl: [758, 803], duplex: "FDD", ul: 55, name: "700" },
     B38: { dl: [2570, 2620], duplex: "TDD", name: "2600 TDD" },
     B40: { dl: [2300, 2400], duplex: "TDD", name: "2300 TDD" },
     B41: { dl: [2496, 2690], duplex: "TDD", name: "2500 TDD" },
     B42: { dl: [3400, 3600], duplex: "TDD", name: "3500 TDD" },
   },
   NR: {
-    n1: { dl: [2110, 2170], duplex: "FDD", name: "2100" },
-    n3: { dl: [1805, 1880], duplex: "FDD", name: "1800" },
-    n5: { dl: [869, 894], duplex: "FDD", name: "850" },
-    n7: { dl: [2620, 2690], duplex: "FDD", name: "2600" },
-    n8: { dl: [925, 960], duplex: "FDD", name: "900" },
-    n20: { dl: [791, 821], duplex: "FDD", name: "800" },
-    n28: { dl: [758, 803], duplex: "FDD", name: "700" },
+    n1: { dl: [2110, 2170], duplex: "FDD", ul: 190, name: "2100" },
+    n3: { dl: [1805, 1880], duplex: "FDD", ul: 95, name: "1800" },
+    n5: { dl: [869, 894], duplex: "FDD", ul: 45, name: "850" },
+    n7: { dl: [2620, 2690], duplex: "FDD", ul: 120, name: "2600" },
+    n8: { dl: [925, 960], duplex: "FDD", ul: 45, name: "900" },
+    n20: { dl: [791, 821], duplex: "FDD", ul: -41, name: "800" },
+    n28: { dl: [758, 803], duplex: "FDD", ul: 55, name: "700" },
     n40: { dl: [2300, 2400], duplex: "TDD", name: "2300 TDD" },
     n41: { dl: [2496, 2690], duplex: "TDD", name: "2500 TDD" },
     n77: { dl: [3300, 4200], duplex: "TDD", name: "3700 TDD" },
@@ -87,6 +88,36 @@ export const bandCentreMHz = (technology, band) => {
   const info = bandInfo(technology, band);
   return info ? (info.dl[0] + info.dl[1]) / 2 : null;
 };
+
+// The uplink frequency that goes with a downlink frequency: the same for TDD,
+// downlink minus the band's duplex spacing for FDD; null for an unknown band.
+export function uplinkFor(technology, band, dlMHz) {
+  const info = bandInfo(technology, band);
+  const f = Number(dlMHz);
+  if (!info || !Number.isFinite(f)) return null;
+  return info.duplex === "TDD" ? f : Math.round((f - info.ul) * 1000) / 1000;
+}
+
+/**
+ * The RF values a radio unit or carrier of this band gets without the user typing
+ * MHz: the downlink frequency kept when it lies in the band (else the band's
+ * middle), the uplink worked out from it, the band's duplex and a bandwidth kept
+ * when it is a standard one that fits the band (else the band's usual one).
+ * Null for an unknown band.
+ */
+export function bandDefaults(technology, band, { freqMHz, bandwidthMHz } = {}) {
+  const info = bandInfo(technology, band);
+  if (!info) return null;
+  const f = Number(freqMHz);
+  const dl = f >= info.dl[0] && f <= info.dl[1] ? f : (info.dl[0] + info.dl[1]) / 2;
+  const width = info.dl[1] - info.dl[0];
+  const scs = technology === "NR" ? (info.duplex === "TDD" ? 30 : 15) : 15;
+  const allowed = bandwidthsFor(technology, scs).filter((b) => b <= width);
+  const bw = Number(bandwidthMHz);
+  const usual = technology === "NR" ? (info.duplex === "TDD" ? (band === "n78" ? 100 : 40) : 10) : 20;
+  const bandwidth = allowed.includes(bw) ? bw : allowed.includes(usual) ? usual : allowed[allowed.length - 1];
+  return { freqMHz: dl, ulFreqMHz: uplinkFor(technology, band, dl), duplex: info.duplex, bandwidthMHz: bandwidth };
+}
 
 // Problems with a carrier as the user entered it (empty when it is usable).
 export function carrierProblems(carrier) {

@@ -13,6 +13,8 @@ import { cellularCoverageThreshold, cellularOf, mapRanges } from "../infra/cellu
 import { cellularPredictionCells, withRsrpView } from "../infra/cellular/mapCells.js";
 import { DIFFERENCE_RANGES, cellularDifference, cellularFloorArea, cellularMapStatistics } from "../infra/cellular/mapStatistics.js";
 import { useDasComparison } from "./useDasComparison.js";
+import { carrierLabel } from "../infra/cellular/bands.js";
+import { bandsFromBts } from "../infra/cellular/radioUnitCarrierLink.js";
 import {
   cancelJob,
   createRunGuard,
@@ -200,19 +202,22 @@ export function useCellularPrediction({ plan, mutate, showOnMap, floorId }) {
   }, [activeId]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // carrierId: the carrier to run (the one shown when not given); auto: started by
-  // the automatic update after an edit (no map switching, no error for problems)
-  const runPrediction = async ({ auto = false, carrierId: target = activeId } = {}) => {
-    if (busy || active.current || !target) return;
+  // the automatic update after an edit (no map switching, no error for problems);
+  // background: one band of "Run all bands" that is not the band shown (the map
+  // shown is kept); step: "Band 1 of 2 · " before the progress.
+  // Returns { ok } | { error } | { cancelled }.
+  const runPrediction = async ({ auto = false, background = false, step = "", carrierId: target = activeId } = {}) => {
+    if (busy || active.current || !target) return { error: "A prediction is already running." };
     const planNow = latestPlan.current;
-    if (!auto) {
+    if (!auto && !background) {
       showOnMap?.();
       comparison.setView(null);
       setHistorySnapshot(null);
     }
     const targetProblems = cellularRunProblems(planNow, target);
     if (targetProblems.length) {
-      if (!auto) setRun({ error: targetProblems.join(" ") });
-      return;
+      if (!auto && !background) setRun({ error: targetProblems.join(" ") });
+      return { error: targetProblems.join(" ") };
     }
     const request = dasDesignInput(planNow, target, null);
     const built = buildCellularRequest(planNow, target);
@@ -224,23 +229,23 @@ export function useCellularPrediction({ plan, mutate, showOnMap, floorId }) {
     const abort = new AbortController();
     active.current = { jobId: null, abort };
     try {
-      setRun({ phase: "Building scene", notes });
+      setRun({ phase: `${step}Building scene`, notes });
       const { blob, warnings } = await buildSceneZip(planNow, { sources: "none" });
-      if (!guard.current.isCurrent(token)) return;
-      setRun({ phase: "Uploading scene", notes, warnings });
+      if (!guard.current.isCurrent(token)) return { cancelled: true };
+      setRun({ phase: `${step}Uploading scene`, notes, warnings });
       const { sceneId } = await uploadScene(blob);
-      if (!guard.current.isCurrent(token)) return;
+      if (!guard.current.isCurrent(token)) return { cancelled: true };
       const job = await submitDasDesign("predict", request, sceneId, auto ? false : fresh);
       if (!guard.current.isCurrent(token)) {
         await cancelJob(job.id, { statusUrl: (id) => `/api/simulations/${id}` });
-        return;
+        return { cancelled: true };
       }
       active.current = { jobId: job.id, abort };
       rememberRunningJob("cellular", { jobId: job.id, carrierId: carrierAtStart, stamp: stampAtStart, startedAt: new Date().toISOString() });
       const status = await waitForSimulation(job.id, {
         signal: abort.signal,
         onStatus: (phase, progress) => guard.current.isCurrent(token) && setRun({
-          phase: job.cached ? "Loading saved result" : progress?.stage ? `${phase}: ${progress.stage}` : phase,
+          phase: step + (job.cached ? "Loading saved result" : progress?.stage ? `${phase}: ${progress.stage}` : phase),
           progress: progress || null,
           notes,
           warnings,
@@ -248,10 +253,10 @@ export function useCellularPrediction({ plan, mutate, showOnMap, floorId }) {
         }),
       });
       forgetRunningJob("cellular");
-      if (!guard.current.isCurrent(token)) return;
+      if (!guard.current.isCurrent(token)) return { cancelled: true };
       const maps = {};
       for (const f of status.result.floors) maps[f.floorId] = await getMap(job.id, f.file.split("/").pop());
-      if (!guard.current.isCurrent(token)) return;
+      if (!guard.current.isCurrent(token)) return { cancelled: true };
       setLoaded((l) => ({ ...l, [carrierAtStart]: { jobId: job.id, result: status.result, maps } }));
       const finishedAt = new Date().toISOString();
       const modelVersion = status.result.model?.modelVersion;
@@ -274,7 +279,7 @@ export function useCellularPrediction({ plan, mutate, showOnMap, floorId }) {
         const before = p.predictionHistory || [];
         evicted = before.filter((item) => item.network === "cellular" && !next.predictionHistory.some((keep) => keep.id === item.id));
         // an automatic run of another carrier does not change the carrier shown
-        const shown = auto && old.carrierId && old.carrierId !== carrierAtStart ? { carrierId: old.carrierId, jobId: old.jobId } : { carrierId: carrierAtStart, jobId: job.id };
+        const shown = (auto || background) && old.carrierId && old.carrierId !== carrierAtStart ? { carrierId: old.carrierId, jobId: old.jobId } : { carrierId: carrierAtStart, jobId: job.id };
         return { ...next, savedResults: { ...(p.savedResults || {}), cellular: { ...shown, runs } } };
       });
       // Historical maps remain available while referenced by predictionHistory.
@@ -288,9 +293,14 @@ export function useCellularPrediction({ plan, mutate, showOnMap, floorId }) {
       setFresh(false);
       setShow(true);
       setRun({ notes, warnings, cached: job.cached });
+      return { ok: true };
     } catch (error) {
       forgetRunningJob("cellular");
-      if (guard.current.isCurrent(token)) setRun({ error: error.message });
+      if (guard.current.isCurrent(token)) {
+        setRun({ error: error.message });
+        return { error: error.message };
+      }
+      return { cancelled: true };
     } finally {
       if (active.current?.abort === abort) active.current = null;
     }
@@ -319,7 +329,30 @@ export function useCellularPrediction({ plan, mutate, showOnMap, floorId }) {
     return () => clearTimeout(timer);
   }, [plan, autoPredict, licensed, busy]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  // Every band the project sends, one after another; the band shown runs last so
+  // its map is the one on screen at the end. Stops when the user cancels.
+  const runAllStopped = useRef(false);
+  const runAllPredictions = async () => {
+    if (busy || active.current) return;
+    // with a BTS: the bands its radio units send (a band no unit sends is not predicted)
+    const bts = bandsFromBts(latestPlan.current);
+    const ids = (c.carriers || []).map((x) => x.id).filter((id) => !bts.hasRadioUnits || bts.senders.has(id));
+    const order = [...ids.filter((id) => id !== activeId), ...ids.filter((id) => id === activeId)];
+    runAllStopped.current = false;
+    const failed = [];
+    for (const [i, id] of order.entries()) {
+      if (runAllStopped.current) return;
+      const carrier = c.carriers.find((x) => x.id === id);
+      const name = carrier ? carrierLabel(carrier) : id;
+      const out = await runPrediction({ carrierId: id, background: id !== activeId, step: order.length > 1 ? `${name} (${i + 1} of ${order.length}) · ` : "" });
+      if (out?.cancelled) return;
+      if (out?.error) failed.push(`${name}: ${out.error}`);
+    }
+    if (failed.length) setRun({ error: `Not predicted: ${failed.join(" · ")}` });
+  };
+
   const cancelPrediction = async () => {
+    runAllStopped.current = true;
     const current = active.current;
     if (!current) return;
     guard.current.invalidate();
@@ -482,6 +515,7 @@ export function useCellularPrediction({ plan, mutate, showOnMap, floorId }) {
     cellsFor,
     statsFor,
     runPrediction,
+    runAllPredictions,
     cancelPrediction,
     autoPredict,
     setAutoPredict,

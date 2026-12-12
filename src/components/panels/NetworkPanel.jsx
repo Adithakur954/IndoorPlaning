@@ -2,7 +2,7 @@ import React, { useState } from "react";
 import Field from "../ui/Field.jsx";
 import { buildSceneGlb, buildSceneZip, downloadBlob } from "../../utils/sceneExport.js";
 import ApProfileEditor from "../planner/ApProfileEditor.jsx";
-import CellularPanel from "../planner/CellularPanel.jsx";
+import CellularPanel, { bandsFromBts } from "../planner/CellularPanel.jsx";
 import { antennaModels } from "../../infra/cellular/model.js";
 
 // Network & RF of one project: the Wi-Fi AP profile in a Wi-Fi project, the
@@ -24,6 +24,7 @@ export default function NetworkPanel({
   const sceneSources = isCellular ? "cellular" : "wifi";
   const transmitters = isCellular ? "antennas" : "access points";
   const models = isCellular ? antennaModels(plan) : {};
+  const fromBts = isCellular && bandsFromBts(plan).hasRadioUnits;
   const [exportState, setExportState] = useState(null);
   const [allFloors, setAllFloors] = useState(true);
   const [furniture, setFurniture] = useState(false);
@@ -75,6 +76,12 @@ export default function NetworkPanel({
               floorId={floorId}
               selectedSource={null}
               setTool={setTool}
+              onOpenSource={(part) => {
+                if (part.floorId && part.floorId !== plan.selectedFloorId)
+                  mutate((p) => ({ ...p, selectedFloorId: part.floorId }));
+                setTab("design");
+                setSelected({ type: "source", id: part.id });
+              }}
             />
           )}
         </section>
@@ -125,7 +132,7 @@ export default function NetworkPanel({
         <h2>{isCellular ? "Antennas" : "Access points"}</h2>
         <p>
           {isCellular
-            ? "Use the Antenna tool in the editor to place an antenna. Select it to set its model, sector, port power, height, mounting, azimuth and downtilt."
+            ? `Use the Antenna tool in the editor to place an antenna. Select it to set its model, ${fromBts ? "" : "port power, "}height, mounting, azimuth and downtilt.`
             : "Use the Wi-Fi AP tool in the editor to place an access point. Select it to configure power, frequency, gain, pattern, azimuth and mounting height."}
         </p>
         {sources.length ? (
@@ -142,7 +149,7 @@ export default function NetworkPanel({
               <strong>{s.name}</strong>
               <small>
                 {isCellular
-                  ? `${models[s.antennaModelId]?.name || "no model"} · ${s.inputPowerDbm ?? "–"} dBm at port`
+                  ? `${models[s.antennaModelId]?.name || "no model"} · ${fromBts ? "power from the BTS" : `${s.inputPowerDbm ?? "–"} dBm at port`}`
                   : `${s.freqMHz} MHz · ${s.txPowerDbm} dBm`}
               </small>
               →

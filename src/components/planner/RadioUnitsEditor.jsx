@@ -43,7 +43,8 @@ import {
   setRadioUnitEnabled,
   technologyLabel,
 } from "../../infra/cellular/radioUnits.js";
-import { bandInfo } from "../../infra/cellular/bands.js";
+import { bandInfo, carrierLabel } from "../../infra/cellular/bands.js";
+import { assignmentIssues, assignmentsOf } from "../../infra/cellular/carrierMapping.js";
 import { cablesOfRadioUnit, cablesOnPorts, componentPorts, withoutCables } from "../../infra/cellular/physicalPorts.js";
 
 const newId = () =>
@@ -225,6 +226,15 @@ function UnitBody({ plan, mutate, unit, part, onChange, saved, sectors, carriers
   );
   const power = radioUnitPower(unit);
   const info = bandInfo(unit.technology, unit.band);
+  // what the unit sends, in one line; the carrier details open only when something needs fixing
+  const linked = assignmentsOf(unit).filter((a) => a.enabled !== false);
+  const sent = linked
+    .map((a) => carriers.find((c) => c.id === a.carrierId))
+    .filter(Boolean)
+    .map((c) => carrierLabel(c));
+  const carrierErrors = plan
+    ? linked.reduce((n, a) => n + assignmentIssues(plan, unit, a, { carriers, sectors }).filter((i) => i.level === "error").length, 0)
+    : 0;
   return (
     <div className="grid gap-2 p-2 pt-1">
       <fieldset className={groupStyle}>
@@ -256,53 +266,69 @@ function UnitBody({ plan, mutate, unit, part, onChange, saved, sectors, carriers
         {picker("technology", "Technology", "technology", {
           labelOf: technologyLabel,
         })}
-        {picker("band", "Frequency band", "band", {
+        {picker("band", "Band", "band", {
           context: { technology: unit.technology },
-        })}
-        {picker("frequency", "Downlink frequency (MHz)", "freqMHz", {
-          numeric: true,
-          labelOf: (f) => `${f} MHz`,
-          context: { technology: unit.technology, band: unit.band },
-        })}
-        {picker("frequency", "Uplink frequency (MHz)", "ulFreqMHz", {
-          numeric: true,
-          labelOf: (f) => `${f} MHz`,
+          labelOf: (b) => (bandInfo(unit.technology, b) ? `${bandInfo(unit.technology, b).name} MHz (${b})` : b),
         })}
         {picker("bandwidth", "Channel bandwidth (MHz)", "bandwidthMHz", {
           numeric: true,
           labelOf: (f) => `${f} MHz`,
+          context: { technology: unit.technology, band: unit.band },
         })}
-        <Field
-          label="Duplex mode"
-          value={unit.duplex}
-          options={["", ...DUPLEX_MODES]}
-          optionLabels={{
-            "": info
-              ? `Not set (band ${unit.band} is ${info.duplex})`
-              : "Not set",
-          }}
-          onChange={(v) => set({ duplex: v })}
-        />
-        {picker("mimo", "MIMO", "mimo")}
-        <Field
-          label="Sector"
-          value={unit.sectorId}
-          options={[
-            "",
-            ...sectors.map((s) => s.id),
-            ...(unit.sectorId && !sectors.some((s) => s.id === unit.sectorId)
-              ? [unit.sectorId]
-              : []),
-          ]}
-          optionLabels={{
-            "": "Not assigned",
-            ...Object.fromEntries(sectors.map((s) => [s.id, s.name || s.id])),
-            ...(unit.sectorId && !sectors.some((s) => s.id === unit.sectorId)
-              ? { [unit.sectorId]: `${unit.sectorId} (deleted)` }
-              : {}),
-          }}
-          onChange={(v) => set({ sectorId: v })}
-        />
+        {info && (
+          <small className="text-ui-xs leading-relaxed text-text-secondary">
+            {unit.freqMHz !== "" ? `${unit.freqMHz} MHz down` : "Downlink not set"}
+            {unit.ulFreqMHz !== "" && unit.ulFreqMHz != null ? ` · ${unit.ulFreqMHz} MHz up` : ""} · {info.duplex} · band {unit.band}{" "}
+            {info.dl[0]}–{info.dl[1]} MHz. Set from the band; change it under Exact frequencies only for a specific channel.
+          </small>
+        )}
+        <details className="grid gap-2">
+          <summary className="cursor-pointer text-ui-sm font-semibold text-text-secondary">
+            Exact frequencies, duplex, MIMO and sector
+          </summary>
+          <div className="grid gap-2 pt-1">
+            {picker("frequency", "Downlink frequency (MHz)", "freqMHz", {
+              numeric: true,
+              labelOf: (f) => `${f} MHz`,
+              context: { technology: unit.technology, band: unit.band },
+            })}
+            {picker("frequency", "Uplink frequency (MHz)", "ulFreqMHz", {
+              numeric: true,
+              labelOf: (f) => `${f} MHz`,
+            })}
+            <Field
+              label="Duplex mode"
+              value={unit.duplex}
+              options={["", ...DUPLEX_MODES]}
+              optionLabels={{
+                "": info
+                  ? `Not set (band ${unit.band} is ${info.duplex})`
+                  : "Not set",
+              }}
+              onChange={(v) => set({ duplex: v })}
+            />
+            {picker("mimo", "MIMO", "mimo")}
+            <Field
+              label="Sector"
+              value={unit.sectorId}
+              options={[
+                "",
+                ...sectors.map((s) => s.id),
+                ...(unit.sectorId && !sectors.some((s) => s.id === unit.sectorId)
+                  ? [unit.sectorId]
+                  : []),
+              ]}
+              optionLabels={{
+                "": "Not assigned",
+                ...Object.fromEntries(sectors.map((s) => [s.id, s.name || s.id])),
+                ...(unit.sectorId && !sectors.some((s) => s.id === unit.sectorId)
+                  ? { [unit.sectorId]: `${unit.sectorId} (deleted)` }
+                  : {}),
+              }}
+              onChange={(v) => set({ sectorId: v })}
+            />
+          </div>
+        </details>
         <div
           className={`grid grid-cols-3 items-end gap-2 ${bad("power") ? "rounded-control border border-error p-2" : ""}`}
         >
@@ -336,12 +362,19 @@ function UnitBody({ plan, mutate, unit, part, onChange, saved, sectors, carriers
           )}
         </div>
       </fieldset>
-      <fieldset className={groupStyle}>
-        <legend className="px-1 text-ui-sm font-bold text-text">
-          Carriers and power
-        </legend>
+      <details className={groupStyle} open={carrierErrors > 0 || undefined}>
+        <summary className="cursor-pointer px-1 text-ui-sm font-bold text-text">
+          Carriers and power{" "}
+          <span className={`font-normal ${carrierErrors ? "text-error-strong" : "text-text-secondary"}`}>
+            {carrierErrors
+              ? `· ${carrierErrors} to fix`
+              : sent.length
+                ? `· automatic: ${sent.join(", ")}`
+                : "· set operator, 4G/5G and band above"}
+          </span>
+        </summary>
         <RadioUnitCarriers plan={plan} part={part} unit={unit} carriers={carriers} sectors={sectors} onChange={onChange} />
-      </fieldset>
+      </details>
       <fieldset className={groupStyle}>
         <legend className="px-1 text-ui-sm font-bold text-text">
           Physical

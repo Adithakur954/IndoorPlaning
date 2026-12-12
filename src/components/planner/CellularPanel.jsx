@@ -33,6 +33,7 @@ import { api } from "../../services/api.js";
 import { sourceNetworkLayouts } from "../../infra/cellular/reportNetworkLayout.js";
 import { areaConfig, buildAreas } from "../../infra/prediction/areas.js";
 import { dasParts, dasPowers } from "../../infra/cellular/das.js";
+import { bandsFromBts } from "../../infra/cellular/radioUnitCarrierLink.js";
 import {
   antennaModels,
   cellularAntennas,
@@ -164,7 +165,9 @@ export function CellularAntennaInspector({ plan, antenna: selected, mutate, cell
 // parts "editor": the prediction and the selected antenna (Editor > Cellular);
 // parts "network": carriers, sectors, antenna models and settings (Network & RF),
 // as Wi-Fi keeps its AP profile in Network & RF and its prediction in the editor.
-export default function CellularPanel({ plan, mutate, cellular, floorId, selectedSource, setTool, setTab, parts = "editor" }) {
+export { bandsFromBts };
+
+export default function CellularPanel({ plan, mutate, cellular, floorId, selectedSource, setTool, setTab, onOpenSource, parts = "editor" }) {
   const editor = parts === "editor";
   const network = parts === "network";
   const c = cellularOf(plan);
@@ -254,6 +257,9 @@ export default function CellularPanel({ plan, mutate, cellular, floorId, selecte
 
   const antennasHere = cellularAntennas(plan, floorId);
   const allAntennas = cellularAntennas(plan);
+  const btsBands = bandsFromBts(plan);
+  // the bands "Run prediction" covers: with a BTS, those its radio units send
+  const runBands = c.carriers.filter((x) => !btsBands.hasRadioUnits || btsBands.senders.has(x.id));
   const selected = selectedSource?.kind === "cellular" ? selectedSource : null;
   const approvedModels = approvedAntennaModels(c, models);
   const stats = cellular.hasResult ? cellular.statsFor(floorId) : null;
@@ -360,12 +366,12 @@ export default function CellularPanel({ plan, mutate, cellular, floorId, selecte
       <section className="inspector-section">
         {!c.carriers.length ? (
           <p className="hint">
-            Add a band (e.g. 3500 MHz) in {toNetwork || "Network & RF"} to run a prediction.
+            Give the BTS a radio unit with an operator, 4G/5G and a band (or add a band in {toNetwork || "Network & RF"}) to run a prediction.
           </p>
         ) : (
           <div className="inspector-fields">
             <Field
-              label="Band"
+              label={c.carriers.length > 1 ? "Band shown on the map" : "Band"}
               value={cellular.carrierId || ""}
               options={c.carriers.map((x) => x.id)}
               optionLabels={Object.fromEntries(c.carriers.map((x) => [x.id, carrierLabel(x)]))}
@@ -406,15 +412,40 @@ export default function CellularPanel({ plan, mutate, cellular, floorId, selecte
           <input type="checkbox" checked={cellular.fresh} onChange={(e) => cellular.setFresh(e.target.checked)} />
           Run again even if a saved result exists
         </label>
-        <button
-          className="primary"
-          type="button"
-          onClick={() => cellular.runPrediction()}
-          disabled={cellular.busy || !carrier || noFloorTicked || cellular.problems.length > 0 || Boolean(report?.blocking)}
-          title={noFloorTicked ? "Tick at least one floor to predict" : report?.blocking ? "Fix the errors in the checks first" : undefined}
-        >
-          {cellular.busy ? `${cellular.run.phase}…` : "Run prediction"}
-        </button>
+        {runBands.length > 1 ? (
+          <>
+            <button
+              className="primary"
+              type="button"
+              onClick={() => cellular.runAllPredictions()}
+              disabled={cellular.busy || noFloorTicked}
+              title={noFloorTicked ? "Tick at least one floor to predict" : "Predict every band, one after another; each keeps its own map"}
+            >
+              {cellular.busy ? `${cellular.run.phase}…` : `Run prediction (all ${runBands.length} bands)`}
+            </button>
+            {!cellular.busy && (
+              <button
+                type="button"
+                className="link-button"
+                onClick={() => cellular.runPrediction()}
+                disabled={!carrier || noFloorTicked || cellular.problems.length > 0 || Boolean(report?.blocking)}
+                title={report?.blocking ? "Fix the errors in the checks first" : undefined}
+              >
+                Only {carrier ? carrierLabel(carrier) : "this band"}
+              </button>
+            )}
+          </>
+        ) : (
+          <button
+            className="primary"
+            type="button"
+            onClick={() => cellular.runPrediction()}
+            disabled={cellular.busy || !carrier || noFloorTicked || cellular.problems.length > 0 || Boolean(report?.blocking)}
+            title={noFloorTicked ? "Tick at least one floor to predict" : report?.blocking ? "Fix the errors in the checks first" : undefined}
+          >
+            {cellular.busy ? `${cellular.run.phase}…` : "Run prediction"}
+          </button>
+        )}
         {!cellular.busy && !noFloorTicked && <RunBlockers report={report} mutate={mutate} />}
         {cellular.busy && <button type="button" onClick={cellular.cancelPrediction}>Cancel run</button>}
         {cellular.run?.error && <p className="error">{cellular.run.error}</p>}
@@ -585,13 +616,60 @@ export default function CellularPanel({ plan, mutate, cellular, floorId, selecte
           ? <CellularAntennaInspector plan={plan} antenna={selected} mutate={mutate} cellular={cellular} />
           : <p className="hint">Select an antenna on the plan to edit it.</p>}
       </section>
-      <p className="hint">Bands, antenna type and prediction settings: {toNetwork || "Network & RF"}.</p>
+      <p className="hint">Bands come from the BTS radio units; antenna type and prediction settings: {toNetwork || "Network & RF"}.</p>
       </>)}
       {network && (<>
 
-      {/* ---------- bands (like Wi-Fi's 2.4 / 5 / 6 GHz) ---------- */}
+      {btsBands.hasRadioUnits ? (
+      /* ---------- bands come from the BTS radio units (one place to enter them) ---------- */
+      <section className="inspector-section" data-bands-from-bts>
+        <h4>Bands</h4>
+        <p className="hint">
+          Set by the radio units in the BTS: operator, 4G/5G, band and power are entered there once. The
+          prediction runs every band listed here; antenna power comes from the BTS through the DAS.
+        </p>
+        <ul className="band-summary">
+          {c.carriers.filter((x) => btsBands.senders.has(x.id)).map((x) => {
+            const from = btsBands.senders.get(x.id);
+            return (
+              <li key={x.id} className="band-summary-item">
+                <div>
+                  <strong>{carrierLabel(x)}</strong>
+                  <small className="hint" style={{ display: "block" }}>
+                    {generation(x.technology)} {x.band} · {x.freqMHz} MHz · {x.bandwidthMHz} MHz wide · sent by{" "}
+                    {from.map(({ part, unit }) => `${part.name || "BTS"} › ${unit.name || "radio unit"}`).join(", ")}
+                  </small>
+                </div>
+                {onOpenSource && (
+                  <button type="button" onClick={() => onOpenSource(from[0].part)}>
+                    Edit in {from[0].part.name || "BTS"}
+                  </button>
+                )}
+              </li>
+            );
+          })}
+        </ul>
+        {!c.carriers.some((x) => btsBands.senders.has(x.id)) && (
+          <p className="warn">No radio unit sends a band yet: give each radio unit an operator, 4G/5G and a band.</p>
+        )}
+        {c.carriers.filter((x) => !btsBands.senders.has(x.id)).map((x) => (
+          <div className="inline-row" key={x.id}>
+            <small className="warn">{carrierLabel(x)}: no radio unit sends it, so it is not predicted from the BTS.</small>
+            <button
+              type="button"
+              className="danger-text"
+              onClick={() => setCellular((cur) => ({ ...cur, carriers: cur.carriers.filter((y) => y.id !== x.id) }))}
+            >
+              Remove
+            </button>
+          </div>
+        ))}
+      </section>
+      ) : (
+      /* ---------- bands typed here (no BTS yet), like Wi-Fi's 2.4 / 5 / 6 GHz ---------- */
       <section className="inspector-section">
         <h4>Bands</h4>
+        <p className="hint">No BTS with radio units yet: bands entered here give a quick estimate. Once a BTS is placed, its radio units set the bands.</p>
         <div className="segmented" role="group" aria-label="Bands">
           {BAND_PRESETS.map((p) => {
             const x = c.carriers.find((y) => presetOf(y)?.mhz === p.mhz);
@@ -710,6 +788,7 @@ export default function CellularPanel({ plan, mutate, cellular, floorId, selecte
           })()
         )}
       </section>
+      )}
 
       {/* ---------- antenna for new antennas: ceiling or wall ---------- */}
       <section className="inspector-section">
@@ -759,12 +838,14 @@ export default function CellularPanel({ plan, mutate, cellular, floorId, selecte
           </p>
         )}
         <div className="inspector-fields">
-          <Field
-            label="Port power (dBm)"
-            type="number"
-            value={c.settings.defaultAntennaPowerDbm}
-            onChange={(v) => patchSettings({ defaultAntennaPowerDbm: Number(v) })}
-          />
+          {!btsBands.hasRadioUnits && (
+            <Field
+              label="Port power (dBm)"
+              type="number"
+              value={c.settings.defaultAntennaPowerDbm}
+              onChange={(v) => patchSettings({ defaultAntennaPowerDbm: Number(v) })}
+            />
+          )}
           <Field
             label="Height (m)"
             type="number"
@@ -772,18 +853,22 @@ export default function CellularPanel({ plan, mutate, cellular, floorId, selecte
             onChange={(v) => mutate((p) => ({ ...p, rf: { ...p.rf, newCellHeightM: Number(v) } }))}
           />
         </div>
-        <p className="hint">For each new antenna you place; each one can be changed in the editor.</p>
+        <p className="hint">
+          For each new antenna you place; each one can be changed in the editor.
+          {btsBands.hasRadioUnits && " Its power is calculated from the BTS through the cables and splitters."}
+        </p>
         <div className="button-row">
           <button
             type="button"
             disabled={!allAntennas.length || !defaultModel}
-            title="Give every placed antenna this type, port power and height"
+            title={btsBands.hasRadioUnits ? "Give every placed antenna this type and height" : "Give every placed antenna this type, port power and height"}
             onClick={() => {
               const power = Number(c.settings.defaultAntennaPowerDbm);
               const height = Number(plan.rf?.newCellHeightM ?? 3);
+              const withPower = !btsBands.hasRadioUnits;
               if (
                 !window.confirm(
-                  `Set all ${allAntennas.length} antennas to ${defaultModel.name}, ${power} dBm port power and ${height} m height? ` +
+                  `Set all ${allAntennas.length} antennas to ${defaultModel.name}${withPower ? `, ${power} dBm port power` : ""} and ${height} m height? ` +
                     "Values typed on single antennas are replaced.",
                 )
               )
@@ -796,7 +881,7 @@ export default function CellularPanel({ plan, mutate, cellular, floorId, selecte
                         ...s,
                         antennaModelId: defaultModel.id,
                         mount: defaultModel.type === "panel" ? "wall" : "ceiling",
-                        inputPowerDbm: power,
+                        ...(withPower && { inputPowerDbm: power }),
                         heightM: height,
                       }
                     : s,

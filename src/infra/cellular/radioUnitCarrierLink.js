@@ -13,7 +13,7 @@
 
 import { addCarrierAssignment, assignmentsOf } from "./carrierMapping.js";
 import { PREDICTION_TECHNOLOGIES, normalizeRadioUnit, radioUnitsOf } from "./radioUnits.js";
-import { BANDS, bandInfo, presetCarrierFields } from "./bands.js";
+import { BANDS, bandInfo, bandwidthsFor, presetCarrierFields } from "./bands.js";
 import { cellularOf, newCarrier } from "./model.js";
 
 const text = (v) => String(v ?? "").trim();
@@ -62,6 +62,20 @@ export function carrierFromUnit(unit, id) {
   };
 }
 
+// The frequency, bandwidth (and NR subcarrier spacing) a unit states for its
+// carrier, or null when they do not fit the band (then the carrier is left as it is).
+function unitRf(u, carrier) {
+  const info = BANDS[u.technology]?.[text(u.band)];
+  const f = Number(u.freqMHz);
+  if (!info || !filled(u.freqMHz) || f < info.dl[0] || f > info.dl[1]) return null;
+  const bw = filled(u.bandwidthMHz) ? Number(u.bandwidthMHz) : Number(carrier.bandwidthMHz);
+  if (!(bw > 0) || bw > info.dl[1] - info.dl[0]) return null;
+  const scsChoices = u.technology === "NR" ? [Number(carrier.scsKHz) || 30, 30, 15, 60] : [15];
+  const scsKHz = scsChoices.find((s) => bandwidthsFor(u.technology, s).includes(bw));
+  if (!scsKHz) return null;
+  return { freqMHz: f, bandwidthMHz: bw, scsKHz, key: `${f}|${bw}|${scsKHz}` };
+}
+
 const noPowerEntered = (unit) => {
   const shares = unit.powerAllocation?.shares || {};
   return !Object.values(shares).some(filled);
@@ -104,6 +118,15 @@ export function linkRadioUnitCarriers(plan, { newId } = {}) {
       const relink = (a) =>
         (!a.carrierId && !a.documentedOnly) ||
         (a.carrierId && known.get(a.carrierId)?.source === FROM_RADIO_UNIT && !matches(u, known.get(a.carrierId)));
+      // one carrier on the unit and no port ticked (e.g. a copied unit): it goes out of every port
+      const linkedOnly = list.filter((a) => !a.documentedOnly);
+      if (linkedOnly.length === 1 && linkedOnly[0].carrierId && !(linkedOnly[0].portIds || []).length && !relink(linkedOnly[0])) {
+        const ports = u.ports.filter((p) => p.enabled !== false).map((p) => p.id);
+        if (ports.length) {
+          partChanged = true;
+          return { ...raw, carrierAssignments: list.map((a) => (a === linkedOnly[0] ? { ...a, portIds: ports } : a)) };
+        }
+      }
       if (list.length && !list.some(relink)) return raw;
       const carrier = carrierFor(u);
       if (!carrier) return raw;
@@ -122,6 +145,28 @@ export function linkRadioUnitCarriers(plan, { newId } = {}) {
     return { ...part, radioUnits: next };
   });
 
+  // the radio unit is the record of what is transmitted: a carrier used by radio
+  // units that agree on an in-band frequency and a valid bandwidth follows them,
+  // so the unit and Network & RF never disagree
+  const users = new Map(); // carrierId -> units
+  for (const part of sources)
+    for (const raw of radioUnitsOf(part)) {
+      if (!linkableUnit(raw)) continue;
+      const u = normalizeRadioUnit(raw);
+      for (const a of assignmentsOf(u))
+        if (a.carrierId) users.set(a.carrierId, [...(users.get(a.carrierId) || []), u]);
+    }
+  carriers = carriers.map((c) => {
+    const units = users.get(c.id);
+    if (!units?.length || !units.every((u) => matches(u, c))) return c;
+    const wanted = units.map((u) => unitRf(u, c));
+    if (wanted.some((w) => !w) || wanted.some((w) => w.key !== wanted[0].key)) return c;
+    const { freqMHz, bandwidthMHz, scsKHz } = wanted[0];
+    if (Number(c.freqMHz) === freqMHz && Number(c.bandwidthMHz) === bandwidthMHz && Number(c.scsKHz || 0) === Number(scsKHz || c.scsKHz || 0)) return c;
+    carriersChanged = true;
+    return { ...c, freqMHz, bandwidthMHz, ...(scsKHz && { scsKHz }) };
+  });
+
   // carriers made from radio units that no unit uses any more
   const used = new Set();
   for (const part of sources) for (const unit of radioUnitsOf(part)) for (const a of assignmentsOf(unit)) if (a.carrierId) used.add(a.carrierId);
@@ -137,4 +182,17 @@ export function linkRadioUnitCarriers(plan, { newId } = {}) {
     ...(sourcesChanged && { sources }),
     ...(carriersChanged && { cellular: { ...(plan.cellular || {}), carriers } }),
   };
+}
+
+// The bands the BTS sends: every carrier its radio units transmit, with the BTS and
+// unit that send it. Empty when no BTS has a radio unit (then bands are typed in
+// Network & RF for a quick estimate).
+export function bandsFromBts(plan) {
+  const units = (plan.sources || []).flatMap((part) => radioUnitsOf(part).map((u) => ({ part, unit: normalizeRadioUnit(u) })));
+  const senders = new Map();
+  for (const { part, unit } of units)
+    for (const a of assignmentsOf(unit))
+      if (a.carrierId && a.enabled !== false && unit.enabled !== false)
+        senders.set(a.carrierId, [...(senders.get(a.carrierId) || []), { part, unit }]);
+  return { hasRadioUnits: units.length > 0, senders };
 }

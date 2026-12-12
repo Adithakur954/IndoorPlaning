@@ -100,3 +100,35 @@ test("a copied unit whose band changed does not pass the old band's frequency an
   const kept = carrierFromUnit(ru({ operator: "bsnl", technology: "LTE", band: "B8", freqMHz: 942.5, bandwidthMHz: 10 }), "c10");
   assert.deepEqual([kept.freqMHz, kept.bandwidthMHz], [942.5, 10]);
 });
+
+test("copy a 5G unit and make it 4G B8: frequencies follow the band, the carrier follows the unit, its port is used", async () => {
+  const { patchRadioUnit, duplicateRadioUnit, radioUnitsOf } = await import("../src/infra/cellular/radioUnits.js");
+  const { assignmentIssues, assignmentsOf } = await import("../src/infra/cellular/carrierMapping.js");
+  n = 0;
+  const five = ru({ operator: "bsnl", technology: "NR", band: "n78", freqMHz: 3500, ulFreqMHz: 3500, bandwidthMHz: 70, carrierAssignments: [], powerAllocation: undefined });
+  let p = linkRadioUnitCarriers(plan([five]), { newId });
+  const bts = () => p.sources[0];
+  const setBts = (part) => { p = { ...p, sources: [part] }; p = linkRadioUnitCarriers(p, { newId }); };
+  setBts(duplicateRadioUnit(bts(), "u1", "u2"));
+  setBts(patchRadioUnit(bts(), "u2", { technology: "LTE" })); // n78 has no 4G twin by that name: pick the band
+  setBts(patchRadioUnit(bts(), "u2", { band: "B8" }));
+  let copy = radioUnitsOf(bts())[1];
+  assert.deepEqual([copy.freqMHz, copy.ulFreqMHz, copy.duplex], [942.5, 897.5, "FDD"]);
+  setBts(patchRadioUnit(bts(), "u2", { bandwidthMHz: 10 }));
+  copy = radioUnitsOf(bts())[1];
+  const b8 = p.cellular.carriers.find((c) => c.band === "B8");
+  assert.deepEqual([b8.freqMHz, b8.bandwidthMHz], [942.5, 10]);
+  const [a] = assignmentsOf(copy).filter((x) => x.carrierId);
+  assert.equal(a.carrierId, b8.id);
+  assert.deepEqual(a.portIds, copy.ports.map((x) => x.id));
+  const ranges = new Map(copy.ports.map((x) => [x.id, { name: x.name, fromMHz: 925, toMHz: 960 }]));
+  for (const x of assignmentsOf(copy))
+    assert.deepEqual(assignmentIssues(p, copy, x, { carriers: p.cellular.carriers, portRanges: ranges }).filter((i) => i.level === "error"), []);
+  // the 5G unit and its carrier are untouched
+  const n78 = p.cellular.carriers.find((c) => c.band === "n78");
+  assert.deepEqual([n78.freqMHz, n78.bandwidthMHz], [3500, 70]);
+  // a new downlink moves the uplink and the carrier with it
+  setBts(patchRadioUnit(bts(), "u2", { freqMHz: 950 }));
+  assert.equal(radioUnitsOf(bts())[1].ulFreqMHz, 905);
+  assert.equal(p.cellular.carriers.find((c) => c.band === "B8").freqMHz, 950);
+});

@@ -28,7 +28,7 @@
 //
 // No operator is chosen for the user: a new unit starts with none.
 
-import { BANDS, BAND_PRESETS, bandCentreMHz, bandwidthsFor } from "./bands.js";
+import { BANDS, BAND_PRESETS, bandCentreMHz, bandDefaults, bandInfo, bandwidthsFor, uplinkFor } from "./bands.js";
 import { wattsToDbm } from "./engine/rf.js";
 
 // Suggestions only (the operators the user asked for); users add their own.
@@ -72,7 +72,13 @@ function builtIns(kind, context = {}) {
       const centre = context.technology && context.band ? bandCentreMHz(context.technology, context.band) : null;
       return (Number.isFinite(centre) ? [centre] : BAND_PRESETS.map((p) => p.mhz)).map(String);
     }
-    case "bandwidth": return STANDARD_BANDWIDTHS.map(String);
+    case "bandwidth": {
+      // a known band: the standard bandwidths that fit it; otherwise all of them
+      const info = bandInfo(context.technology, context.band);
+      if (!info) return STANDARD_BANDWIDTHS.map(String);
+      const scs = context.technology === "NR" ? (info.duplex === "TDD" ? 30 : 15) : 15;
+      return bandwidthsFor(context.technology, scs).filter((b) => b <= info.dl[1] - info.dl[0]).map(String);
+    }
     case "connector": return RU_CONNECTORS;
     case "mimo": return RU_MIMO;
     default: return []; // manufacturer, model: only what users add
@@ -186,8 +192,33 @@ export function newRadioUnit(part, id) {
 const withUnits = (part, radioUnits) => ({ ...part, radioUnits });
 
 export const addRadioUnit = (part, id) => withUnits(part, [...radioUnitsOf(part), newRadioUnit(part, id)]);
+
+// The band decides the RF values, so nobody types MHz to get a valid unit:
+// - a new band or technology sets the downlink (kept when it lies in the band,
+//   else the band's middle), the uplink, the duplex and a bandwidth that fits;
+//   a technology change keeps the band people mean (B8 <-> n8, "900");
+// - a new downlink moves the uplink with it, unless the uplink was typed apart.
+function withBandRules(prev, next, fields) {
+  let unit = next;
+  if ("technology" in fields && !("band" in fields) && !bandInfo(unit.technology, unit.band)) {
+    const preset = BAND_PRESETS.find((p) => p[prev.technology] && p[prev.technology] === prev.band);
+    if (preset?.[unit.technology]) unit = { ...unit, band: preset[unit.technology] };
+  }
+  if (("band" in fields || "technology" in fields) && bandInfo(unit.technology, unit.band)) {
+    const d = bandDefaults(unit.technology, unit.band, { freqMHz: unit.freqMHz, bandwidthMHz: unit.bandwidthMHz });
+    return { ...unit, ...d };
+  }
+  if ("freqMHz" in fields && !("ulFreqMHz" in fields) && bandInfo(unit.technology, unit.band) && filled(unit.freqMHz)) {
+    const was = prev.ulFreqMHz;
+    const derived = !filled(was) || num(was) === num(prev.freqMHz) || num(was) === uplinkFor(prev.technology, prev.band, prev.freqMHz);
+    const ul = uplinkFor(unit.technology, unit.band, unit.freqMHz);
+    if (derived && ul != null) return { ...unit, ulFreqMHz: ul };
+  }
+  return unit;
+}
+
 export const patchRadioUnit = (part, unitId, fields) =>
-  withUnits(part, radioUnitsOf(part).map((u) => (u.id === unitId ? { ...u, ...fields } : u)));
+  withUnits(part, radioUnitsOf(part).map((u) => (u.id === unitId ? withBandRules(u, { ...u, ...fields }, fields) : u)));
 export const removeRadioUnit = (part, unitId) => withUnits(part, radioUnitsOf(part).filter((u) => u.id !== unitId));
 export const setRadioUnitEnabled = (part, unitId, enabled) => patchRadioUnit(part, unitId, { enabled: Boolean(enabled) });
 

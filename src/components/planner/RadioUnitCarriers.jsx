@@ -112,8 +112,8 @@ export default function RadioUnitCarriers({ plan, part, unit, carriers, sectors,
                 <legend className="mb-0.5 p-0 text-ui-xs font-semibold text-text-secondary">RF ports</legend>
                 {auto && (
                   <p className="m-0 mb-1 w-full text-ui-xs text-text-secondary" data-carrier-from-unit>
-                    Made from this radio unit's operator, technology and band. Its frequency and bandwidth can be changed in
-                    Network &amp; RF.
+                    Made from this radio unit's operator, technology and band, and kept in step with its frequency and
+                    bandwidth: change them on the radio unit.
                   </p>
                 )}
                 {unit.ports.map((p) => (
