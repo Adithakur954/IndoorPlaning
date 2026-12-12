@@ -23,6 +23,8 @@ import { parseCatalogue, validateAntenna, withPatternFile } from "../../infra/ce
 import { AntennaFeed, InstallationFloorField } from "./DasInspector.jsx";
 import { BUILDING_EQUIPMENT_NAMES } from "../../infra/cellular/equipmentNames.js";
 import DasOptimizer from "./DasOptimizer.jsx";
+import EirpOptimizer from "./EirpOptimizer.jsx";
+import { usesPortAwareRf } from "../../infra/cellular/rfSignals.js";
 import PredictionWorkspace from "./PredictionWorkspace.jsx";
 import EquipmentLibraryEditor from "./EquipmentLibraryEditor.jsx";
 import { usePredictionPreflight } from "../../hooks/usePredictionPreflight.js";
@@ -181,6 +183,8 @@ export default function CellularPanel({ plan, mutate, cellular, floorId, selecte
   const catalogueInput = useRef(null);
   const patternInput = useRef(null);
   const [patternTarget, setPatternTarget] = useState(null);
+  // Optimise › which optimisation (each has its own inputs and result)
+  const [optimise, setOptimise] = useState("eirp");
   useEffect(() => {
     if (!network) return;
     const controller = new AbortController();
@@ -609,7 +613,23 @@ export default function CellularPanel({ plan, mutate, cellular, floorId, selecte
         ))}
       </section>
 
-      <DasOptimizer plan={plan} floorId={floorId} cellular={cellular} setCellular={setCellular} />
+      {/* ---------- optimise: one menu, one optimisation at a time ---------- */}
+      <section className="inspector-section" data-optimise>
+        <h4>Optimise</h4>
+        <div className="inspector-fields">
+          <Field
+            label="What to optimise"
+            value={optimise}
+            options={["eirp", "area"]}
+            optionLabels={{ eirp: "Fix EIRP (existing design)", area: "Design DAS for an area" }}
+            onChange={setOptimise}
+          />
+        </div>
+        {optimise === "eirp" && <EirpOptimizer plan={plan} mutate={mutate} floorId={floorId} />}
+        {optimise === "area" && (usesPortAwareRf(plan)
+          ? <p className="hint">Designing an area is not available yet for a BTS fed from radio unit ports. Use Fix EIRP to tune the existing design.</p>
+          : <DasOptimizer plan={plan} floorId={floorId} cellular={cellular} setCellular={setCellular} />)}
+      </section>
 
       <section className="inspector-section">
         {selected
