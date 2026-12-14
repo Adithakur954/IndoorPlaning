@@ -5333,3 +5333,16 @@ p.warn {
   cursor: pointer;
   margin: 6px 0;
 }
+.pp-section-title {
+  margin: 12px 0 6px;
+  font-size: 13px;
+  font-weight: 600;
+}
+.antenna-setup-tabs {
+  margin: 4px 0 10px;
+}
+.cellular-view-tabs {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  margin-bottom: 8px;
+}

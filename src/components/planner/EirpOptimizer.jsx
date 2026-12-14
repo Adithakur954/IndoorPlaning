@@ -1,6 +1,7 @@
 // Optimise › Fix EIRP: the fewest equipment changes that bring every antenna's
 // EIRP inside the range, on the existing design. Logic: infra/cellular/eirpOptimizer.js.
 import React, { useState } from "react";
+import FloorPicker from "./FloorPicker.jsx";
 import Field from "../ui/Field.jsx";
 import { EIRP_CHANGE_KINDS, applyEirpChanges, optimizeEirp } from "../../infra/cellular/eirpOptimizer.js";
 import { cellularOf } from "../../infra/cellular/model.js";
@@ -12,28 +13,42 @@ const fmt = (v) => (Number.isFinite(v) ? v.toFixed(1) : "–");
 export default function EirpOptimizer({ plan, mutate, floorId }) {
   const saved = cellularOf(plan).settings?.eirpTarget || {};
   const [min, setMin] = useState(String(saved.min ?? 10));
-  const [max, setMax] = useState(String(saved.max ?? 15));
-  const [scope, setScope] = useState(saved.scope || "all");
+  // only the minimum is typed: the maximum is the minimum plus the range (5 dB unless changed)
+  const [spread, setSpread] = useState(String(saved.spread ?? (Number.isFinite(saved.max - saved.min) ? saved.max - saved.min : 5)));
+  const max = String(Number(min) + Number(spread));
+  // the floors whose antennas are tuned (null: all floors; the shared floor drop-down)
+  const [floorIds, setFloorIds] = useState(() =>
+    Array.isArray(saved.floorIds) ? saved.floorIds.filter((id) => plan.floors.some((f) => f.id === id)) : saved.scope === "floor" && floorId ? [floorId] : null);
   // one range for every band, or each band its own (900 and 3500 MHz lose very differently)
   const [perBand, setPerBand] = useState(Boolean(saved.perBand));
   const [bandLimits, setBandLimits] = useState(() => saved.limits || {});
   const bts = bandsFromBts(plan);
   const bands = cellularOf(plan).carriers.filter((c) => !bts.hasRadioUnits || bts.senders.has(c.id));
-  const limitOf = (id) => ({ min: bandLimits[id]?.min ?? min, max: bandLimits[id]?.max ?? max });
+  const limitOf = (id) => {
+    const low = bandLimits[id]?.min ?? min;
+    return { min: low, max: String(Number(low) + Number(spread)) };
+  };
   const setLimit = (id, key, v) => setBandLimits((l) => ({ ...l, [id]: { ...limitOf(id), ...l[id], [key]: String(v) } }));
   const [allow, setAllow] = useState(() => ({ ...Object.fromEntries(Object.keys(EIRP_CHANGE_KINDS).map((k) => [k, true])), ...(saved.allow || {}) }));
   const [state, setState] = useState(null); // { busy, progress } | { result, plan } | { error }
-  const floorName = plan.floors.find((f) => f.id === floorId)?.name || "this floor";
 
   const run = async () => {
+    if (floorIds && !floorIds.length) {
+      setState({ error: "Tick at least one floor, or All floors." });
+      return;
+    }
     const target = { min: Number(min), max: Number(max) };
     const limits = perBand
       ? Object.fromEntries(bands.map((b) => [b.id, { min: Number(limitOf(b.id).min), max: Number(limitOf(b.id).max) }]))
       : undefined;
+    if (!(Number(spread) >= 0 && Number(spread) <= 30)) {
+      setState({ error: "Enter a range of 0 to 30 dB above the minimum." });
+      return;
+    }
     const bad = [["", target], ...Object.entries(limits || {})].find(([, l]) => !(Number.isFinite(l.min) && Number.isFinite(l.max)) || l.min > l.max);
     if (bad && (bad[0] || !perBand)) {
       const band = bands.find((b) => b.id === bad[0]);
-      setState({ error: `${band ? `${carrierLabel(band)}: ` : ""}enter a minimum EIRP at or below the maximum.` });
+      setState({ error: `${band ? `${carrierLabel(band)}: ` : ""}enter a minimum EIRP.` });
       return;
     }
     // remember the limits for the next run
@@ -41,13 +56,13 @@ export default function EirpOptimizer({ plan, mutate, floorId }) {
       const c = cellularOf(p);
       return {
         ...p,
-        cellular: { ...(p.cellular || {}), settings: { ...c.settings, eirpTarget: { ...target, scope, allow, perBand, limits: perBand ? limits : c.settings.eirpTarget?.limits } } },
+        cellular: { ...(p.cellular || {}), settings: { ...c.settings, eirpTarget: { ...target, spread: Number(spread), floorIds, allow, perBand, limits: perBand ? limits : c.settings.eirpTarget?.limits } } },
       };
     });
     setState({ busy: true, progress: 0 });
     try {
       const result = await optimizeEirp(plan, {
-        ...target, limits, allow, floorIds: scope === "floor" ? [floorId] : null,
+        ...target, limits, allow, floorIds,
         onProgress: (n) => setState({ busy: true, progress: n }),
       });
       setState({ result, plan: plan });
@@ -79,23 +94,22 @@ export default function EirpOptimizer({ plan, mutate, floorId }) {
         {!perBand || bands.length < 2 ? (
           <>
             <Field label="Minimum EIRP (dBm)" type="number" value={min} onChange={(v) => setMin(String(v))} />
-            <Field label="Maximum EIRP (dBm)" type="number" value={max} onChange={(v) => setMax(String(v))} />
           </>
         ) : (
           bands.map((b) => (
-            <div className="inline-row" key={b.id} data-band-limits={b.id}>
-              <Field label={`${carrierLabel(b)} min (dBm)`} type="number" value={limitOf(b.id).min} onChange={(v) => setLimit(b.id, "min", v)} />
-              <Field label="max (dBm)" type="number" value={limitOf(b.id).max} onChange={(v) => setLimit(b.id, "max", v)} />
+            <div key={b.id} data-band-limits={b.id}>
+              <Field label={`${carrierLabel(b)} minimum EIRP (dBm)`} type="number" value={limitOf(b.id).min} onChange={(v) => setLimit(b.id, "min", v)} />
             </div>
           ))
         )}
-        <Field
-          label="Antennas"
-          value={scope}
-          options={["all", "floor"]}
-          optionLabels={{ all: "All floors (riser and floors can change)", floor: `Only ${floorName} (the riser feed stays as it is)` }}
-          onChange={setScope}
-        />
+        <Field label="Range above the minimum (dB)" type="number" min={0} value={spread} onChange={(v) => setSpread(String(v))} />
+        <p className="hint" data-eirp-range>
+          Target: {!perBand || bands.length < 2
+            ? `${min} to ${max} dBm`
+            : bands.map((b) => `${carrierLabel(b)} ${limitOf(b.id).min} to ${limitOf(b.id).max} dBm`).join(" · ")}
+        </p>
+        <FloorPicker label="Antennas on" floors={plan.floors} value={floorIds} startWith={floorId} onChange={setFloorIds}
+          hint={floorIds ? "Only parts and cables on the ticked floors change; the riser feed into them stays as it is." : "Every floor and the riser can change."} />
       </div>
       <details>
         <summary>Allowed changes</summary>
@@ -149,7 +163,7 @@ export function EirpResult({ result, sameDesign, onApply, onDiscard }) {
 
       {result.feeds?.length > 0 && (
         <details open>
-          <summary>Power into this floor (fixed)</summary>
+          <summary>Power into the ticked floors (fixed)</summary>
           <ul className="hint">
             {result.feeds.map((f) => (
               <li key={`${f.into}|${f.from}|${f.band}`}>
@@ -157,7 +171,7 @@ export function EirpResult({ result, sameDesign, onApply, onDiscard }) {
               </li>
             ))}
           </ul>
-          <small className="hint">Only parts and cables on this floor are changed; other floors stay exactly as they are.</small>
+          <small className="hint">Only parts and cables on the ticked floors are changed; other floors stay exactly as they are.</small>
         </details>
       )}
       {result.checks?.length > 0 && (

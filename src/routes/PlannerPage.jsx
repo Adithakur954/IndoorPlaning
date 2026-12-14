@@ -176,6 +176,8 @@ import WorkspaceFooter from "../components/planner/WorkspaceFooter.jsx";
 import { MeasurementUnitProvider } from "../utils/measurementUnits.jsx";
 import { setTauriWindowTitle } from "../utils/tauriWindow.js";
 import { useWindowTitlebar } from "../components/WindowTitlebarContext.jsx";
+import AntennaPickerDialog from "../components/planner/AntennaPickerDialog.jsx";
+import { onAntennaSetupRequest } from "../components/planner/antennaSetup.js";
 
 // heights for a newly placed source come from Network & RF (plan.rf)
 const defaultSource = (kind, p, floorId, rf = {}) => ({
@@ -699,6 +701,10 @@ export default function PlannerPage() {
     showOnMap: () => setMapMode("prediction"),
     weakBelowDbm,
   });
+  // the Antenna window (datasheet and pattern tabs) opened on a model from a
+  // selected antenna or the antenna lists (antennaSetup.js)
+  const [antennaSetup, setAntennaSetup] = useState(null);
+  useEffect(() => onAntennaSetupRequest((detail) => setAntennaSetup({ modelId: detail.modelId, tab: detail.tab || "datasheet" })), []);
   const cellular = useCellularPrediction({
     plan,
     mutate,
@@ -3413,6 +3419,20 @@ export default function PlannerPage() {
     );
   return (
     <MeasurementUnitProvider unit={measurementUnit}>
+    {antennaSetup && workspace === "cellular" && (
+      <AntennaPickerDialog
+        key={`${antennaSetup.modelId || ""}-${antennaSetup.tab}`}
+        mode="view"
+        plan={plan}
+        mutate={mutate}
+        value={antennaSetup.modelId}
+        initialTab={antennaSetup.tab}
+        title="Antenna"
+        locked={Boolean(cellular?.busy)}
+        onPick={() => setAntennaSetup(null)}
+        onCancel={() => setAntennaSetup(null)}
+      />
+    )}
     <div className="app">
       <div className="workspace">
         <div className="workspace-content">

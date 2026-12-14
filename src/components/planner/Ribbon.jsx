@@ -419,15 +419,6 @@ export default function Ribbon(props) {
                     {toolBtn("riser", "riser", "Shaft", "Shaft (riser): takes the feeder from the BTS or a part and carries it to another floor")}
                   </Group>
                   <Group label="Cables">{toolBtn("dascable", "cable", "Cable", "Join parts and antennas with a cable (C)")}</Group>
-                  <Group label="Settings">
-                    <Big
-                      icon="props"
-                      label="Antenna setup"
-                      active={panelMode === "cellular"}
-                      title="Antenna models, bands and power"
-                      onClick={() => openPanel("cellular")}
-                    />
-                  </Group>
                 </>
               ) : (
                 <Group label="Access points">{toolBtn("wifi", "wifi", "Wi-Fi AP", "Click on the plan to place an access point")}</Group>

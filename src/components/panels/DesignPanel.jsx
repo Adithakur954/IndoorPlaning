@@ -24,6 +24,8 @@ import CellularPanel, { CellularAntennaInspector } from "../planner/CellularPane
 import CellularLegend from "../planner/CellularLegend.jsx";
 import { DasCableInspector, DasPartInspector, DasToolBar } from "../planner/DasInspector.jsx";
 import PartPickerDialog, { PART_TYPES } from "../planner/PartPickerDialog.jsx";
+import AntennaPickerDialog from "../planner/AntennaPickerDialog.jsx";
+import { defaultAntennaModel } from "../../infra/cellular/model.js";
 import { dasTypeLabel } from "../../infra/cellular/das.js";
 import { BUILDING_EQUIPMENT_NAMES } from "../../infra/cellular/equipmentNames.js";
 import { cellularOf } from "../../infra/cellular/model.js";
@@ -173,10 +175,16 @@ export default function DesignPanel({
   useEffect(() => {
     setPartDialog(Boolean(PART_TYPES[tool]) && tool !== "dascable");
   }, [tool]);
+  // the Place antenna tool opens the "Select antenna" window the same way
+  // (model, datasheet and pattern: upload .msi / .zip, uploaded or default)
+  const [antennaDialog, setAntennaDialog] = useState(false);
   useEffect(() => {
-    onCatalogueDialogChange?.(partDialog);
+    setAntennaDialog(tool === "cellular" && workspace === "cellular");
+  }, [tool, workspace]);
+  useEffect(() => {
+    onCatalogueDialogChange?.(partDialog || antennaDialog);
     return () => onCatalogueDialogChange?.(false);
-  }, [partDialog, onCatalogueDialogChange]);
+  }, [partDialog, antennaDialog, onCatalogueDialogChange]);
   // the wall waiting for a click on the 2D plan that says where to split it
   const [splitPick, setSplitPick] = useState(null);
   // walls lit on the plan while the pointer is on a button that uses them
@@ -349,6 +357,30 @@ export default function DesignPanel({
               }}
               onCancel={() => {
                 setPartDialog(false);
+                setTool("select");
+              }}
+            />
+          )}
+          {workspace === "cellular" && tool === "cellular" && !antennaDialog && (
+            <div className="das-toolbar" role="toolbar" aria-label="Antenna tool options">
+              <strong>Antenna: {defaultAntennaModel(plan)?.model || defaultAntennaModel(plan)?.name || "–"}</strong>
+              <button type="button" onClick={() => setAntennaDialog(true)}>Change…</button>
+              <small>Click on the plan to place it.</small>
+            </div>
+          )}
+          {antennaDialog && (
+            <AntennaPickerDialog
+              plan={plan}
+              mutate={mutate}
+              value={defaultAntennaModel(plan)?.id}
+              title="Antenna"
+              locked={Boolean(cellular?.busy)}
+              onPick={(id) => {
+                mutate((p) => ({ ...p, cellular: { ...(p.cellular || {}), settings: { ...(p.cellular?.settings || {}), defaultAntennaModelId: id } } }));
+                setAntennaDialog(false);
+              }}
+              onCancel={() => {
+                setAntennaDialog(false);
                 setTool("select");
               }}
             />

@@ -1,4 +1,5 @@
 import React, { useState } from "react";
+import FloorPicker from "./FloorPicker.jsx";
 import Field from "../ui/Field.jsx";
 import { QUALITY_PROFILES, matchProfile, profileSettings, runSizeEstimate } from "../../infra/prediction/profiles.js";
 import { areaConfig, describeAreas, regionMode } from "../../infra/prediction/areas.js";
@@ -101,24 +102,9 @@ export default function PredictionWorkspace({
 
       <details className="inspector-section" open={advanced}>
         <summary>Prediction area · {describeAreas(plan, area, floorId)}</summary>
-        <div className="inspector-fields">
-          <Field
-            label="Floors"
-            value={area.scope}
-            options={["all", "current", "selected"]}
-            optionLabels={{ all: "All floors", current: "This floor", selected: "Selected floors" }}
-            onChange={(v) => setArea({ scope: v })}
-          />
-        </div>
-        {area.scope === "selected" && (
-          <div className="check-list">
-            {(plan.floors || []).map((f) => (
-              <label key={f.id} className="check">
-                <input type="checkbox" checked={area.floorIds.includes(f.id)} onChange={() => setArea({ floorIds: toggle(area.floorIds, f.id) })} /> {f.name}
-              </label>
-            ))}
-          </div>
-        )}
+        <FloorPicker label="Floors" floors={plan.floors || []} startWith={floorId}
+          value={area.scope === "all" ? null : area.scope === "current" ? [floorId] : area.floorIds}
+          onChange={(next) => setArea(next ? { scope: "selected", floorIds: next } : { scope: "all" })} />
         {advanced && floorRooms.length > 0 && (
           <details>
             <summary>Rooms on this floor (only ticked rooms are predicted; none ticked = the whole floor)</summary>
