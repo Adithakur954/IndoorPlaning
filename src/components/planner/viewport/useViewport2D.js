@@ -96,7 +96,7 @@ export function useViewport2D({ svgRef, bounds, zoom: propZoom = 1, onZoom, onZo
   }, [commitCamera, flushWheel, svgRef]);
 
   const beginPan = useCallback((event) => {
-    if (!event.ctrlKey || event.button !== 0) return false;
+    if (!(event.button === 1 || (event.ctrlKey && event.button === 0))) return false;
     const svg = svgRef.current;
     const inverse = svg?.getScreenCTM?.()?.inverse();
     if (!inverse) return false;

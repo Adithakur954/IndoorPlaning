@@ -498,9 +498,9 @@ export function useCellularPrediction({ plan, mutate, showOnMap, floorId }) {
     return cellularPredictionCells(map, cellularFloorArea(plan, floorId), { metric, threshold }).map((cell) => ({ ...cell, ranges }));
   };
   // the same area-weighted statistics as the reports (src/infra/cellular/mapStatistics.js)
-  const statsFor = (floorId) => {
+  const statsFor = (floorId, ranges = null) => {
     const map = mapFor(floorId);
-    return map ? cellularMapStatistics(map, cellularFloorArea(plan, floorId), { metric, threshold }) : null;
+    return map ? cellularMapStatistics(map, cellularFloorArea(plan, floorId), { metric, threshold, ranges }) : null;
   };
 
   return {

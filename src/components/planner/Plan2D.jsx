@@ -345,6 +345,7 @@ export default function Plan2D({
   const shown = (id) => !hiddenLayers.includes(id);
   const svg = useRef(),
     drag = useRef(null),
+    pendingRoom = useRef(null),
     rfBoxDraft = useRef(null),
     rfMarquee = useRef(null),
     [wallStart, setWallStart] = useState(null),
@@ -363,6 +364,15 @@ export default function Plan2D({
     // Cable tool: the pointer (snapped) and the compatible port it is pulled onto
     [cableCursor, setCableCursor] = useState(null);
   const root = useRef(null);
+  const cancelMarquee = () => {
+    for (const gesture of [pendingRoom.current, rfBoxDraft.current]) {
+      const target = gesture?.target || svg.current;
+      if (gesture && target?.hasPointerCapture?.(gesture.pointerId)) target.releasePointerCapture(gesture.pointerId);
+    }
+    pendingRoom.current = null;
+    rfBoxDraft.current = null;
+    if (rfMarquee.current) rfMarquee.current.style.display = "none";
+  };
   const rooms = plan.rooms.filter((r) => r.floorId === floorId),
     doors = plan.doors.filter((d) => d.floorId === floorId),
     windows = plan.windows.filter((w) => w.floorId === floorId),
@@ -377,6 +387,7 @@ export default function Plan2D({
   const equipment = useMemo(() => dasCatalogue(plan), [plan]);
   const cableLabelText = (c) => [`${c.isTap ? "tap " : ""}${formatLength(c.lengthM, unit)}`, c.floorLink].filter(Boolean).join(" · ");
   useEffect(() => {
+    cancelMarquee();
     if (tool !== "polygon" && tool !== "boundary") {
       setPoly([]);
       setPolyCursor(null);
@@ -390,6 +401,9 @@ export default function Plan2D({
     if (tool !== "rectangle") setRectDraft(null);
     if (tool !== "dascable") setCableCursor(null);
   }, [tool]);
+  useEffect(() => {
+    cancelMarquee();
+  }, [floorId]);
   // the shared tool switch (footer Cursor, V, the ribbon) drops what is unfinished,
   // even when the tool itself does not change
   useEffect(() => {
@@ -478,6 +492,14 @@ export default function Plan2D({
     floorId,
   });
   const { zoom, pan, setPan, viewBox: currentViewBox } = viewport;
+  useEffect(() => {
+    if (pendingRoom.current || rfBoxDraft.current) cancelMarquee();
+  }, [currentViewBox]);
+  useEffect(() => {
+    const cancelOnBlur = () => cancelMarquee();
+    window.addEventListener("blur", cancelOnBlur);
+    return () => window.removeEventListener("blur", cancelOnBlur);
+  }, []);
   const viewWidth = width / zoom,
     viewHeight = height / zoom,
     panLimitX = Math.max(0, (width - viewWidth) / 2),
@@ -718,13 +740,23 @@ export default function Plan2D({
   useEffect(() => {
     const onKey = (e) => {
       const k = drawKeys.current;
-      if (!k.active) return;
       const target = e.target;
       if (target && (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.isContentEditable)) return;
       const take = () => {
         e.preventDefault();
         e.stopImmediatePropagation();
       };
+      if (e.key === "Escape" && (pendingRoom.current || rfBoxDraft.current)) {
+        take();
+        const pointer = pendingRoom.current || rfBoxDraft.current;
+        pendingRoom.current = null;
+        rfBoxDraft.current = null;
+        if (rfMarquee.current) rfMarquee.current.style.display = "none";
+        if (pointer.target?.hasPointerCapture?.(pointer.pointerId)) pointer.target.releasePointerCapture(pointer.pointerId);
+        else if (svg.current?.hasPointerCapture?.(pointer.pointerId)) svg.current.releasePointerCapture(pointer.pointerId);
+        return;
+      }
+      if (!k.active) return;
       if (e.key === "Escape") {
         take();
         if (k.typed) setTyped("");
@@ -748,6 +780,21 @@ export default function Plan2D({
   const entity = (type, id) => ({ type, id });
   const down = (e, type, id, fromEdge = false) => {
     e.stopPropagation();
+    // Room-body gestures wait for a 5 CSS-pixel move before becoming a
+    // marquee. A click still selects the room; Shift+edge remains its move handle.
+    const moveSelectedRoom = type === "room" && e.altKey && selected?.type === "room" && selected.id === id;
+    if (tool === "select" && type === "room" && !fromEdge && !isStatic && !moveSelectedRoom) {
+      pendingRoom.current = {
+        id,
+        shiftKey: e.shiftKey,
+        pointerId: e.pointerId,
+        startClient: { x: e.clientX, y: e.clientY },
+        start: point(e, false),
+        target: e.currentTarget,
+      };
+      e.currentTarget.setPointerCapture(e.pointerId);
+      return;
+    }
     // Shift+click adds to / removes from the selection (Shift on an edge drags the shape)
     if (
       tool === "select" &&
@@ -858,6 +905,13 @@ export default function Plan2D({
       return;
     }
     if (viewport.movePan(e)) return;
+    const candidate = pendingRoom.current;
+    if (candidate && candidate.pointerId === e.pointerId) {
+      if (Math.hypot(e.clientX - candidate.startClient.x, e.clientY - candidate.startClient.y) < 5) return;
+      pendingRoom.current = null;
+      rfBoxDraft.current = { start: candidate.start, end: candidate.start, general: candidate.shiftKey, startClient: candidate.startClient, target: candidate.target, pointerId: candidate.pointerId };
+      updateRfMarquee(candidate.start, candidate.start);
+    }
     if (rfBoxDraft.current) {
       const end = point(e, false);
       rfBoxDraft.current.end = end;
@@ -945,6 +999,19 @@ export default function Plan2D({
     svg.current.setPointerCapture(e.pointerId);
   };
   const up = (e) => {
+    const candidate = pendingRoom.current;
+    if (candidate && (!e || candidate.pointerId === e.pointerId)) {
+      pendingRoom.current = null;
+      const cancelled = e?.type === "pointercancel";
+      if (!cancelled && !rfBoxDraft.current) {
+        if (candidate.shiftKey) onToggleMulti?.(entity("room", candidate.id));
+        else onSelect(entity("room", candidate.id));
+      }
+      if (e && candidate.target.hasPointerCapture?.(e.pointerId)) candidate.target.releasePointerCapture(e.pointerId);
+      if (cancelled) return;
+      // A marquee activated from this room is completed by the shared path below.
+      if (!rfBoxDraft.current) return;
+    }
     const ended = drag.current;
     drag.current = null;
     if (ended?.preview) {
@@ -957,17 +1024,20 @@ export default function Plan2D({
     if (rfBoxDraft.current) {
       const draft = rfBoxDraft.current;
       rfBoxDraft.current = null;
-      const end = e && e.type !== "pointercancel" ? point(e, false) : draft.end;
+      const cancelled = e?.type === "pointercancel";
+      const end = e && !cancelled ? point(e, false) : draft.end;
       const x = Math.min(draft.start.x, end.x),
         z = Math.min(draft.start.z, end.z),
         w = Math.abs(end.x - draft.start.x),
         d = Math.abs(end.z - draft.start.z);
       if (rfMarquee.current) rfMarquee.current.style.display = "none";
-      if (e && svg.current.hasPointerCapture(e.pointerId))
-        svg.current.releasePointerCapture(e.pointerId);
-      if (w > 4 * mPerPx || d > 4 * mPerPx)
-        onRfBoxSelect?.({ minX: x, minZ: z, maxX: x + w, maxZ: z + d });
-      else onRfBoxSelect?.(null);
+      const captureTarget = draft.target || svg.current;
+      if (e && captureTarget?.hasPointerCapture?.(e.pointerId)) captureTarget.releasePointerCapture(e.pointerId);
+      if (!cancelled && Math.hypot(e.clientX - (draft.startClient?.x ?? e.clientX), e.clientY - (draft.startClient?.y ?? e.clientY)) >= 5) {
+        const box = { minX: x, minZ: z, maxX: x + w, maxZ: z + d };
+        if (draft.general) onBoxSelect?.(box);
+        else onRfBoxSelect?.(box);
+      } else if (!cancelled && !draft.general) onRfBoxSelect?.(null);
       return;
     }
     if (rectDraft) {
@@ -1027,10 +1097,11 @@ export default function Plan2D({
       svg.current.setPointerCapture(e.pointerId);
       return;
     }
-    // Shift+drag on empty plan: box selection
+    // Selection starts from empty space, floor images and non-interactive overlays.
     if (tool === "select" && e.shiftKey && onBoxSelect) {
       const raw = point(e, false);
-      setRectDraft({ start: raw, end: raw, box: true });
+      rfBoxDraft.current = { start: raw, end: raw, general: true, startClient: { x: e.clientX, y: e.clientY }, target: svg.current, pointerId: e.pointerId };
+      updateRfMarquee(raw, raw);
       svg.current.setPointerCapture(e.pointerId);
       return;
     }
@@ -1038,7 +1109,7 @@ export default function Plan2D({
     // follows the same path and clears the selection when released.
     if (tool === "select" && onRfBoxSelect) {
       const raw = point(e, false);
-      rfBoxDraft.current = { start: raw, end: raw };
+      rfBoxDraft.current = { start: raw, end: raw, startClient: { x: e.clientX, y: e.clientY }, target: svg.current, pointerId: e.pointerId };
       updateRfMarquee(raw, raw);
       svg.current.setPointerCapture(e.pointerId);
       return;
@@ -1428,7 +1499,7 @@ export default function Plan2D({
         onPointerMove={move}
         onPointerUp={up}
         onPointerCancel={up}
-        onLostPointerCapture={(event) => { if (drag.current?.preview || rfBoxDraft.current || viewport.isPanning()) up({ type: "pointercancel", pointerId: event.pointerId }); }}
+        onLostPointerCapture={(event) => { if (pendingRoom.current || drag.current?.preview || rfBoxDraft.current || viewport.isPanning()) up({ type: "pointercancel", pointerId: event.pointerId }); }}
         onPointerLeave={() => {
           if (tool === "wall") setWallCursor(null);
           if (drawingCable) setCableCursor(null);
@@ -1454,7 +1525,7 @@ export default function Plan2D({
           }
         }}
         onPointerDown={(e) => {
-          if (e.target === svg || e.target.dataset.background) background(e);
+          if (e.target === svg || e.target.dataset.background || tool === "select") background(e);
         }}
       >
         <defs>
@@ -1514,7 +1585,7 @@ export default function Plan2D({
               stroke={r.needsReview ? "#f59e0b" : "none"}
               strokeWidth={r.needsReview ? 0.12 : undefined}
               strokeDasharray={r.needsReview ? ".5 .3" : undefined}
-            />
+            ><title>Click to select · drag to select RF equipment · Alt+drag a selected room to move it</title></path>
             {showRoomNames && (
               <text
                 x={+r.x + +r.width / 2}

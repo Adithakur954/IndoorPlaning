@@ -110,6 +110,15 @@ if (process.env.PREDICTION) {
   ];
   plan.sources = [{ id: "ap1", floorId: "level-1", kind: "wifi", name: "AP-1", x: 4, z: 4, heightM: 2.7, txPowerDbm: 18, antennaGainDbi: 3, freqMHz: 5180, bandwidthMHz: 20, band: "5" }];
 }
+if (process.env.SELECTION) {
+  plan.workspace = "wifi";
+  plan.rooms = [{ id: "large-room", floorId: "level-1", name: "Open office", shape: "rectangle", x: 0, z: 0, width: 16, depth: 12, height: 3, material: "drywall" }];
+  plan.sources = [
+    { id: "ap1", floorId: "level-1", kind: "wifi", name: "AP-1", x: 4, z: 4, heightM: 2.7 },
+    { id: "ap2", floorId: "level-1", kind: "wifi", name: "AP-2", x: 7, z: 6, heightM: 2.7 },
+    { id: "ap3", floorId: "level-1", kind: "wifi", name: "AP-3", x: 11, z: 9, heightM: 2.7 },
+  ];
+}
 const created = await (
   await fetch(`${API}/projects`, {
     method: "POST",
@@ -246,7 +255,7 @@ try {
       x: p.x,
       y: p.y,
       button,
-      buttons: type === "mouseReleased" ? 0 : button === "left" ? 1 : 2,
+      buttons: type === "mouseReleased" ? 0 : button === "left" ? 1 : button === "right" ? 2 : 4,
       clickCount: 1,
       modifiers,
     });
@@ -268,6 +277,50 @@ try {
     const r = await send("Page.captureScreenshot", { format: "png" });
     writeFileSync(join(OUT, name), Buffer.from(r.data, "base64"));
   };
+
+  if (process.env.SELECTION) {
+    await clickText("Home", ".ribbon-tabs button");
+    check("Cursor selection tool opens", await clickText("Select", ".ribbon-big"));
+    await mouse("mouseMoved", 2, 2);
+    await mouse("mousePressed", 2, 2);
+    await mouse("mouseMoved", 5, 4);
+    await mouse("mouseMoved", 14, 11.5);
+    await mouse("mouseReleased", 14, 11.5);
+    await sleep(400);
+    const plainMessage = await message();
+    check("plain drag starts inside a room and selects RF sources", /3 RF components selected/.test(plainMessage), plainMessage);
+    check("all three antennas are highlighted", await evaluate(`document.querySelectorAll(".plan2d .multi-selection > *").length`) === 3);
+    await shot("marquee-inside-room.png");
+
+    await mouse("mouseMoved", 2, 2, 8);
+    await mouse("mousePressed", 2, 2, 8);
+    await mouse("mouseMoved", 3, 3, 8);
+    await mouse("mouseMoved", 8, 7, 8);
+    await mouse("mouseReleased", 8, 7, 8);
+    await sleep(400);
+    const shiftMessage = await message();
+    check("Shift+drag inside a room selects general plan objects", /item\(s\) selected/.test(shiftMessage), shiftMessage);
+    await shot("shift-marquee-inside-room.png");
+
+    await click(14, 10);
+    check("room click still selects the room", await evaluate(`document.querySelector(".plan2d svg g.draggable path[fill='#7dd3c7']") !== null`));
+    const beforeCancel = await evaluate(`document.querySelectorAll(".plan2d .multi-selection > *").length`);
+    await mouse("mouseMoved", 2, 2);
+    await mouse("mousePressed", 2, 2);
+    await mouse("mouseMoved", 8, 8);
+    await key("Escape", "Escape", 0, 27);
+    await mouse("mouseReleased", 8, 8);
+    check("Escape cancels marquee without replacing selection", await evaluate(`document.querySelectorAll(".plan2d .multi-selection > *").length`) === beforeCancel);
+    check("selection interactions produce no page errors", errors.every((e) => /favicon|DevTools|Download the React DevTools/i.test(String(e))));
+    const viewBeforePan = await evaluate(`document.querySelector(".plan2d svg")?.getAttribute("viewBox")`);
+    await mouse("mouseMoved", 14, 10, 0, "middle");
+    await mouse("mousePressed", 14, 10, 0, "middle");
+    await mouse("mouseMoved", 13, 9, 0, "middle");
+    await mouse("mouseReleased", 13, 9, 0, "middle");
+    const viewAfterPan = await evaluate(`document.querySelector(".plan2d svg")?.getAttribute("viewBox")`);
+    check("middle-mouse drag pans the viewport", viewBeforePan !== viewAfterPan, `${viewBeforePan} -> ${viewAfterPan}`);
+    await shot("marquee-cancelled.png");
+  } else {
 
   if (process.env.PREDICTION) {
     await clickText("Prediction", ".ribbon-tabs button");
@@ -646,6 +699,7 @@ try {
   if (errors.some((e) => known.test(String(e)))) console.log("NOTE pre-existing React warning on 3D unmount (also on cc63377)");
   const fatal = errors.filter((e) => !/favicon|DevTools|Download the React DevTools/i.test(String(e)) && !known.test(String(e)));
   check("no page errors", fatal.length === 0, fatal.slice(0, 5).join(" || "));
+  }
 } catch (e) {
   check("driver", false, e.stack || String(e));
 } finally {

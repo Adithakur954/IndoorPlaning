@@ -56,6 +56,28 @@ test("statistics are area-weighted: partial edge cells, holes and exclusions cou
   assert.equal(cellularMapStatistics(map, { include: [] }, { metric: "rsrp", threshold: -90 }), null);
 });
 
+test("legend band areas use the report weights, selected metric, partial cells and no-signal area", () => {
+  const ranges = [
+    { min: -Infinity, color: "#f00", name: "poor" },
+    { min: -85, color: "#fc0", name: "fair" },
+    { min: -75, color: "#0a0", name: "good" },
+  ];
+  const map = {
+    ...gridMap(), xCentersM: [0.5, 1.5, 2.5, 3.5], zCentersM: [0.5], cellSizeM: 1,
+    bestDbm: [[-80, -90, null, -70]], bestSinrDb: [[5, 15, null, 25]],
+  };
+  const area = { include: [{ outer: square(0, 0, 3.5, 1) }] };
+  const rsrp = cellularMapStatistics(map, area, { metric: "rsrp", ranges });
+  near(rsrp.areaM2.evaluated, 3.5);
+  assert.deepEqual(rsrp.areaBands.bands.map((band) => band.areaM2), [1, 1, 0.5]);
+  near(rsrp.areaBands.noSignalM2, 1);
+  near(rsrp.areaBands.bands.reduce((sum, band) => sum + band.pct, 0) + rsrp.areaBands.noSignalPct, 100);
+  const sinrRanges = [{ min: -Infinity }, { min: 10 }, { min: 20 }];
+  const sinr = cellularMapStatistics(map, area, { metric: "sinr", ranges: sinrRanges });
+  assert.deepEqual(sinr.areaBands.bands.map((band) => band.areaM2), [1, 1, 0.5]);
+  near(sinr.areaBands.noSignalM2, 1);
+});
+
 test("the panel and the report data give identical floor statistics", async () => {
   const plan = readyPlan();
   const map = gridMap({ offset: -0.5 });

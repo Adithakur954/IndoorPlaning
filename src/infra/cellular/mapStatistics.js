@@ -14,6 +14,7 @@
 import { pointsOf } from "../../utils/geometry.js";
 import { areaConfig, buildAreas } from "../prediction/areas.js";
 import { cellWeights, predictionStatistics } from "../prediction/statistics.js";
+import { bandIndexOf } from "../../utils/thresholdBands.js";
 
 const finite = (v) => typeof v === "number" && Number.isFinite(v);
 
@@ -84,6 +85,7 @@ function histogramBins(min, max, step) {
 
 // weights of one grid against one area, shared by every metric of that grid
 const weightCache = new WeakMap();
+const statisticsCache = new WeakMap();
 function weightsFor(map, area, samples) {
   let perMap = weightCache.get(map);
   if (!perMap) weightCache.set(map, (perMap = new Map()));
@@ -98,7 +100,11 @@ function weightsFor(map, area, samples) {
  * (cells = evaluated cells, coveredPct, median, min, max, noSignal), or null
  * when the map lacks the metric or no area is evaluated.
  */
-export function cellularMapStatistics(map, area, { metric = "rsrp", threshold = null, histogramStepDb = 5, weights = null } = {}) {
+export function cellularMapStatistics(map, area, { metric = "rsrp", threshold = null, histogramStepDb = 5, weights = null, ranges = null } = {}) {
+  if (!map) return null;
+  const cacheKey = JSON.stringify({ metric, threshold, histogramStepDb, ranges, area });
+  let cached = statisticsCache.get(map);
+  if (!weights && cached?.has(cacheKey)) return cached.get(cacheKey);
   const samples = cellularSamples(map, metric);
   if (!samples) return null;
   const w = weights || weightsFor(map, area, samples);
@@ -106,7 +112,34 @@ export function cellularMapStatistics(map, area, { metric = "rsrp", threshold = 
   const bins = values.length ? histogramBins(Math.min(...values), Math.max(...values), histogramStepDb) : null;
   const stats = predictionStatistics(samples, { metric, threshold, weights: w, bins });
   if (!(stats.areaM2.evaluated > 0)) return null;
-  return summarise(stats);
+  if (ranges?.length) {
+    const ordered = [...ranges].sort((a, b) => Number(a.min ?? -Infinity) - Number(b.min ?? -Infinity));
+    const areas = ordered.map(() => 0);
+    let noSignalM2 = 0;
+    samples.forEach((sample, i) => {
+      const a = (sample.step * sample.step) * w[i].weight;
+      if (!(a > 0)) return;
+      const missing = sample.value === null || sample.value === undefined;
+      if (!missing && (typeof sample.value !== "number" || !Number.isFinite(sample.value))) return;
+      const index = missing ? -1 : bandIndexOf(sample.value, ordered);
+      if (index < 0) noSignalM2 += a;
+      else areas[index] += a;
+    });
+    stats.areaBands = {
+      bands: ordered.map((range, i) => ({ ...range, areaM2: areas[i], pct: 100 * areas[i] / stats.areaM2.evaluated })),
+      noSignalM2,
+      noSignalPct: 100 * noSignalM2 / stats.areaM2.evaluated,
+      invalidM2: stats.areaM2.invalid,
+      evaluatedM2: stats.areaM2.evaluated,
+    };
+  }
+  const result = summarise(stats);
+  if (!weights) {
+    if (!cached) statisticsCache.set(map, (cached = new Map()));
+    if (cached.size > 64) cached.clear();
+    cached.set(cacheKey, result);
+  }
+  return result;
 }
 
 const summarise = (stats) => ({

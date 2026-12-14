@@ -1174,7 +1174,7 @@ export default function PlannerPage() {
       .map((s) => ({ type: "source", id: s.id }));
     setMulti(found);
     setSelected(found[0] || null);
-    setMessage(found.length ? `${found.length} RF element(s) selected.` : "No RF elements lie inside the selection box.");
+    setMessage(found.length ? `${found.length} RF component${found.length === 1 ? "" : "s"} selected.` : "No RF components lie inside the selection box.");
   };
   const alignSelectedSources = (axis) => {
     const ids = multi.filter((item) => item.type === "source").map((item) => item.id);

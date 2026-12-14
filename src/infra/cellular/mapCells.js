@@ -14,21 +14,29 @@ export const RSRP_VIEWS = [
   ["sector-sum", "Total", "All antennas of the cell added at each point"],
 ];
 
+const rsrpViewCache = new WeakMap();
 /** The map as the RSRP view chosen; a map without both grids is returned unchanged. */
 export function withRsrpView(map, view) {
   if (!map || !view || !map.sectorSumRsrpDbm || !map.strongestAntennaRsrpDbm) return map;
+  let views = rsrpViewCache.get(map);
+  if (views?.has(view)) return views.get(view);
+  if (!views) rsrpViewCache.set(map, (views = new Map()));
+  let selected;
   if (view === "strongest-antenna") {
     const sectorIndex = new Map((map.sectors || []).map((s, i) => [s.id, i]));
     const ofAntenna = (map.antennas || []).map((a) => sectorIndex.get(a.sectorId) ?? 0);
-    return {
+    selected = {
       ...map,
       rsrpCombining: view,
       bestDbm: map.strongestAntennaRsrpDbm,
       bestApIndex: map.bestAntennaIndex ? map.bestAntennaIndex.map((row) => row.map((i) => ofAntenna[i] ?? 0)) : map.bestApIndex,
     };
+  } else {
+    // the Total view: the saved best cell grid, unless the run showed the strongest antenna
+    selected = map.rsrpCombining === "strongest-antenna" ? { ...map, rsrpCombining: "sector-sum", bestDbm: map.sectorSumRsrpDbm } : map;
   }
-  // the Total view: the saved best cell grid, unless the run showed the strongest antenna
-  return map.rsrpCombining === "strongest-antenna" ? { ...map, rsrpCombining: "sector-sum", bestDbm: map.sectorSumRsrpDbm } : map;
+  views.set(view, selected);
+  return selected;
 }
 
 export function cellularCells(map, areas, skip, { metric = "rsrp", threshold }) {
