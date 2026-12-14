@@ -416,13 +416,13 @@ export function eirpCandidates(plan, { outKeys, limits, target, floorIds = null,
  * describes the design and the allowed changes to it and explains the answer.
  * options: { min, max (dBm, every band), limits: { [carrierId]: { min, max } } (a band's own range,
  *            overriding min/max), floorIds (null: all floors), allow: { ports, coupler, splitter, combiner, cable, attenuator },
- *            maxChanges (default 4), beamWidth (default 6), onProgress(evaluated) }
+ *            maxChanges (default 20: the search stops as soon as every antenna is in range), beamWidth (default 6), onProgress(evaluated) }
  * Returns { status, problems, checks, changes, before, after, unmet, plan, evaluated }:
  *   status "blocked" (the network cannot be evaluated: problems), "in-range" (nothing to do),
  *   "fixed" (every antenna in range), "partial" (best found, unmet rows explain what is short).
  */
 export async function optimizeEirp(plan, options) {
-  const { min, max, floorIds = null, maxChanges = 4, beamWidth = 6, onProgress } = options;
+  const { min, max, floorIds = null, maxChanges = 20, beamWidth = 6, onProgress } = options;
   const allow = { ports: true, coupler: true, splitter: true, combiner: true, cable: true, attenuator: true, ...(options.allow || {}) };
   const target = { min: Number(min), max: Number(max) };
   const carriers = sentCarriers(plan);

@@ -10,7 +10,7 @@ const EPS = 1e-6;
 const round = (v, d = 1) => Math.round(v * 10 ** d) / 10 ** d;
 const outside = (eirp, { min, max }) => (eirp == null ? 0 : Math.max(0, min - eirp, eirp - max));
 
-export function referenceSearch(plan, { min, max, limits: own = {}, floorIds = null, allow: allowed = {}, maxChanges = 4, beamWidth = 6 }) {
+export function referenceSearch(plan, { min, max, limits: own = {}, floorIds = null, allow: allowed = {}, maxChanges = 20, beamWidth = 6 }) {
   const allow = { ports: true, coupler: true, splitter: true, combiner: true, cable: true, attenuator: true, ...allowed };
   const target = { min, max };
   const bts = bandsFromBts(plan);

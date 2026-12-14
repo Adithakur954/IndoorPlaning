@@ -14,6 +14,8 @@ export function supportsDasBands(part, bands, { requireRange = false } = {}) {
 
 export function hasDasNCoaxPort(part) {
   if (!part) return false;
-  if (part.connector) return /^(?:type[ -]?)?n(?:[ -]?(?:type|female|f|jack))*$/i.test(part.connector.trim());
-  return part.connectorFamily === "N";
+  // "N", "N female", "N-F", "Type N jack"...: imported parts write the gender too
+  const isN = (v) => /^(?:type[ -]?)?n(?:[ -]?(?:type|female|f|jack))*$/i.test(String(v).trim());
+  if (part.connector) return isN(part.connector);
+  return part.connectorFamily != null && isN(part.connectorFamily);
 }
