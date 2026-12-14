@@ -45,6 +45,19 @@ Every migration must preserve the existing result before improving performance.
 - AP optimisation: Rust service endpoint.
 - Wi-Fi capacity: Rust crate compiled to WebAssembly and native service code.
 - Cellular prediction orchestration: Rust service with Python worker models.
+- Cellular RF engine: Rust crate `rfcore/` (rf-core), compiled to WebAssembly
+  for the planner (`src/infra/cellular/rf_core.wasm`, `npm run rf:build`) and
+  linked natively by the service (`POST /api/cellular/rf`). It holds the
+  port-aware signal flow (contract `rf-signal-flow` v1, equal to the JavaScript
+  and Python engines on the shared fixtures and seeded random networks), the
+  antenna feed rules and the Fix EIRP search. JavaScript builds the contract
+  from the plan, lists the changes the catalogue allows as contract edits and
+  explains the answer; the search itself runs in Rust in a Web Worker. Its
+  answer is used only when the engine reproduces the design's own antenna
+  powers, and the design it returns is confirmed with the design's calculation.
+  Still in JavaScript: the contract builder (`rfSignals.js`), the legacy tree
+  budget (`das.js`) and the area DAS design; the prediction worker still
+  recomputes feeds with the Python twin.
 - Image reconstruction: Python model pipeline with documented Rust geometry
   helpers.
 - Wi-Fi cabling and nearby-connection ranking: JavaScript reference engine;

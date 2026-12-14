@@ -8,6 +8,8 @@
 //!                                          -> { id, status, cached } (license feature "cellular";
 //!                                          status and maps as for /api/simulations)
 //!   POST /api/capacity                     { op, plan, settings, cells } -> capacity result
+//!   POST /api/cellular/rf                  { op: signalFlow | antennaFeeds | eirpOptimize | meta, ... }
+//!                                          -> RF engine result (rf-core crate; license feature "cellular")
 //!   POST /api/wifi/ethernet                deterministic PoE link calculation
 //!   GET  /api/health
 
@@ -71,6 +73,7 @@ pub fn router(state: Shared) -> Router {
         .route("/api/optimizations/{id}/maps/{file}", get(map_file))
         .route("/api/simulations/{id}/maps/{file}", get(map_file))
         .route("/api/capacity", post(capacity))
+        .route("/api/cellular/rf", post(cellular_rf))
         .route("/api/wifi/ethernet", post(wifi_ethernet))
         .route("/api/wifi/link-length", post(wifi_link_length))
         .route("/api/wifi/route-metrics", post(wifi_route_metrics))
@@ -904,6 +907,93 @@ mod capacity_tests {
         assert!(capacity_request(br#"{"op":"setCells","cells":{}}"#).is_err());
         assert!(capacity_request(br#"{"op":"plan","plan":{},"cells":"cached"}"#).is_err());
         assert!(capacity_request(b"not json").is_err());
+    }
+}
+
+/// The cellular RF engine (the rf-core crate, run natively): the same requests
+/// the planner sends to its WebAssembly copy (src/infra/cellular/rfEngine.js).
+async fn cellular_rf(State(state): State<Shared>, body: Bytes) -> Result<Response, ApiError> {
+    if !crate::licensing::feature_allowed(&state, "cellular").await {
+        return Err(ApiError(
+            StatusCode::FORBIDDEN,
+            "The cellular module is not included in your license.".into(),
+        ));
+    }
+    let out = tokio::task::spawn_blocking(move || cellular_rf_request(&body))
+        .await
+        .map_err(internal)?
+        .map_err(bad)?;
+    Ok(([(header::CONTENT_TYPE, "application/json")], out).into_response())
+}
+
+fn cellular_rf_request(body: &[u8]) -> Result<Vec<u8>, String> {
+    let req: serde_json::Value =
+        serde_json::from_slice(body).map_err(|e| format!("bad JSON: {e}"))?;
+    match req.get("op").and_then(|v| v.as_str()) {
+        Some("signalFlow" | "antennaFeeds" | "eirpOptimize" | "meta") => {}
+        Some(op) => return Err(format!("unsupported RF engine op: {op}")),
+        None => return Err("missing op".into()),
+    }
+    let network = req.get("contract").or_else(|| req.get("network"));
+    let too_many = |key: &str| {
+        network
+            .and_then(|n| n.get(key))
+            .and_then(|v| v.as_array())
+            .is_some_and(|a| a.len() > 25_000)
+    };
+    if too_many("components") || too_many("cables") || too_many("sources") {
+        return Err("the RF network is too large".into());
+    }
+    let out = rf_core::handle(&req);
+    if let Some(e) = out.get("error").and_then(|v| v.as_str()) {
+        if out.get("feeds").is_none() {
+            return Err(e.to_string());
+        }
+    }
+    serde_json::to_vec(&out).map_err(|e| e.to_string())
+}
+
+#[cfg(test)]
+mod cellular_rf_tests {
+    use super::cellular_rf_request;
+    use serde_json::{json, Value};
+
+    fn call(req: Value) -> Value {
+        serde_json::from_slice(&cellular_rf_request(&serde_json::to_vec(&req).unwrap()).unwrap()).unwrap()
+    }
+
+    #[test]
+    fn runs_the_rf_engine_natively() {
+        // a 43 dBm signal over 20 m of 25 dB/100 m cable and two 0.5 dB connectors to a 4 dBi antenna
+        let contract = json!({
+            "carriers": [{ "id": "c1", "dlFreqMHz": 1842.5 }],
+            "sources": [{ "signalId": "s1", "carrierId": "c1", "btsId": "b", "portId": "p1", "allocatedPowerDbm": 43, "status": "ok" }],
+            "components": [
+                { "id": "b", "type": "bts", "ports": [{ "id": "p1", "direction": "out", "enabled": true }] },
+                { "id": "a", "type": "antenna", "ports": [{ "id": "ant", "direction": "in", "enabled": true }], "gainDbi": { "c1": 4 } }
+            ],
+            "cables": [{ "id": "k", "from": { "componentId": "b", "portId": "p1" }, "to": { "componentId": "a", "portId": "ant" },
+                        "lengthM": 20, "lossDbPer100m": 25, "connectors": 2, "connectorLossDb": 0.5 }]
+        });
+        let flow = call(json!({ "op": "signalFlow", "contract": contract }));
+        let e = &flow["antennas"]["a"]["ports"]["ant"][0];
+        assert!((e["inputDbm"].as_f64().unwrap() - 37.0).abs() < 1e-9);
+        assert!((e["eirpDbm"].as_f64().unwrap() - 41.0).abs() < 1e-9);
+        let feeds = call(json!({ "op": "antennaFeeds", "contract": contract, "carrierId": "c1" }));
+        assert!((feeds["feeds"]["a"]["powerDbm"].as_f64().unwrap() - 37.0).abs() < 1e-9);
+        // 41 dBm EIRP against 30-35: nothing to change it with, so it stays out of range
+        let opt = call(json!({ "op": "eirpOptimize", "network": contract, "carrierIds": ["c1"],
+                               "antennas": [{ "id": "a", "inScope": true }], "limits": { "c1": { "min": 30, "max": 35 } }, "candidates": [] }));
+        assert_eq!(opt["status"], json!("done"));
+        assert_eq!(opt["unmet"][0]["gapDb"], json!(6.0));
+    }
+
+    #[test]
+    fn refuses_unknown_requests() {
+        assert!(cellular_rf_request(br#"{"op":"nope"}"#).is_err());
+        assert!(cellular_rf_request(br#"{}"#).is_err());
+        assert!(cellular_rf_request(b"not json").is_err());
+        assert!(cellular_rf_request(br#"{"op":"signalFlow"}"#).is_err());
     }
 }
 

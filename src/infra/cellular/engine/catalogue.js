@@ -149,6 +149,12 @@ export const DEFAULT_CATALOGUE = {
       model: "Inline passive 0.5 dB",
       source: BUILT_IN,
     },
+    // fixed attenuators (one in, one out, flat loss): inserted before an antenna
+    // that is too strong (Optimise > Fix EIRP)
+    ...Object.fromEntries([3, 6, 10, 15, 20].map((db) => [`att${db}`, {
+      id: `att${db}`, name: `Attenuator ${db} dB`, attenuator: true, lossDb: db, maxPowerW: 10,
+      fromMHz: 698, toMHz: 3800, connectorFamily: "N", model: `Fixed attenuator ${db} dB, N`, source: BUILT_IN,
+    }])),
   },
   // where a cable changes floor: no part of its own unless the project imports one
   risers: {

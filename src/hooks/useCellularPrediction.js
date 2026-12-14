@@ -31,6 +31,7 @@ import { nextAutoPrediction } from "../infra/cellular/autoPrediction.js";
 import { rfReadiness } from "../infra/cellular/physicalPorts.js";
 import { cellularRunProblems, portAwareBudget, usesPortAwareRf } from "../infra/cellular/rfSignals.js";
 import { unavailableBudget } from "../infra/cellular/das.js";
+import { pendingPatternChoices, runPatterns, withPatternChoices } from "../infra/cellular/patternUpload.js";
 
 // What a carrier's result depends on: the building and the cellular job inputs.
 export { cellularStamp } from "../utils/savedResults.js";
@@ -224,6 +225,7 @@ export function useCellularPrediction({ plan, mutate, showOnMap, floorId }) {
     const cacheKey = built.request ? predictionCacheKey(cellularContractRequest(planNow, built.request), planNow, null) : null;
     const notes = auto ? ["Updated automatically after the design changed."] : [];
     const stampAtStart = cellularStamp(planNow, request);
+    const patternsAtStart = runPatterns(planNow, request.profile?.patterns);
     const carrierAtStart = target;
     const token = guard.current.begin();
     const abort = new AbortController();
@@ -265,7 +267,8 @@ export function useCellularPrediction({ plan, mutate, showOnMap, floorId }) {
         const old = p.savedResults?.cellular || {};
         const runs = {
           ...(old.runs || {}),
-          [carrierAtStart]: { jobId: job.id, finishedAt, stamp: stampAtStart, modelVersion, inputKey: cacheKey },
+          // the antenna pattern of each model this run used (uploaded file or datasheet), kept with the run
+          [carrierAtStart]: { jobId: job.id, finishedAt, stamp: stampAtStart, modelVersion, inputKey: cacheKey, patterns: patternsAtStart },
         };
         const previousRun = old.runs?.[carrierAtStart];
         const previousEntry = previousRun?.jobId && previousRun.jobId !== job.id ? {
@@ -320,7 +323,8 @@ export function useCellularPrediction({ plan, mutate, showOnMap, floorId }) {
   useEffect(() => {
     if (!autoPredict || licensed !== true || busy || !saved?.runs) return undefined;
     const timer = setTimeout(() => {
-      if (active.current) return;
+      // an uploaded antenna pattern waits for the user's choice (Uploaded or Default) at Run
+      if (active.current || pendingPatternChoices(latestPlan.current).length) return;
       const next = nextAutoPrediction(latestPlan.current, activeId, autoTried.current);
       if (!next) return;
       autoTried.current.set(next.carrierId, next.stamp);
@@ -350,6 +354,23 @@ export function useCellularPrediction({ plan, mutate, showOnMap, floorId }) {
     }
     if (failed.length) setRun({ error: `Not predicted: ${failed.join(" · ")}` });
   };
+
+  // Run pressed while an antenna model has uploaded pattern files and no choice
+  // yet: the panel asks, the choice is saved, then the run starts with it
+  const [queuedRun, setQueuedRun] = useState(null);
+  const pendingPatterns = useMemo(() => pendingPatternChoices(plan), [plan]);
+  const choosePatternsAndRun = (choices, kind) => {
+    mutate((p) => withPatternChoices(p, choices));
+    setQueuedRun(kind || "one");
+  };
+  useEffect(() => {
+    if (!queuedRun || pendingPatterns.length || busy) return;
+    const kind = queuedRun;
+    setQueuedRun(null);
+    if (kind === "all") runAllPredictions();
+    else runPrediction();
+  }, [queuedRun, pendingPatterns, busy]); // eslint-disable-line react-hooks/exhaustive-deps
+  const setPatternChoice = (modelId, choice) => mutate((p) => withPatternChoices(p, { [modelId]: choice }));
 
   const cancelPrediction = async () => {
     runAllStopped.current = true;
@@ -506,6 +527,13 @@ export function useCellularPrediction({ plan, mutate, showOnMap, floorId }) {
     comparison,
     comparisonView: comparisonMap ? comparison.view : null,
     finishedAt: snapshot?.entry?.finishedAt || savedRun?.finishedAt || null,
+    // the antenna patterns of the run shown (older runs: read from the request they kept)
+    patternsUsed: snapshot
+      ? runPatterns(plan, snapshot.entry?.settings?.request?.profile?.patterns)
+      : savedRun?.patterns || null,
+    pendingPatterns,
+    choosePatternsAndRun,
+    setPatternChoice,
     ranges: diff ? DIFFERENCE_RANGES : ranges,
     threshold,
     mapStyle,

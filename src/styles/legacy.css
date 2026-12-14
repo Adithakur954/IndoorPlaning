@@ -5304,3 +5304,32 @@ p.warn {
   font-weight: 600;
   pointer-events: none;
 }
+.floor-dropdown {
+  padding: 0;
+}
+.floor-dropdown > summary {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 8px;
+  font-size: 12px;
+  cursor: pointer;
+  list-style: none;
+}
+.floor-dropdown > summary::after {
+  content: "▾";
+  opacity: 0.6;
+}
+.floor-dropdown[open] > summary::after {
+  content: "▴";
+}
+.floor-dropdown > label {
+  padding: 1px 8px;
+}
+.floor-dropdown[open] {
+  padding-bottom: 6px;
+}
+.antenna-pattern-section > summary {
+  cursor: pointer;
+  margin: 6px 0;
+}

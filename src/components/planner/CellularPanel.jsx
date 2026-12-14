@@ -19,7 +19,10 @@ import {
 } from "../../infra/cellular/bands.js";
 import { bandEntry, bandProblems, patternFileFor } from "../../infra/cellular/antennaPattern.js";
 import { BUILT_IN_ANTENNAS } from "../../infra/cellular/builtInAntennas.js";
-import { parseCatalogue, validateAntenna, withPatternFile } from "../../infra/cellular/catalogueImport.js";
+import { parseCatalogue, validateAntenna } from "../../infra/cellular/catalogueImport.js";
+import { patternChoiceRows } from "../../infra/cellular/patternUpload.js";
+import { AntennaPatternPanel, PatternChoiceList } from "./AntennaPatternView.jsx";
+import { designPlanNotices } from "../../infra/cellular/designPlanView.js";
 import { AntennaFeed, InstallationFloorField } from "./DasInspector.jsx";
 import { BUILDING_EQUIPMENT_NAMES } from "../../infra/cellular/equipmentNames.js";
 import DasOptimizer from "./DasOptimizer.jsx";
@@ -160,6 +163,12 @@ export function CellularAntennaInspector({ plan, antenna: selected, mutate, cell
                 )} dBm.`)}
         </p>
       )}
+      {selectedModel && (
+        <details className="antenna-pattern-section" open>
+          <summary><strong>Antenna pattern</strong> · {selectedModel.name}</summary>
+          <AntennaPatternPanel plan={plan} mutate={mutate} modelId={selected.antennaModelId} locked={Boolean(cellular?.busy)} />
+        </details>
+      )}
     </div>
   );
 }
@@ -181,8 +190,9 @@ export default function CellularPanel({ plan, mutate, cellular, floorId, selecte
   const [antennaEdit, setAntennaEdit] = useState(null);
   const [equipmentLibrary, setEquipmentLibrary] = useState([]);
   const catalogueInput = useRef(null);
-  const patternInput = useRef(null);
-  const [patternTarget, setPatternTarget] = useState(null);
+  // Run pressed while a model's uploaded pattern has no choice yet: "one" | "all"
+  const [askPatterns, setAskPatterns] = useState(null);
+  const [patternAnswers, setPatternAnswers] = useState({});
   // Optimise › which optimisation (each has its own inputs and result)
   const [optimise, setOptimise] = useState("eirp");
   useEffect(() => {
@@ -293,16 +303,17 @@ export default function CellularPanel({ plan, mutate, cellular, floorId, selecte
       Network &amp; RF
     </button>
   );
-  const attachPattern = async (file) => {
-    const id = patternTarget;
-    if (!id) return;
-    try {
-      const entry = withPatternFile(models[id], await file.text(), file.name);
-      setCellular((cur) => ({ ...cur, catalogue: { ...cur.catalogue, antennas: { ...cur.catalogue.antennas, [id]: entry } } }));
-      setCatalogueNote({ ok: `${file.name} attached to ${entry.name}.` });
-    } catch (e) {
-      setCatalogueNote({ error: e.message });
+  const patternRows = patternChoiceRows(plan);
+  const choiceValues = Object.fromEntries(patternRows.map((r) => [r.id, r.choice || patternAnswers[r.id] || ""]));
+  // Run buttons: ask first when an uploaded pattern has no choice yet
+  const startRun = (kind) => {
+    if (cellular.pendingPatterns?.length) {
+      setPatternAnswers(Object.fromEntries(cellular.pendingPatterns.map((r) => [r.id, "uploaded"])));
+      setAskPatterns(kind);
+      return;
     }
+    if (kind === "all") cellular.runAllPredictions();
+    else cellular.runPrediction();
   };
   const openAntennaEdit = (model) => setAntennaEdit({
     id: model.id,
@@ -332,7 +343,8 @@ export default function CellularPanel({ plan, mutate, cellular, floorId, selecte
     setCellular((cur) => ({ ...cur, prediction: undefined, catalogue: { ...cur.catalogue, antennas: { ...cur.catalogue.antennas, [id]: next } } }));
     setAntennaEdit(null);
   };
-  const useAntennaForProject = (model) => setCellular((cur) => ({
+  // eslint-disable-next-line no-unused-vars
+  const useAntennaForProject = ({ patternChoice: _choice, ...model }) => setCellular((cur) => ({
     ...cur, prediction: undefined,
     catalogue: { ...cur.catalogue, antennas: { ...cur.catalogue.antennas, [model.id]: {
       ...model, imported: true, revision: 1, updatedAt: new Date().toISOString(),
@@ -384,23 +396,32 @@ export default function CellularPanel({ plan, mutate, cellular, floorId, selecte
           </div>
         )}
         {plan.floors.length > 1 && (
-          <fieldset className="prediction-floors">
-            <legend>Floors to predict</legend>
+          <details className="prediction-floors floor-dropdown">
+            <summary>
+              <span>Floors to predict</span>
+              <strong>{!tickedFloors ? "All floors" : tickedFloors.length === 0 ? "None" : tickedFloors.length === 1
+                ? plan.floors.find((f) => f.id === tickedFloors[0])?.name || "1 floor"
+                : `${tickedFloors.length} floors`}</strong>
+            </summary>
             <label className="check" title="Predict every floor, or untick to choose the floors: only those are calculated and checked">
               <input type="checkbox" checked={!tickedFloors} aria-label="Predict all floors"
                 onChange={(e) => patchSettings({ predictionFloorIds: e.target.checked ? null : [firstFloor] })} />
               All floors
             </label>
-            {tickedFloors && plan.floors.map((f) => (
+            {plan.floors.map((f) => (
               <label className="check" key={f.id}>
-                <input type="checkbox" checked={tickedFloors.includes(f.id)} aria-label={`Predict ${f.name}`}
-                  onChange={() => patchSettings({ predictionFloorIds: tickedFloors.includes(f.id) ? tickedFloors.filter((id) => id !== f.id) : [...tickedFloors, f.id] })} />
+                <input type="checkbox" checked={!tickedFloors || tickedFloors.includes(f.id)} aria-label={`Predict ${f.name}`}
+                  onChange={() => {
+                    const now = tickedFloors || plan.floors.map((x) => x.id);
+                    const next = now.includes(f.id) ? now.filter((id) => id !== f.id) : [...now, f.id];
+                    patchSettings({ predictionFloorIds: next.length === plan.floors.length ? null : next });
+                  }} />
                 {f.name}
               </label>
             ))}
-            {noFloorTicked && <small className="warn" data-no-floor>Tick at least one floor, or All floors, to run the prediction.</small>}
-          </fieldset>
+          </details>
         )}
+        {plan.floors.length > 1 && noFloorTicked && <small className="warn" data-no-floor>Tick at least one floor, or All floors, to run the prediction.</small>}
         {cellular.problems.length > 0 && (
           <ul className="warn-list">
             {cellular.problems.slice(0, 6).map((p) => (
@@ -421,7 +442,7 @@ export default function CellularPanel({ plan, mutate, cellular, floorId, selecte
             <button
               className="primary"
               type="button"
-              onClick={() => cellular.runAllPredictions()}
+              onClick={() => startRun("all")}
               disabled={cellular.busy || noFloorTicked}
               title={noFloorTicked ? "Tick at least one floor to predict" : "Predict every band, one after another; each keeps its own map"}
             >
@@ -431,7 +452,7 @@ export default function CellularPanel({ plan, mutate, cellular, floorId, selecte
               <button
                 type="button"
                 className="link-button"
-                onClick={() => cellular.runPrediction()}
+                onClick={() => startRun("one")}
                 disabled={!carrier || noFloorTicked || cellular.problems.length > 0 || Boolean(report?.blocking)}
                 title={report?.blocking ? "Fix the errors in the checks first" : undefined}
               >
@@ -443,12 +464,38 @@ export default function CellularPanel({ plan, mutate, cellular, floorId, selecte
           <button
             className="primary"
             type="button"
-            onClick={() => cellular.runPrediction()}
+            onClick={() => startRun("one")}
             disabled={cellular.busy || !carrier || noFloorTicked || cellular.problems.length > 0 || Boolean(report?.blocking)}
             title={noFloorTicked ? "Tick at least one floor to predict" : report?.blocking ? "Fix the errors in the checks first" : undefined}
           >
             {cellular.busy ? `${cellular.run.phase}…` : "Run prediction"}
           </button>
+        )}
+        {askPatterns && cellular.pendingPatterns?.length > 0 && !cellular.busy && (
+          <div className="pp-report" role="dialog" aria-label="Choose the antenna patterns for this run">
+            <p><strong>Antenna pattern files are uploaded. Which pattern should this run use?</strong></p>
+            <PatternChoiceList rows={cellular.pendingPatterns} values={patternAnswers}
+              onChange={(id, v) => setPatternAnswers((old) => ({ ...old, [id]: v }))} />
+            <div className="button-row">
+              <button type="button" className="primary"
+                disabled={cellular.pendingPatterns.some((r) => !patternAnswers[r.id])}
+                onClick={() => {
+                  cellular.choosePatternsAndRun(Object.fromEntries(cellular.pendingPatterns.map((r) => [r.id, patternAnswers[r.id]])), askPatterns);
+                  setAskPatterns(null);
+                }}>
+                Run with these patterns
+              </button>
+              <button type="button" onClick={() => setAskPatterns(null)}>Cancel</button>
+            </div>
+          </div>
+        )}
+        {patternRows.length > 0 && !askPatterns && (
+          <details open={cellular.busy || undefined}>
+            <summary>Antenna patterns {cellular.busy ? "(locked while the prediction runs)" : ""}</summary>
+            <PatternChoiceList rows={patternRows} values={choiceValues} disabled={cellular.busy}
+              onChange={(id, v) => v && cellular.setPatternChoice(id, v)} />
+            <p className="hint">Each run keeps the patterns it used; changing the choice makes the saved maps out of date.</p>
+          </details>
         )}
         {!cellular.busy && !noFloorTicked && <RunBlockers report={report} mutate={mutate} />}
         {cellular.busy && <button type="button" onClick={cellular.cancelPrediction}>Cancel run</button>}
@@ -482,6 +529,11 @@ export default function CellularPanel({ plan, mutate, cellular, floorId, selecte
                 : `· run ${timeLabel(cellular.finishedAt)}`}
               {cellular.result?.backend?.device ? ` · ${cellular.result.backend.device.toUpperCase()}` : ""}
             </p>
+            {cellular.patternsUsed?.length > 0 && (
+              <p className="hint" data-run-patterns>
+                Antenna patterns in this run: {cellular.patternsUsed.map((x) => `${x.model} — ${x.source === "uploaded" ? x.text.replace(/^pattern file /, "uploaded ") : "datasheet (default)"}`).join("; ")}
+              </p>
+            )}
             {receiver && (receiver.antennaGainDbi !== 0 || receiver.bodyLossDb !== 0) && (
               <p className="hint">Handset gain {fmt(receiver.antennaGainDbi)} dBi · body loss {fmt(receiver.bodyLossDb)} dB</p>
             )}
@@ -596,8 +648,7 @@ export default function CellularPanel({ plan, mutate, cellular, floorId, selecte
           ))}
         </div>
         <p className="hint">
-          Place the source (BTS), then a shaft (riser) where the feeder goes between floors, then couplers and splitters;
-          with Cable, click a part and then the part or antenna it feeds (the BTS can feed the shaft). {dasParts(plan).length} parts, {c.cables.length} cables
+          {dasParts(plan).length} parts, {c.cables.length} cables
           {carrier && dasFeed ? `, ${Object.keys(dasFeed.antennas).length} of ${allAntennas.length} antennas fed at ${carrierLabel(carrier)}` : ""}.
         </p>
         {dasFeed?.errors.map((e) => (
@@ -606,11 +657,14 @@ export default function CellularPanel({ plan, mutate, cellular, floorId, selecte
           </p>
         ))}
         {cellular.budgetError && <p className="warn">{cellular.budgetError}</p>}
-        {dasFeed?.warnings.map((w) => (
-          <p key={w} className="warn">
-            {w}
-          </p>
-        ))}
+        {/* default route heights are one information line, not a warning per part (as on the Design plan) */}
+        {(() => {
+          const notices = designPlanNotices({ warnings: dasFeed?.warnings || [] });
+          return (<>
+            {notices.problems.map((w) => <p key={w} className="warn">{w}</p>)}
+            {notices.info && <p className="hint">{notices.info}</p>}
+          </>);
+        })()}
       </section>
 
       {/* ---------- optimise: one menu, one optimisation at a time ---------- */}
@@ -968,8 +1022,9 @@ export default function CellularPanel({ plan, mutate, cellular, floorId, selecte
       <section className="inspector-section">
         <h4>Antenna datasheets</h4>
         <p className="hint">
-          One pattern per antenna, with a row per band; the prediction uses the row of the band's frequency. A
-          measured pattern file (.msi) can be attached and wins near its frequency.
+          One pattern per antenna, with a row per band; the prediction uses the row of the band's frequency. Upload the
+          vendor's measured pattern (.msi, or a .zip of .msi files, one per frequency) to an antenna model: the
+          prediction then asks whether to use the uploaded pattern or the datasheet (default).
         </p>
         <input
           ref={catalogueInput}
@@ -978,16 +1033,6 @@ export default function CellularPanel({ plan, mutate, cellular, floorId, selecte
           hidden
           onChange={(e) => {
             if (e.target.files[0]) importCatalogue(e.target.files[0]);
-            e.target.value = "";
-          }}
-        />
-        <input
-          ref={patternInput}
-          type="file"
-          accept=".msi,.txt,.pln"
-          hidden
-          onChange={(e) => {
-            if (e.target.files[0]) attachPattern(e.target.files[0]);
             e.target.value = "";
           }}
         />
@@ -1059,22 +1104,12 @@ export default function CellularPanel({ plan, mutate, cellular, floorId, selecte
                   </div>
                 </div>
               )}
-              {(m.patternFiles || []).length > 0 && (
-                <p className="hint">Pattern files: {m.patternFiles.map((p) => `${p.file} (${p.freqMHz} MHz)`).join(", ")}</p>
-              )}
+              <AntennaPatternPanel plan={plan} mutate={mutate} modelId={m.id} locked={Boolean(cellular?.busy)} />
               <div className="button-row">
                 <button type="button" onClick={() => openAntennaEdit(m)}><Pencil size={14} aria-hidden="true" /> Edit Values</button>
                 {builtIn && !imported && <button type="button" onClick={() => useAntennaForProject(m)}>Use for This Project</button>}
                 {builtIn && imported && <button type="button" onClick={() => resetAntennaOverride(m.id)}>Reset to Defaults</button>}
-                <button
-                  type="button"
-                  onClick={() => {
-                    setPatternTarget(m.id);
-                    patternInput.current?.click();
-                  }}
-                >
-                  Attach pattern file…
-                </button>
+
                 {imported && !builtIn && (
                   <button
                     type="button"

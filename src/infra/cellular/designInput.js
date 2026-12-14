@@ -41,6 +41,17 @@ export const rfNetworkSources = (plan) =>
     // eslint-disable-next-line no-unused-vars
     .map(({ bts, radioUnits, portSettings, rfPorts, ...item }) => item);
 
+// The worker gets each model's pattern resolved (profile.patterns, gains), not
+// the uploaded files themselves: they stay in the project, out of the request
+// and of the run history that keeps it.
+const withoutPatternFiles = (catalogue) => ({
+  ...catalogue,
+  antennas: Object.fromEntries(Object.entries(catalogue.antennas).map(([id, m]) => {
+    const { patternFiles: _files, patternChoice: _choice, ...rest } = m; // eslint-disable-line no-unused-vars
+    return [id, rest];
+  })),
+});
+
 export function dasDesignInput(plan, carrierId, floorId, options = {}) {
   const config = cellularOf(plan);
   const carrier = config.carriers.find((item) => item.id === carrierId);
@@ -62,7 +73,7 @@ export function dasDesignInput(plan, carrierId, floorId, options = {}) {
   }
   const s = config.settings;
   return {
-    ...options, floorId, catalogue, gains, carriers: bands, policy: config.optimizationParts,
+    ...options, floorId, catalogue: withoutPatternFiles(catalogue), gains, carriers: bands, policy: config.optimizationParts,
     network: { sources: rfNetworkSources(plan), cables: rfCables(plan) },
     // a network with radio unit ports or multi-input equipment: the canonical
     // RF contract (contracts/rf-signal-flow) the worker evaluates for antenna
@@ -133,6 +144,6 @@ export function dasBudgetInput(plan, carrier) {
       cables: rfCables(plan),
     },
     floors: plan.floors.map(({ id, elevation }) => ({ id, elevation })),
-    catalogue: dasCatalogue(plan),
+    catalogue: withoutPatternFiles(dasCatalogue(plan)),
   };
 }

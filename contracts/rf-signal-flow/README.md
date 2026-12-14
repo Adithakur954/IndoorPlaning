@@ -2,12 +2,15 @@
 
 [Repository overview](../../README.md) · [Cellular module](../../src/infra/cellular/README.md) · [Prediction contract](../prediction/README.md)
 
-This contract is the canonical input to the port-aware RF signal propagation engine. Two implementations evaluate it with the same algorithm:
+This contract is the canonical input to the port-aware RF signal propagation engine. Three implementations evaluate it with the same algorithm:
 
-| Engine                     | File                                                                  |
-| -------------------------- | --------------------------------------------------------------------- |
-| JavaScript (application)   | `src/infra/cellular/engine/signalFlow.js` (`evaluateSignalFlow`)      |
-| Python (prediction worker) | `worker/cellular_worker/signal_flow.py` (`evaluate`, `antenna_feeds`) |
+| Engine                                   | File                                                                  |
+| ---------------------------------------- | --------------------------------------------------------------------- |
+| Rust (WebAssembly in the planner, native in the service) | `rfcore/src/flow.rs` (`evaluate`), `rfcore/src/feeds.rs`; op `signalFlow` / `antennaFeeds` |
+| JavaScript (application reference)       | `src/infra/cellular/engine/signalFlow.js` (`evaluateSignalFlow`)      |
+| Python (prediction worker)               | `worker/cellular_worker/signal_flow.py` (`evaluate`, `antenna_feeds`) |
+
+The Fix EIRP search (`rfcore/src/eirp.rs`, op `eirpOptimize`) runs on this contract: each change it may make is a field-level edit of the contract.
 
 The application builds the contract from a plan in `src/infra/cellular/rfSignals.js` (`rfSignalContract` and `rfSignalContractFor`). The contract holds only the information the engine needs:
 
@@ -120,10 +123,12 @@ The test suites that check them:
 | ---------------------------------- | --------------------------------------------------------------------------------------------------------- |
 | `test/rfSignalFlow.test.js`        | JS engine against the fixtures                                                                            |
 | `worker/tests/test_signal_flow.py` | Python engine against the fixtures                                                                        |
-| `test/rfSignalParity.test.js`      | Both engines against each other, on the fixtures, the application contracts and 60 seeded random networks |
+| `test/rfSignalParity.test.js`      | JS and Python against each other, on the fixtures, the application contracts and 60 seeded random networks |
+| `rfcore/tests/golden.rs`           | Rust engine against the fixtures (`npm run rf:test`)                                                      |
+| `test/rfRustParity.test.js`        | Rust (WebAssembly) and JS against each other: every result and issue text, on the fixtures, the application contracts and feeds, and 200 seeded random networks (each carrier too) |
 
 The worker CLI `python -m cellular_worker --rf-signal-flow` reads `{cases: [{contract, carrierIds?, feedsFor?}]}` from stdin for those checks.
 
 ## Versioning
 
-Any change to the input or output shape, or to a calculation, bumps `RF_ENGINE.version` in both engines. The contract carries `engineVersion`, and port-aware prediction requests include the contract, so a version change makes cached predictions stale. An incompatible change to the input bumps `contract`.
+Any change to the input or output shape, or to a calculation, bumps `RF_ENGINE.version` in every engine (`ENGINE_VERSION` in `rfcore/src/flow.rs`), and the WebAssembly is rebuilt with `npm run rf:build`. The contract carries `engineVersion`, and port-aware prediction requests include the contract, so a version change makes cached predictions stale. An incompatible change to the input bumps `contract`.

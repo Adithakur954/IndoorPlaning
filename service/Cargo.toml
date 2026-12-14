@@ -18,6 +18,8 @@ ed25519-dalek = "2"
 base64 = "0.22"
 # The Wi-Fi capacity engine; the planner runs the same crate as WebAssembly.
 capacity-core = { path = "../capacity" }
+# The cellular RF engine (signal flow, antenna feeds, Fix EIRP); the planner runs the same crate as WebAssembly.
+rf-core = { path = "../rfcore" }
 
 [dev-dependencies]
 tower = { version = "0.5", features = ["util"] }

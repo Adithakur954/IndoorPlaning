@@ -10,7 +10,7 @@
 //   sectors:  [{ id, name }],
 // A carrier is sent by every sector in sectorIds (null: all of them); each sector is its own cell on that
 // carrier, so two sectors on one frequency interfere with each other where both reach.
-//   settings: { ... see DEFAULT_SETTINGS },
+//   settings: { ... see DEFAULT_SETTINGS; patternChoice: { modelId: "uploaded"|"default" } (patternUpload.js) },
 //   prediction: { jobId, carrierId, at, settings } | undefined,
 // }
 // The antenna models are the built-in ones (builtInAntennas.js, from the supplied
@@ -200,7 +200,13 @@ export function antennaModels(plan) {
   for (const s of plan?.sources || [])
     if (s.kind === "cellular" && DEFAULT_CATALOGUE.antennas[s.antennaModelId])
       used[s.antennaModelId] = DEFAULT_CATALOGUE.antennas[s.antennaModelId];
-  return { ...BUILT_IN_ANTENNAS, ...used, ...cellularOf(plan).catalogue.antennas };
+  const all = { ...BUILT_IN_ANTENNAS, ...used, ...cellularOf(plan).catalogue.antennas };
+  // the pattern chosen for the prediction: "default" turns the uploaded files off
+  // (antennaPattern.js patternFileFor); nothing is set while no choice is made
+  const choice = cellularOf(plan).settings?.patternChoice || {};
+  for (const [id, m] of Object.entries(all))
+    if (m.patternFiles?.length && (choice[id] === "default" || choice[id] === "uploaded")) all[id] = { ...m, patternChoice: choice[id] };
+  return all;
 }
 
 export const cellularAntennas = (plan, floorId) =>

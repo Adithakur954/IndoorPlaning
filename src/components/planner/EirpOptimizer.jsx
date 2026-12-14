@@ -4,6 +4,8 @@ import React, { useState } from "react";
 import Field from "../ui/Field.jsx";
 import { EIRP_CHANGE_KINDS, applyEirpChanges, optimizeEirp } from "../../infra/cellular/eirpOptimizer.js";
 import { cellularOf } from "../../infra/cellular/model.js";
+import { carrierLabel } from "../../infra/cellular/bands.js";
+import { bandsFromBts } from "../../infra/cellular/radioUnitCarrierLink.js";
 
 const fmt = (v) => (Number.isFinite(v) ? v.toFixed(1) : "–");
 
@@ -12,25 +14,40 @@ export default function EirpOptimizer({ plan, mutate, floorId }) {
   const [min, setMin] = useState(String(saved.min ?? 10));
   const [max, setMax] = useState(String(saved.max ?? 15));
   const [scope, setScope] = useState(saved.scope || "all");
+  // one range for every band, or each band its own (900 and 3500 MHz lose very differently)
+  const [perBand, setPerBand] = useState(Boolean(saved.perBand));
+  const [bandLimits, setBandLimits] = useState(() => saved.limits || {});
+  const bts = bandsFromBts(plan);
+  const bands = cellularOf(plan).carriers.filter((c) => !bts.hasRadioUnits || bts.senders.has(c.id));
+  const limitOf = (id) => ({ min: bandLimits[id]?.min ?? min, max: bandLimits[id]?.max ?? max });
+  const setLimit = (id, key, v) => setBandLimits((l) => ({ ...l, [id]: { ...limitOf(id), ...l[id], [key]: String(v) } }));
   const [allow, setAllow] = useState(() => ({ ...Object.fromEntries(Object.keys(EIRP_CHANGE_KINDS).map((k) => [k, true])), ...(saved.allow || {}) }));
   const [state, setState] = useState(null); // { busy, progress } | { result, plan } | { error }
   const floorName = plan.floors.find((f) => f.id === floorId)?.name || "this floor";
 
   const run = async () => {
     const target = { min: Number(min), max: Number(max) };
-    if (!(Number.isFinite(target.min) && Number.isFinite(target.max)) || target.min > target.max) {
-      setState({ error: "Enter a minimum EIRP at or below the maximum." });
+    const limits = perBand
+      ? Object.fromEntries(bands.map((b) => [b.id, { min: Number(limitOf(b.id).min), max: Number(limitOf(b.id).max) }]))
+      : undefined;
+    const bad = [["", target], ...Object.entries(limits || {})].find(([, l]) => !(Number.isFinite(l.min) && Number.isFinite(l.max)) || l.min > l.max);
+    if (bad && (bad[0] || !perBand)) {
+      const band = bands.find((b) => b.id === bad[0]);
+      setState({ error: `${band ? `${carrierLabel(band)}: ` : ""}enter a minimum EIRP at or below the maximum.` });
       return;
     }
     // remember the limits for the next run
     mutate((p) => {
       const c = cellularOf(p);
-      return { ...p, cellular: { ...(p.cellular || {}), settings: { ...c.settings, eirpTarget: { ...target, scope, allow } } } };
+      return {
+        ...p,
+        cellular: { ...(p.cellular || {}), settings: { ...c.settings, eirpTarget: { ...target, scope, allow, perBand, limits: perBand ? limits : c.settings.eirpTarget?.limits } } },
+      };
     });
     setState({ busy: true, progress: 0 });
     try {
       const result = await optimizeEirp(plan, {
-        ...target, allow, floorIds: scope === "floor" ? [floorId] : null,
+        ...target, limits, allow, floorIds: scope === "floor" ? [floorId] : null,
         onProgress: (n) => setState({ busy: true, progress: n }),
       });
       setState({ result, plan: plan });
@@ -52,9 +69,26 @@ export default function EirpOptimizer({ plan, mutate, floorId }) {
         Finds the fewest equipment changes that bring every antenna&apos;s EIRP inside the range, for every band the BTS
         sends. Locked parts and cables are kept; no antenna is made worse.
       </p>
+      {bands.length > 1 && (
+        <label className="check" title="Low and high bands lose very differently in the same cables: give each band its own range">
+          <input type="checkbox" checked={!perBand} onChange={(e) => setPerBand(!e.target.checked)} />
+          Same EIRP range for every band
+        </label>
+      )}
       <div className="inspector-fields">
-        <Field label="Minimum EIRP (dBm)" type="number" value={min} onChange={(v) => setMin(String(v))} />
-        <Field label="Maximum EIRP (dBm)" type="number" value={max} onChange={(v) => setMax(String(v))} />
+        {!perBand || bands.length < 2 ? (
+          <>
+            <Field label="Minimum EIRP (dBm)" type="number" value={min} onChange={(v) => setMin(String(v))} />
+            <Field label="Maximum EIRP (dBm)" type="number" value={max} onChange={(v) => setMax(String(v))} />
+          </>
+        ) : (
+          bands.map((b) => (
+            <div className="inline-row" key={b.id} data-band-limits={b.id}>
+              <Field label={`${carrierLabel(b)} min (dBm)`} type="number" value={limitOf(b.id).min} onChange={(v) => setLimit(b.id, "min", v)} />
+              <Field label="max (dBm)" type="number" value={limitOf(b.id).max} onChange={(v) => setLimit(b.id, "max", v)} />
+            </div>
+          ))
+        )}
         <Field
           label="Antennas"
           value={scope}
@@ -89,7 +123,10 @@ export default function EirpOptimizer({ plan, mutate, floorId }) {
 /** The result of one run: what is wrong, what to change, before and after, and what cannot be reached. */
 export function EirpResult({ result, sameDesign, onApply, onDiscard }) {
   const afterByKey = new Map((result.after || []).map((r) => [r.key, r]));
-  const out = (e) => Number.isFinite(e) && (e < result.target.min - 1e-6 || e > result.target.max + 1e-6);
+  const out = (e, carrierId) => {
+    const l = result.limits?.[carrierId] || result.target;
+    return Number.isFinite(e) && (e < l.min - 1e-6 || e > l.max + 1e-6);
+  };
   return (
     <div className="eirp-result" role="status">
       {result.status === "blocked" && (
@@ -98,7 +135,7 @@ export function EirpResult({ result, sameDesign, onApply, onDiscard }) {
           <ul className="warn-list">{result.problems.map((p) => <li key={p}>{p}</li>)}</ul>
         </>
       )}
-      {result.status === "in-range" && <p className="hint">Every antenna is already within {result.target.min} to {result.target.max} dBm. Nothing to change.</p>}
+      {result.status === "in-range" && <p className="hint">Every antenna is already within its band&apos;s EIRP range. Nothing to change.</p>}
       {result.status === "fixed" && (
         <p className="hint"><strong>Every antenna is within range with {result.changes.length} change{result.changes.length === 1 ? "" : "s"}.</strong></p>
       )}
@@ -151,7 +188,7 @@ export function EirpResult({ result, sameDesign, onApply, onDiscard }) {
         <details open={result.status !== "in-range"}>
           <summary>EIRP per antenna (dBm)</summary>
           <table className="mini-table">
-            <thead><tr><th>Antenna</th><th>Band</th><th>Before</th><th>After</th></tr></thead>
+            <thead><tr><th>Antenna</th><th>Band</th><th>Range</th><th>Before</th><th>After</th></tr></thead>
             <tbody>
               {result.before.map((b) => {
                 const a = afterByKey.get(b.key);
@@ -159,8 +196,9 @@ export function EirpResult({ result, sameDesign, onApply, onDiscard }) {
                   <tr key={b.key}>
                     <th>{b.name}</th>
                     <td>{b.band}</td>
-                    <td className={out(b.eirpDbm) ? "warn" : undefined}>{fmt(b.eirpDbm)}</td>
-                    <td className={out(a?.eirpDbm) ? "warn" : undefined}>{fmt(a?.eirpDbm)}</td>
+                    <td>{(result.limits?.[b.carrierId] || result.target).min} to {(result.limits?.[b.carrierId] || result.target).max}</td>
+                    <td className={out(b.eirpDbm, b.carrierId) ? "warn" : undefined}>{fmt(b.eirpDbm)}</td>
+                    <td className={out(a?.eirpDbm, b.carrierId) ? "warn" : undefined}>{fmt(a?.eirpDbm)}</td>
                   </tr>
                 );
               })}

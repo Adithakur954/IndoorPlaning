@@ -1,36 +1,9 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { applyEirpChanges, connectionChecks, eirpRows, optimizeEirp } from "../src/infra/cellular/eirpOptimizer.js";
-import { linkRadioUnitCarriers } from "../src/infra/cellular/radioUnitCarrierLink.js";
+import { eirpPlan as plan, twoFloors } from "./helpers/eirpPlans.js";
 import { usesPortAwareRf } from "../src/infra/cellular/rfSignals.js";
 
-// one floor: a BTS radio unit (4G B3, 30 dBm) feeding coupler CP1; A1 on the
-// through port 10 m away, A2 on the tap 30 m away
-function plan({ coupler = "c10", power = 30, lockCoupler = false } = {}) {
-  let n = 0;
-  const unit = {
-    id: "ru1", name: "RU1", operator: "Op", technology: "LTE", band: "B3", freqMHz: 1842.5, bandwidthMHz: 20,
-    power: { value: power, unit: "dBm", basis: "total" }, ports: [{ id: "ru1-p1", name: "P1" }],
-  };
-  const base = {
-    floors: [{ id: "f1", name: "Ground", elevation: 0 }], selectedFloorId: "f1", rooms: [], rf: {},
-    sources: [
-      { id: "bts", name: "BTS1", kind: "das", dasType: "source", floorId: "f1", x: 0, z: 0, radioUnits: [unit] },
-      { id: "cp1", name: "CP1", kind: "das", dasType: "coupler", partId: coupler, floorId: "f1", x: 5, z: 0, ...(lockCoupler && { locked: true }) },
-      { id: "a1", name: "A1", kind: "cellular", floorId: "f1", x: 15, z: 0, heightM: 3, antennaModelId: "builtin-omni-siso" },
-      { id: "a2", name: "A2", kind: "cellular", floorId: "f1", x: 5, z: 30, heightM: 3, antennaModelId: "builtin-omni-siso" },
-    ],
-    cellular: {
-      carriers: [],
-      cables: [
-        { id: "k0", from: "bts", fromUnitId: "ru1", port: "ru1-p1", to: "cp1", toPort: "in", cableId: "1/2", connectors: 2, extraM: 0 },
-        { id: "k1", from: "cp1", port: "through", to: "a1", toPort: "ant", cableId: "1/2", connectors: 2, extraM: 0 },
-        { id: "k2", from: "cp1", port: "tap", to: "a2", toPort: "ant", cableId: "1/2", connectors: 2, extraM: 0 },
-      ],
-    },
-  };
-  return linkRadioUnitCarriers(base, { newId: () => `c${++n}` });
-}
 const eirp = (p, name) => eirpRows(p).rows.find((r) => r.name === name).eirpDbm;
 
 test("a network fed from radio unit ports is optimised (it was refused before)", async () => {
@@ -91,38 +64,6 @@ test("open outputs and parts that feed nothing are reported before optimising", 
   assert.ok(connectionChecks(none).some((c) => c.level === "error" && /feeds nothing/.test(c.text)));
 });
 
-// two floors: on the ground floor the BTS feeds splitter SP0 (A0 on one output);
-// its other output goes up the riser to coupler CP2 on the first floor (A1 through, A2 tap)
-function twoFloors() {
-  let n = 0;
-  const unit = {
-    id: "ru1", name: "RU1", operator: "Op", technology: "LTE", band: "B3", freqMHz: 1842.5, bandwidthMHz: 20,
-    power: { value: 40, unit: "dBm", basis: "total" }, ports: [{ id: "ru1-p1", name: "P1" }],
-  };
-  const base = {
-    floors: [{ id: "f1", name: "Ground", elevation: 0 }, { id: "f2", name: "First", elevation: 4 }], selectedFloorId: "f2", rooms: [], rf: {},
-    sources: [
-      { id: "bts", name: "BTS1", kind: "das", dasType: "source", floorId: "f1", x: 0, z: 0, radioUnits: [unit] },
-      { id: "sp0", name: "SP0", kind: "das", dasType: "splitter", partId: "s2", floorId: "f1", x: 2, z: 0 },
-      { id: "a0", name: "A0", kind: "cellular", floorId: "f1", x: 12, z: 0, heightM: 3, antennaModelId: "builtin-omni-siso" },
-      { id: "cp2", name: "CP2", kind: "das", dasType: "coupler", partId: "c10", floorId: "f2", x: 2, z: 0 },
-      { id: "a1", name: "A1", kind: "cellular", floorId: "f2", x: 12, z: 0, heightM: 3, antennaModelId: "builtin-omni-siso" },
-      { id: "a2", name: "A2", kind: "cellular", floorId: "f2", x: 2, z: 25, heightM: 3, antennaModelId: "builtin-omni-siso" },
-    ],
-    cellular: {
-      carriers: [],
-      cables: [
-        { id: "k0", from: "bts", fromUnitId: "ru1", port: "ru1-p1", to: "sp0", toPort: "in", cableId: "1/2", connectors: 2, extraM: 0 },
-        { id: "k1", from: "sp0", port: "out1", to: "a0", toPort: "ant", cableId: "1/2", connectors: 2, extraM: 0 },
-        { id: "k2", from: "sp0", port: "out2", to: "cp2", toPort: "in", cableId: "7/8", connectors: 2, extraM: 0 },
-        { id: "k3", from: "cp2", port: "through", to: "a1", toPort: "ant", cableId: "1/2", connectors: 2, extraM: 0 },
-        { id: "k4", from: "cp2", port: "tap", to: "a2", toPort: "ant", cableId: "1/2", connectors: 2, extraM: 0 },
-      ],
-    },
-  };
-  return linkRadioUnitCarriers(base, { newId: () => `c${++n}` });
-}
-
 test("a floor run changes only that floor: the riser feed and the other floors stay as they are", async () => {
   const p = twoFloors();
   const a0 = eirp(p, "A0"), a2 = eirp(p, "A2");
@@ -141,4 +82,36 @@ test("a floor run changes only that floor: the riser feed and the other floors s
   assert.ok(r.before.every((row) => row.floorId === "f2"));
   const feed = r.feeds.find((f) => f.into === "CP2" && f.from === "SP0");
   assert.ok(feed && Number.isFinite(feed.dbm), JSON.stringify(r.feeds));
+});
+
+test("a band's own EIRP range is used instead of the common one", async () => {
+  const p = plan();
+  const [carrier] = p.cellular.carriers;
+  // the common range is impossible; the band's own range holds every antenna
+  const r = await optimizeEirp(p, { min: -99, max: -98, limits: { [carrier.id]: { min: -50, max: 60 } } });
+  assert.equal(r.status, "in-range");
+  assert.deepEqual(r.limits[carrier.id], { min: -50, max: 60 });
+  await assert.rejects(optimizeEirp(p, { min: 0, max: 10, limits: { [carrier.id]: { min: 20, max: 10 } } }), /at or below the maximum/);
+});
+
+test("an antenna that is too strong gets an attenuator before it, named AT1", async () => {
+  const p = plan();
+  const a1 = eirp(p, "A1"), a2 = eirp(p, "A2");
+  // A1 (through port) about 8 dB above the range; only an attenuator can lower it
+  const max = a1 - 8, min = Math.min(a2, max) - 30;
+  const r = await optimizeEirp(p, { min, max, allow: { ports: false, coupler: false, splitter: false, combiner: false, cable: false } });
+  assert.equal(r.status, "fixed", JSON.stringify(r.unmet.map((u) => u.advice)));
+  assert.deepEqual(r.changes.map((c) => c.kind), ["attenuator"]);
+  const fixed = applyEirpChanges(p, r.changes);
+  const att = fixed.sources.find((s) => s.role === "attenuator");
+  assert.equal(att.name, "AT1");
+  assert.ok(eirp(fixed, "A1") <= max + 1e-6 && eirp(fixed, "A1") >= min);
+  // the old cable now ends at the attenuator, a jumper joins it to the antenna
+  assert.equal(fixed.cellular.cables.find((c) => c.id === "k1").to, att.id);
+  assert.ok(fixed.cellular.cables.some((c) => c.from === att.id && c.to === "a1"));
+  assert.deepEqual(connectionChecks(fixed).filter((c) => c.level === "error"), []);
+  // not allowed: the antenna stays too strong and the advice names the attenuator
+  const off = await optimizeEirp(p, { min, max, allow: { ports: false, coupler: false, splitter: false, combiner: false, cable: false, attenuator: false } });
+  assert.equal(off.status, "partial");
+  assert.match(off.unmet.find((u) => u.name === "A1").advice, /attenuator of at least/);
 });

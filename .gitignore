@@ -13,6 +13,7 @@ build/desktop/
 build/license-generator/
 **/target/
 src-tauri/gen/
+/src/infra/cellular/rf_core.wasm
 
 # Local configuration, credentials, and licensing keys
 .env
@@ -83,6 +84,7 @@ docs/manual-images/*
 !docs/manual-images/*.png
 
 # Client-specific project material
+/Antenna_pattern_msi/
 /Sample images/
 /Indpoor_planning_Email_Input/
 ravindar/

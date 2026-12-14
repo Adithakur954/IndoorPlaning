@@ -24,7 +24,7 @@ import CellularPanel, { CellularAntennaInspector } from "../planner/CellularPane
 import CellularLegend from "../planner/CellularLegend.jsx";
 import { DasCableInspector, DasPartInspector, DasToolBar } from "../planner/DasInspector.jsx";
 import PartPickerDialog, { PART_TYPES } from "../planner/PartPickerDialog.jsx";
-import { DAS_TYPES } from "../../infra/cellular/das.js";
+import { dasTypeLabel } from "../../infra/cellular/das.js";
 import { BUILDING_EQUIPMENT_NAMES } from "../../infra/cellular/equipmentNames.js";
 import { cellularOf } from "../../infra/cellular/model.js";
 import PredictionPanel from "../planner/PredictionPanel.jsx";
@@ -549,7 +549,7 @@ export default function DesignPanel({
                     : obj && selected.type === "dascable"
                       ? "Cable properties"
                     : obj && obj.kind === "das"
-                      ? `${DAS_TYPES[obj.dasType]?.label || "DAS part"} properties`
+                      ? `${dasTypeLabel(obj) || "DAS part"} properties`
                     : obj && obj.kind === "cellular"
                       ? "Antenna properties"
                     : obj

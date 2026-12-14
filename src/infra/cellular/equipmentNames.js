@@ -1,7 +1,9 @@
 export const BUILDING_EQUIPMENT_NAMES = "building-sequence";
 
 const prefixes = { source: "BTS", splitter: "SP", coupler: "CP", combiner: "CB", riser: "R" };
-const prefixOf = (source) => source.kind === "cellular" ? "A" : source.kind === "das" ? prefixes[source.dasType] : null;
+// an inline part placed as an attenuator is numbered AT1, AT2... (not CB)
+const prefixOf = (source) => source.kind === "cellular" ? "A"
+  : source.kind === "das" ? (source.role === "attenuator" ? "AT" : prefixes[source.dasType]) : null;
 const nameNumber = (name, prefix) => {
   const match = new RegExp(`^${prefix}([1-9]\\d*)$`, "i").exec(name || "");
   return match ? Number(match[1]) : 0;

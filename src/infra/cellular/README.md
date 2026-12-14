@@ -12,6 +12,8 @@ Cellular is a separately licensed workspace for LTE/NR carriers, sectors, antenn
 | Radio units and carrier allocation                           | [radioUnits.js](radioUnits.js), [carrierMapping.js](carrierMapping.js)                                         |
 | Physical equipment ports and connections                     | [physicalPorts.js](physicalPorts.js)                                                                           |
 | Canonical signal-flow input, evaluation and prediction feeds | [rfSignals.js](rfSignals.js), [engine/signalFlow.js](engine/signalFlow.js)                                     |
+| Rust RF engine (signal flow, feeds, Fix EIRP search, .msi pattern reading) | [rfEngine.js](rfEngine.js) loader, [rfWorkerClient.js](rfWorkerClient.js), crate [rfcore/](../../../rfcore/README.md) |
+| Uploaded antenna patterns (.msi or .zip per antenna model, Uploaded/Default choice asked at Run, saved with each run) | [patternUpload.js](patternUpload.js), [AntennaPatternView.jsx](../../components/planner/AntennaPatternView.jsx) |
 | Antenna patterns and supported bands                         | [antennaPattern.js](antennaPattern.js), [bands.js](bands.js)                                                   |
 | Cellular job handling                                        | [Rust service](../../../service/src/cellular.rs), [Python worker](../../../worker/cellular_worker/__main__.py) |
 | RF map calculation                                           | [predict.py](../../../worker/cellular_worker/predict.py), [kpi.py](../../../worker/cellular_worker/kpi.py)     |

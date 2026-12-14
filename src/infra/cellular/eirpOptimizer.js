@@ -1,26 +1,33 @@
 // Fix EIRP: bring every antenna's EIRP inside a range with the fewest equipment
-// changes on the existing design. Pure functions; the UI is EirpOptimizer.jsx.
+// changes on the existing design. The UI is EirpOptimizer.jsx.
 //
 // What it may change (each can be switched off), cheapest first:
 //   tap/through of a coupler (the same part, cable moved) · coupler value ·
-//   splitter size · combiner size · cable type.
-// What it never does: touch a locked part or cable, change the BTS power, add
-// or remove parts, move antennas, leave any antenna (any band, any floor)
-// further outside the range than it was, or load a part above its power rating.
+//   splitter size · combiner size · cable type · an attenuator before an
+//   antenna that is too strong.
+// What it never does: touch a locked part or cable, change the BTS power, move
+// antennas, leave any antenna (any band, any floor) further outside the range
+// than it was, or load a part above its power rating.
 //
-// Every candidate is checked with the same link-budget engine as the design
-// (dasPowers: the tree engine, or the port-aware engine for radio-unit networks),
-// for every band the BTS sends. The search only looks at the parts and cables
-// on the path from the BTS to an antenna that is out of range, tries single
-// changes first and then combinations (a small beam search), and ranks designs
-// by: antennas out of range, total dB outside the range, number of changes,
-// cost of the changes.
-import { bandEntry, patternFileFor } from "./antennaPattern.js";
+// Who does what (docs/ARCHITECTURE.md):
+// - here (JavaScript): the design as the RF contract (rfSignals.js), the
+//   changes the catalogue and the options allow, each as an edit of that
+//   contract, and the explanation of the answer;
+// - the Rust RF engine (rfcore/src/eirp.rs, WebAssembly in a Web Worker): the
+//   search. It evaluates every candidate design with the port-aware signal-flow
+//   engine for every band the BTS sends, single changes first and then
+//   combinations (a beam search), and ranks designs by antennas out of range,
+//   total dB outside the range, number of changes, cost of the changes.
+// The engine must reproduce the design's own antenna powers before its answer
+// is used, and the design it returns is confirmed with the design's own
+// calculation (dasPowers) before it is shown.
 import { carrierLabel } from "./bands.js";
 import { dasCatalogue, dasPowers } from "./das.js";
 import { antennaModels, cellularAntennas, cellularOf } from "./model.js";
 import { allowedDasPart, dasPassiveIssue } from "./optimizerParts.js";
 import { componentPorts, rfReadiness } from "./physicalPorts.js";
+import { antennaGainAt, rfSignalContract } from "./rfSignals.js";
+import { runRfJob } from "./rfWorkerClient.js";
 import { bandsFromBts } from "./radioUnitCarrierLink.js";
 
 const EPS = 1e-6;
@@ -30,24 +37,46 @@ export const EIRP_CHANGE_KINDS = {
   splitter: { label: "Splitter size", cost: 3 },
   combiner: { label: "Combiner size", cost: 3 },
   cable: { label: "Cable type", cost: 4 },
+  attenuator: { label: "Add an attenuator before an antenna that is too strong", cost: 5 },
 };
 const round = (v, d = 1) => Math.round(v * 10 ** d) / 10 ** d;
 const dbmToW = (dbm) => 10 ** ((dbm - 30) / 10);
 
-/** The changes applied to a plan (sources and cables patched by id). */
+/**
+ * The changes applied to a plan: sources and cables patched by id, and parts
+ * and cables added (an attenuator and its jumper). Added attenuators are named
+ * AT1, AT2... after the ones already in the plan.
+ */
 export function applyEirpChanges(plan, changes) {
   const sourcePatch = new Map();
   const cablePatch = new Map();
+  const addSources = [];
+  const addCables = [];
   for (const change of changes)
     for (const p of change.patches) {
-      const map = p.target === "source" ? sourcePatch : cablePatch;
-      map.set(p.id, { ...(map.get(p.id) || {}), ...p.set });
+      if (p.target === "add-source") addSources.push(p.item);
+      else if (p.target === "add-cable") addCables.push(p.item);
+      else {
+        const map = p.target === "source" ? sourcePatch : cablePatch;
+        map.set(p.id, { ...(map.get(p.id) || {}), ...p.set });
+      }
     }
   const cellular = cellularOf(plan);
+  const names = new Set(plan.sources.map((s) => String(s.name || "").toUpperCase()));
+  let n = 0;
+  const named = addSources.map((item) => {
+    let name;
+    do name = `AT${++n}`; while (names.has(name));
+    names.add(name);
+    return { ...item, name };
+  });
   return {
     ...plan,
-    sources: plan.sources.map((s) => (sourcePatch.has(s.id) ? { ...s, ...sourcePatch.get(s.id) } : s)),
-    cellular: { ...(plan.cellular || {}), cables: cellular.cables.map((c) => (cablePatch.has(c.id) ? { ...c, ...cablePatch.get(c.id) } : c)) },
+    sources: [...plan.sources.map((s) => (sourcePatch.has(s.id) ? { ...s, ...sourcePatch.get(s.id) } : s)), ...named],
+    cellular: {
+      ...(plan.cellular || {}),
+      cables: [...cellular.cables.map((c) => (cablePatch.has(c.id) ? { ...c, ...cablePatch.get(c.id) } : c)), ...addCables],
+    },
   };
 }
 
@@ -57,11 +86,8 @@ function sentCarriers(plan) {
   return cellularOf(plan).carriers.filter((c) => !bts.hasRadioUnits || bts.senders.has(c.id));
 }
 
-function gainDbi(models, antenna, freqMHz) {
-  const model = models[antenna.antennaModelId];
-  const g = patternFileFor(model, freqMHz)?.gainDbi ?? bandEntry(model, freqMHz)?.gainDbi ?? model?.gainDbi;
-  return Number.isFinite(g) ? g : null;
-}
+// the antenna gain at a band: the same rule as the RF engine's contract
+const gainDbi = (models, antenna, freqMHz) => antennaGainAt(models[antenna.antennaModelId], freqMHz);
 
 /**
  * EIRP of every antenna in scope for every band: rows of
@@ -122,6 +148,19 @@ export function connectionChecks(plan, { floorIds = null } = {}) {
         text: `${name}: ${ports.filter((p) => !p.cableIds.length).map((p) => p.name || p.id).join(", ")} open — terminate with a 50 Ω load${part.dasType === "splitter" ? " or use a smaller splitter" : ""}`,
       });
   }
+  // cables whose ends are not on a port (the RF engine cannot place them)
+  const placed = new Set(rfSignalContract(plan).input.cables.map((c) => c.id));
+  const byId = new Map(plan.sources.map((s) => [s.id, s]));
+  for (const c of cellularOf(plan).cables) {
+    if (placed.has(c.id)) continue;
+    const from = byId.get(c.from);
+    const to = byId.get(c.to);
+    if (floorIds && !floorIds.includes(from?.floorId) && !floorIds.includes(to?.floorId)) continue;
+    out.push({
+      level: "error", id: c.id,
+      text: `Cable ${from?.name || c.from} → ${to?.name || c.to} is not on a port of ${to?.name || c.to}: open the cable and choose the port it connects to`,
+    });
+  }
   return out;
 }
 
@@ -159,6 +198,52 @@ function pathItems(plan, antennaIds, floorIds = null) {
     }
   }
   return { parts, cables, feeds };
+}
+
+// An attenuator of each available value placed at the antenna end of the cable
+// that feeds a too-strong antenna (the cable now ends at the attenuator, a
+// jumper joins it to the antenna).
+function attenuatorVariants(plan, antennaIds) {
+  const catalogue = dasCatalogue(plan);
+  const parts = Object.values(catalogue.inline).filter((p) => p.attenuator && Number(p.lossDb) > 0);
+  if (!parts.length) return [];
+  const jumper = Object.values(catalogue.cables).find((c) => c.fixedLengthM);
+  const out = [];
+  for (const antennaId of antennaIds) {
+    const antenna = plan.sources.find((s) => s.id === antennaId);
+    const feed = cellularOf(plan).cables.filter((c) => c.to === antennaId);
+    if (!antenna || antenna.locked || feed.length !== 1 || feed[0].locked) continue;
+    const cable = feed[0];
+    for (const part of parts) {
+      const id = `eirp-att-${antennaId}`;
+      const node = {
+        id, kind: "das", dasType: "combiner", role: "attenuator", partId: part.id, floorId: antenna.floorId,
+        x: antenna.x, z: antenna.z, heightM: antenna.heightM, ...(antenna.sectorId && { sectorId: antenna.sectorId }),
+      };
+      const probe = { ...plan, sources: [...plan.sources, node] };
+      const ports = componentPorts(probe, id);
+      const input = ports.find((p) => p.direction === "in")?.id;
+      const output = ports.find((p) => p.direction === "out")?.id;
+      if (!input || !output) continue;
+      const name = antenna.name || antennaId;
+      out.push({
+        key: `att:${antennaId}`, item: `att:${antennaId}`, kind: "attenuator", cost: EIRP_CHANGE_KINDS.attenuator.cost,
+        text: `Add a ${part.name.replace(/^Attenuator /, "")} attenuator before ${name}`,
+        patches: [
+          { target: "add-source", item: node },
+          { target: "cable", id: cable.id, set: { to: id, toPort: input } },
+          {
+            target: "add-cable",
+            item: {
+              id: `${id}-jumper`, from: id, port: output, to: antennaId, toPort: cable.toPort,
+              cableId: jumper ? jumper.id : cable.cableId, connectors: jumper ? 0 : 2, extraM: 0,
+            },
+          },
+        ],
+      });
+    }
+  }
+  return out;
 }
 
 // every single change of one part or cable that the options allow
@@ -254,21 +339,103 @@ function variants(plan, { parts, cables }, allow, policy, bands) {
   return out;
 }
 
+// The change from one contract to another as field-level edits the RF engine
+// applies (rfcore/src/contract.rs): items added, or top-level fields set (null
+// removes a field). null when a change removes an item or changes the signals:
+// the optimiser never does either, so such a candidate is not offered.
+const sameJson = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+function itemEdits(before, after) {
+  const was = new Map(before.map((x) => [x.id, x]));
+  const now = new Set(after.map((x) => x.id));
+  if (before.some((x) => !now.has(x.id))) return null;
+  const out = [];
+  for (const y of after) {
+    const x = was.get(y.id);
+    if (!x) {
+      out.push({ add: y });
+      continue;
+    }
+    const set = {};
+    for (const k of new Set([...Object.keys(x), ...Object.keys(y)])) if (!sameJson(x[k], y[k])) set[k] = y[k] === undefined ? null : y[k];
+    if (Object.keys(set).length) out.push({ id: y.id, set });
+  }
+  return out;
+}
+export function contractEdit(base, next) {
+  if (!sameJson(base.sources, next.sources) || !sameJson(base.carriers, next.carriers)) return null;
+  const components = itemEdits(base.components, next.components);
+  const cables = itemEdits(base.cables, next.cables);
+  return components && cables ? { components, cables } : null;
+}
+
+// the first row where the RF engine and the design's own calculation differ, as text
+function rowMismatch(design, engine, nameOf) {
+  const byKey = new Map(engine.map((r) => [r.key, r]));
+  const near = (a, b) => (a == null && b == null) || (a != null && b != null && Math.abs(a - b) <= 1e-6);
+  for (const r of design) {
+    const e = byKey.get(r.key);
+    if (!e) return `${r.name} on ${r.band}: the design gives ${round(r.portDbm, 2)} dBm at the antenna, the RF engine no value`;
+    if (!near(r.portDbm, e.portDbm) || !near(r.eirpDbm, e.eirpDbm))
+      return `${r.name} on ${r.band}: the design gives ${round(r.portDbm, 2)} dBm at the antenna, the RF engine ${round(e.portDbm, 2)} dBm`;
+  }
+  const keys = new Set(design.map((r) => r.key));
+  const extra = engine.find((r) => !keys.has(r.key));
+  return extra ? `${nameOf(extra.antennaId)}: the RF engine feeds it, the design does not` : null;
+}
+
 /**
- * Optimise the EIRP of the antennas in scope.
- * options: { min, max (dBm), floorIds (null: all floors), allow: { ports, coupler, splitter, combiner, cable },
- *            maxChanges (default 4), beamWidth (default 6), onProgress(done) }
- * Returns { status, problems, checks, changes, before, after, unmet, plan }:
+ * What the search may change, for the rows out of range (outKeys): the plan
+ * changes offered ({ key, kind, cost, text, patches }) and, in the same order,
+ * the same changes as edits of the RF contract for the engine, with the
+ * network and its antennas. A change the network cannot express is not offered.
+ */
+export function eirpCandidates(plan, { outKeys, limits, target, floorIds = null, allow, policy, bands }) {
+  const items = pathItems(plan, [...new Set(outKeys.map((r) => r.antennaId))], floorIds);
+  const tooStrong = [...new Set(outKeys.filter((r) => r.eirpDbm > (limits[r.carrierId] || target).max).map((r) => r.antennaId))];
+  const network = rfSignalContract(plan).input;
+  const offered = [];
+  const candidates = [];
+  for (const v of [...variants(plan, items, allow, policy, bands), ...(allow.attenuator ? attenuatorVariants(plan, tooStrong) : [])]) {
+    const changed = applyEirpChanges(plan, [v]);
+    if (!rfReadiness(changed).ready) continue;
+    const edit = contractEdit(network, rfSignalContract(changed).input);
+    if (!edit) continue;
+    offered.push(v);
+    candidates.push({ key: v.key, text: v.text, cost: v.cost, edit });
+  }
+  const sectors = cellularOf(plan).sectors || [];
+  const antennas = cellularAntennas(plan).map((a) => ({
+    id: a.id, inScope: !floorIds || floorIds.includes(a.floorId), sectorId: a.sectorId || sectors[0]?.id || null,
+  }));
+  return { network, offered, candidates, antennas };
+}
+
+/**
+ * Optimise the EIRP of the antennas in scope. The search runs in the Rust RF
+ * engine (rfcore/src/eirp.rs, WebAssembly in a Web Worker); this function
+ * describes the design and the allowed changes to it and explains the answer.
+ * options: { min, max (dBm, every band), limits: { [carrierId]: { min, max } } (a band's own range,
+ *            overriding min/max), floorIds (null: all floors), allow: { ports, coupler, splitter, combiner, cable, attenuator },
+ *            maxChanges (default 4), beamWidth (default 6), onProgress(evaluated) }
+ * Returns { status, problems, checks, changes, before, after, unmet, plan, evaluated }:
  *   status "blocked" (the network cannot be evaluated: problems), "in-range" (nothing to do),
  *   "fixed" (every antenna in range), "partial" (best found, unmet rows explain what is short).
  */
 export async function optimizeEirp(plan, options) {
   const { min, max, floorIds = null, maxChanges = 4, beamWidth = 6, onProgress } = options;
-  const allow = { ports: true, coupler: true, splitter: true, combiner: true, cable: true, ...(options.allow || {}) };
+  const allow = { ports: true, coupler: true, splitter: true, combiner: true, cable: true, attenuator: true, ...(options.allow || {}) };
   const target = { min: Number(min), max: Number(max) };
-  if (!Number.isFinite(target.min) || !Number.isFinite(target.max) || target.min > target.max)
-    throw new Error("Enter a minimum EIRP at or below the maximum.");
   const carriers = sentCarriers(plan);
+  // each band's range: its own when given, else the common one
+  const limits = {};
+  for (const c of carriers) {
+    const own = options.limits?.[c.id];
+    limits[c.id] = own ? { min: Number(own.min), max: Number(own.max) } : target;
+    const l = limits[c.id];
+    if (!Number.isFinite(l.min) || !Number.isFinite(l.max) || l.min > l.max)
+      throw new Error(`${carrierLabel(c)}: enter a minimum EIRP at or below the maximum.`);
+  }
+  const off = (row, eirp = row.eirpDbm) => outside(eirp, limits[row.carrierId] || target);
   const checks = connectionChecks(plan, { floorIds });
   if (!carriers.length) return { status: "blocked", problems: ["No band is sent: give the BTS radio units an operator, 4G/5G and a band."], checks };
   const readiness = rfReadiness(plan);
@@ -281,95 +448,53 @@ export async function optimizeEirp(plan, options) {
   const baseByKey = new Map(before.map((r) => [r.key, r]));
   const policy = cellularOf(plan).optimizationParts;
   const bands = carriers.map((c) => ({ ...c, freqMHz: Number(c.freqMHz) }));
-
-  const evaluate = (candidate) => {
-    const got = eirpRows(candidate, { carriers });
-    if (got.errors.length) return null;
-    const byKey = new Map(got.rows.map((r) => [r.key, r]));
-    let unmet = 0, error = 0, moved = 0;
-    for (const [key, old] of baseByKey) {
-      const now = byKey.get(key);
-      if (!now) return null; // an antenna lost its feed
-      const e = outside(now.eirpDbm, target);
-      // a floor run leaves every other floor exactly as it was
-      if (!inScope(old) && Math.abs((now.eirpDbm ?? 0) - (old.eirpDbm ?? 0)) > 0.01) return null;
-      // no antenna on any band ends further outside the range than it was: a
-      // change fixes some antennas without trading others away
-      if (e > outside(old.eirpDbm, target) + EPS) return null;
-      if (inScope(old)) {
-        if (e > EPS) unmet += 1;
-        error += e;
-      }
-      moved += Math.abs((now.eirpDbm ?? 0) - (old.eirpDbm ?? 0));
-    }
-    for (const [id, w] of got.inputW) {
-      const rating = got.ratings.get(id);
-      if (rating != null && w > rating + EPS && w > (all.inputW.get(id) || 0) + EPS) return null;
-    }
-    return { rows: got.rows, score: [unmet, round(error, 3), 0, 0, round(moved, 3)] };
-  };
-  const baseScore = evaluate(plan).score;
-  const outKeys = before.filter((r) => inScope(r) && outside(r.eirpDbm, target) > EPS);
+  const outKeys = before.filter((r) => inScope(r) && off(r) > EPS);
   const shown = before.filter(inScope);
+  const byId = new Map(plan.sources.map((x) => [x.id, x]));
+  const nameOf = (id) => byId.get(id)?.name || id;
   // what reaches the floor from the riser (or the BTS / another floor), per band: fixed in a floor run
   const floorFeeds = () => {
     if (!floorIds) return [];
     const scoped = new Set(shown.map((r) => r.antennaId));
-    const byId = new Map(plan.sources.map((x) => [x.id, x]));
     const seen = new Set();
     return pathItems(plan, [...scoped], floorIds).feeds.filter((f) => !seen.has(f.nodeId + f.fromId) && seen.add(f.nodeId + f.fromId))
       .flatMap((f) => carriers.map((c) => ({
-        into: byId.get(f.nodeId)?.name || f.nodeId, from: byId.get(f.fromId)?.name || f.fromId,
-        band: carrierLabel(c), dbm: all.inputDbm[c.id]?.[f.nodeId] ?? null,
+        into: nameOf(f.nodeId), from: nameOf(f.fromId), band: carrierLabel(c), dbm: all.inputDbm[c.id]?.[f.nodeId] ?? null,
       })));
   };
   if (!outKeys.length)
-    return { status: "in-range", problems: [], checks, changes: [], before: shown, after: shown, unmet: [], plan, target, feeds: floorFeeds() };
+    return { status: "in-range", problems: [], checks, changes: [], before: shown, after: shown, unmet: [], plan, target, limits, feeds: floorFeeds() };
 
-  const items = pathItems(plan, [...new Set(outKeys.map((r) => r.antennaId))], floorIds);
-  const options1 = variants(plan, items, allow, policy, bands);
-  const better = (a, b) => {
-    for (let i = 0; i < a.length; i++) if (Math.abs(a[i] - b[i]) > EPS) return a[i] < b[i];
-    return false;
-  };
-  const scored = (state) => [state.score[0], state.score[1], state.changes.length, state.changes.reduce((n, c) => n + c.cost, 0), state.score[4]];
+  const { network, offered, candidates, antennas } = eirpCandidates(plan, { outKeys, limits, target, floorIds, allow, policy, bands });
+  const result = await runRfJob(
+    { op: "eirpOptimize", network, carrierIds: carriers.map((c) => c.id), antennas, limits, candidates, maxChanges, beamWidth },
+    onProgress,
+  );
 
-  let best = { changes: [], rows: before, score: baseScore };
-  let beam = [best];
-  let done = 0;
-  for (let depth = 1; depth <= maxChanges; depth++) {
-    const next = new Map();
-    for (const state of beam) {
-      const used = new Set(state.changes.map((c) => c.key));
-      for (const v of options1) {
-        if (used.has(v.key)) continue;
-        const changes = [...state.changes, v].sort((a, b) => (a.key + a.text < b.key + b.text ? -1 : 1));
-        const signature = changes.map((c) => `${c.key}=${c.text}`).join("|");
-        if (next.has(signature)) continue;
-        const result = evaluate(applyEirpChanges(plan, changes));
-        done += 1;
-        if (done % 40 === 0) {
-          onProgress?.(done);
-          await new Promise((r) => setTimeout(r, 0));
-        }
-        if (!result) continue;
-        // a change must help: no worse than the state it extends on outages and dB
-        if (result.score[0] > state.score[0] || (result.score[0] === state.score[0] && result.score[1] >= state.score[1] - EPS)) continue;
-        next.set(signature, { changes, rows: result.rows, score: result.score });
-      }
-    }
-    if (!next.size) break;
-    beam = [...next.values()].sort((a, b) => (better(scored(a), scored(b)) ? -1 : better(scored(b), scored(a)) ? 1 : 0)).slice(0, beamWidth);
-    if (better(scored(beam[0]), scored(best))) best = beam[0];
-    if (best.score[0] === 0) break; // every antenna in range: more changes cannot be fewer
-  }
+  // the engine must give the design's own values before its answer is used
+  const engineDiffers = (problem) => ({
+    status: "blocked", checks,
+    problems: [`The RF engine cannot reproduce this design's antenna powers (${problem}). Fix the cable connections listed below, then run again.`],
+  });
+  if (result.status === "blocked") return engineDiffers(result.problems.join("; "));
+  const mismatch = rowMismatch(before, result.before, nameOf);
+  if (mismatch) return engineDiffers(mismatch);
+  if (result.status === "in-range")
+    return { status: "in-range", problems: [], checks, changes: [], before: shown, after: shown, unmet: [], plan, target, limits, feeds: floorFeeds() };
 
-  const after = best.rows.filter(inScope);
-  const unmet = after.filter((r) => inScope(r) && outside(r.eirpDbm, target) > EPS).map((r) => {
-    const low = r.eirpDbm < target.min;
-    const gap = round(low ? target.min - r.eirpDbm : r.eirpDbm - target.max, 1);
+  const changes = result.changes.map((i) => offered[i]);
+  const fixed = applyEirpChanges(plan, changes);
+  // and its answer is confirmed with the design's own calculation
+  const confirm = eirpRows(fixed, { carriers });
+  const afterMismatch = confirm.errors.length ? confirm.errors[0] : rowMismatch(confirm.rows, result.after, nameOf);
+  if (afterMismatch) throw new Error(`The optimised design could not be confirmed: ${afterMismatch}`);
+
+  const after = confirm.rows.filter(inScope);
+  const rowByKey = new Map(after.map((r) => [r.key, r]));
+  const unmet = result.unmet.map(({ key, gapDb: gap, low }) => {
+    const r = rowByKey.get(key);
     return {
-      ...r, before: baseByKey.get(r.key)?.eirpDbm ?? null, gapDb: gap, low,
+      ...r, before: baseByKey.get(key)?.eirpDbm ?? null, gapDb: gap, low,
       advice: low
         ? floorIds
           ? `${gap} dB short with the allowed changes on this floor. The riser feed into the floor is the limit: run the optimiser for all floors, raise the radio unit power, or add a line amplifier.`
@@ -378,7 +503,7 @@ export async function optimizeEirp(plan, options) {
     };
   });
   return {
-    status: unmet.length ? "partial" : "fixed", problems: [], checks, changes: best.changes, before: shown, after, unmet, feeds: floorFeeds(),
-    plan: applyEirpChanges(plan, best.changes), target, evaluated: done,
+    status: unmet.length ? "partial" : "fixed", problems: [], checks, changes, before: shown, after, unmet, feeds: floorFeeds(),
+    plan: fixed, target, limits, evaluated: result.evaluated, engine: result.engine,
   };
 }

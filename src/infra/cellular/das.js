@@ -34,6 +34,8 @@ export const DAS_TYPES = {
   combiner: { label: "Combiner", short: "CB", engine: "inline" },
   riser: { label: "Shaft (riser)", short: "R", engine: "riser" },
 };
+/** The type name shown for a DAS part: an inline part placed as an attenuator says so. */
+export const dasTypeLabel = (part) => (part?.role === "attenuator" ? "Attenuator" : DAS_TYPES[part?.dasType]?.label);
 export const DEFAULT_SOURCE_POWER_DBM = 43;
 // horizontal runs: the 1/2" superflex feeder of the supplied design; the riser
 // (shaft, between floors): 7/8" low-loss feeder, as usual for long vertical runs

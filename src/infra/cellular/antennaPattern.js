@@ -1,7 +1,7 @@
 // Radiation patterns of DAS antennas, built from the catalogue entry of the
 // antenna model at the carrier's frequency. Two sources, best first:
 //   1. a measured pattern file (Planet .msi, the format vendors and iBwave use)
-//      whose frequency is close to the carrier's;
+//      made for the carrier's band, or whose frequency is close to the carrier's;
 //   2. the datasheet numbers of the band: gain, horizontal and vertical
 //      beamwidth and front-to-back ratio, shaped like the antenna element of
 //      3GPP TR 38.901 (Table 7.3-1), which is how planning tools model an
@@ -165,13 +165,24 @@ export function msiPattern(msi) {
   return { gainDbi: msi.gainDbi, h, v, maxAttDb, source: `pattern file ${msi.file} (${msi.freqMHz} MHz)` };
 }
 
-// The stored pattern file closest in frequency, within the tolerance.
+// The stored pattern file closest in frequency, within the tolerance; none when
+// the project chose the datasheet ("default") for this model (model.js
+// antennaModels sets `patternChoice` from cellular.settings.patternChoice).
 export function patternFileFor(antenna, freqMHz) {
+  if (antenna?.patternChoice === "default") return null;
   const f = Number(freqMHz);
+  // a file that names its band (fromMHz-toMHz, read by the RF engine) is used
+  // across that band, the narrowest band first; a file with only its FREQUENCY
+  // within ±15 % of it
   let best = null;
   for (const p of antenna?.patternFiles || []) {
+    const ranged = Number(p.fromMHz) > 0 && Number(p.toMHz) > Number(p.fromMHz);
+    if (ranged && !(f >= p.fromMHz && f <= p.toMHz)) continue;
     const d = Math.abs(p.freqMHz - f) / f;
-    if (d <= PATTERN_FILE_TOLERANCE && (!best || d < best.d)) best = { p, d };
+    if (!ranged && d > PATTERN_FILE_TOLERANCE) continue;
+    const rank = [ranged ? 0 : 1, ranged ? p.toMHz - p.fromMHz : 0, d];
+    const i = best ? rank.findIndex((x, k) => x !== best.rank[k]) : -1;
+    if (!best || (i >= 0 && rank[i] < best.rank[i])) best = { p, rank };
   }
   return best?.p || null;
 }
@@ -180,7 +191,9 @@ export function patternFileFor(antenna, freqMHz) {
 // has nothing for that frequency (no guessing outside the datasheet).
 export function patternFor(antenna, freqMHz) {
   const file = patternFileFor(antenna, freqMHz);
-  if (file) return msiPattern(file);
+  // uploaded files carry the cuts the RF engine resampled (patternUpload.js);
+  // files stored before then are resampled here, by the same rule
+  if (file) return file.cuts ? { ...file.cuts } : msiPattern(file);
   const row = bandEntry(antenna, freqMHz);
   if (!row) throw new RangeError(bandProblems(antenna, freqMHz)[0]);
   return parametricPattern(row);

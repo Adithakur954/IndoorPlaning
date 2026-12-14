@@ -13,6 +13,7 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   DAS_TYPES,
+  dasTypeLabel,
   cableEndsLabel,
   cablePortLabel,
   changeDasType,
@@ -121,7 +122,7 @@ function floorCentre(plan, floorId) {
 }
 
 const TYPE_ORDER = { source: 0, riser: 1, coupler: 2, combiner: 3, splitter: 4, antenna: 5 };
-const typeName = (s) => (s.kind === "cellular" ? "Antenna" : DAS_TYPES[s.dasType]?.label || "Part");
+const typeName = (s) => (s.kind === "cellular" ? "Antenna" : dasTypeLabel(s) || "Part");
 const byTypeThenName = (a, b) =>
   (TYPE_ORDER[itemType(a)] ?? 9) - (TYPE_ORDER[itemType(b)] ?? 9) || String(a.name).localeCompare(String(b.name), undefined, { numeric: true });
 

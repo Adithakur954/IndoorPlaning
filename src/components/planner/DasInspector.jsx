@@ -13,6 +13,7 @@ import { couplerTapLossDb, couplerThroughLossDb, splitterLossDb } from "../../in
 import { cellularOf } from "../../infra/cellular/model.js";
 import {
   DAS_TYPES,
+  dasTypeLabel,
   DEFAULT_SOURCE_POWER_DBM,
   cableLengthM,
   cableRoute3D,
@@ -111,7 +112,7 @@ export function DasPartInspector({ plan, part, mutate, cellular, onConnectPort, 
     <div className="inspector-fields">
       <InstallationFloorField plan={plan} item={part} mutate={mutate} label={part.dasType === "source" ? "Installation floor" : "Floor"} />
       <p className="hint">
-        <strong>{DAS_TYPES[part.dasType]?.label}</strong>
+        <strong>{dasTypeLabel(part)}</strong>
         {input ? ` · fed from ${name(input.from)}` : part.dasType === "source" ? "" : " · not connected yet"}
         {outputs.length ? ` · ${outputs.length} output${outputs.length === 1 ? "" : "s"}: ${outputs.map((o) => name(o.to)).join(", ")}` : ""}
       </p>
