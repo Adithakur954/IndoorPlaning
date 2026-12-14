@@ -111,12 +111,23 @@ if (process.env.PREDICTION) {
   plan.sources = [{ id: "ap1", floorId: "level-1", kind: "wifi", name: "AP-1", x: 4, z: 4, heightM: 2.7, txPowerDbm: 18, antennaGainDbi: 3, freqMHz: 5180, bandwidthMHz: 20, band: "5" }];
 }
 if (process.env.SELECTION) {
-  plan.workspace = "wifi";
-  plan.rooms = [{ id: "large-room", floorId: "level-1", name: "Open office", shape: "rectangle", x: 0, z: 0, width: 16, depth: 12, height: 3, material: "drywall" }];
+  const selectionWorkspace = process.env.SELECTION_WORKSPACE === "cellular" ? "cellular" : "wifi";
+  plan.workspace = selectionWorkspace;
+  if (selectionWorkspace === "cellular") {
+    plan.projectType = "cellular";
+    plan.cellular = { carriers: [{ id: "carrier1", operator: "Test", technology: "LTE", band: "B40", freqMHz: 2350, bandwidthMHz: 20 }] };
+  }
+  if (process.env.SELECTION_STATIC === "true") plan.property = { static: true };
+  if (process.env.SELECTION_STATIC === "false") plan.property = { static: false };
+  plan.rooms = [
+    { id: "left-room", floorId: "level-1", name: "Open office A", shape: "rectangle", x: 0, z: 0, width: 8, depth: 12, height: 3, material: "drywall" },
+    { id: "right-room", floorId: "level-1", name: "Open office B", shape: "rectangle", x: 8, z: 0, width: 8, depth: 12, height: 3, material: "drywall" },
+  ];
   plan.sources = [
-    { id: "ap1", floorId: "level-1", kind: "wifi", name: "AP-1", x: 4, z: 4, heightM: 2.7 },
-    { id: "ap2", floorId: "level-1", kind: "wifi", name: "AP-2", x: 7, z: 6, heightM: 2.7 },
-    { id: "ap3", floorId: "level-1", kind: "wifi", name: "AP-3", x: 11, z: 9, heightM: 2.7 },
+    { id: "ap1", floorId: "level-1", kind: selectionWorkspace === "cellular" ? "cellular" : "wifi", name: "AP-1", x: 3, z: 3, heightM: 2.7 },
+    { id: "ap2", floorId: "level-1", kind: selectionWorkspace === "cellular" ? "cellular" : "wifi", name: "AP-2", x: 6, z: 8, heightM: 2.7 },
+    { id: "ap3", floorId: "level-1", kind: selectionWorkspace === "cellular" ? "cellular" : "wifi", name: "AP-3", x: 10, z: 4, heightM: 2.7 },
+    { id: "ap4", floorId: "level-1", kind: selectionWorkspace === "cellular" ? "cellular" : "wifi", name: "AP-4", x: 14, z: 9, heightM: 2.7 },
   ];
 }
 const created = await (
@@ -145,8 +156,9 @@ const chrome = spawn(
     "--remote-allow-origins=*",
     "about:blank",
   ],
-  { stdio: "ignore" },
+  { stdio: ["ignore", "ignore", "pipe"] },
 );
+chrome.stderr?.on("data", (chunk) => process.stderr.write(`Chrome: ${chunk}`));
 let ws;
 const cleanup = async () => {
   try {
@@ -189,8 +201,14 @@ try {
     else if (msg.method === "Runtime.consoleAPICalled" && msg.params.type === "error")
       errors.push(msg.params.args.map((a) => a.value ?? a.description).join(" "));
   });
-  ws.addEventListener("error", () => failPending(new Error("Chrome DevTools WebSocket failed.")));
-  ws.addEventListener("close", () => failPending(new Error("Chrome DevTools connection closed.")));
+  ws.addEventListener("error", (event) => {
+    console.error("CDP WebSocket error:", event.message || event.error?.message || "no browser error detail");
+    failPending(new Error("Chrome DevTools WebSocket failed."));
+  });
+  ws.addEventListener("close", (event) => {
+    console.error(`CDP WebSocket closed: ${event.code} ${event.reason || "(no close reason)"}`);
+    failPending(new Error("Chrome DevTools connection closed."));
+  });
   const send = (method, params = {}) =>
     new Promise((resolve, reject) => {
       const id = ++seq;
@@ -281,29 +299,76 @@ try {
   if (process.env.SELECTION) {
     await clickText("Home", ".ribbon-tabs button");
     check("Cursor selection tool opens", await clickText("Select", ".ribbon-big"));
-    await mouse("mouseMoved", 2, 2);
-    await mouse("mousePressed", 2, 2);
+    await mouse("mouseMoved", 1, 1);
+    await mouse("mousePressed", 1, 1);
     await mouse("mouseMoved", 5, 4);
-    await mouse("mouseMoved", 14, 11.5);
-    await mouse("mouseReleased", 14, 11.5);
+    await mouse("mouseMoved", 7, 11);
+    await mouse("mouseReleased", 7, 11);
     await sleep(400);
     const plainMessage = await message();
-    check("plain drag starts inside a room and selects RF sources", /3 RF components selected/.test(plainMessage), plainMessage);
-    check("all three antennas are highlighted", await evaluate(`document.querySelectorAll(".plan2d .multi-selection > *").length`) === 3);
+    check("plain drag inside the room selects its RF sources", /2 RF components selected/.test(plainMessage), plainMessage);
+    const selectedPositions = await evaluate(`[...document.querySelectorAll(".plan2d .multi-selection circle")].map((c) => [Number(c.getAttribute("cx")), Number(c.getAttribute("cy"))]).sort((a,b) => a[0]-b[0])`);
+    const selectedIds = selectedPositions.map(([x, z]) => plan.sources.find((source) => Number(source.x) === x && Number(source.z) === z)?.id).sort();
+    check("the intended source IDs are selected", JSON.stringify(selectedIds) === JSON.stringify(["ap1", "ap2"]), JSON.stringify(selectedIds));
     await shot("marquee-inside-room.png");
 
+    await mouse("mouseMoved", 7, 11);
+    await mouse("mousePressed", 7, 11);
+    await mouse("mouseMoved", 1, 1);
+    await mouse("mouseReleased", 1, 1);
+    await sleep(300);
+    const reversePositions = await evaluate(`[...document.querySelectorAll(".plan2d .multi-selection circle")].map((c) => [Number(c.getAttribute("cx")), Number(c.getAttribute("cy"))]).sort((a,b) => a[0]-b[0])`);
+    check("reverse-direction drag inside the same room selects the same IDs", JSON.stringify(reversePositions) === JSON.stringify([[3,3],[6,8]]));
+
+    await mouse("mouseMoved", 6, 1);
+    await mouse("mousePressed", 6, 1);
+    await mouse("mouseMoved", 10, 11);
+    await mouse("mouseReleased", 10, 11);
+    await sleep(300);
+    const acrossPositions = await evaluate(`[...document.querySelectorAll(".plan2d .multi-selection circle")].map((c) => [Number(c.getAttribute("cx")), Number(c.getAttribute("cy"))]).sort((a,b) => a[0]-b[0])`);
+    check("drag from one room into the other selects the intersected RF IDs", JSON.stringify(acrossPositions) === JSON.stringify([[6,8],[10,4]]));
+
+    await mouse("mouseMoved", 6, 8);
+    await mouse("mousePressed", 6, 8);
+    await mouse("mouseMoved", 18, 8);
+    await mouse("mouseReleased", 18, 8);
+    await sleep(300);
+    const insideOutside = await evaluate(`[...document.querySelectorAll(".plan2d .multi-selection circle")].map((c) => [Number(c.getAttribute("cx")), Number(c.getAttribute("cy"))]).sort((a,b) => a[0]-b[0])`);
+    check("drag from inside a room to outside selects the enclosed IDs", JSON.stringify(insideOutside) === JSON.stringify([[6,8],[14,9]]));
+
+    await mouse("mouseMoved", 18, 8);
+    await mouse("mousePressed", 18, 8);
+    await mouse("mouseMoved", 6, 8);
+    await mouse("mouseReleased", 6, 8);
+    await sleep(300);
+    const outsideInside = await evaluate(`[...document.querySelectorAll(".plan2d .multi-selection circle")].map((c) => [Number(c.getAttribute("cx")), Number(c.getAttribute("cy"))]).sort((a,b) => a[0]-b[0])`);
+    check("drag from outside into a room selects the enclosed IDs", JSON.stringify(outsideInside) === JSON.stringify([[6,8],[14,9]]));
+
+    await mouse("mouseMoved", 1, 1, 8);
+    await mouse("mousePressed", 1, 1, 8);
     await mouse("mouseMoved", 2, 2, 8);
-    await mouse("mousePressed", 2, 2, 8);
-    await mouse("mouseMoved", 3, 3, 8);
-    await mouse("mouseMoved", 8, 7, 8);
-    await mouse("mouseReleased", 8, 7, 8);
+    await mouse("mouseMoved", 7, 11, 8);
+    await mouse("mouseReleased", 7, 11, 8);
     await sleep(400);
     const shiftMessage = await message();
     check("Shift+drag inside a room selects general plan objects", /item\(s\) selected/.test(shiftMessage), shiftMessage);
+    const shiftPositions = await evaluate(`[...document.querySelectorAll(".plan2d .multi-selection circle")].map((c) => [Number(c.getAttribute("cx")), Number(c.getAttribute("cy"))]).sort((a,b) => a[0]-b[0])`);
+    check("Shift+drag selects the expected source IDs", JSON.stringify(shiftPositions) === JSON.stringify([[3,3],[6,8]]), JSON.stringify(shiftPositions));
     await shot("shift-marquee-inside-room.png");
 
-    await click(14, 10);
+    await click(6, 10);
     check("room click still selects the room", await evaluate(`document.querySelector(".plan2d svg g.draggable path[fill='#7dd3c7']") !== null`));
+    const roomPathBeforeAlt = await evaluate(`document.querySelector(".plan2d svg g.draggable path[fill='#7dd3c7']")?.getAttribute("d")`);
+    await mouse("mouseMoved", 6, 10, 1);
+    await mouse("mousePressed", 6, 10, 1);
+    await mouse("mouseMoved", 7, 10, 1);
+    await mouse("mouseReleased", 7, 10, 1);
+    await sleep(350);
+    const roomPathAfterAlt = await evaluate(`document.querySelector(".plan2d svg g.draggable path[fill='#7dd3c7']")?.getAttribute("d")`);
+    if (process.env.SELECTION_STATIC === "false")
+      check("Alt+drag moves a selected room when geometry is unlocked", roomPathBeforeAlt !== roomPathAfterAlt);
+    else
+      check("Alt+drag never moves a locked room", roomPathBeforeAlt === roomPathAfterAlt);
     const beforeCancel = await evaluate(`document.querySelectorAll(".plan2d .multi-selection > *").length`);
     await mouse("mouseMoved", 2, 2);
     await mouse("mousePressed", 2, 2);

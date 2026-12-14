@@ -781,18 +781,19 @@ export default function Plan2D({
   const down = (e, type, id, fromEdge = false) => {
     e.stopPropagation();
     // Room-body gestures wait for a 5 CSS-pixel move before becoming a
-    // marquee. A click still selects the room; Shift+edge remains its move handle.
-    const moveSelectedRoom = type === "room" && e.altKey && selected?.type === "room" && selected.id === id;
-    if (tool === "select" && type === "room" && !fromEdge && !isStatic && !moveSelectedRoom) {
+    // marquee. Static locks room movement only; they do not block selection.
+    if (tool === "select" && type === "room" && e.button !== 0) return;
+    const moveSelectedRoom = type === "room" && !isStatic && e.altKey && selected?.type === "room" && selected.id === id;
+    if (tool === "select" && type === "room" && e.button === 0 && !fromEdge && !moveSelectedRoom) {
       pendingRoom.current = {
         id,
         shiftKey: e.shiftKey,
         pointerId: e.pointerId,
         startClient: { x: e.clientX, y: e.clientY },
         start: point(e, false),
-        target: e.currentTarget,
+        target: svg.current,
       };
-      e.currentTarget.setPointerCapture(e.pointerId);
+      svg.current.setPointerCapture(e.pointerId);
       return;
     }
     // Shift+click adds to / removes from the selection (Shift on an edge drags the shape)
