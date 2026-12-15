@@ -6,6 +6,10 @@ import { cellularMetricLabel } from "../../infra/cellular/mapStatistics.js";
 import { RSRP_VIEWS, receiverLegend, receiverShare } from "../../infra/cellular/mapCells.js";
 import { AREA_DISPLAYS, bandRangeLabel, formatBandArea } from "../../utils/thresholdBands.js";
 
+// a band's own label that only repeats its range ("-80 to -75 dBm" next to "-80–-75 dBm") is not shown twice
+const numbersOf = (text) => (String(text).match(/-?\d+(?:\.\d+)?/g) || []).join(",");
+const sameRange = (label, range) => numbersOf(label) === numbersOf(range) && !/[a-z]{3,}/i.test(String(label).replace(/dBm?|to/gi, ""));
+
 const AREA_KEY = "wifiLegendArea";
 function useAreaDisplay() {
   const [value, setValue] = useState(() => {
@@ -119,7 +123,7 @@ export default function CellularLegend({ cellular, floorId }) {
                 {[...areaShares.bands].reverse().map((band, i) => (
                   <div key={`${band.color}-${i}`} className="band-share">
                     <div className="band-share-head">
-                      <span className="band-share-range"><i style={{ background: band.color }} />{bandRangeLabel(band, unit)}{band.label && ` · ${band.label}`}</span>
+                      <span className="band-share-range"><i style={{ background: band.color }} /><span className="band-share-text">{bandRangeLabel(band, unit)}{band.label && !sameRange(band.label, bandRangeLabel(band, unit)) && ` · ${band.label}`}</span></span>
                       {band.name && <span className="band-share-name">{band.name}</span>}
                       <span className="band-share-value">{band.pct.toFixed(1)}%{areaDisplay !== "pct" ? ` · ${formatBandArea(band.areaM2, areaDisplay)}` : ""}</span>
                     </div>

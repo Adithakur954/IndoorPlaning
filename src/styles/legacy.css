@@ -5194,15 +5194,23 @@ p.warn {
   display: flex;
   align-items: center;
   gap: 6px;
+  min-width: 0;
 }
 .band-share-range {
   display: inline-flex;
   align-items: center;
   gap: 5px;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
   font-weight: 600;
   color: #1f2f2b;
   white-space: nowrap;
 }
+.band-share-range i { flex: none; }
+.band-share-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+/* the legend never scrolls sideways: long rows shorten instead */
+.map-legend:has(.band-shares) { overflow-x: hidden; }
 .band-share-range i {
   width: 10px;
   height: 10px;

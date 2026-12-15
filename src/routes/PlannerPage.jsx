@@ -317,6 +317,15 @@ export default function PlannerPage() {
   useEffect(() => {
     setTauriWindowTitle(projectName.trim() || "Indoor Planner");
   }, [projectName]);
+  // a message closes by itself: 5 s, longer for long text (at most 12 s); not while the pointer is on it
+  const [messageHeld, setMessageHeld] = useState(false);
+  useEffect(() => setMessageHeld(false), [message]); // a new message starts its own time
+  useEffect(() => {
+    if (!message || messageHeld) return undefined;
+    const ms = Math.min(12000, Math.max(5000, 2000 + String(message).length * 60));
+    const timer = setTimeout(() => setMessage(""), ms);
+    return () => clearTimeout(timer);
+  }, [message, messageHeld]);
   const [heatmap, setHeatmap] = useState(false),
     [heatmapOpacity, setHeatmapOpacity] = useState(0.8),
     [logsVisible, setLogsVisible] = useState(true),
@@ -3620,9 +3629,9 @@ export default function PlannerPage() {
           </div>}
           <main className={`main ${tab === "design" ? "main-editor" : ""}`}>
             {message && (
-              <div className="notice" role="status">
+              <div className="notice" role="status" onMouseEnter={() => setMessageHeld(true)} onMouseLeave={() => setMessageHeld(false)}>
                 <span>{message}</span>
-                <button onClick={() => setMessage("")}>×</button>
+                <button onClick={() => { setMessage(""); setMessageHeld(false); }}>×</button>
               </div>
             )}
             {busy && (
