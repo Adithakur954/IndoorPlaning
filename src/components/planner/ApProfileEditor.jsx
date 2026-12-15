@@ -8,8 +8,8 @@ import {
   profileWarnings,
 } from "../../config/apProfiles.js";
 
-// Wi-Fi AP properties (model, band, power, gain, channel). They live on the
-// Network & RF page; the optimiser and the prediction read the chosen profile.
+// Wi-Fi AP properties (model, band, power, gain, channel). The Network ribbon
+// opens this profile editor; the optimiser and prediction read the chosen profile.
 export default function ApProfileEditor({ plan, mutate, optimization: o }) {
   const { settings, patch, profile, radio } = o;
   const warnings = profileWarnings(profile, settings.band);

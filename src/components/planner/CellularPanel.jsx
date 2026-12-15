@@ -305,11 +305,6 @@ export default function CellularPanel({ plan, mutate, cellular, floorId, selecte
     setCellular((cur) => ({ ...cur, carriers: [...cur.carriers, x] }));
     cellular.setCarrierId(x.id);
   };
-  const toNetwork = setTab && (
-    <button type="button" className="link-button" onClick={() => setTab("network")}>
-      Network &amp; RF
-    </button>
-  );
   const patternRows = patternChoiceRows(plan);
   const choiceValues = Object.fromEntries(patternRows.map((r) => [r.id, r.choice || patternAnswers[r.id] || ""]));
   // Run buttons: ask first when an uploaded pattern has no choice yet
@@ -398,7 +393,7 @@ export default function CellularPanel({ plan, mutate, cellular, floorId, selecte
       <section className="inspector-section">
         {!c.carriers.length ? (
           <p className="hint">
-            Give the BTS a radio unit with an operator, 4G/5G and a band (or add a band in {toNetwork || "Network & RF"}) to run a prediction.
+            Give the BTS a radio unit with an operator, 4G/5G and a band in its settings to run a prediction.
           </p>
         ) : (
           <div className="inspector-fields">

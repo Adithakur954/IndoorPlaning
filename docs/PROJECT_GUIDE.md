@@ -52,7 +52,7 @@ View preferences are persisted with the project. When adding a saved setting, de
 
 ## Wi-Fi computation and rendering
 
-1. [AP profiles](../src/config/apProfiles.js) and [NetworkPanel](../src/components/panels/NetworkPanel.jsx) provide radio configuration.
+1. [AP profiles](../src/config/apProfiles.js) and [ApProfileEditor](../src/components/planner/ApProfileEditor.jsx), opened from the Network ribbon, provide Wi-Fi radio configuration.
 2. [useRayTracedPrediction](../src/hooks/useRayTracedPrediction.js) exports the scene, submits the job, tracks progress and restores saved runs. [useApOptimization](../src/hooks/useApOptimization.js) manages candidate/layout optimisation and its application to the plan.
 3. [Prediction adapters](../src/infra/prediction/adapters.js) bridge the application contract and existing worker payloads. The [Rust service](../service/README.md) orchestrates the [Sionna worker](../worker/sionna_worker/README.md).
 4. [Prediction jobs](../src/infra/prediction/jobs.js) and [savedResults](../src/utils/savedResults.js) identify saved results and their relationship to current inputs/model versions.

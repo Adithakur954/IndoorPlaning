@@ -2,9 +2,13 @@
 // View, Export), each showing buttons in labelled groups. It can be collapsed
 // to its tab row to give the plan more room (the ^ button, or double-click a
 // tab); the choice is remembered.
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
+import { Box, ChevronDown, Settings2 } from "lucide-react";
 import { LAYERS } from "../../config/layers.js";
 import { LegendMenu } from "./EditorMenu.jsx";
+import ApProfileEditor from "./ApProfileEditor.jsx";
+import { Dialog, Button } from "../ui/Controls.jsx";
+import { buildSceneGlb, buildSceneZip, downloadBlob } from "../../utils/sceneExport.js";
 import { ZOOM_PREVIEW_EVENT } from "./viewport/viewportConstants.js";
 
 const ICON_PATHS = {
@@ -173,6 +177,7 @@ const TABS = [
   ["prediction", "Prediction"],
   ["view", "View"],
   ["export", "Export"],
+  ["settings", "Settings"],
 ];
 
 export default function Ribbon(props) {
@@ -218,6 +223,16 @@ export default function Ribbon(props) {
     onCellularReports,
     imageBusy,
     onWifiReports,
+    settingsPanel,
+    plan,
+    mutate,
+    optimization,
+    labelMode = "type",
+    setLabelMode,
+    labelScale = 1,
+    setLabelScale,
+    stackMode = "floor",
+    setStackMode,
   } = props;
   const [ribbonZoom, setRibbonZoom] = useState(zoom);
   useEffect(() => setRibbonZoom(zoom), [zoom]);
@@ -250,6 +265,18 @@ export default function Ribbon(props) {
   }, [tab, collapsed]);
   // a collapsed ribbon opens over the plan while a tab is picked, then folds away again
   const [peek, setPeek] = useState(false);
+  const [threeDMenuOpen, setThreeDMenuOpen] = useState(false);
+  const [threeDMenuPosition, setThreeDMenuPosition] = useState({ top: 0, left: 0 });
+  const threeDMenuRef = useRef(null);
+  const threeDEnabled = view === "3d" || view === "split";
+  useEffect(() => {
+    if (!threeDEnabled) setThreeDMenuOpen(false);
+  }, [threeDEnabled]);
+  const [apProfileOpen, setApProfileOpen] = useState(false);
+  const [sceneExportOpen, setSceneExportOpen] = useState(false);
+  const [sceneExportState, setSceneExportState] = useState(null);
+  const [sceneAllFloors, setSceneAllFloors] = useState(true);
+  const [sceneFurniture, setSceneFurniture] = useState(false);
   const open = !collapsed || peek;
   const pick = (id) => {
     setTab(id);
@@ -271,6 +298,29 @@ export default function Ribbon(props) {
   const toggleLayer = (id, on) =>
     setHiddenLayers(on ? hiddenLayers.filter((x) => x !== id) : [...hiddenLayers, id]);
   const cellular = workspace === "cellular";
+  const panelVisible = open && (showTools || (tab === "settings" && activePage === "design"));
+  const exportScene = async (format) => {
+    setSceneExportState({ busy: true });
+    try {
+      const options = {
+        floorIds: sceneAllFloors ? undefined : [plan.selectedFloorId],
+        includeFurniture: sceneFurniture,
+        sources: cellular ? "cellular" : "wifi",
+      };
+      const result = format === "glb"
+        ? await buildSceneGlb(plan, options)
+        : await buildSceneZip(plan, options);
+      downloadBlob(result.blob, format === "glb" ? "indoor-planner-scene.glb" : "ray-tracing-scene.zip");
+      setSceneExportState({
+        done: format === "glb"
+          ? `Exported GLB with ${result.config.floors.length} floor${result.config.floors.length === 1 ? "" : "s"}, ${result.config.meshes.length} meshes and ${result.config.accessPoints.length} ${cellular ? "antennas" : "access points"}.`
+          : `Exported ${result.config.meshes.length} meshes and ${result.config.accessPoints.length} ${cellular ? "antennas" : "access points"}.`,
+        warnings: result.warnings,
+      });
+    } catch (error) {
+      setSceneExportState({ error: error.message, warnings: error.warnings });
+    }
+  };
 
   return (
     <div className={`ribbon${open ? "" : " collapsed"}${peek ? " peek" : ""}`} onMouseLeave={() => setPeek(false)}>
@@ -282,7 +332,7 @@ export default function Ribbon(props) {
             type="button"
             role="tab"
             aria-selected={tab === id}
-            className={tab === id && showTools && open ? "active" : ""}
+            className={tab === id && panelVisible ? "active" : ""}
             onClick={() => {
               if (activePage !== "design") onPageChange?.("design");
               pick(id);
@@ -321,8 +371,8 @@ export default function Ribbon(props) {
           <Icon name={collapsed ? "chevronDown" : "chevronUp"} size={16} />
         </button>}
       </div>
-      {showTools && open && (
-        <div className="ribbon-panel" role="tabpanel">
+      {panelVisible && (
+        <div className={`ribbon-panel${tab === "settings" ? " settings-ribbon-panel" : ""}`} role="tabpanel">
           {tab === "home" && (
             <>
               <Group label="History">
@@ -360,10 +410,57 @@ export default function Ribbon(props) {
                 <SnapGrid value={snapGrid} onChange={setSnapGrid} disabled={!snap} />
                 <Check label="Show measurements" checked={showMeasurements} onChange={onShowMeasurementsChange} />
               </Group>
-              <Group label="Rooms">
-                {toolBtn("rectangle", "rect", "Rectangle", "Draw a rectangle room: press and drag")}
-                {toolBtn("polygon", "polygon", "Polygon", "Draw a room corner by corner")}
-                {toolBtn("boundary", "boundary", "Boundary", "Draw the building outline")}
+              <Group label="3D view">
+                <div className="ribbon-3d-menu-wrap" ref={threeDMenuRef} onBlur={(event) => {
+                  if (!event.currentTarget.contains(event.relatedTarget)) setThreeDMenuOpen(false);
+                }}>
+                  <button
+                    type="button"
+                    className="ribbon-3d-menu-trigger"
+                    disabled={!threeDEnabled}
+                    aria-haspopup="true"
+                    aria-expanded={threeDMenuOpen}
+                    onClick={(event) => {
+                      const rect = event.currentTarget.getBoundingClientRect();
+                      setThreeDMenuPosition({
+                        top: rect.bottom + 4,
+                        left: Math.max(8, Math.min(rect.left, window.innerWidth - 288)),
+                      });
+                      setThreeDMenuOpen((open) => !open);
+                    }}
+                  >
+                    <Settings2 size={16} aria-hidden="true" />
+                    <span>3D options</span>
+                    <ChevronDown size={14} aria-hidden="true" />
+                  </button>
+                  {threeDMenuOpen && threeDEnabled && (
+                    <div className="ribbon-3d-menu" role="group" aria-label="3D view options" style={{ top: threeDMenuPosition.top, left: threeDMenuPosition.left }}>
+                      <label>
+                        <span>Equipment labels</span>
+                        <select aria-label="Equipment label mode" value={labelMode} onChange={(e) => setLabelMode?.(e.target.value)}>
+                          <option value="off">Off</option>
+                          <option value="id">Equipment ID</option>
+                          <option value="type">ID + type / rating</option>
+                          <option value="model">ID + model</option>
+                        </select>
+                      </label>
+                      <label>
+                        <span>Label size</span>
+                        <input aria-label="Equipment label size" type="range" min="0.7" max="1.5" step="0.1" value={labelScale} onChange={(e) => setLabelScale?.(Number(e.target.value))} />
+                      </label>
+                      {(plan?.floors?.length || 0) > 1 && (
+                        <label>
+                          <span>Floors shown</span>
+                          <select aria-label="Floors shown" value={stackMode} onChange={(e) => setStackMode?.(e.target.value)}>
+                            <option value="floor">This floor</option>
+                            <option value="building">Building</option>
+                            <option value="exploded">Exploded</option>
+                          </select>
+                        </label>
+                      )}
+                    </div>
+                  )}
+                </div>
               </Group>
             </>
           )}
@@ -421,10 +518,33 @@ export default function Ribbon(props) {
                   <Group label="Cables">{toolBtn("dascable", "cable", "Cable", "Join parts and antennas with a cable (C)")}</Group>
                 </>
               ) : (
-                <Group label="Access points">{toolBtn("wifi", "wifi", "Wi-Fi AP", "Click on the plan to place an access point")}</Group>
+                <>
+                  <Group label="Access points">{toolBtn("wifi", "wifi", "Wi-Fi AP", "Click on the plan to place an access point")}</Group>
+                  {optimization && (
+                    <Group label="AP profile">
+                      <button type="button" className="ribbon-small" onClick={() => setApProfileOpen(true)}>
+                        <Settings2 size={16} aria-hidden="true" />
+                        <span>AP profile</span>
+                      </button>
+                    </Group>
+                  )}
+                </>
               )}
             </>
           )}
+          {tab === "network" && apProfileOpen && (
+            <Dialog
+              open
+              onClose={() => setApProfileOpen(false)}
+              title="Wi-Fi AP profile"
+              description="Set the default access point radio properties and apply them to existing APs."
+              className="ap-profile-dialog"
+              footer={<Button variant="primary" onClick={() => setApProfileOpen(false)}>Done</Button>}
+            >
+              <ApProfileEditor plan={plan} mutate={mutate} optimization={optimization} />
+            </Dialog>
+          )}
+          {tab === "settings" && settingsPanel}
           {tab === "prediction" && (
             <>
               <Group label="Run">
@@ -488,6 +608,12 @@ export default function Ribbon(props) {
               <Group label="Picture">
                 <Big icon="image" label={imageBusy ? "Saving…" : "Plan image"} disabled={imageBusy} title="Download the plot as it looks now (PNG)" onClick={onDownloadImage} />
               </Group>
+              <Group label="Ray-tracing scene">
+                <button type="button" className="ribbon-small" onClick={() => { setSceneExportState(null); setSceneExportOpen(true); }}>
+                  <Box size={16} aria-hidden="true" />
+                  <span>3D scene</span>
+                </button>
+              </Group>
               {cellular && (
                 <Group label="Reports">
                   <Big icon="report" label="Export reports" onClick={onCellularReports} />
@@ -499,6 +625,34 @@ export default function Ribbon(props) {
                 </Group>
               )}
             </>
+          )}
+          {tab === "export" && sceneExportOpen && (
+            <Dialog
+              open
+              onClose={() => setSceneExportOpen(false)}
+              title="Ray-tracing scene export"
+              description="Export the current building geometry and radio sources for ray-tracing or general 3D viewers."
+              className="scene-export-dialog"
+              footer={<Button variant="secondary" onClick={() => setSceneExportOpen(false)}>Close</Button>}
+            >
+              <div className="scene-export-options">
+                <label className="check">
+                  <input type="checkbox" checked={sceneAllFloors} onChange={(event) => setSceneAllFloors(event.target.checked)} />
+                  All floors (otherwise the selected floor only)
+                </label>
+                <label className="check">
+                  <input type="checkbox" checked={sceneFurniture} onChange={(event) => setSceneFurniture(event.target.checked)} />
+                  Include furniture as wooden boxes
+                </label>
+                <div className="button-row">
+                  <Button variant="primary" disabled={sceneExportState?.busy} onClick={() => exportScene("zip")}>Export scene (.zip)</Button>
+                  <Button variant="secondary" disabled={sceneExportState?.busy} onClick={() => exportScene("glb")}>Export GLB</Button>
+                </div>
+                {sceneExportState?.done && <p role="status">{sceneExportState.done}</p>}
+                {sceneExportState?.error && <p className="error" role="alert">{sceneExportState.error}</p>}
+                {sceneExportState?.warnings?.map((warning) => <small key={warning} className="scene-export-warning">{warning}</small>)}
+              </div>
+            </Dialog>
           )}
         </div>
       )}

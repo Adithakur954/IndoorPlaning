@@ -9,7 +9,7 @@ This module supplies Wi-Fi infrastructure design and the browser bridges to capa
 | Step                                             | Main implementation                                                                                                  |
 | ------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------- |
 | Select workspace and load a plan                 | [workspace selection](../../workspace.js), [PlannerPage](../../routes/PlannerPage.jsx)                               |
-| Configure AP model and radio                     | [AP profiles](../../config/apProfiles.js), [NetworkPanel](../../components/panels/NetworkPanel.jsx)                  |
+| Configure AP model and radio                     | [AP profiles](../../config/apProfiles.js), [ApProfileEditor](../../components/planner/ApProfileEditor.jsx)           |
 | Predict and display coverage                     | [prediction hook](../../hooks/useRayTracedPrediction.js), [RF worker guide](../../../worker/sionna_worker/README.md) |
 | Propose AP placements and review before applying | [optimisation hook](../../hooks/useApOptimization.js), [apply operation](../../utils/applyOptimization.js)           |
 | Assess demand and simulated load                 | [capacity bridge](capacityEngine.js), [capacity engine guide](../../../capacity/README.md)                           |

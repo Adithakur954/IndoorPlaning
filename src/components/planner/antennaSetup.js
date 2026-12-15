@@ -1,6 +1,6 @@
 // Opens the Antenna window (antenna models: datasheet and pattern tabs) on a
 // model from places other than the Antenna tool: a selected antenna and the
-// Network & RF datasheets. The planner page listens and shows the window
+// Antenna datasheets. The planner page listens and shows the window
 // (AntennaPickerDialog, mode "view").
 const EVENT = "indoor-planner:antenna-setup";
 

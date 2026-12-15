@@ -1,4 +1,4 @@
-// New AP models for the Network & RF page: checked manual entries, and models
+// New AP models for the Network ribbon profile editor: checked manual entries, and models
 // read from a JSON or CSV file. Nothing here touches the plan; the caller gives
 // each accepted model an id and stores it in plan.apProfiles.
 import { BANDS } from "./apProfiles.js";

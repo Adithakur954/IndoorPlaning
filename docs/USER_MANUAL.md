@@ -68,7 +68,7 @@ These display preferences are saved with the project. **Static** locks room drag
 
 1. Open **More tools** and choose **Wi-Fi** or **Cellular**.
 2. Click on the floor to add a source. Select the source to edit its name, technology, power, frequency, antenna gain, pattern, height, and direction. Directional sources can have sectors.
-3. Open **Network & RF** in the sidebar to adjust grid step, coverage threshold, receiver gain, and wall or door loss.
+3. Use the Editor's **Prediction** panel for grid step, coverage threshold and receiver settings. Open **Settings** in the ribbon to edit wall materials and losses.
 4. Turn on **Show prediction heatmap** to view the estimate. The panel reports sample count, covered cells, and estimated covered/uncovered area.
 
 Coverage is a planning estimate based on the drawn geometry and configured source values. It is not a calibrated measurement or a guarantee of real-world signal.

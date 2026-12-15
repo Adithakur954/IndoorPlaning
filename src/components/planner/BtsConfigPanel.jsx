@@ -24,8 +24,7 @@ export default function BtsConfigPanel({
   mutate,
   settingsContent = null,
 }) {
-  // every change of the BTS or a radio unit also links each radio unit that states its
-  // operator, technology and band to its Network & RF carrier (made if missing): one step, one undo
+  // every change of the BTS or radio unit links matching carrier data automatically: one step, one undo
   const onChange = (next) =>
     mutate
       ? mutate((p) => linkRadioUnitCarriers({ ...p, sources: p.sources.map((s) => (s.id === next.id ? next : s)) }))

@@ -57,7 +57,6 @@ import MultiFloorImport from "../components/planner/multiFloor/MultiFloorImport.
 import { applyBatchImport } from "../utils/batchImport.js";
 import { duplicateFloor } from "../utils/duplicateFloor.js";
 import SettingsPanel from "../components/panels/SettingsPanel.jsx";
-import NetworkPanel from "../components/panels/NetworkPanel.jsx";
 import DataPanel from "../components/panels/DataPanel.jsx";
 import AlignmentPanel from "../components/panels/AlignmentPanel.jsx";
 import CablingPanel from "../components/panels/CablingPanel.jsx";
@@ -179,7 +178,7 @@ import { useWindowTitlebar } from "../components/WindowTitlebarContext.jsx";
 import AntennaPickerDialog from "../components/planner/AntennaPickerDialog.jsx";
 import { onAntennaSetupRequest } from "../components/planner/antennaSetup.js";
 
-// heights for a newly placed source come from Network & RF (plan.rf)
+// heights for a newly placed source come from the project's radio settings (plan.rf)
 const defaultSource = (kind, p, floorId, rf = {}) => ({
   id: uid(),
   floorId,
@@ -263,8 +262,8 @@ export default function PlannerPage() {
   const workspace = workspaceOf(plan);
   const license = useWorkspace();
   const tabs = workspace === "cellular"
-    ? ["design", "network", "data", "alignment", "settings"]
-    : ["design", "network", "data", "alignment", "cabling", "capacity", "settings"];
+    ? ["design", "data", "alignment", "settings"]
+    : ["design", "data", "alignment", "cabling", "capacity", "settings"];
   const tab = tabs.includes(section) ? section : "design";
   const setTab = (value) => navigate(`/projects/${projectId}/${value}`);
   // the open tab, for callbacks of work that finishes later (a floor-plan reading)
@@ -338,6 +337,9 @@ export default function PlannerPage() {
     [gridSize, setGridSize] = useState(1),
     [aggregation, setAggregation] = useState("mean");
   const [zoom, setZoomState] = useState(1);
+  const [labelMode, setLabelMode] = useState("type");
+  const [labelScale, setLabelScale] = useState(1);
+  const [stackMode, setStackMode] = useState("floor");
   const zoomRef = useRef(1);
   const setZoom = useCallback((nextOrUpdate) => {
     const next = typeof nextOrUpdate === "function" ? nextOrUpdate(zoomRef.current) : nextOrUpdate;
@@ -3171,6 +3173,12 @@ export default function PlannerPage() {
   }, [plan, floorId, workspace, antennaPowers]);
   const measurementUnit = plan.property?.unit || "m";
   const panelProps = {
+    labelMode,
+    setLabelMode,
+    labelScale,
+    setLabelScale,
+    stackMode,
+    setStackMode,
     openFloorBatch,
     dasCables,
     cableFrom,
@@ -3452,12 +3460,20 @@ export default function PlannerPage() {
               onPageChange={setTab}
               availablePages={[
                 ["design", "Editor"],
-                ["network", "Network & RF"],
                 ["data", "Imports & logs"],
                 ["alignment", "Geo alignment"],
                 ...(workspace === "wifi" ? [["cabling", "Cabling"], ["capacity", "Capacity"]] : []),
-                ["settings", "Settings"],
               ]}
+              settingsPanel={<SettingsPanel {...panelProps} ribbon />}
+              plan={plan}
+              mutate={mutate}
+              optimization={optimization}
+              labelMode={labelMode}
+              setLabelMode={setLabelMode}
+              labelScale={labelScale}
+              setLabelScale={setLabelScale}
+              stackMode={stackMode}
+              setStackMode={setStackMode}
               showTools={tab === "design" && !showPlan}
               workspace={workspace}
               tool={tool}
@@ -3671,7 +3687,6 @@ export default function PlannerPage() {
                 }}
               />
             </div>}
-            {tab === "network" && <NetworkPanel {...panelProps} />}
             {/* kept mounted while hidden: a floor-plan reading carries on when another tab is opened */}
             <div hidden={tab !== "data"}>
               <DataPanel

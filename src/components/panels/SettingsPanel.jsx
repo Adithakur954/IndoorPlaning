@@ -2,9 +2,13 @@
 // rotation, static rooms, names shown, materials) and, in a cellular project,
 // how the KPI legend and map show the prediction.
 import React from "react";
+import { Layers3, Settings2, SlidersHorizontal, X } from "lucide-react";
+import Field from "../ui/Field.jsx";
 import { PropertyOptions } from "../planner/PropertyMenu.jsx";
 import MaterialsEditor from "../planner/MaterialsEditor.jsx";
+import LegendThresholdSettings from "./LegendThresholdSettings.jsx";
 import { getModelDevice, setModelDevice } from "../../services/floorplan.js";
+import { MEASUREMENT_UNITS, areaUnitFor, squareMetresToUnit } from "../../utils/measurementUnits.jsx";
 
 const KPI_STYLES = [
   {
@@ -19,8 +23,32 @@ const KPI_STYLES = [
   },
 ];
 
-// The device the floor-plan model (image -> walls, rooms, openings) runs on. Chosen once at install
-// (or at the first start) and saved; every import uses it directly. Changing it here rewrites that choice.
+function SettingsDialog({ title, onClose, children, wide = false }) {
+  const ref = React.useRef(null);
+  React.useEffect(() => {
+    const dialog = ref.current;
+    if (dialog && !dialog.open) dialog.showModal();
+  }, []);
+  return (
+    <dialog
+      ref={ref}
+      className={`settings-dialog ${wide ? "wide" : ""}`}
+      aria-label={title}
+      onCancel={(event) => { event.preventDefault(); onClose(); }}
+      onClick={(event) => { if (event.target === event.currentTarget) onClose(); }}
+    >
+      <header className="settings-dialog-head">
+        <h2>{title}</h2>
+        <button type="button" className="secondary settings-dialog-close" aria-label="Close" title="Close" onClick={onClose}>
+          <X size={17} aria-hidden="true" />
+        </button>
+      </header>
+      {children}
+    </dialog>
+  );
+}
+
+// The device the floor-plan model runs on is saved and reused for every import.
 export function ModelDeviceSettings({ initial = null }) {
   const [info, setInfo] = React.useState(initial);
   const [busy, setBusy] = React.useState("");
@@ -41,57 +69,31 @@ export function ModelDeviceSettings({ initial = null }) {
       setBusy("");
     }
   };
-  const current = info?.device || "";
+  const current = info?.chosenBy === "user" ? info.device : "auto";
   const gpuName = info?.name || "The graphics card";
-  // the providers this onnxruntime build has (saved by the detection): no GPU one means the GPU cannot be chosen
   const noGpu = Array.isArray(info?.available) && !info.available.some((p) => /CUDA|Dml/.test(p));
-  const choices = [
-    {
-      id: "gpu",
-      label: "GPU",
-      note: noGpu
-        ? "No GPU that can run the model was found on this computer."
-        : `${gpuName}${info?.runSeconds512 && current === "gpu" ? ` · test run ${Math.round(info.runSeconds512 * 1000)} ms` : ""}. Several times faster.`,
-      disabled: noGpu,
-    },
-    { id: "cpu", label: "CPU", note: "Works on every computer; slower on large drawings." },
-  ];
   return (
-    <section className="panel" data-model-device-settings={current || "unknown"}>
-      <h2>Floor-plan model device</h2>
-      <p className="muted">
-        The model that reads walls, rooms, doors and windows from a drawing runs on the device chosen here. It
-        was chosen when the app was installed and is used for every import; nothing is tried again on each run.
-        {info?.chosenBy === "user" ? " You chose it here." : info ? " Chosen automatically." : ""}
-      </p>
-      {!info && !error && <p className="muted">Reading the saved choice…</p>}
-      {info && (
-        <div className="settings-choice" role="radiogroup" aria-label="Floor-plan model device">
-          {choices.map((c) => (
-            <label key={c.id} className={current === c.id ? "active" : ""} aria-disabled={c.disabled || undefined}>
-              <input
-                type="radio"
-                name="model-device"
-                value={c.id}
-                checked={current === c.id}
-                disabled={c.disabled || !!busy}
-                onChange={() => choose(c.id)}
-              />
-              <span>
-                <strong>{c.label}{busy === c.id ? " — checking…" : ""}</strong>
-                <small>{c.note}</small>
-              </span>
-            </label>
-          ))}
-        </div>
-      )}
-      <p>
-        <button type="button" className="secondary" disabled={!!busy} onClick={() => choose("detect")} data-detect-device>
-          {busy === "detect" ? "Detecting…" : "Detect again"}
-        </button>
-      </p>
-      {error && <p className="error" role="alert">{error}</p>}
-    </section>
+    <div className="settings-control" data-model-device-settings={current || "unknown"}>
+      <label className="field settings-inline-control run-system-control">
+        <span>Run system</span>
+        <select
+          aria-label="Run system"
+          data-detect-device
+          value={current}
+          disabled={!info || !!busy}
+          onChange={(event) => choose(event.target.value === "auto" ? "detect" : event.target.value)}
+        >
+          <option value="auto">{busy === "detect" ? "Detecting…" : "Auto"}</option>
+          <option value="gpu" disabled={noGpu}>GPU</option>
+          <option value="cpu">CPU</option>
+          <option value="detect">Detect</option>
+        </select>
+      </label>
+      <small className="settings-control-note">
+        {!info ? "Reading saved choice…" : error || (current === "gpu" ? `${gpuName} runs the floor-plan model.` : current === "cpu" ? "The floor-plan model runs on the CPU." : "Choose a device automatically for floor-plan imports.")}
+      </small>
+      {error && <span className="error" role="alert">{error}</span>}
+    </div>
   );
 }
 
@@ -119,73 +121,161 @@ export default function SettingsPanel({
   onCarpetSize,
   onCarpetFitBoundary,
   rotateWholeBuilding,
+  metric,
+  setMetric,
+  kpiOptions = [],
+  metricRanges = [],
+  ribbon = false,
 }) {
+  const [dialog, setDialog] = React.useState("");
+  const unit = plan.property?.unit || "m";
+  const currentStyle = workspace === "wifi" ? plan.wifiDisplay?.mapStyle || "bands" : cellular?.mapStyle || "bands";
+  const styleChange = (style) => workspace === "wifi"
+    ? mutate((p) => ({ ...p, wifiDisplay: { ...p.wifiDisplay, mapStyle: style } }))
+    : cellular?.setMapStyle(style);
+
   return (
-    <div className="panel-grid settings-page">
-      <section className="panel">
-        <h2>Project properties</h2>
-        <PropertyOptions
-          workspace={workspace}
-          unit={plan.property?.unit || "m"}
-          onUnitChange={(unit) =>
-            mutate((p) => ({
-              ...p,
-              property: { ...p.property, unit },
-            }))
-          }
-          carpetArea={carpetArea}
-          isCustom={isCustomCarpetArea}
-          isStatic={isStatic}
-          onStaticChange={onStaticChange}
-          showRoomNames={showRoomNames}
-          onShowRoomNamesChange={onShowRoomNamesChange}
-          showFurnitureNames={showFurnitureNames}
-          onShowFurnitureNamesChange={onShowFurnitureNamesChange}
-          showWifiNames={showWifiNames}
-          onShowWifiNamesChange={onShowWifiNamesChange}
-          onChange={onCarpetAreaChange}
-          onReset={onCarpetAreaReset}
-          fit={carpetFit}
-          boundaryAreaM2={boundaryAreaM2}
-          lengthM={carpetLengthM}
-          widthM={carpetWidthM}
-          onSize={onCarpetSize}
-          onFitBoundary={onCarpetFitBoundary}
-          onRotateBuilding={rotateWholeBuilding}
-        />
-      </section>
-      <section className="panel">
-        <h2>Materials</h2>
-          <MaterialsEditor plan={plan} mutate={mutate} workspace={workspace} />
-      </section>
-      <ModelDeviceSettings />
-      {(workspace === "wifi" || (workspace === "cellular" && cellular)) && (
-        <section className="panel">
-          <h2>KPI display</h2>
-          <div className="settings-choice" role="radiogroup" aria-label="KPI display">
-            {KPI_STYLES.map((s) => {
-              const wifi = workspace === "wifi";
-              const style = wifi ? plan.wifiDisplay?.mapStyle || "bands" : cellular.mapStyle;
-              return (
-                <label key={s.id} className={style === s.id ? "active" : ""}>
-                  <input
-                    type="radio"
-                    name="kpi-display"
-                    value={s.id}
-                    checked={style === s.id}
-                    onChange={() => wifi
-                      ? mutate((p) => ({ ...p, wifiDisplay: { ...p.wifiDisplay, mapStyle: s.id } }))
-                      : cellular.setMapStyle(s.id)}
-                  />
-                  <span>
-                    <strong>{s.label}</strong>
-                    <small>{wifi && s.id === "bands" ? "One colour per range, with the share of samples at or above its lower threshold." : s.note}</small>
-                  </span>
-                </label>
-              );
-            })}
-          </div>
+    <div className={`settings-page${ribbon ? " settings-ribbon" : ""}`}>
+      <div className="settings-controls-grid">
+        <section className="panel settings-control-card">
+          <label className="field settings-inline-control">
+            <span>Building units</span>
+            <select
+              value={unit}
+              onChange={(event) => mutate((p) => ({ ...p, property: { ...p.property, unit: event.target.value } }))}
+            >
+              {MEASUREMENT_UNITS.map((option) => <option key={option} value={option}>{option === "m" ? "M" : "ft"}</option>)}
+            </select>
+          </label>
+          <small>Used for dimensions throughout this project.</small>
         </section>
+
+        <section className="panel settings-control-card">
+          <div>
+            <h2>Carpet area</h2>
+            <p className="settings-value">
+              {Number.isFinite(carpetArea) ? `${squareMetresToUnit(carpetArea, unit).toLocaleString(undefined, { maximumFractionDigits: 1 })} ${areaUnitFor(unit)}²` : "Set carpet area"}
+            </p>
+          </div>
+          <button className="settings-action" type="button" onClick={() => setDialog("carpet")}>
+            <SlidersHorizontal size={14} aria-hidden="true" />
+            <span>Configure</span>
+          </button>
+        </section>
+
+        <section className="panel settings-control-card">
+          <ModelDeviceSettings />
+        </section>
+
+        <section className="panel settings-control-card">
+          <div>
+            <h2>Materials</h2>
+            <p className="muted">Set wall material and thickness values.</p>
+          </div>
+          <button className="settings-action" type="button" onClick={() => setDialog("materials")}>
+            <Layers3 size={14} aria-hidden="true" />
+            <span>Edit</span>
+          </button>
+        </section>
+
+        {(workspace === "wifi" || (workspace === "cellular" && cellular)) && (
+          <section className="panel settings-control-card">
+            <div>
+              <div className="settings-kpi-heading">
+                <h2>KPI display</h2>
+                <button
+                  type="button"
+                  className="settings-icon-trigger"
+                  aria-label="KPI legend settings"
+                  title="KPI legend settings"
+                  onClick={() => setDialog("legend")}
+                >
+                  <Settings2 size={15} aria-hidden="true" />
+                </button>
+              </div>
+              <p className="muted">Choose how the map displays values.</p>
+            </div>
+            <div className="settings-toggle" role="group" aria-label="KPI display">
+              {KPI_STYLES.map((style) => (
+                <button
+                  key={style.id}
+                  type="button"
+                  className={currentStyle === style.id ? "active" : ""}
+                  aria-pressed={currentStyle === style.id}
+                  onClick={() => styleChange(style.id)}
+                >
+                  {style.label}
+                </button>
+              ))}
+            </div>
+          </section>
+        )}
+
+        <section className="panel settings-control-card settings-display-card">
+          <h2>Plan display</h2>
+          <PropertyOptions
+            variant="display"
+            unit={unit}
+            isStatic={isStatic}
+            onStaticChange={onStaticChange}
+            showRoomNames={showRoomNames}
+            onShowRoomNamesChange={onShowRoomNamesChange}
+            showFurnitureNames={showFurnitureNames}
+            onShowFurnitureNamesChange={onShowFurnitureNamesChange}
+            showWifiNames={showWifiNames}
+            onShowWifiNamesChange={onShowWifiNamesChange}
+            workspace={workspace}
+          />
+        </section>
+      </div>
+
+      {dialog === "carpet" && (
+        <SettingsDialog title="Carpet area" onClose={() => setDialog("")}>
+          <p className="muted">Enter the carpet dimensions, fit to the external boundary, or rotate the building.</p>
+          <PropertyOptions
+            variant="carpet"
+            unit={unit}
+            carpetArea={carpetArea}
+            isCustom={isCustomCarpetArea}
+            fit={carpetFit}
+            boundaryAreaM2={boundaryAreaM2}
+            lengthM={carpetLengthM}
+            widthM={carpetWidthM}
+            onChange={onCarpetAreaChange}
+            onReset={onCarpetAreaReset}
+            onSize={onCarpetSize}
+            onFitBoundary={onCarpetFitBoundary}
+            onRotateBuilding={rotateWholeBuilding}
+          />
+          <div className="dialog-actions"><button type="button" onClick={() => setDialog("")}>Done</button></div>
+        </SettingsDialog>
+      )}
+
+      {dialog === "materials" && (
+        <SettingsDialog title="Materials" wide onClose={() => setDialog("")}>
+          <MaterialsEditor plan={plan} mutate={mutate} workspace={workspace} />
+          <div className="dialog-actions"><button type="button" onClick={() => setDialog("")}>Done</button></div>
+        </SettingsDialog>
+      )}
+
+      {dialog === "legend" && (
+        <SettingsDialog title="KPI legend settings" onClose={() => setDialog("")}>
+          <Field
+            label="KPI"
+            value={metric}
+            options={kpiOptions.map((option) => option.key)}
+            onChange={setMetric}
+          />
+          <h3 className="settings-dialog-subheading">Threshold bands</h3>
+          <LegendThresholdSettings
+            workspace={workspace}
+            plan={plan}
+            mutate={mutate}
+            metric={metric}
+            metricRanges={metricRanges}
+          />
+          <div className="dialog-actions"><button type="button" onClick={() => setDialog("")}>Done</button></div>
+        </SettingsDialog>
       )}
     </div>
   );

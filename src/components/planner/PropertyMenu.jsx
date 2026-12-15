@@ -24,6 +24,7 @@ export default function PropertyMenu({ active, onOpen }) {
 }
 
 export function PropertyOptions({
+  variant = "all",
   unit = "m",
   onUnitChange,
   carpetArea,
@@ -48,7 +49,7 @@ export function PropertyOptions({
   onRotateBuilding,
 }) {
   return (
-    <>
+    <div className={`property-options ${variant === "carpet" ? "carpet-only" : variant === "display" ? "display-only" : ""}`}>
       <label className="field">
         <span>Building measurement units</span>
         <select value={unit} onChange={(event) => onUnitChange(event.target.value)}>
@@ -178,6 +179,6 @@ export function PropertyOptions({
         />
         Hide {workspace === "cellular" ? "antenna" : "Wi-Fi AP"} names
       </label>
-    </>
+    </div>
   );
 }

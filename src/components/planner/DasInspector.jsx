@@ -130,7 +130,7 @@ export function DasPartInspector({ plan, part, mutate, cellular, onConnectPort, 
               value={part.powerDbm?.[x.id] ?? DEFAULT_SOURCE_POWER_DBM}
               onChange={(v) => patch({ powerDbm: { ...(part.powerDbm || {}), [x.id]: Number(v) } })}
             />
-          )) : <p className="hint">Add a band in Network &amp; RF to set this source's output power.</p>}
+          )) : <p className="hint">Add a band in the BTS radio-unit settings to set this source's output power.</p>}
         />
       )}
       {part.dasType === "splitter" && (

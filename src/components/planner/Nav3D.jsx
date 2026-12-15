@@ -101,15 +101,16 @@ export function CameraRig({ apiRef, compassRef, box, fitKey, zoom = 1, onZoom })
   const fitPose = () => {
     if (!box) return null;
     const w = Math.max(1, box.maxX - box.minX),
-      d = Math.max(1, box.maxZ - box.minZ);
+      d = Math.max(1, box.maxZ - box.minZ),
+      h = Math.max(0, (box.maxY ?? 0) - (box.minY ?? 0));
     const vfov = THREE.MathUtils.degToRad(camera.fov || 45);
     const hfov = 2 * Math.atan(Math.tan(vfov / 2) * (size.width / Math.max(1, size.height)));
     const radius =
       (1.15 *
-      Math.max(w / 2 / Math.tan(hfov / 2), d / 2 / Math.tan(vfov / 2)) +
+      Math.max(w / 2 / Math.tan(hfov / 2), d / 2 / Math.tan(vfov / 2), h / 2 / Math.tan(vfov / 2)) +
       3) / Math.max(0.25, zoom);
     return {
-      target: new THREE.Vector3((box.minX + box.maxX) / 2, 0, (box.minZ + box.maxZ) / 2),
+      target: new THREE.Vector3((box.minX + box.maxX) / 2, h ? ((box.minY ?? 0) + (box.maxY ?? 0)) / 2 : 0, (box.minZ + box.maxZ) / 2),
       radius,
       theta: 0,
       phi: DEFAULT_PHI,

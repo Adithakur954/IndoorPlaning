@@ -1114,8 +1114,21 @@ function Scene({
           }
         : { minX: b.minX, maxX: b.maxX, minZ: b.minZ, maxZ: b.maxZ };
     }
+    if (box) {
+      const floors = stackMode === "floor"
+        ? floorStack(plan).filter((f) => f.id === floorId)
+        : floorStack(plan);
+      const offsets = floors.map((f) => ({
+        floor: f,
+        y: stackMode === "floor" ? 0 : floorDrawOffset(plan, f.id, floorId, stackMode),
+      }));
+      if (offsets.length) {
+        box.minY = Math.min(...offsets.map(({ y }) => y));
+        box.maxY = Math.max(...offsets.map(({ floor, y }) => y + floor.clearHeightM));
+      }
+    }
     return box;
-  }, [heatAreas]);
+  }, [heatAreas, plan, floorId, stackMode]);
   return (
     <>
       <ambientLight intensity={1.5} />
@@ -1468,7 +1481,7 @@ function Scene({
         apiRef={navApi}
         compassRef={compassRef}
         box={fitBox}
-        fitKey={`${floorId}|${fitBox ? 1 : 0}`}
+        fitKey={`${floorId}|${stackMode}|${fitBox ? 1 : 0}`}
         zoom={zoom}
         onZoom={onZoom}
       />
@@ -1510,10 +1523,7 @@ export default function Plan3D(props) {
   // "high" on a GPU; "low" when WebGL falls back to software (CPU) rendering
   const [quality, setQuality] = useState("high");
   const [maxAnisotropy, setMaxAnisotropy] = useState(1);
-  const [labelMode, setLabelMode] = useState("type");
-  const [labelScale, setLabelScale] = useState(1);
-  // one floor, the whole building, or the building with floors pulled apart
-  const [stackMode, setStackMode] = useState("floor");
+  const { labelMode = "type", labelScale = 1, stackMode = "floor" } = props;
   const floorCount = props.plan?.floors?.length || 0;
   const onKeyDown = useMemo(() => navKeyHandler(navApi), []);
   return (
@@ -1561,31 +1571,6 @@ export default function Plan3D(props) {
           />
         </Canvas>
         <NavControls apiRef={navApi} compassRef={compassRef} />
-        <div className="plan3d-labels" role="group" aria-label="3D equipment labels">
-          <label>Labels <select aria-label="Equipment label mode" value={labelMode} onChange={(e) => setLabelMode(e.target.value)}>
-            <option value="off">Off</option><option value="id">Equipment ID</option><option value="type">ID + type / rating</option><option value="model">ID + model</option>
-          </select></label>
-          <label>Size <input aria-label="Equipment label size" type="range" min="0.7" max="1.5" step="0.1" value={labelScale} onChange={(e) => setLabelScale(Number(e.target.value))} /></label>
-        </div>
-        {floorCount > 1 && (
-          <div className="plan3d-stack" role="group" aria-label="Floors shown">
-            {[
-              ["floor", "This floor"],
-              ["building", "Building"],
-              ["exploded", "Exploded"],
-            ].map(([id, label]) => (
-              <button
-                key={id}
-                type="button"
-                className={stackMode === id ? "active" : ""}
-                aria-pressed={stackMode === id}
-                onClick={() => setStackMode(id)}
-              >
-                {label}
-              </button>
-            ))}
-          </div>
-        )}
         {quality === "low" && (
           <div
             className="plan3d-badge"

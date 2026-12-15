@@ -146,7 +146,7 @@ export function cellularExportReadiness(plan, rawSelection, settings = reportSet
       const ok = Boolean(settings.currency.trim() && settings.rates.trim());
       add(document, ok ? "ready" : "unavailable", ok ? [] : ["Add a currency and rate card."]);
     } else if (document === "link") {
-      add(document, linkCarriers.length ? "ready" : "unavailable", linkCarriers.length ? [] : ["Add a carrier in Network & RF."]);
+      add(document, linkCarriers.length ? "ready" : "unavailable", linkCarriers.length ? [] : ["Add a radio unit and band in the BTS settings."]);
     } else {
       if (unsupportedMetrics.length) {
         add(document, "unsupported", unsupportedMetrics.map((m) => `${m} is not computed by the cellular worker.`));

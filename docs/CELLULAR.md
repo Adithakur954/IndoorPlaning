@@ -49,18 +49,15 @@ Cellular operations do not modify the Wi-Fi AP layout or its saved prediction/op
    with a cellular-only license the app opens there directly) and create or open a Cellular project.
    Each project is Wi-Fi or Cellular, never both.
    In the editor, press **Prediction**.
-2. **Network & RF → Bands**: click the bands the building needs (700, 900, 1800, 2100, 2300,
-   2500, 3500 MHz), like Wi-Fi's 2.4 / 5 / 6 GHz. Each band can be 4G (LTE) or 5G (NR); the
-   3GPP band (e.g. n78 for 5G 3500) is filled in. Set the operator (only shown when typed),
-   bandwidth and frequency of the selected band.
-3. **Network & RF → Antenna**: **Ceiling (omni)** or **Wall (panel)** for new antennas, with
-   their port power and height. The two antennas are built in from the supplied datasheets
-   (`src/infra/cellular/builtInAntennas.js`): one pattern each, with a row per band; the
-   prediction uses the row of the band's frequency.
-4. **Advanced** (collapsed): sectors (each is its own cell on every band it sends), the antenna
-   datasheets, another vendor's catalogue (JSON, format below), measured pattern files (`.msi`,
-   win within ±15 % of their frequency) and the prediction settings.
-5. Editor → **Prediction** → **DAS network**: place a **Source** (BTS / repeater, output power per
+2. In the Editor, place a **Source** (BTS / repeater) and open its **Settings**. Add radio units
+   with the operator, technology, band, frequency and bandwidth. A matching carrier is created
+   and linked automatically for prediction.
+3. In the Editor's **Prediction** panel, choose the ceiling or wall antenna model for new antennas,
+   plus their port power and height. The supplied antenna models are documented in
+   `src/infra/cellular/builtInAntennas.js`; prediction uses the model row matching each band's frequency.
+4. **Advanced** settings include sectors (each is its own cell on every band it sends), antenna
+   datasheets, other vendor catalogues (JSON, format below), measured pattern files (`.msi`,
+   within Â±15 % of their frequency) and prediction settings.5. Editor → **Prediction** → **DAS network**: place a **Source** (BTS / repeater, output power per
    band) at the shaft, **Splitters** (2/3/4-way), **Couplers** (5/7/10/15 dB; first cable = through,
    second = tap) and **Risers** (where a cable changes floor). With **Cable**, click a part, then
    the part or antenna it feeds (also on another floor). Cable length = run on the plan + floor

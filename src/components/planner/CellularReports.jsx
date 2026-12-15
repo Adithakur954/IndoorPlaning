@@ -357,7 +357,7 @@ export default function CellularReports({ plan, onClose, captureProject, onSaveS
                   <input type="checkbox" checked={carrierIds.includes(carrier.id)} onChange={() => toggle(setCarrierIds, carrier.id)} />
                   <span>{carrierHeading(carrier)}<small>{state}</small></span>
                 </label>)}
-                {!available.length && <p>Add a cellular carrier in Network &amp; RF.</p>}
+                {!available.length && <p>Add a radio unit and band in the BTS settings.</p>}
               </section>}
               {(activeReport === "boq" || activeReport === "costing") && <section className="report-carriers report-boq-options">
                 <h4>Workbook options</h4>

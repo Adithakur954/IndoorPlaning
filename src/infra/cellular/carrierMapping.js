@@ -151,11 +151,11 @@ export function assignmentIssues(plan, unit, assignment, { carriers, sectors, po
   const add = (level, field, message) => out.push({ level, field, text: message });
   const u = normalizeRadioUnit(unit);
   const carrier = assignmentCarrier(plan, u, assignment, carriers);
-  if (assignment.carrierId && !carrier) add("error", "carrierId", "its carrier no longer exists in Network & RF");
+  if (assignment.carrierId && !carrier) add("error", "carrierId", "its carrier no longer exists in this project");
   if (!assignment.carrierId) {
     if (!carrier.dlFreqMHz) add("error", "carrierId", "a documented-only carrier needs the radio unit's downlink frequency");
     if (PREDICTION_TECHNOLOGIES.includes(u.technology))
-      add("warning", "carrierId", `not linked to a Network & RF carrier: documented and calculated for passive losses, never predicted`);
+      add("warning", "carrierId", `not linked to a project carrier: documented and calculated for passive losses, never predicted`);
   }
   if (carrier && !carrier.local) {
     const c = carriers.find((x) => x.id === assignment.carrierId);
@@ -183,7 +183,7 @@ export function assignmentIssues(plan, unit, assignment, { carriers, sectors, po
   if (sector && Array.isArray(sectors) && !sectors.some((s) => s.id === sector))
     add("error", "sectorId", "its sector no longer exists");
   if (sector && carrier?.sectorIds && !carrier.sectorIds.includes(sector))
-    add("error", "sectorId", "that sector does not send this carrier (Network & RF)");
+    add("error", "sectorId", "that sector does not send this carrier");
   if (carrier?.technology && !PREDICTION_TECHNOLOGIES.includes(carrier.technology) && BANDS[carrier.technology] === undefined && assignment.carrierId)
     add("warning", "carrierId", `${carrier.technology} is calculated for passive losses only: prediction supports LTE and NR`);
   if (assignmentsOf(u).some((a) => a.id !== assignment.id && a.carrierId && a.carrierId === assignment.carrierId && (a.branch || "") === (assignment.branch || "")))

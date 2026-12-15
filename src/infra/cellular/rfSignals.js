@@ -449,7 +449,7 @@ export function portAwareBudget(plan, carrier) {
 export function portAwareRunProblems(plan, carrierId) {
   const c = cellularOf(plan);
   const carrier = c.carriers.find((x) => x.id === carrierId);
-  if (!carrier) return ["Add a band in Network & RF (e.g. 3500 MHz) and choose it."];
+  if (!carrier) return ["Add a radio unit and band in the BTS settings (e.g. 3500 MHz)."];
   const out = [];
   const feeds = carrierFeeds(plan, carrierId);
   out.push(...feeds.problems.map((p) => `RF calculation: ${p}`));

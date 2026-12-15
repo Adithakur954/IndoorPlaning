@@ -1,4 +1,4 @@
-// Which Network & RF carriers one radio unit transmits, on which of its RF
+// Which project carriers one radio unit transmits, on which of its RF
 // ports, and how its output power is allocated to them. The calculation is in
 // infra/cellular/carrierMapping.js; nothing here picks a carrier or a power for
 // the user: a suggestion is shown only when exactly one carrier matches.
@@ -81,7 +81,7 @@ export default function RadioUnitCarriers({ plan, part, unit, carriers, sectors,
         <p className="m-0 text-ui-sm leading-relaxed text-muted">
           {linkableUnit(unit)
             ? "No carrier assigned. Cabled ports of this radio unit send nothing until a carrier is assigned."
-            : "Set the operator, technology and band above: the carrier is then made and linked by itself (no need to add it in Network & RF)."}
+            : "Set the operator, technology and band above: the matching carrier is created and linked automatically."}
         </p>
       )}
       <ul className="m-0 grid list-none gap-1 p-0" aria-label={`Carriers of ${unit.name || "radio unit"}`}>

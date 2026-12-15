@@ -164,6 +164,12 @@ export default function DesignPanel({
   startCableAt,
   locateEquipment,
   onCatalogueDialogChange,
+  labelMode,
+  setLabelMode,
+  labelScale,
+  setLabelScale,
+  stackMode,
+  setStackMode,
 }) {
   const unit = useMeasurementUnit();
   const wifiHoverMetric = workspace === "wifi" && ["rssi", "snr"].includes(metric)
@@ -462,6 +468,12 @@ export default function DesignPanel({
                 risers: plan.cabling?.risers || [],
                 wifiCablingVisible,
                 wifiCablingMessage,
+                labelMode,
+                setLabelMode,
+                labelScale,
+                setLabelScale,
+                stackMode,
+                setStackMode,
                 selected,
                 onSelect: setSelected,
                 onPlace: place,

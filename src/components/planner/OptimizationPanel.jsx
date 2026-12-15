@@ -58,7 +58,6 @@ export default function OptimizationPanel({
   plan,
   optimization: o,
   setSelectedFloor,
-  setTab,
 }) {
   const { settings, patch, profile, radio, run, busy, opt } = o;
   const warnings = profileWarnings(profile, settings.band);
@@ -115,11 +114,7 @@ export default function OptimizationPanel({
               "Your plan has no APs yet, so each band shows where to place new ones and the coverage they give."}
           </small>
         </div>
-        <div className="button-row">
-          <button type="button" onClick={() => setTab("network")}>
-            Edit Wi-Fi AP properties in Network &amp; RF
-          </button>
-        </div>
+        <small className="hint">Edit the shared Wi-Fi AP profile from the Network ribbon tab. Select an AP in the Editor to change its individual properties.</small>
       </section>
 
       <section className="opt-section">

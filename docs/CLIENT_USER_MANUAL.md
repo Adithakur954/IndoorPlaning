@@ -64,8 +64,9 @@ To reopen a project later, click its card under **Your projects**.
 
 | Area | What it holds |
 | --- | --- |
-| Left sidebar | **← Projects**, the project name, the modules (Editor, Network & RF, Imports & logs, Geo alignment, Cabling) and the **FLOORS** list |
-| Top toolbar | Drawing tools, **More tools**, **Property**, **Prediction**, heatmap **Opacity**, **Show**, **Legend**, three download buttons and the save status |
+| Ribbon tabs | **Home**, **Draw**, **Network**, **Prediction**, **View**, **Export**, **Settings**, plus project pages such as **Editor**, **Imports & logs**, **Geo alignment** and **Cabling** |
+| Floor bar | The **FLOORS** list and the active floor |
+| Ribbon toolbar | Tools and controls for the selected ribbon tab |
 | Right panel | Properties of the selected floor, room or AP, or the open tool panel |
 | Bottom bar | Room count, floor area, number of sources, **Undo** / **Redo**, **2D** / **3D**, **Static**, **Show measurements** and zoom |
 
@@ -186,11 +187,9 @@ Click **3D** in the bottom bar to check walls, doors and windows in 3D. Click **
 
 ### 5.1 Choose the AP model
 
-Set the AP model once in **Network & RF**. Every new AP you place uses it.
+Set the AP model once from the **Network** ribbon tab. Every new AP you place uses it.
 
-![Wi-Fi AP properties in Network & RF, with the list of placed APs below.](manual-images/network_ap.png)
-
-1. Click **Network & RF** in the sidebar.
+1. Click **Network** in the editor ribbon, then choose **AP profile**.
 2. Pick a **Model**, or choose **+ Add new model…** to enter your own from its datasheet (.json or .csv).
 3. Choose the band: **2.4 GHz**, **5 GHz** or **+ 6**.
 4. Check **Transmit power (dBm)**, **Antenna gain (dBi)**, **Channel** and **Width (MHz)**. The line below shows the resulting EIRP and the model's maximum power.
@@ -198,7 +197,7 @@ Set the AP model once in **Network & RF**. Every new AP you place uses it.
 6. Set **New Wi-Fi AP height (m)**, the mounting height given to new APs.
 7. Click **Use on existing APs** to apply these values to APs already on the plan, or **Duplicate profile** to keep a variant.
 
-**Network sources** lists every AP on the floor. Click one to open its properties. **Export scene (.zip)** exports the 3D model for an external ray-tracing tool.
+Select an AP in the Editor to open its individual properties. To export the 3D model, open **Export** in the ribbon, choose **3D scene**, then export a ZIP or GLB.
 
 ### 5.2 Place APs
 

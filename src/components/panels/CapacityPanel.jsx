@@ -314,7 +314,7 @@ export default function CapacityPanel({ plan, mutate, rtMaps = null }) {
 
         {out.clients.length === 0 && <p className="hint">Nobody to place yet: add access points and people.</p>}
         <small className="hint">
-          Signal: {out.source}. {out.source !== "ray-traced" ? "Run the ray-traced prediction on the Network & RF tab for a better result." : ""}
+          Signal: {out.source}. {out.source !== "ray-traced" ? "Run a ray-traced prediction from the Editor's Prediction panel for a more detailed signal estimate." : ""}
         </small>
       </section>
     </div>

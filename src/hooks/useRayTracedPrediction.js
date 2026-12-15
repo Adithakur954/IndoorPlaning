@@ -69,7 +69,7 @@ export function useModelVersion(...triggers) {
 }
 
 // Settings, run state and the run action for the Sionna RT prediction. It is
-// shared by the editor's right sidebar and the Network & RF page. The project
+// shared by the editor's right sidebar. The project
 // keeps only the latest run (plan.savedResults.prediction); it is loaded again
 // whenever the project is opened.
 export function useRayTracedPrediction({

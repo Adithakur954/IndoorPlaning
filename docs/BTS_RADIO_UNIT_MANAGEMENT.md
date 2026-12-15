@@ -85,7 +85,7 @@ project opens.
 **technology** (LTE / NR) and a known **band**:
 
 - **Carrier.**
-  - It finds the Network & RF carrier with the same operator, technology and band.
+  - It finds an existing project carrier with the same operator, technology and band.
   - If there are several, the unit's frequency chooses between them; if it can't,
     the user chooses.
   - If there is none, it creates one. The frequency and bandwidth come from the
@@ -102,12 +102,11 @@ project opens.
 - an assignment linked to a carrier the user picked;
 - "Documented only" chosen in the drop-down (`documentedOnly: true`);
 - a typed power, percentage or policy;
-- a carrier the user created in Network & RF.
+- an existing carrier the user selected.
 
 **Band changes.** If a unit's band changes, it moves to the matching carrier. A
-carrier created from radio units is removed once no unit uses it. Editing a
-carrier's frequency or bandwidth in Network & RF keeps the link, because matching
-uses operator, technology and band.
+carrier created from radio units is removed once no unit uses it. The radio
+unit's operator, technology and band keep the automatic link matched.
 
 **The BTS-wide power field.** "Output power (carrier), dBm" only drives BTS
 outputs that aren't a radio unit's, as in older designs. It is hidden for a BTS

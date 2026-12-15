@@ -67,11 +67,20 @@ export function toFloor(plan, q) {
  */
 export function floorDrawOffset(plan, floorId, baseFloorId, mode = "building", gapM = 4) {
   const stack = floorStack(plan);
-  const f = stack.find((x) => x.id === floorId),
-    base = stack.find((x) => x.id === baseFloorId);
-  if (!f || !base) return 0;
-  const real = f.elevation - base.elevation;
-  return mode === "exploded" ? real + (f.index - base.index) * gapM : real;
+  const index = stack.findIndex((x) => x.id === floorId);
+  const baseIndex = stack.findIndex((x) => x.id === baseFloorId);
+  if (index < 0 || baseIndex < 0) return 0;
+  // Older projects can have several floors with the same saved elevation.
+  // Keep them from rendering in the same plane: infer a normal storey height
+  // for coincident levels, while preserving explicitly spaced floors.
+  const levels = [stack[0].elevation];
+  for (let i = 1; i < stack.length; i += 1) {
+    const actualGap = stack[i].elevation - stack[i - 1].elevation;
+    const inferredGap = Math.max(3.2, stack[i - 1].clearHeightM + 0.2);
+    levels.push(levels[i - 1] + (actualGap > 1e-3 ? actualGap : inferredGap));
+  }
+  const real = levels[index] - levels[baseIndex];
+  return mode === "exploded" ? real + (index - baseIndex) * gapM : real;
 }
 
 /** Problems with the floor stack: shared levels, rooms taller than the floor gap. */

@@ -233,7 +233,7 @@ export function newSector(existing) {
 }
 
 // Fields a new cellular antenna starts with (it is a plan source of kind "cellular").
-// The model a new antenna gets: the one chosen in Network & RF, else the first omni.
+// The model a new antenna gets: the selected default, else the first omni.
 export function defaultAntennaModel(plan) {
   const models = antennaModels(plan);
   return (
@@ -265,7 +265,7 @@ export function newAntennaFields(plan) {
 export function predictionProblems(plan, carrierId) {
   const c = cellularOf(plan);
   const carrier = c.carriers.find((x) => x.id === carrierId);
-  if (!carrier) return ["Add a band in Network & RF (e.g. 3500 MHz) and choose it."];
+  if (!carrier) return ["Add a radio unit and band in the BTS settings (e.g. 3500 MHz)."];
   const out = carrierProblems(carrier).map((m) => `Band: ${m}.`);
   const antennas = cellularAntennas(plan).filter((a) => plan.floors.some((f) => f.id === a.floorId));
   if (!antennas.length) out.push("Place at least one antenna on the plan.");

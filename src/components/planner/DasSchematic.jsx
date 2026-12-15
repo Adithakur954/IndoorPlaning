@@ -1180,7 +1180,7 @@ export default function DasSchematic({ plan, mutate, uid, carrier, budget, onOpe
                     settingsContent={carrier ? <Field label={`Output power (${carrier.name || carrier.band}), dBm`}
                       type="number" value={part.powerDbm?.[carrier.id] ?? part.defaultPowerDbm ?? 43}
                       onChange={(v) => updatePart(part.id, { powerDbm: { ...(part.powerDbm || {}), [carrier.id]: Number(v) } })} />
-                      : <p className="m-0 text-ui-sm text-muted">Add a band in Network &amp; RF to set this source's output power.</p>}
+                      : <p className="m-0 text-ui-sm text-muted">Add a band in the BTS radio-unit settings to set this source's output power.</p>}
                   />
                 )}
                 <label>

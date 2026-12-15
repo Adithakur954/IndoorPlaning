@@ -4,7 +4,7 @@ import { getMetricRanges } from "../../utils/logOverlay.js";
 
 // The colour bands of a Wi-Fi KPI (RSSI or SNR): colour, name and the thresholds between them. Rows run from the
 // highest band down, as in the legend. "+" splits a band in two (the new band takes its upper part), "×" removes one;
-// the thresholds stay shared between neighbours, so there are never gaps or overlaps. Used on the Network & RF page
+// the thresholds stay shared between neighbours, so there are never gaps or overlaps. Used by the Wi-Fi profile editor.
 // and in the map legend (2D and 3D); a change re-colours the map at once, without a new prediction.
 export default function WifiThresholdBands({ ranges, metric, plan, mutate, compact = false, onDone = null }) {
   const [draft, setDraft] = useState(null);

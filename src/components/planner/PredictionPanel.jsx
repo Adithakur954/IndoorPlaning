@@ -26,8 +26,8 @@ export const bandLabel = ({ min, max }, unit = "dBm") => {
       : `${min} to ${max}${u}`;
 };
 
-// Settings, run button and results of the ray-traced prediction. Used in the
-// editor's right sidebar and on the Network & RF page.
+// Settings, run button and results of the ray-traced prediction, shown in the
+// editor's right sidebar.
 export default function PredictionPanel({
   plan,
   rt,

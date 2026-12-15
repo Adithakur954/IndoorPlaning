@@ -59,7 +59,7 @@ export function buildCellularRequest(plan, carrierId, { floorIds = predictionFlo
   const cellOf = (a) => (feeds?.antennas[a.id]?.sectorId && sectorIds.has(feeds.antennas[a.id].sectorId) ? feeds.antennas[a.id].sectorId : sectorOf(a));
   const antennas = cellularAntennas(plan).filter((a) => elevation.has(a.floorId) && sending(cellOf(a)) &&
     (!portAware || feeds.antennas[a.id] || !cabled.has(a.id)));
-  if (!antennas.length) return { problems: ["No antenna sends this band (check which sectors send it in Network & RF)."] };
+  if (!antennas.length) return { problems: ["No antenna sends this band; check the BTS radio-unit and sector assignments."] };
 
   const patterns = {};
   const notes = [];

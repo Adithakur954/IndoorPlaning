@@ -6,7 +6,7 @@ required. Results are **estimates**, not measurements and not guaranteed accurat
 
 ```text
 Browser (React)                    Rust service (service/)            Python worker (worker/)
-  Network & RF panel                 POST /api/scenes                   python -m sionna_worker job.json
+  Export ribbon                     POST /api/scenes                   python -m sionna_worker job.json
   src/utils/sceneExport.js  --zip--> validate + unpack, cache by hash   Sionna RT 2.x on Dr.Jit
   src/services/simulation.js <-poll- POST /api/simulations -> queue --> radio maps (GPU or CPU)
   2D/3D heatmap, floor by floor      GET  /api/simulations/{id}[/maps/{file}]
@@ -29,8 +29,7 @@ Browser (React)                    Rust service (service/)            Python wor
 ## In the editor
 
 * **Run prediction** (header) opens the right sidebar with the settings (device,
-  resolution, ray depth, samples per AP) and the run button. The same panel is on
-  Network & RF.
+  resolution, ray depth, samples per AP) and the run button.
 * **Legend** (top-right of the workspace) lists the prediction bands and the
   building-structure symbols. The bands are the measurement logs' threshold bands
   (RSSI when RSSI is the selected KPI, otherwise RSRP), so predictions and log
