@@ -220,7 +220,7 @@ export async function exportWifiPackage({ snapshot, wifiRuns = null, wifiDesigns
     model3d = { ...summary, glbBytes: bytes.length, embedded: embed };
     const footer = [name, meta.documentRef && `${meta.documentRef} Rev ${meta.revision}`, meta.confidentialityText].filter(Boolean).join(" | ");
     files.push({ path: "05_3D_Model/Building_Model.glb", bytes });
-    files.push({ path: "05_3D_Model/Interactive_3D_Viewer.html", bytes: new TextEncoder().encode(viewerHtml({ title: `${name} - 3D model`, viewerScript, glb: embed ? bytes : null, footer })) });
+    files.push({ path: "05_3D_Model/Interactive_3D_Viewer.html", bytes: new TextEncoder().encode(viewerHtml({ title: `${name} - 3D model`, viewerScript, glb: embed ? bytes : null, footer, splitView: wifiDesigns.length > 0 && heatmaps.length > 1 })) });
   }
   const stat = (s) => ({ evaluatedM2: s.areaM2.evaluated, excludedM2: s.areaM2.excluded, coveragePct: s.coveragePct, noSignalPct: s.noSignalPct, percentiles: s.percentiles, linearMeanDbm: s.linearMeanDbm });
   const statistics = data.layers.map((l) => ({ floorId: l.floor.id, floor: l.floor.name, design: l.variant || "current", frequencyMHz: l.frequencyMHz, metric: l.metric.id, label: l.metric.label, unit: l.metric.unit, threshold: l.threshold, ...stat(l.stats) }));

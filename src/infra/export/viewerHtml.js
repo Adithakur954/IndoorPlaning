@@ -14,7 +14,7 @@ export function base64Of(bytes) {
  * The viewer page. glb: Uint8Array to embed, or null for the companion-file
  * option (the page asks for Building_Model.glb).
  */
-export function viewerHtml({ title = "Building model", viewerScript, glb = null, footer = "" }) {
+export function viewerHtml({ title = "Building model", viewerScript, glb = null, footer = "", splitView = false }) {
   if (!viewerScript) throw Error("The viewer script is missing.");
   const script = viewerScript.replace(/<\/script/gi, "<\\/script");
   return `<!doctype html>
@@ -98,7 +98,7 @@ export function viewerHtml({ title = "Building model", viewerScript, glb = null,
   @media (max-width: 700px) { #app { flex-direction: column; } #panel { width: auto; height: 45%; border-left: 0; border-top: 1px solid #d5dfdb; } }
 </style>
 </head>
-<body>
+<body data-split-view="${splitView ? "true" : "false"}">
 <div id="app"><div id="viewer"><div id="status">Starting viewer…</div><footer>${escapeHtml(footer)}</footer></div><aside id="panel"></aside></div>
 <script type="application/octet-stream" id="model-data">${glb ? base64Of(glb) : ""}</script>
 <script>${script}</script>

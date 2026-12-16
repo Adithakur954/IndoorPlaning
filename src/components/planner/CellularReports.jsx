@@ -105,6 +105,7 @@ export default function CellularReports({ plan, onClose, captureProject, onSaveS
   const [engineeringData, setEngineeringData] = useState(false);
   const [viewerCompanion, setViewerCompanion] = useState(false);
   const [viewerEngineering, setViewerEngineering] = useState(true);
+  const [viewerSplitView, setViewerSplitView] = useState(false);
   const [metadata, setMetadata] = useState(() => plan.reportCentre?.metadata || {});
   const metadataIssues = metadataProblems(documentMetadata(metadata, template, plan.name));
   const metadataOk = metadataIssues.length === 0;
@@ -116,6 +117,7 @@ export default function CellularReports({ plan, onClose, captureProject, onSaveS
     if (report) requestAnimationFrame(() => settingsTriggers.current[report]?.focus());
   };
   const available = useMemo(() => reportCarrierOptions(plan), [plan]);
+  const canSplitViewer = (carrierIds.length || available.length) > 1;
   const selectedCarriers = available.filter((option) => carrierIds.includes(option.carrier.id));
   const readyCarriers = selectedCarriers.filter((option) => option.ready);
   const hasSurvey = Boolean(template.address.trim() && (template.observations.trim() || template.photos.length));
@@ -172,7 +174,7 @@ export default function CellularReports({ plan, onClose, captureProject, onSaveS
       const snapshot = await captureProject();
       const { exportCellularReports } = await import("../../infra/cellular/reportExport.js");
       const { blob, name } = await exportCellularReports({
-        snapshot, settings: template, selection: { reports: selected, carrierIds, floorIds, metrics, bundle, allowPartial: !fullyReady && allowPartial, metadata, profile, engineeringData, viewerCompanion, viewerEngineering, boqOptions: template.boqOptions }, progress: setStatus,
+        snapshot, settings: template, selection: { reports: selected, carrierIds, floorIds, metrics, bundle, allowPartial: !fullyReady && allowPartial, metadata, profile, engineeringData, viewerCompanion, viewerEngineering, viewerSplitView, boqOptions: template.boqOptions }, progress: setStatus,
       });
       downloadBlob(blob, name);
       onClose();
@@ -381,6 +383,9 @@ export default function CellularReports({ plan, onClose, captureProject, onSaveS
                   <span>Keep the 3D model as a companion file</span></label>
                 <label className="report-choice"><input type="checkbox" checked={viewerEngineering} onChange={(e) => setViewerEngineering(e.target.checked)} />
                   <span>Include equipment models and carrier power</span></label>
+                <label className="report-choice"><input type="checkbox" checked={viewerSplitView} disabled={!canSplitViewer} onChange={(e) => setViewerSplitView(e.target.checked)} />
+                  <span>Open the HTML viewer in split view to compare carriers</span></label>
+                {!canSplitViewer && <small className="report-suboption-hint">Select at least two carriers to compare them side by side.</small>}
               </section>}
             </div>
             <footer><button type="button" onClick={closeSettings}>Cancel</button><button type="button" className="report-download" onClick={closeSettings}>Apply</button></footer>

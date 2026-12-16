@@ -215,7 +215,7 @@ async function customerModelFiles(data, selection) {
   const footer = [data.name, data.meta?.documentRef && `${data.meta.documentRef} Rev ${data.meta.revision}`, data.meta?.confidentialityText].filter(Boolean).join(" | ");
   return [
     { suffix: "Building_Model.glb", fixedName: "Building_Model.glb", bytes, type: "model/gltf-binary", folder: "05_3D_Model" },
-    { suffix: "Interactive_3D_Viewer.html", fixedName: "Interactive_3D_Viewer.html", bytes: new TextEncoder().encode(viewerHtml({ title: `${data.name} - 3D model`, viewerScript, glb: embed ? bytes : null, footer })),
+    { suffix: "Interactive_3D_Viewer.html", fixedName: "Interactive_3D_Viewer.html", bytes: new TextEncoder().encode(viewerHtml({ title: `${data.name} - 3D model`, viewerScript, glb: embed ? bytes : null, footer, splitView: selection.viewerSplitView })),
       type: "text/html", folder: "05_3D_Model" },
   ];
 }

@@ -1043,7 +1043,8 @@ export function startViewer(container = document.getElementById("viewer")) {
       // a Wi-Fi model has few cables: their lengths are shown from the start
       state.labelCables = root.userData.network === "wifi";
       state.heatmap = state.heatmaps[0]?.key || null;
-      state.compareRight = null;
+      state.compare = document.body.dataset.splitView === "true" && state.heatmaps.length > 1;
+      state.compareRight = state.compare ? defaultRight() : null;
       state.areaDisplay = root.userData.areaUnit === "ft" ? "ft" : "m";
       state.thresholds = {};
       state.editing = null;
