@@ -3770,6 +3770,7 @@ export default function PlannerPage() {
           plan={plan}
           onClose={() => setCellularReportsOpen(false)}
           captureProject={captureReportProject}
+          prediction={cellular}
           onSaveSettings={(settings, metadata) => mutate((p) => ({ ...p, cellularReport: settings,
             ...(metadata ? { reportCentre: { ...(p.reportCentre || {}), metadata } } : {}) }))}
         />

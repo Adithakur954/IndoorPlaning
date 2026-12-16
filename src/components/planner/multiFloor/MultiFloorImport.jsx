@@ -60,6 +60,8 @@ export class ImportStageBoundary extends React.Component {
   }
 }
 
+const ADVANCED_RECON_KEY = "floorplan.advancedReconstruction";
+
 export default function MultiFloorImport({ open = true, plan, workspace = "wifi", onApply, onClose, initialFiles = null }) {
   const [stage, setStage] = useState("files");
   const stepRoot=useRef(null);
@@ -74,6 +76,17 @@ export default function MultiFloorImport({ open = true, plan, workspace = "wifi"
   const [alignmentOpen,setAlignmentOpen]=useState(false);
   const selectionVersion=useRef("");
   const [dragOver, setDragOver] = useState(false);
+  // "Advanced reconstruction (beta)": opt-in, off by default; the current reconstruction stays the default.
+  // Remembered on this computer. Read through a ref so a drawing starting later uses the latest choice.
+  const [advancedRecon, setAdvancedRecon] = useState(() => {
+    try { return localStorage.getItem(ADVANCED_RECON_KEY) === "1"; } catch { return false; }
+  });
+  const advancedReconRef = useRef(advancedRecon);
+  advancedReconRef.current = advancedRecon;
+  const toggleAdvancedRecon = (on) => {
+    setAdvancedRecon(on);
+    try { localStorage.setItem(ADVANCED_RECON_KEY, on ? "1" : "0"); } catch { /* private mode: not remembered */ }
+  };
   const batchId = useMemo(() => `b${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`, []);
   const rowsRef = useRef(rows);
   rowsRef.current = rows;
@@ -256,7 +269,7 @@ export default function MultiFloorImport({ open = true, plan, workspace = "wifi"
       } else {
         const id = await ensureUpload(r, ac.signal);
         // without a scale the model still reads the drawing: it finds the scale when sizes are printed on it
-        await runReconstruction(id, { scale: submittedScale, options: { ocr: true, engine: "model", wall_style: "auto" } });
+        await runReconstruction(id, { scale: submittedScale, options: { ocr: true, engine: "model", wall_style: "auto", reconstruction: advancedReconRef.current ? "advanced" : "current" } });
         const result = await waitForReconstruction(id, { signal: ac.signal });
         stopIfCancelled();
         if(JSON.stringify(workerScale(rowsRef.current.find(x=>x.key===r.key)?.calibration))!==JSON.stringify(submittedScale)){finish({});return;}
@@ -387,6 +400,10 @@ export default function MultiFloorImport({ open = true, plan, workspace = "wifi"
       <span className="mr-auto text-ui-sm text-text-secondary" data-batch-progress>
         {rows.length ? `${progress.done} of ${progress.total} drawings read${progress.busy ? ` · ${progress.busy} working` : ""}${progress.failed ? ` · ${progress.failed} failed` : ""}` : `${selectedFiles} page(s) selected`}
       </span>
+      <label className="flex items-center gap-1 text-ui-xs text-text-secondary" title="Opt-in. Joins walls using the model's wall, door and window pixels, keeps doors and windows on slanted and curved walls, and closes corners at any angle. Applies to drawings processed after you tick it. Off = the current reconstruction.">
+        <input type="checkbox" checked={advancedRecon} onChange={(e) => toggleAdvancedRecon(e.target.checked)} data-advanced-reconstruction />
+        Advanced reconstruction (beta)
+      </label>
       <Button variant="ghost" onClick={close}>Cancel</Button>
       {at > 0 && <Button onClick={() => setStage(stages[at - 1][0])}>Back</Button>}
       {stage !== "import" ? (

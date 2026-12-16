@@ -26,6 +26,18 @@ Commands (use the worker venv python):
 
 Separate environment (Python 3.10, PyTorch CUDA 12.8): `train/.venv` (git-ignore it).
 
+Run 7 can be resumed in the background with `powershell -ExecutionPolicy Bypass -File train/resume_run7.ps1`.
+This uses the existing checkpoint, batch 4, four data workers, four CPU math threads, and below-normal process
+priority. It refuses a duplicate run and writes its process ID and timestamped log paths to
+`train/runs/run7/active-run.json`. Check progress and the latest evaluated metrics with
+`train/.venv/Scripts/python.exe train/status_run7.py`; the current step in the progress log can be newer than
+the last evaluated and saved step. Validation and checkpoint saving happen every 1,000 steps.
+
+The resource control file `train/runs/run7/resource-control.json` contains `{"duty": 0.5}` by default.
+Changing this value (0.05 to 1) adjusts pauses during training and validation within five seconds without
+restarting. Duty is a share of execution time, not a hard GPU-utilization or VRAM percentage cap; measure
+average GPU use after startup to tune it. Brief utilization peaks can still reach 100%.
+
     train/.venv/Scripts/python.exe train/train_seg.py --smoke                      # ~2 min speed / sanity check
     train/.venv/Scripts/python.exe train/train_seg.py --out train/runs/run1        # full run, resumable with --resume
     train/.venv/Scripts/python.exe train/evaluate.py --ckpt train/runs/run1/best.pt --split test

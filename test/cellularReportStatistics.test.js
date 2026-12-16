@@ -13,13 +13,14 @@ import {
   cellularMetricLabel,
   cellularRoomStatistics,
 } from "../src/infra/cellular/mapStatistics.js";
-import { buildCellularReportData, cellularExportReadiness, reportScope, signalName } from "../src/infra/cellular/reportData.js";
+import { buildCellularReportData, cellularExportReadiness, exportPredictionNeeds, reportScope, signalName } from "../src/infra/cellular/reportData.js";
+import { coveredFloorIds, jobFloors, mergedRunFloors, runJobIds } from "../src/infra/cellular/runFloors.js";
 import { cellularReportManifest, reportHeatmaps } from "../src/infra/cellular/reportExport.js";
 import { createExportMapCache } from "../src/infra/export/mapCache.js";
 import { assertReportSnapshot, createReportSnapshot, validateReportSnapshot } from "../src/infra/export/reportSnapshot.js";
 import { REPORT_SNAPSHOT_SCHEMA } from "../src/infra/export/reportSnapshotSchema.js";
 import { sha256Hex } from "../src/infra/export/checksum.js";
-import { cellularStamp } from "../src/utils/savedResults.js";
+import { cellularStamp, cellularStampMatches, savedJobIds } from "../src/utils/savedResults.js";
 import { dasDesignInput } from "../src/infra/cellular/designInput.js";
 import { cellPlan, cellularWorkerMap, nrCarrier } from "./fixtures/predictionPlans.js";
 
@@ -248,6 +249,64 @@ function doneJob() {
     floors: [{ floorId: "f0", file: "maps/f0.json" }, { floorId: "f1", file: "maps/f1.json" }] } };
 }
 const settings = () => ({ company: "", designer: "", address: "", observations: "", photos: [], itemCodes: "", rates: "", currency: "", bufferPct: 0, goalPct: "" });
+
+test("3D export predicts every unrun band and only missing floors in the requested scope", () => {
+  const plan = readyPlan([{ ...nrCarrier }]);
+  const run = plan.savedResults.cellular.runs.c1;
+  run.floors = [{ floorId: "f0", jobId: run.jobId, file: "f0.json" }];
+  const needs = (selection = {}) => exportPredictionNeeds(plan, { reports: ["model3d"], ...selection });
+  assert.deepEqual(needs().map(({ carrierId, floorIds }) => ({ carrierId, floorIds })), [
+    { carrierId: "c1", floorIds: ["f1"] }, { carrierId: "n78", floorIds: ["f1", "f0"] },
+  ]);
+  assert.deepEqual(needs({ carrierIds: ["c1"], floorIds: ["f0"] }), []);
+  assert.deepEqual(needs({ carrierIds: ["c1"], floorIds: ["f1"] })[0].floorIds, ["f1"]);
+  run.stamp = "old";
+  assert.deepEqual(needs({ carrierIds: ["c1"] })[0].floorIds, ["f1", "f0"]);
+  assert.deepEqual(needs({ reports: ["boq"] }), []);
+  assert.deepEqual(needs({ reports: ["coverage"], carrierIds: [] }), []);
+  plan.sources = [];
+  assert.deepEqual(needs(), [], "incomplete designs are not submitted for prediction");
+});
+
+test("floor runs share a design stamp and retain other floors only while the design matches", () => {
+  const plan = cellPlan();
+  const input = dasDesignInput(plan, "c1", null);
+  const stamp = cellularStamp(plan, { ...input, floorIds: ["f0"] });
+  const nextStamp = cellularStamp(plan, { ...input, floorIds: ["f1"] });
+  assert.ok(cellularStampMatches(stamp, nextStamp));
+  const previous = { jobId: "old", stamp };
+  const oldFloors = jobFloors("old", { floors: [{ floorId: "f0", file: "maps/f0.json" }] });
+  const result = { floors: [{ floorId: "f1", file: "maps/f1.json" }] };
+  const floors = mergedRunFloors(previous, oldFloors, nextStamp, "new", result);
+  assert.deepEqual(floors.map((floor) => floor.jobId), ["old", "new"]);
+  assert.deepEqual(coveredFloorIds(plan, previous), ["f0"], "legacy run scope comes from its request");
+  assert.deepEqual(coveredFloorIds(plan, { jobId: "new", floors }), ["f0", "f1"]);
+  assert.deepEqual(new Set(runJobIds({ jobId: "new", floors })), new Set(["old", "new"]));
+  assert.deepEqual(new Set(savedJobIds({ runs: { c1: { jobId: "new", floors } } })), new Set(["old", "new"]));
+  const changed = cellularStamp({ ...plan, rooms: [] }, input);
+  assert.deepEqual(mergedRunFloors(previous, oldFloors, changed, "new", result), jobFloors("new", result));
+});
+
+test("3D report loads maps from separate floor jobs and honours the selected floor", async () => {
+  const plan = readyPlan();
+  plan.savedResults.cellular.runs.c1.floors = [
+    { floorId: "f0", jobId: "ground-job", file: "f0.json" },
+    { floorId: "f1", jobId: "job-c1", file: "f1.json" },
+  ];
+  const read = [];
+  const cache = () => createExportMapCache({
+    getSimulation: async () => ({ ...doneJob(), result: { ...doneJob().result, floors: [doneJob().result.floors[1]] } }),
+    getMap: async (jobId, file) => { read.push([jobId, file]); return gridMap({ floorId: file.startsWith("f0") ? "f0" : "f1" }); },
+  });
+  const selection = { reports: ["model3d"], metrics: ["rsrp"], viewerEngineering: false };
+  const data = await buildCellularReportData({ project: { name: "P", plan }, settings: settings(), selection, maps: cache() });
+  assert.equal(data.coverage[0].pages.length, 2);
+  assert.deepEqual(new Set(read.map(([id]) => id)), new Set(["ground-job", "job-c1"]));
+  read.length = 0;
+  const scoped = await buildCellularReportData({ project: { name: "P", plan }, settings: settings(), selection: { ...selection, floorIds: ["f0"] }, maps: cache() });
+  assert.deepEqual(scoped.coverage[0].pages.map((page) => page.floor.id), ["f0"]);
+  assert.deepEqual(read, [["ground-job", "f0.json"]]);
+});
 void cellularWorkerMap;
 
 test("history difference: newer minus older, area-weighted change classes, incompatible maps refused", async () => {

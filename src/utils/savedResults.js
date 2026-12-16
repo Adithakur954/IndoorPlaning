@@ -59,7 +59,8 @@ function comparableCellularInput(input) {
   const used = (items) => Object.fromEntries(Object.entries(items || {}).filter(([id]) => usedParts.has(id)));
   const { antennas: allAntennas, connector, ...groups } = input.catalogue;
   const antennas = used(allAntennas);
-  const { policy, ...rest } = input;
+  // the floors a run predicted are not a design input: which floors have a map is kept with the run (runFloors.js)
+  const { policy, floorIds, ...rest } = input; // eslint-disable-line no-unused-vars
   return {
     ...rest,
     catalogue: {
@@ -121,6 +122,7 @@ export const bandStamp = (plan, band) =>
 export const savedJobIds = (reference) => [...new Set([
   ...(typeof reference === "string" ? [reference] : [reference?.jobId]),
   ...Object.values(reference?.runs || {}).map((run) => run.jobId),
+  ...Object.values(reference?.runs || {}).flatMap((run) => (run.floors || []).map((floor) => floor.jobId)),
 ].filter(Boolean))];
 
 export function replaceSavedResult(mutate, slot, reference, previousReference) {

@@ -674,23 +674,43 @@ def _reconstruct(image_path: str | Path, out_dir: str | Path, *, scale: dict | N
     # short of another wall is carried on to it (always when the gap is under 0.6 m;
     # up to 1.7 m when drawn strokes or a marker cover the gap), and an open L corner is
     # closed. Without this, a single gap leaves a room unclosed and it is lost.
-    discs = [(m["x"], m["y"], max(m["width"], m["height"]) / 2 * 2.8) for m in layers.markers] if use_colour else []
-    moved = extend_free_ends(walls, thickness, max_extend=1.7 * working_px_per_m,
-                             evidence=layers.symbol if use_colour else thin_src, discs=discs,
-                             free_px=0.6 * working_px_per_m)
-    moved += close_corners(walls, tol=max(1.5 * thickness, 4.0), max_gap=1.0 * working_px_per_m)
-    if moved:
-        walls = snap_junctions(walls, tol=max(1.5 * thickness, 4.0))
-    # the same for slanted and curved walls and for ends that do not line up: a free end is carried along its own
-    # direction onto the wall it points at, and two ends facing each other across a door or a break are joined
     join_tol = max(1.5 * thickness, 4.0)
-    ev = sealed if sealed is not None else (layers.symbol if use_colour else thin_src)
-    moved2, bridged = vector.connect_ends(walls, tol=join_tol, max_extend=1.7 * working_px_per_m,
-                                          free_px=0.6 * working_px_per_m, max_bridge=max_gap, evidence=ev)
-    if moved2 or bridged:
+    # "advanced" (opt-in, options["reconstruction"]): joins checked against the model's wall / door / window labels,
+    # openings kept at any angle (graph.py). Needs the model labels; without them the current path runs.
+    advanced = opts.get("reconstruction") == "advanced" and check_labels is not None
+    graph_stats: dict | None = None
+    if advanced:
+        from . import graph
+
+        graph_before = graph.wall_graph(walls, join_tol)
+        graph_stats = graph.join(walls, check_labels, thickness=thickness, tol=join_tol,
+                                 max_extend=1.7 * working_px_per_m, free_px=0.6 * working_px_per_m,
+                                 max_bridge=max_gap, min_open_px=opts["door_min_m"] * working_px_per_m,
+                                 ink=layers.symbol if use_colour else thin_src, corner_px=1.0 * working_px_per_m)
         walls = snap_junctions(walls, tol=join_tol)
-    if bridged:
-        warnings.append(f"{len(bridged)} gap(s) between wall ends were closed (doors or breaks in the drawn wall)")
+        if graph_stats["bridged"] or graph_stats["corners"]:
+            warnings.append(f"advanced reconstruction: {graph_stats['bridged']} gap(s) and {graph_stats['corners']} "
+                            f"open corner(s) closed using the model's labels; {graph_stats['openings']} kept as "
+                            f"door / window / opening, {graph_stats['solidRepairs']} repaired as solid wall, "
+                            f"{graph_stats['leftOpen']} left open (no evidence)")
+        graph_stats["before"] = graph_before
+    else:
+        discs = [(m["x"], m["y"], max(m["width"], m["height"]) / 2 * 2.8) for m in layers.markers] if use_colour else []
+        moved = extend_free_ends(walls, thickness, max_extend=1.7 * working_px_per_m,
+                                 evidence=layers.symbol if use_colour else thin_src, discs=discs,
+                                 free_px=0.6 * working_px_per_m)
+        moved += close_corners(walls, tol=max(1.5 * thickness, 4.0), max_gap=1.0 * working_px_per_m)
+        if moved:
+            walls = snap_junctions(walls, tol=max(1.5 * thickness, 4.0))
+        # the same for slanted and curved walls and for ends that do not line up: a free end is carried along its own
+        # direction onto the wall it points at, and two ends facing each other across a door or a break are joined
+        ev = sealed if sealed is not None else (layers.symbol if use_colour else thin_src)
+        moved2, bridged = vector.connect_ends(walls, tol=join_tol, max_extend=1.7 * working_px_per_m,
+                                              free_px=0.6 * working_px_per_m, max_bridge=max_gap, evidence=ev)
+        if moved2 or bridged:
+            walls = snap_junctions(walls, tol=join_tol)
+        if bridged:
+            warnings.append(f"{len(bridged)} gap(s) between wall ends were closed (doors or breaks in the drawn wall)")
     if vectorise and vector.snap_to_main_angles(walls):
         vector.weld(walls, tol=join_tol)
     if vectorise:
@@ -723,6 +743,17 @@ def _reconstruct(image_path: str | Path, out_dir: str | Path, *, scale: dict | N
         warnings.append(f"{n_dup} wall(s) drawn twice side by side (a wall and a line along it) were merged into one")
     # ends that stop a pixel short of a wall leave the room open: make them meet exactly
     vector.weld(walls, tol=join_tol)
+    if advanced:
+        # merging a wall drawn twice (both lines of a double facade) can leave the walls that met the dropped line
+        # a little short of the kept one: a second joining pass reconnects them (same rules, same evidence)
+        again = graph.join(walls, check_labels, thickness=thickness, tol=join_tol,
+                           max_extend=1.7 * working_px_per_m, free_px=0.6 * working_px_per_m,
+                           max_bridge=max_gap, min_open_px=opts["door_min_m"] * working_px_per_m,
+                           ink=layers.symbol if use_colour else thin_src, corner_px=1.0 * working_px_per_m)
+        vector.weld(walls, tol=join_tol)
+        for k in ("extended", "corners", "bridged", "solidRepairs", "openings"):
+            graph_stats[k] += again[k]
+        graph_stats["reconnected"] = again["extended"] + again["corners"] + again["bridged"]
     walls = [w_ for w_ in walls if w_.length >= 1.0]
     meter.mark("merge and snap")
 
@@ -732,6 +763,12 @@ def _reconstruct(image_path: str | Path, out_dir: str | Path, *, scale: dict | N
     else:
         openings = classify_gaps(walls, prepared.ink_symbol, thickness,
                                  opts["door_min_m"] * working_px_per_m, max_gap)
+    if advanced:
+        # doors and windows on slanted and curved walls (the gap reading above covers straight walls only)
+        slanted = graph.span_openings(walls, check_labels, thickness, opts["door_min_m"] * working_px_per_m, max_gap)
+        openings += slanted
+        graph_stats["slantedOpenings"] = len(slanted)
+        graph_stats["after"] = graph.wall_graph(walls, join_tol)
     for wi, wall in enumerate(walls):
         gaps = [g for g in wall.gaps]
         cov = _coverage(mask, wall, gaps)
@@ -774,7 +811,14 @@ def _reconstruct(image_path: str | Path, out_dir: str | Path, *, scale: dict | N
         rooms = kept_rooms
         warnings.append("not read as rooms: " + ", ".join(f"{n} {k}" for k, n in dropped_rooms.items() if n)
                         + " (outside the building, narrower than 0.6 m, or a copy of another room)")
-    topo = topology_report(walls, rooms, tol=1.2 * thickness)
+    if advanced:
+        rooms, room_kinds = graph.classify_rooms(rooms, check_labels, px_per_m=working_px_per_m, building=building,
+                                                 ink=layers.symbol if use_colour else thin_src, texts=texts)
+        graph_stats["rooms"] = room_kinds
+        if room_kinds["inWall"] + room_kinds["outdoor"]:
+            warnings.append(f"not read as rooms: {room_kinds['inWall']} inside a wall, "
+                            f"{room_kinds['outdoor']} outside the building with no floor")
+    topo =topology_report(walls, rooms, tol=1.2 * thickness)
     from shapely.ops import unary_union as _wall_union
     from shapely.geometry import LineString as _WallLine
     support_union=_wall_union([_WallLine([wl.a,wl.b]).buffer(1.2*thickness) for wl in walls])
@@ -932,6 +976,8 @@ def _reconstruct(image_path: str | Path, out_dir: str | Path, *, scale: dict | N
             "areaM2": round(room.area_px / px_per_m ** 2, 2) if px_per_m else None,
             "label": room.label, "confidence": round(room.confidence, 3), "notes": room.notes,
         })
+        if room.kind:
+            room_json[-1]["kind"] = room.kind
     uncertain = sorted(
         [{"type": "wall", "id": w_["id"], "confidence": w_["confidence"]} for w_ in wall_json if w_["confidence"] < 0.7]
         + [{"type": "room", "id": r_["id"], "confidence": r_["confidence"]} for r_ in room_json if r_["confidence"] < 0.7]
@@ -969,6 +1015,9 @@ def _reconstruct(image_path: str | Path, out_dir: str | Path, *, scale: dict | N
                      "yM": round(m["y"] / px_per_m, 3) if px_per_m else None}
                     for m in (model_struct["markers"] if labels is not None else layers.markers)],
         "engine": "hybrid" if hybrid else ("model" if labels is not None else "classical"),
+        # which joining logic ran: "current" (default) or "advanced" (opt-in), and what the advanced one did
+        "reconstruction": "advanced" if advanced else "current",
+        "graph": graph_stats,
         "model": model_meta,
         "furniture": furniture_found,
         "columns": [{**c, "xM": round(c["x"] / px_per_m, 3) if px_per_m else None,

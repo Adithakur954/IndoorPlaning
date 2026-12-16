@@ -20,6 +20,7 @@ import { buildCellularBoqModel, procurementFloorBoq } from "./reportBoq.js";
 import { createExportMapCache } from "../export/mapCache.js";
 import { documentMetadata, metadataProblems, reportDocumentIds, sectionOn } from "../export/reportCentre.js";
 import { rfReadiness } from "./physicalPorts.js";
+import { coveredFloorIds, runFloorMaps } from "./runFloors.js";
 import { cellularRunProblems, portAwareBudget, usesPortAwareRf } from "./rfSignals.js";
 
 export function carrierHeading(carrier) {
@@ -53,9 +54,10 @@ export function reportCarrierOptions(plan) {
     const problems = cellularRunProblems(plan, carrier.id);
     const current = Boolean(run?.jobId && cellularStampMatches(run.stamp, cellularStamp(plan, dasDesignInput(plan, carrier.id, null))));
     const ready = Boolean(run?.jobId && !problems.length && current);
-    const state = !run?.jobId ? "missing" : !current ? "stale" : problems.length ? "unavailable" : "ready";
+    const state = problems.length ? "unavailable" : !run?.jobId ? "missing" : !current ? "stale" : "ready";
     const status = { ready: "Ready", missing: "Run prediction first", stale: "Prediction out of date", unavailable: problems[0] || "Design incomplete" }[state];
-    return { carrier, run, ready, state, status };
+    // the floors its saved prediction has a map for
+    return { carrier, run, ready, state, status, floorIds: coveredFloorIds(plan, run) };
   });
 }
 
@@ -109,6 +111,33 @@ const COVERAGE_DOCUMENTS = ["coverage", "coverageBook", "comparison", "complianc
 const allCarriersByDefault = (reports) =>
   reports.includes("design") ||
   (reports.some((key) => key === "model3d" || key === "link") && !reports.some((key) => COVERAGE_DOCUMENTS.includes(key)));
+
+/**
+ * The predictions an export still needs, run before it is built: for every band
+ * whose maps the selected documents use, the floors of the export with no
+ * current map ([{ carrierId, carrier, floorIds }]). A band with a design
+ * problem is not run (the export reports it instead).
+ */
+export function exportPredictionNeeds(plan, rawSelection) {
+  const reports = reportDocumentIds(rawSelection.reports);
+  const usesMaps = reports.some((key) => COVERAGE_DOCUMENTS.includes(key) || key === "model3d") ||
+    (reports.includes("design") && sectionOn(documentMetadata(rawSelection.metadata ?? plan.reportCentre?.metadata), "designPredictionMaps"));
+  if (!usesMaps) return [];
+  const options = reportCarrierOptions(plan);
+  const chosen = options.filter((o) => (rawSelection.carrierIds || []).includes(o.carrier.id));
+  const carriers = chosen.length ? chosen : allCarriersByDefault(reports) ? options : [];
+  const scope = reportScope(plan.floors || [], rawSelection.floorIds);
+  // floors with an area to predict (a floor whose rooms are all excluded has no map)
+  const floors = floorData(plan).filter((f) => scope.floorIds.includes(f.id) && f.areas.length && !f.areas.every((a) => a.receiverGrid === "excluded"));
+  const needs = [];
+  for (const option of carriers) {
+    if (option.state === "unavailable") continue;
+    const have = option.state === "ready" ? new Set(option.floorIds) : new Set();
+    const floorIds = floors.map((f) => f.id).filter((id) => !have.has(id));
+    if (floorIds.length) needs.push({ carrierId: option.carrier.id, carrier: option.carrier, floorIds });
+  }
+  return needs;
+}
 
 export function cellularExportReadiness(plan, rawSelection, settings = reportSettings(plan.cellularReport)) {
   const floors = plan.floors || [];
@@ -416,7 +445,8 @@ export async function buildCellularReportData({ project, settings, selection, pr
         predictionIssue({ carrierId: carrier.id, reason: `The saved prediction for ${carrierHeading(carrier)} belongs to a different carrier.`, status: "unavailable" });
         continue;
       }
-      const files = new Map(job.result.floors.map((floor) => [floor.floorId, floor.file?.split("/").pop()]));
+      // each floor's map: this run's, or an earlier run's of the same design
+      const files = new Map(runFloorMaps(run, job.result).map((f) => [f.floorId, f]));
       const floorMaps = new Map();
       let missing = null;
       for (const floor of reportFloors.filter((item) => item.areas.length)) {
@@ -426,7 +456,7 @@ export async function buildCellularReportData({ project, settings, selection, pr
           missing = `${carrierHeading(carrier)} has no saved prediction map for ${floor.name}. Run a building prediction again.`;
         } else {
           try {
-            floorMaps.set(floor.id, await cache.map(run.jobId, file));
+            floorMaps.set(floor.id, await cache.map(file.jobId, file.file));
             continue;
           } catch {
             missing = `The saved map of ${floor.name} for ${carrierHeading(carrier)} is unavailable.`;

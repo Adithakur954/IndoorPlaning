@@ -18,6 +18,7 @@ class Room:
     confidence: float
     label: str | None = None
     notes: list[str] = field(default_factory=list)
+    kind: str | None = None      # set only by the advanced path: stairs, lift, void, shaft, corridor
 
 
 def wall_lines(walls: list[Wall]) -> list[LineString]:

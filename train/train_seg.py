@@ -52,6 +52,28 @@ _LUT[10] = IGNORE
 cv2.setNumThreads(1)
 
 
+def training_duty(model):
+    """Allow a running job's duty cycle to be tuned without losing steps."""
+    path = getattr(model, "duty_file", None)
+    now = time.monotonic()
+    if path and now >= getattr(model, "duty_check_at", 0):
+        model.duty_check_at = now + 5
+        try:
+            with open(path) as handle:
+                duty = float(json.load(handle)["duty"])
+            if 0.05 <= duty <= 1:
+                model.training_duty = duty
+        except (OSError, ValueError, KeyError, TypeError):
+            pass  # a partially written control file keeps the last valid value
+    return getattr(model, "training_duty", 1.0)
+
+
+def pause_for_duty(started, duty):
+    if duty < 1:
+        torch.cuda.synchronize()
+        time.sleep(max(0, time.perf_counter() - started) * (1 / duty - 1))
+
+
 def list_split(root, split):
     ext = {os.path.splitext(f)[0]: f for f in os.listdir(os.path.join(root, split, "images"))}
     items = []
@@ -164,6 +186,7 @@ def _thin(lines):
 @torch.no_grad()
 def predict(model, img, device, n_classes=None):
     """Full-image prediction; the image is padded to a multiple of 32 and the result cropped back."""
+    started = time.perf_counter()
     h, w = img.shape[:2]
     ph, pw = (-h) % 32, (-w) % 32
     if ph or pw:
@@ -174,7 +197,9 @@ def predict(model, img, device, n_classes=None):
     n_classes = n_classes or getattr(model, "n_classes", None)
     if n_classes is not None:
         out = out[:, :n_classes]   # a centre-line channel, if there is one, is not a class
-    return out.argmax(1)[0, :h, :w].to(torch.uint8).cpu().numpy()
+    result = out.argmax(1)[0, :h, :w].to(torch.uint8).cpu().numpy()
+    pause_for_duty(started, training_duty(model))
+    return result
 
 
 def confusion(pred, mask, n=len(CLASSES)):
@@ -424,6 +449,11 @@ def main():
     ap.add_argument("--min-delta", type=float, default=1e-4)
     ap.add_argument("--lr-patience", type=int, default=2, help="halve the lr after this many flat evals")
     ap.add_argument("--resume", action="store_true")
+    ap.add_argument("--lr-restart", type=float, help="with --resume: start again at this learning rate (500-step warm-up), "
+                                                     "instead of the checkpoint's; it halves again when flat")
+    ap.add_argument("--duty", type=float, default=1.0, help="share of time the GPU trains (0.6 = pause 40 %% after each "
+                                                            "step) so the machine stays usable; 1.0 = full speed")
+    ap.add_argument("--duty-file", help="optional JSON file containing duty (0.05 to 1); reloaded during training and evaluation")
     ap.add_argument("--init", help="start from the weights of this checkpoint (fine-tuning), with a fresh optimiser")
     ap.add_argument("--smoke", action="store_true", help="short speed/sanity run, nothing kept")
     # ---- run 6
@@ -441,6 +471,10 @@ def main():
     ap.add_argument("--short", action="store_true", help="short comparison run: 12,000 steps, same budget for A/B/C")
     ap.add_argument("--dry-run", action="store_true", help="build everything, one forward pass + loss + scores, no training")
     args = ap.parse_args()
+    if not 0.05 <= args.duty <= 1:
+        ap.error("--duty must be between 0.05 and 1")
+    if args.resume and not os.path.isfile(os.path.join(args.out, "last.pt")):
+        ap.error("--resume requires an existing last.pt checkpoint")
     if args.preset in ("B", "C", "D", "E") and args.skel_weight == 0:
         args.skel_weight = 1.0
     if args.preset in ("C", "D", "E"):
@@ -488,6 +522,7 @@ def main():
 
     model = make_model(args.encoder, n_cls + (1 if args.line_head else 0) + n_extra).to(device).to(memory_format=torch.channels_last)
     model.n_classes = n_cls
+    model.training_duty, model.duty_file = args.duty, args.duty_file
     if args.init:
         model.load_state_dict(torch.load(args.init, map_location=device)["model"])
         print(f"initialised from {args.init}")
@@ -498,6 +533,10 @@ def main():
         s = torch.load(ck, map_location=device)
         model.load_state_dict(s["model"]); opt.load_state_dict(s["opt"]); state = s["state"]
         print(f"resumed at step {state['step']}")
+    restart_step = 0
+    if args.resume and args.lr_restart:
+        state["lr"], state["since_gain"], restart_step = args.lr_restart, 0, state["step"]
+        print(f"learning rate restarted at {args.lr_restart:g} from step {restart_step}")
 
     steps_left = args.max_steps - state["step"]
     loader = DataLoader(PlanData(train_items, args.crop, True, max(steps_left, 2) * args.batch, manifest), batch_size=args.batch,
@@ -541,7 +580,8 @@ def main():
         x, y = batch[0], batch[1]
         lines = batch[2].to(device, non_blocking=True) if len(batch) > 2 else None
         step = state["step"] + 1
-        warm = min(1.0, step / 500)
+        warm = min(1.0, (step - restart_step) / 500)
+        t_step = time.perf_counter()
         for g in opt.param_groups:
             g["lr"] = state["lr"] * warm
         x = x.to(device, non_blocking=True).contiguous(memory_format=torch.channels_last)
@@ -557,6 +597,7 @@ def main():
         loss.backward()
         torch.nn.utils.clip_grad_norm_(model.parameters(), 2.0)
         opt.step()
+        pause_for_duty(t_step, training_duty(model))
         state["step"] = step
         run_loss += loss.item(); n_loss += 1
         bar.update(1)

@@ -1,5 +1,7 @@
 ﻿import React, { useEffect, useMemo, useRef, useState } from "react";
-import { carrierHeading, cellularExportReadiness, reportCarrierOptions, reportSettings } from "../../infra/cellular/reportData.js";
+import { carrierHeading, cellularExportReadiness, exportPredictionNeeds, reportCarrierOptions, reportSettings } from "../../infra/cellular/reportData.js";
+import { pendingPatternChoices } from "../../infra/cellular/patternUpload.js";
+import FloorPicker from "./FloorPicker.jsx";
 import { useId } from "react";
 import { Box, Cable, Calculator, CheckSquare, CircleHelp, ClipboardList, FileText, GitCompareArrows, Layers3, Presentation, Radio, Settings2, Wifi } from "lucide-react";
 import { downloadBlob } from "../../utils/sceneExport.js";
@@ -87,7 +89,8 @@ function loadPhoto(file) {
   });
 }
 
-export default function CellularReports({ plan, onClose, captureProject, onSaveSettings }) {
+// prediction: the cellular prediction (useCellularPrediction); with it, Export first predicts the floors and bands it is missing
+export default function CellularReports({ plan, onClose, captureProject, onSaveSettings, prediction = null }) {
   const dialog = useRef(null);
   const settingsTriggers = useRef({});
   const settingsPanelRef = useRef(null);
@@ -119,7 +122,8 @@ export default function CellularReports({ plan, onClose, captureProject, onSaveS
   const available = useMemo(() => reportCarrierOptions(plan), [plan]);
   const canSplitViewer = (carrierIds.length || available.length) > 1;
   const selectedCarriers = available.filter((option) => carrierIds.includes(option.carrier.id));
-  const readyCarriers = selectedCarriers.filter((option) => option.ready);
+  // a band with no current prediction is predicted by Export itself (not one with a design problem)
+  const readyCarriers = selectedCarriers.filter((option) => option.ready || (prediction && ["missing", "stale"].includes(option.state)));
   const hasSurvey = Boolean(template.address.trim() && (template.observations.trim() || template.photos.length));
   const hasRates = Boolean(template.currency.trim() && template.rates.trim());
   const ready = {
@@ -133,8 +137,10 @@ export default function CellularReports({ plan, onClose, captureProject, onSaveS
   };
   const needsCoverage = selected.some((id) => coverageKeys.has(id));
   // pre-export check of every selected document: ready / partial / missing / stale / unsupported / unavailable
-  const readiness = useMemo(() => cellularExportReadiness(plan, { reports: selected, carrierIds, metrics, metadata }, template),
-    [plan, selected, carrierIds, metrics, metadata, template]);
+  const readiness = useMemo(() => cellularExportReadiness(plan, { reports: selected, carrierIds, floorIds, metrics, metadata }, template),
+    [plan, selected, carrierIds, floorIds, metrics, metadata, template]);
+  const predictionNeeds = useMemo(() => exportPredictionNeeds(plan, { reports: selected, carrierIds, floorIds, metadata }),
+    [plan, selected, carrierIds, floorIds, metadata]);
   const fullyReady = selected.length > 0 && selected.every((item) => ready[item]) && (!needsCoverage || metrics.length > 0);
   const readyToExport = metadataOk && (fullyReady || (allowPartial && readiness.anyAvailable));
   const outputFormat = bundle || selected.length > 1 || (selected.includes("coverage") && selectedCarriers.length > 1)
@@ -155,6 +161,13 @@ export default function CellularReports({ plan, onClose, captureProject, onSaveS
     setSelected(reports);
     setActiveReport(null);
   };
+  // the floors of every document: all, or the ones ticked (the shared floor dropdown)
+  const floorChoice = plan.floors.length > 1 && <FloorPicker label="Floors" floors={plan.floors} value={floorMode === "all" ? null : floorIds}
+    startWith={plan.selectedFloorId}
+    onChange={(next) => {
+      if (next === null) { setFloorMode("all"); setFloorIds([]); }
+      else if (next.length) { setFloorMode("selected"); setFloorIds(next); }
+    }} />;
   const toggle = (set, id) => set((prev) => prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]);
   const chooseReport = (id) => {
     const isSelected = selected.includes(id);
@@ -167,10 +180,28 @@ export default function CellularReports({ plan, onClose, captureProject, onSaveS
   const textArea = (name, label, props = {}) => (
     <label>{label}<textarea {...props} value={template[name]} onChange={(event) => setField(name, event.target.value)} /></label>
   );
+  // the floors and bands the export needs that have no current prediction: run them now
+  const predictMissing = async (selection) => {
+    const needs = exportPredictionNeeds(plan, selection);
+    if (!needs.length) return;
+    if (!prediction) throw Error(`${carrierHeading(needs[0].carrier)} has no saved prediction for some floors. Run the prediction first.`);
+    if (pendingPatternChoices(plan).length)
+      throw Error("Choose Uploaded or Default for the uploaded antenna patterns (Prediction panel), then export again.");
+    const floorName = (id) => plan.floors.find((f) => f.id === id)?.name || id;
+    for (const [i, need] of needs.entries()) {
+      const what = `${carrierHeading(need.carrier)} · ${need.floorIds.length === plan.floors.length ? "all floors" : need.floorIds.map(floorName).join(", ")}`;
+      setStatus(`Predicting ${what}${needs.length > 1 ? ` (${i + 1} of ${needs.length})` : ""}…`);
+      const out = await prediction.runPrediction({ carrierId: need.carrierId, floorIds: need.floorIds, background: true });
+      if (out?.cancelled) throw Error("The prediction was cancelled: nothing was exported.");
+      if (out?.error) throw Error(`Could not predict ${what}: ${out.error}`);
+    }
+  };
   async function download() {
     setError("");
-    setStatus("Saving the design revision…");
+    setStatus("Preparing export…");
     try {
+      await predictMissing({ reports: selected, carrierIds, floorIds, metrics, metadata });
+      setStatus("Saving the design revision…");
       const snapshot = await captureProject();
       const { exportCellularReports } = await import("../../infra/cellular/reportExport.js");
       const { blob, name } = await exportCellularReports({
@@ -292,9 +323,11 @@ export default function CellularReports({ plan, onClose, captureProject, onSaveS
           {profile === "customer" && <div className="customer-data"><label className="report-choice"><input type="checkbox" checked={engineeringData} onChange={(e) => setEngineeringData(e.target.checked)} />
             <span>Include coverage statistics data (JSON / CSV)</span></label><HelpButton label="About coverage statistics data" text="Includes coverage statistics data without run IDs or internal notes." /></div>}
         </section>
+        {floorChoice && <section className="report-floors" aria-label="Floors to export">{floorChoice}</section>}
         <label className="report-choice report-zip"><input type="checkbox" checked={bundle} onChange={(e) => setBundle(e.target.checked)} /> Package in a ZIP</label>
         {selected.length > 0 && <section className="report-readiness" aria-label="Export readiness">
           <h3>Readiness</h3>
+          {prediction && predictionNeeds.length > 0 && <p>Export will automatically run missing or outdated predictions for the selected floors ({predictionNeeds.length} {predictionNeeds.length === 1 ? "band" : "bands"}).</p>}
           <ul>
             {readiness.items.map((item) => {
               const statusLabel = { ready: "Ready", partial: "Partial", missing: "Missing prediction", stale: "Stale prediction", unsupported: "Metric unsupported", unavailable: "Unavailable" }[item.status];
@@ -334,16 +367,7 @@ export default function CellularReports({ plan, onClose, captureProject, onSaveS
             <div className="report-settings-content">
               <section className="report-carriers" aria-label="Report floors">
                 <h4>Floors</h4>
-                <div className="report-segmented" role="radiogroup" aria-label="Floor selection">
-                  <label><input type="radio" name="floor-mode" checked={floorMode === "all"} onChange={() => { setFloorMode("all"); setFloorIds([]); }} /><span>All Floors</span></label>
-                  <label><input type="radio" name="floor-mode" checked={floorMode === "selected"} onChange={() => { setFloorMode("selected"); if (!floorIds.length) setFloorIds(plan.floors.map((floor) => floor.id)); }} /><span>Selected Floors</span></label>
-                </div>
-                {floorMode === "selected" && <div className="report-floor-list" aria-label="Select floors">
-                  {plan.floors.map((floor) => <label key={floor.id} className="report-choice">
-                    <input type="checkbox" checked={floorIds.includes(floor.id)} disabled={floorIds.length === 1 && floorIds.includes(floor.id)} onChange={() => toggle(setFloorIds, floor.id)} />
-                    <span>{floor.name}</span>
-                  </label>)}
-                </div>}
+                {floorChoice}
               </section>
               {reportUsesMetrics && <section className="report-carriers" aria-label="Prediction metrics">
                 <h4>Prediction metrics</h4>
@@ -397,7 +421,9 @@ export default function CellularReports({ plan, onClose, captureProject, onSaveS
       </div>}
       {error && <p className="report-error" role="alert">{error}</p>}
       <footer>
-        <span className="report-footer-summary" role="status">{status || `${selected.length} ${selected.length === 1 ? "report" : "reports"} selected`}</span>
+        <span className="report-footer-summary" role="status">{status
+          ? `${status}${status.startsWith("Predicting") && prediction?.run?.phase ? ` ${prediction.run.phase}` : ""}`
+          : `${selected.length} ${selected.length === 1 ? "report" : "reports"} selected`}</span>
         <span className="report-footer-format">Output: <strong>{outputFormat}</strong></span>
         <div className="report-footer-actions">
           <button type="button" disabled={Boolean(status)} onClick={onClose}>Cancel</button>

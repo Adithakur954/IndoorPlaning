@@ -32,6 +32,8 @@ import { rfReadiness } from "../infra/cellular/physicalPorts.js";
 import { cellularRunProblems, portAwareBudget, usesPortAwareRf } from "../infra/cellular/rfSignals.js";
 import { unavailableBudget } from "../infra/cellular/das.js";
 import { pendingPatternChoices, runPatterns, withPatternChoices } from "../infra/cellular/patternUpload.js";
+import { jobFloors, mergedRunFloors, runFloorMaps, runJobIds } from "../infra/cellular/runFloors.js";
+import { flushSync } from "react-dom";
 
 // What a carrier's result depends on: the building and the cellular job inputs.
 export { cellularStamp } from "../utils/savedResults.js";
@@ -125,8 +127,9 @@ export function useCellularPrediction({ plan, mutate, showOnMap, floorId }) {
       try {
         const status = await getSimulation(savedRun.jobId);
         if (status.status !== "done") throw Error("no longer available");
+        // every floor's map, also those an earlier run of the same design made
         const maps = {};
-        for (const f of status.result.floors) maps[f.floorId] = await getMap(savedRun.jobId, f.file.split("/").pop());
+        for (const f of runFloorMaps(savedRun, status.result)) maps[f.floorId] = await getMap(f.jobId, f.file);
         if (!off) {
           setLoaded((l) => ({ ...l, [activeId]: { jobId: savedRun.jobId, result: status.result, maps } }));
           setNote(null);
@@ -207,9 +210,13 @@ export function useCellularPrediction({ plan, mutate, showOnMap, floorId }) {
   // background: one band of "Run all bands" that is not the band shown (the map
   // shown is kept); step: "Band 1 of 2 · " before the progress.
   // Returns { ok } | { error } | { cancelled }.
-  const runPrediction = async ({ auto = false, background = false, step = "", carrierId: target = activeId } = {}) => {
+  // floorIds: predict these floors (the export's missing floors) instead of "Floors to predict".
+  const runPrediction = async ({ auto = false, background = false, step = "", carrierId: target = activeId, floorIds = null } = {}) => {
     if (busy || active.current || !target) return { error: "A prediction is already running." };
-    const planNow = latestPlan.current;
+    const planShown = latestPlan.current;
+    const planNow = floorIds?.length
+      ? { ...planShown, cellular: { ...planShown.cellular, settings: { ...(planShown.cellular?.settings || {}), predictionFloorIds: floorIds } } }
+      : planShown;
     if (!auto && !background) {
       showOnMap?.();
       comparison.setView(null);
@@ -256,19 +263,34 @@ export function useCellularPrediction({ plan, mutate, showOnMap, floorId }) {
       });
       forgetRunningJob("cellular");
       if (!guard.current.isCurrent(token)) return { cancelled: true };
+      // the floors this run did not predict keep the earlier run's maps (same design only)
+      const previousRun = latestPlan.current.savedResults?.cellular?.runs?.[carrierAtStart];
+      let previousFloors = runFloorMaps(previousRun);
+      if (previousRun?.jobId && !Array.isArray(previousRun.floors)) {
+        try {
+          const old = await getSimulation(previousRun.jobId);
+          if (old.status === "done") previousFloors = jobFloors(previousRun.jobId, old.result);
+        } catch { /* the earlier run is gone: only this run's floors */ }
+      }
+      const floors = mergedRunFloors(previousRun, previousFloors, stampAtStart, job.id, status.result);
       const maps = {};
-      for (const f of status.result.floors) maps[f.floorId] = await getMap(job.id, f.file.split("/").pop());
+      const loadedBefore = loaded[carrierAtStart];
+      for (const f of floors)
+        maps[f.floorId] = f.jobId === loadedBefore?.jobId && loadedBefore.maps?.[f.floorId] && f.jobId !== job.id
+          ? loadedBefore.maps[f.floorId] : await getMap(f.jobId, f.file);
       if (!guard.current.isCurrent(token)) return { cancelled: true };
       setLoaded((l) => ({ ...l, [carrierAtStart]: { jobId: job.id, result: status.result, maps } }));
       const finishedAt = new Date().toISOString();
       const modelVersion = status.result.model?.modelVersion;
       let evicted = [];
-      mutate((p) => {
+      // Export captures the project as soon as this promise resolves. Commit the
+      // references now so the planner's current plan includes every new map.
+      flushSync(() => mutate((p) => {
         const old = p.savedResults?.cellular || {};
         const runs = {
           ...(old.runs || {}),
           // the antenna pattern of each model this run used (uploaded file or datasheet), kept with the run
-          [carrierAtStart]: { jobId: job.id, finishedAt, stamp: stampAtStart, modelVersion, inputKey: cacheKey, patterns: patternsAtStart },
+          [carrierAtStart]: { jobId: job.id, finishedAt, stamp: stampAtStart, modelVersion, inputKey: cacheKey, patterns: patternsAtStart, floors },
         };
         const previousRun = old.runs?.[carrierAtStart];
         const previousEntry = previousRun?.jobId && previousRun.jobId !== job.id ? {
@@ -284,12 +306,12 @@ export function useCellularPrediction({ plan, mutate, showOnMap, floorId }) {
         // an automatic run of another carrier does not change the carrier shown
         const shown = (auto || background) && old.carrierId && old.carrierId !== carrierAtStart ? { carrierId: old.carrierId, jobId: old.jobId } : { carrierId: carrierAtStart, jobId: job.id };
         return { ...next, savedResults: { ...(p.savedResults || {}), cellular: { ...shown, runs } } };
-      });
+      }));
       // Historical maps remain available while referenced by predictionHistory.
       // Remove only entries evicted by the shared bounded history.
       const keptIds = new Set([
         ...(latestPlan.current.predictionHistory || []).map((item) => item.jobId),
-        ...Object.values(latestPlan.current.savedResults?.cellular?.runs || {}).map((item) => item.jobId),
+        ...Object.values(latestPlan.current.savedResults?.cellular?.runs || {}).flatMap(runJobIds),
       ]);
       for (const item of evicted) if (item.jobId && !keptIds.has(item.jobId)) deleteJob(item.jobId).catch(() => {});
       setNote(null);
@@ -437,7 +459,9 @@ export function useCellularPrediction({ plan, mutate, showOnMap, floorId }) {
       const predictionHistory = (p.predictionHistory || []).filter((item) => item.id !== entry.id);
       const old = p.savedResults?.cellular;
       if (!old) return { ...p, predictionHistory };
-      const runs = Object.fromEntries(Object.entries(old.runs || {}).filter(([, item]) => item.jobId !== entry.jobId));
+      // a run made of that job goes; another run keeps its other floors' maps
+      const runs = Object.fromEntries(Object.entries(old.runs || {}).filter(([, item]) => item.jobId !== entry.jobId)
+        .map(([id, item]) => [id, Array.isArray(item.floors) ? { ...item, floors: item.floors.filter((f) => f.jobId !== entry.jobId) } : item]));
       const savedResults = { ...p.savedResults };
       if (Object.keys(runs).length) {
         const latest = Object.entries(runs).sort((a, b) => String(b[1].finishedAt || "").localeCompare(String(a[1].finishedAt || "")))[0];
@@ -458,7 +482,7 @@ export function useCellularPrediction({ plan, mutate, showOnMap, floorId }) {
       return { ...p, savedResults: rest };
     });
     const historical = (latestPlan.current.predictionHistory || []).filter((item) => item.network === "cellular");
-    for (const r of Object.values(old?.runs || {})) if (r.jobId) deleteJob(r.jobId).catch(() => {});
+    for (const r of Object.values(old?.runs || {})) for (const id of runJobIds(r)) deleteJob(id).catch(() => {});
     for (const item of historical) if (item.jobId) deleteJob(item.jobId).catch(() => {});
     mutate((p) => ({ ...p, predictionHistory: (p.predictionHistory || []).filter((item) => item.network !== "cellular") }));
     setLoaded({});

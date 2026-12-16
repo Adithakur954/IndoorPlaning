@@ -111,6 +111,8 @@ export function reconstructionToPlan(result, floorId, options = {}) {
   const warnings = [...(result.warnings || [])];
 
   // ---- rooms ---------------------------------------------------------------
+  // advanced reconstruction only: a special area keeps its kind (stairs, lift, void, shaft, corridor)
+  const ROOM_KIND_NAME = { stairs: "Stairs", lift: "Lift", void: "Void", shaft: "Shaft", corridor: "Corridor" };
   const rooms = (result.rooms || [])
     .filter((r) => r.polygonM?.length >= 3)
     .map((r, i) => {
@@ -119,7 +121,8 @@ export function reconstructionToPlan(result, floorId, options = {}) {
       const base = {
         id: uid(),
         floorId,
-        name: r.label || `Room ${i + 1}`,
+        name: r.label || (r.kind && ROOM_KIND_NAME[r.kind] ? `${ROOM_KIND_NAME[r.kind]} ${i + 1}` : `Room ${i + 1}`),
+        ...(r.kind ? { detectedKind: r.kind } : {}),
         height,
         material,
         confidence: r.confidence,
