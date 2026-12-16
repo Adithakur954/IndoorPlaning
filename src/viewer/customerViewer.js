@@ -325,9 +325,8 @@ export function startViewer(container = document.getElementById("viewer")) {
   // What one view shows: a heatmap, and the Wi-Fi design (current, or one band's optimised design) that goes with it.
   const heatOf = (key) => state.heatmaps.find((x) => x.key === key) || null;
   const sideFor = (heat) => ({ heatmapKey: heat?.key ?? null, variant: heat?.variant === "optimised" ? "optimised" : "current", band: heat?.band ?? null, heat });
-  // Compare: the left half shows the main choice, the right half its own choice (any KPI, band or design the model
-  // holds: current 2.4 vs optimised 5 GHz, 2.4 vs 5 GHz of one design, ...). Offered when there are two maps or more.
-  const canCompare = () => state.heatmaps.length > 0;
+  // Split view is available for every model. When saved heatmaps are present, each side can show its own map/design.
+  const canCompare = () => Boolean(state.root);
   // the right half's first map: the optimised design of the same band and KPI, else the other band, else any other map
   function defaultRight() {
     const h = heatOf(state.heatmap);
@@ -337,8 +336,8 @@ export function startViewer(container = document.getElementById("viewer")) {
   }
   function viewSides() {
     const left = heatOf(state.heatmap);
-    const right = state.compare && canCompare() && left && state.layers.has("heatmap") ? heatOf(state.compareRight) : null;
-    return right ? [sideFor(left), sideFor(right)] : [sideFor(left)];
+    if (!state.compare || !canCompare()) return [sideFor(left)];
+    return [sideFor(left), sideFor(heatOf(state.compareRight))];
   }
   function showSide(side) {
     state.root.traverse((o) => {
@@ -378,13 +377,13 @@ export function startViewer(container = document.getElementById("viewer")) {
     // the titles over the two halves
     for (const t of state.sideTitles) t.remove();
     state.sideTitles = sides.length < 2 ? [] : sides.map((side, i) => {
-      const t = el("div", { class: "side-title", style: `position:absolute;top:8px;left:${i ? "calc(50% + 8px)" : "8px"};padding:4px 10px;border-radius:6px;background:rgba(255,255,255,.92);border:1px solid #c9d8d3;font:600 13px Arial,sans-serif;color:#183e3a;pointer-events:none`,
+      const t = el("div", { class: `side-title side-title-${i ? "right" : "left"}`,
         text: `${i ? "Right" : "Left"}: ${sideName(side.heat)}` });
       container.append(t);
       return t;
     });
     if (sides.length > 1) {
-      const line = el("div", { class: "side-title", style: "position:absolute;top:0;bottom:0;left:50%;width:2px;background:#9fb5ae;pointer-events:none" });
+      const line = el("div", { class: "split-divider", "aria-hidden": "true" });
       container.append(line);
       state.sideTitles.push(line);
     }
@@ -775,7 +774,7 @@ export function startViewer(container = document.getElementById("viewer")) {
     const sectionTitle=(box,text)=>{const heading=box.querySelector("legend .section-heading")||box.querySelector("legend");heading.textContent=text;};
     if (choiceBoxes.left) sectionTitle(choiceBoxes.left,comparing ? "Left view" : "Heatmap");
     if (choiceBoxes.right) {
-      choiceBoxes.right.hidden = !comparing || state.closed.has("right-view");
+      choiceBoxes.right.hidden = !comparing || !state.heatmaps.length || state.closed.has("right-view");
       sectionTitle(choiceBoxes.right,"Right view");
     }
     if (choiceSelects.right.list) {
@@ -803,14 +802,14 @@ export function startViewer(container = document.getElementById("viewer")) {
   }
   // "Compare": splits the view in two halves with the same camera, each with its own map and design
   const compareBox = el("label", { class: "compare", hidden: "" });
-  const compareInput = el("input", { type: "checkbox", id: "compare", on: { change: (e) => {
+  const compareInput = el("input", { type: "checkbox", id: "compare", "aria-label": "Toggle side-by-side 3D view comparison", on: { change: (e) => {
     state.compare = e.target.checked;
     if (state.compare && !heatOf(state.compareRight)) state.compareRight = defaultRight();
     apply();fit();
   } } });
-  compareBox.append(compareInput, " Compare (split view): left | right, each with its own map");
+  compareBox.append(compareInput, " Split view / compare");
   function compareControl() {
-    compareBox.hidden = !canCompare() || !heatOf(state.heatmap);
+    compareBox.hidden = !canCompare();
     compareInput.checked = state.compare && !compareBox.hidden;
   }
   function select(object) {
@@ -948,6 +947,10 @@ export function startViewer(container = document.getElementById("viewer")) {
       el("h2", { text: state.root.userData.name || "Building model" }),
       el("small",{class:"workspace-title",text:words().title}),
       el("button",{type:"button",id:"restore-panels",hidden:"",on:{click:()=>{state.closed.clear();savePanels();buildPanel();apply();}}}),
+      compareBox,
+      ...(split ? [heatChoices] : [el("label", {}, "Heatmap ", heat)]),
+      ...(split ? [heat] : []),
+      rightChoices,
       el("fieldset",{"data-section":"floors"},el("legend",{text:"Building floors"}),el("label", {}, "Floor ", floorSel),el("label", {}, explode, " Exploded floors")),
       el("fieldset", {}, el("legend", { text: "Layers" }), ...layers),
       powerPanel(),
@@ -955,10 +958,6 @@ export function startViewer(container = document.getElementById("viewer")) {
         ...(wifiModel?[]:[el("label",{},el("input",{id:"equipment-symbols",type:"checkbox",checked:state.showSymbols?"":null,on:{change:e=>state.showSymbols=e.target.checked}})," Show floor-plan equipment symbols"),
           el("label",{},"Symbol size",el("input",{id:"equipment-symbol-size",type:"range",min:"20",max:"56",step:"2",value:state.symbolSize,"aria-label":"Equipment symbol size",on:{input:e=>state.symbolSize=Number(e.target.value)}}))])),
       el("fieldset", {}, el("legend", { text: wifiModel ? "Wi-Fi equipment" : "RF Equipment Legend" }), rfLegendBox),
-      split ? heatChoices : el("label", {}, "Heatmap ", heat),
-      ...(split ? [heat] : []),
-      compareBox,
-      rightChoices,
       appearance,
       pathways,
       legendBox,
@@ -1043,7 +1042,7 @@ export function startViewer(container = document.getElementById("viewer")) {
       // a Wi-Fi model has few cables: their lengths are shown from the start
       state.labelCables = root.userData.network === "wifi";
       state.heatmap = state.heatmaps[0]?.key || null;
-      state.compare = document.body.dataset.splitView === "true" && state.heatmaps.length > 1;
+      state.compare = document.body.dataset.splitView === "true";
       state.compareRight = state.compare ? defaultRight() : null;
       state.areaDisplay = root.userData.areaUnit === "ft" ? "ft" : "m";
       state.thresholds = {};
