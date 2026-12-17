@@ -21,7 +21,9 @@ export async function readBuilding(file) {
         {
           id: room.floorId,
           name: room.floorName || room.floorId,
-          elevation: 0,
+          elevation: Number.isFinite(room.floorElevationM)
+            ? room.floorElevationM
+            : 0,
         },
       ]),
     ).values(),

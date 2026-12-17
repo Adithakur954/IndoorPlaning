@@ -4,6 +4,7 @@
 import React from "react";
 import { Layers3, Settings2, SlidersHorizontal, X } from "lucide-react";
 import Field from "../ui/Field.jsx";
+import InfoPopover from "../ui/InfoPopover.jsx";
 import { PropertyOptions } from "../planner/PropertyMenu.jsx";
 import MaterialsEditor from "../planner/MaterialsEditor.jsx";
 import LegendThresholdSettings from "./LegendThresholdSettings.jsx";
@@ -169,8 +170,7 @@ export default function SettingsPanel({
 
         <section className="panel settings-control-card">
           <div>
-            <h2>Materials</h2>
-            <p className="muted">Set wall material and thickness values.</p>
+            <h2 className="flex items-center gap-1">Materials<InfoPopover title="Materials" description="Set wall material and thickness values. These affect predicted signal loss through building walls." /></h2>
           </div>
           <button className="settings-action" type="button" onClick={() => setDialog("materials")}>
             <Layers3 size={14} aria-hidden="true" />
@@ -183,6 +183,7 @@ export default function SettingsPanel({
             <div>
               <div className="settings-kpi-heading">
                 <h2>KPI display</h2>
+                <InfoPopover title="KPI display" description="Choose how the map displays values." />
                 <button
                   type="button"
                   className="settings-icon-trigger"
@@ -193,7 +194,6 @@ export default function SettingsPanel({
                   <Settings2 size={15} aria-hidden="true" />
                 </button>
               </div>
-              <p className="muted">Choose how the map displays values.</p>
             </div>
             <div className="settings-toggle" role="group" aria-label="KPI display">
               {KPI_STYLES.map((style) => (
@@ -231,7 +231,7 @@ export default function SettingsPanel({
 
       {dialog === "carpet" && (
         <SettingsDialog title="Carpet area" onClose={() => setDialog("")}>
-          <p className="muted">Enter the carpet dimensions, fit to the external boundary, or rotate the building.</p>
+          <InfoPopover title="Carpet area" description="Enter the carpet dimensions, fit to the external boundary, or rotate the building." />
           <PropertyOptions
             variant="carpet"
             unit={unit}

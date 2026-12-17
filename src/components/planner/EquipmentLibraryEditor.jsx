@@ -1,6 +1,7 @@
 import React, { useState } from "react";
-import { CircleHelp, Plus, Trash2 } from "lucide-react";
+import { Plus, Trash2 } from "lucide-react";
 import { api } from "../../services/api.js";
+import InfoPopover from "../ui/InfoPopover.jsx";
 
 const categories = ["cables", "couplers", "splitters", "inline", "risers"];
 const numericFields = {
@@ -13,8 +14,7 @@ const numericFields = {
 const freshDraft = (category) => ({ category, id: "", revision: 0, spec: { name: "", model: "", vendor: "", connectorFamily: "N", lossDbPer100m: [{ freqMHz: "", lossDb: "" }] } });
 
 function HelpPopover({ label, text }) {
-  const [open, setOpen] = useState(false);
-  return <span className="catalogue-help"><button type="button" aria-label={label} aria-expanded={open} onClick={() => setOpen((value) => !value)}><CircleHelp size={14} aria-hidden="true" /></button>{open && <span role="tooltip">{text}</span>}</span>;
+  return <InfoPopover ariaLabel={label} description={text} />;
 }
 
 export default function EquipmentLibraryEditor({ items, onSaved, onApply, onError }) {

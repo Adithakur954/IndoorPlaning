@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from "react";
 import CapacityMap, { apColour } from "../planner/CapacityMap.jsx";
 import Field from "../ui/Field.jsx";
+import InfoPopover from "../ui/InfoPopover.jsx";
 import { MonteCarloSettings } from "./MonteCarloCapacity.jsx";
 import { LoadTestSettings } from "./LoadTest.jsx";
 import CapacitySimulation from "./CapacitySimulation.jsx";
@@ -329,13 +330,7 @@ export default function CapacityPanel({ plan, mutate, rtMaps = null }) {
       </section>
     </div>
     <section className="panel" style={{ marginTop: 16 }}>
-      <h2>Summary</h2>
-        <p className="panel-note">
-          Two separate checks: whether the <strong>internet plan</strong> can carry what the
-          devices need, and whether the <strong>Wi-Fi radio</strong> of each access point can
-          serve them. More access points never raise the internet speed. These are planning
-          estimates from the assumptions in the tabs above: replace them with the client's figures.
-        </p>
+      <h2 className="flex items-center gap-1">Summary<InfoPopover title="Capacity summary" description="Two separate checks estimate whether the internet plan can carry device demand and whether each Wi-Fi radio can serve its clients. More access points do not increase internet speed. Results depend on the assumptions in the tabs above." /></h2>
         {apCount === 0 && <p className="warn">The plan has no access points yet.</p>}
         {out.bottleneck.verdict.length > 0 ? (
           <p className="error"><strong>{out.bottleneck.verdict.map((k) => VERDICT[k]).join(" · ")}</strong></p>

@@ -1,10 +1,12 @@
 import React from "react";
 import Field from "../ui/Field.jsx";
+import InfoPopover from "../ui/InfoPopover.jsx";
 import { NOISE_PRESETS, noisePresetOf } from "../../hooks/useRayTracedPrediction.js";
 
 export default function NoiseSettings({ settings, setSettings }) {
   return (
     <>
+      <h4 className="flex items-center gap-1">Noise and SNR<InfoPopover title="Noise floor for SNR" description="SNR is received signal minus the noise floor. Values are planning assumptions for a 20 MHz channel; 40 MHz adds 3 dB of noise and 80 MHz adds 6 dB. These settings are shared by prediction and optimisation; rerun after changing them." /></h4>
       <div className="inspector-fields">
         <Field
           label="Noise floor for SNR"
@@ -31,11 +33,6 @@ export default function NoiseSettings({ settings, setSettings }) {
             onChange={(v) => setSettings((s) => ({ ...s, [key]: Number(v) }))} />
         ))}
       </div>
-      <small className="hint">
-        SNR = signal − noise floor. These are planning assumptions for a 20 MHz
-        channel; 40 MHz adds 3 dB of noise and 80 MHz adds 6 dB. Shared with
-        prediction and optimisation. Run again after changing them.
-      </small>
     </>
   );
 }

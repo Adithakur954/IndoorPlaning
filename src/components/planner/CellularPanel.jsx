@@ -3,8 +3,9 @@
 // plan.cellular and the cellular antennas only; Wi-Fi APs, the Wi-Fi prediction
 // and the optimiser are never touched.
 import React, { useEffect, useRef, useState } from "react";
-import { Pencil, CircleHelp, Plus, Trash2 } from "lucide-react";
+import { Pencil, Plus, Trash2 } from "lucide-react";
 import Field from "../ui/Field.jsx";
+import InfoPopover from "../ui/InfoPopover.jsx";
 import { timeLabel } from "../../utils/savedResults.js";
 import {
   BANDS,
@@ -58,8 +59,7 @@ import {
 const fmt = (v, d = 1) => (Number.isFinite(v) ? v.toFixed(d) : "–");
 
 function HelpPopover({ label, text }) {
-  const [open, setOpen] = useState(false);
-  return <span className="catalogue-help"><button type="button" aria-label={label} aria-expanded={open} onClick={() => setOpen((value) => !value)}><CircleHelp size={14} aria-hidden="true" /></button>{open && <span role="tooltip">{text}</span>}</span>;
+  return <InfoPopover ariaLabel={label} description={text} />;
 }
 
 // Up to twelve colour-band edges typed as "-105, -95, -85, -75"; applied when the box loses focus.
@@ -634,6 +634,9 @@ export default function CellularPanel({ plan, mutate, cellular, floorId, selecte
             value={optimise}
             options={["eirp", "area"]}
             optionLabels={{ eirp: "Fix EIRP (existing design)", area: "Design DAS for an area" }}
+            description={optimise === "eirp"
+              ? "Finds the fewest equipment changes that bring every antenna's EIRP inside the range, for every band the BTS sends. Locked parts and cables are kept; no antenna is made worse."
+              : "Designs the DAS for a selected coverage area using the configured antennas, cables and passive equipment."}
             onChange={setOptimise}
           />
         </div>

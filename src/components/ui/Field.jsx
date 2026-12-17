@@ -1,5 +1,6 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useId, useState } from "react";
 import { Input, Select } from "./Controls.jsx";
+import InfoPopover from "./InfoPopover.jsx";
 import {
   areaUnitFor,
   metresToUnit,
@@ -15,7 +16,7 @@ export default Field;
 
 // Number box that keeps what is being typed ("-", "0.", "-7") and passes on
 // only complete numbers, so negative values can be typed from scratch.
-function NumberInput({ value, onChange, step, min, placeholder, allowEmpty }) {
+function NumberInput({ id, value, onChange, step, min, placeholder, allowEmpty }) {
   const [text, setText] = useState(String(value ?? ""));
   useEffect(() => {
     // follow outside changes, but never overwrite a half-typed number
@@ -25,6 +26,7 @@ function NumberInput({ value, onChange, step, min, placeholder, allowEmpty }) {
   }, [value]); // eslint-disable-line react-hooks/exhaustive-deps
   return (
     <Input
+      id={id}
       type="number"
       step={step}
       min={min}
@@ -54,8 +56,10 @@ function Field({
   measurement = null,
   allowEmpty = false,
   placeholder,
+  description,
   className = "",
 }) {
+  const controlId = useId();
   const unit = useMeasurementUnit();
   const isLength =
     type === "number" && (measurement === "length" || /\(m\)$/.test(label));
@@ -116,12 +120,12 @@ function Field({
               : value,
     );
   return (
-    <label
+    <div
       className={`field grid gap-1 text-ui-sm font-semibold text-text-secondary ${className}`}
     >
-      <span>{displayLabel}</span>
+      <div className="flex items-center gap-1"><label htmlFor={controlId}>{displayLabel}</label>{description && <InfoPopover title={displayLabel} description={description} />}</div>
       {options ? (
-        <Select value={value ?? ""} onChange={(e) => onChange(e.target.value)}>
+        <Select id={controlId} value={value ?? ""} onChange={(e) => onChange(e.target.value)}>
           {options.map((o) => (
             <option key={o} value={o}>
               {optionLabels?.[o] ?? o}
@@ -130,6 +134,7 @@ function Field({
         </Select>
       ) : type === "number" ? (
         <NumberInput
+          id={controlId}
           value={displayValue(value)}
           onChange={handleChange}
           step={displayStep}
@@ -139,6 +144,7 @@ function Field({
         />
       ) : (
         <Input
+          id={controlId}
           type={type}
           step={step}
           min={min}
@@ -147,6 +153,6 @@ function Field({
           onChange={(e) => onChange(e.target.value)}
         />
       )}
-    </label>
+    </div>
   );
 }

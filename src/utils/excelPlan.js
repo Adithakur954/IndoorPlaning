@@ -11,10 +11,58 @@ import {
   normalizeLogColumn,
   readLogKpi,
 } from "./indoorLogKpis.js";
+import JSZip from "jszip";
 
 const loadExcelJS = async () => {
   const module = await import("exceljs/dist/exceljs.min.js");
   return module.default || module;
+};
+
+// ExcelJS 3.x's XML transforms match element names literally (for example,
+// `worksheet` and `Relationship`) even though XML namespace prefixes are
+// semantically irrelevant. Normalize qualified names in OOXML parts before
+// handing them to ExcelJS. Keep the relationship `id` prefix expected by its
+// workbook transform while allowing source workbooks to choose any prefix.
+const normalizeOoxmlPart = (xml) =>
+  xml
+    .replace(/(<\/?)[\w.-]+:([\w.-]+)/g, "$1$2")
+    .replace(/\s([\w.-]+):id=/g, ' r:id=');
+
+const normalizeWorkbookForExcelJS = async (buffer) => {
+  const zip = await JSZip.loadAsync(buffer);
+  const xmlParts = Object.values(zip.files).filter(
+    (part) =>
+      !part.dir &&
+      (part.name.toLowerCase().endsWith(".xml") ||
+        part.name.toLowerCase().endsWith(".rels")) &&
+      (part.name === "xl/workbook.xml" ||
+        /^xl\/_rels\/workbook\.xml\.rels$/i.test(part.name) ||
+        /^xl\/worksheets\/(?:_rels\/)?[^/]+\.xml(?:\.rels)?$/i.test(
+          part.name,
+        )),
+  );
+  await Promise.all(
+    xmlParts.map(async (part) => {
+      const xml = await part.async("string");
+      const normalized = normalizeOoxmlPart(xml);
+      if (normalized !== xml) zip.file(part.name, normalized);
+    }),
+  );
+  return zip.generateAsync({ type: "arraybuffer" });
+};
+
+const loadBuildingWorkbook = async (buffer) => {
+  try {
+    const ExcelJS = await loadExcelJS();
+    const workbook = new ExcelJS.Workbook();
+    await workbook.xlsx.load(await normalizeWorkbookForExcelJS(buffer));
+    return workbook;
+  } catch (error) {
+    throw new Error(
+      "Could not read the building workbook. Check that it is a valid .xlsx file and try saving it again in Excel.",
+      { cause: error },
+    );
+  }
 };
 
 const parseJsonCell = (value) => {
@@ -204,9 +252,7 @@ export const createReviewedDetectedWorkbook = async (
 // The picture size, ceiling height and wall thickness written in the FloorMeta sheet (first floor), without
 // reading the rest of the workbook. Used as the scale of an imported plan image when the drawing prints none.
 export const readFloorMeta = async (buffer) => {
-  const ExcelJS = await loadExcelJS();
-  const workbook = new ExcelJS.Workbook();
-  await workbook.xlsx.load(buffer);
+  const workbook = await loadBuildingWorkbook(buffer);
   const row = worksheetToRows(workbook.getWorksheet("FloorMeta"))[0];
   if (!row) return null;
   const unit = String(getFirst(row, ["unit"]) || "m").trim().toLowerCase();
@@ -224,9 +270,12 @@ export const readFloorMeta = async (buffer) => {
 };
 
 export const parseBuildingWorkbook = async (buffer) => {
-  const ExcelJS = await loadExcelJS();
-  const workbook = new ExcelJS.Workbook();
-  await workbook.xlsx.load(buffer);
+  let workbook;
+  try {
+    workbook = await loadBuildingWorkbook(buffer);
+  } catch (error) {
+    return { error: error.message };
+  }
 
   const allowedSheets = new Set([
     "BuildingMeta",

@@ -1,5 +1,6 @@
 import React from "react";
 import Field from "../ui/Field.jsx";
+import InfoPopover from "../ui/InfoPopover.jsx";
 import { timeLabel } from "../../utils/savedResults.js";
 import NoiseSettings from "./NoiseSettings.jsx";
 import { formatArea, useMeasurementUnit } from "../../utils/measurementUnits.jsx";
@@ -129,6 +130,7 @@ export default function PredictionPanel({
   return (
     <>
       <div className="inspector-fields">
+        <h4 className="flex items-center gap-1">Ray tracing settings<InfoPopover title="Ray tracing settings" description="Wi-Fi chooses the ray count from the receiver grid, adds passes, and checks unresolved cells at their receiver positions." /></h4>
         <Field
           label="Device"
           value={rtSettings.device}
@@ -148,7 +150,6 @@ export default function PredictionPanel({
           />
         ))}
       </div>
-      <p className="hint">Wi-Fi chooses the ray count from the receiver grid, adds passes, and checks unresolved cells at their receiver positions.</p>
       <NoiseSettings settings={rtSettings} setSettings={setRtSettings} />
       {mutate && (
         <PredictionWorkspace

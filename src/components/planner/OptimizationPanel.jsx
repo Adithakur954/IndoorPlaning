@@ -1,5 +1,6 @@
 import React from "react";
 import Field from "../ui/Field.jsx";
+import InfoPopover from "../ui/InfoPopover.jsx";
 import NoiseSettings from "./NoiseSettings.jsx";
 import { eirpDbm, profileWarnings } from "../../config/apProfiles.js";
 import {
@@ -68,15 +69,10 @@ export default function OptimizationPanel({
 
   return (
     <>
-      <p className="panel-note">
-        Finds how many APs are needed and where to mount them, from ray-traced
-        coverage on real wall and ceiling positions. Your existing APs are never
-        changed until you press <strong>Apply</strong>.
-      </p>
       {opt && <OutputBandSelector o={o} />}
 
       <section className="opt-section">
-        <h4>AP profile</h4>
+        <h4 className="flex items-center gap-1">AP profile<InfoPopover title="AP optimisation" description="Finds how many APs are needed and where to mount them, using ray-traced coverage on wall and ceiling positions. Existing APs change only when you apply the result." /></h4>
         <small className="hint">
           {profile.name} · {settings.band} GHz · EIRP{" "}
           {eirpDbm(radio).toFixed(1)} dBm · channel {radio.channel}
@@ -120,6 +116,7 @@ export default function OptimizationPanel({
         <h4>Target</h4>
         <Field
           label="Required signal (dBm)"
+          description="Minimum received signal strength used to count a location as covered. A stronger threshold is harder to meet and can require more access points."
           type="number"
           value={settings.thresholdDbm}
           onChange={(v) => patch({ thresholdDbm: v })}
