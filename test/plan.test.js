@@ -15,6 +15,7 @@ import {
   parseLogsCsv,
   createReviewedDetectedWorkbook,
 } from "../src/utils/excelPlan.js";
+import { readBuilding } from "../src/services/imports.js";
 import { parseIndoorLogZip } from "../src/utils/indoorZip.js";
 import JSZip from "jszip";
 
@@ -86,6 +87,67 @@ test("existing building template imports with floor and shape data", async () =>
   assert.ok(parsed.rooms.some((r) => r.shape === "circle"));
   assert.ok(parsed.rooms.some((r) => r.shape === "polygon"));
   assert.ok(parsed.doors.length > 0);
+});
+
+test("building import accepts prefixed OOXML, absolute worksheet paths and custom relationship IDs", async () => {
+  const workbook = await createStoryBuildingTemplateWorkbook(5);
+  const zip = await JSZip.loadAsync(await workbook.xlsx.writeBuffer());
+  const rels = await zip.file("xl/_rels/workbook.xml.rels").async("string");
+  const customRels = rels
+    .replace(/Id="rId(\d+)"/g, 'Id="sheetLink_$1"')
+    .replace(/Target="worksheets\//g, 'Target="/xl/worksheets/')
+    .replace(/(<\/?)([A-Za-z_][\w.-]*)(?=[\s/>])/g, "$1p:$2")
+    .replace("<p:Relationships ", '<p:Relationships xmlns:p="http://schemas.openxmlformats.org/package/2006/relationships" ');
+  zip.file("xl/_rels/workbook.xml.rels", customRels);
+  let workbookXml = await zip.file("xl/workbook.xml").async("string");
+  workbookXml = workbookXml
+    .replace(/r:id="rId(\d+)"/g, 'r:id="sheetLink_$1"')
+    .replace(/(<\/?)([A-Za-z_][\w.-]*)(?=[\s/>])/g, "$1p:$2")
+    .replace("<p:workbook ", '<p:workbook xmlns:p="http://schemas.openxmlformats.org/spreadsheetml/2006/main" ');
+  zip.file("xl/workbook.xml", workbookXml);
+
+  for (const part of Object.values(zip.files).filter((entry) =>
+    /^xl\/worksheets\/sheet\d+\.xml$/.test(entry.name),
+  )) {
+    let xml = await part.async("string");
+    xml = xml
+      .replace(/(<\/?)([A-Za-z_][\w.-]*)(?=[\s/>])/g, "$1p:$2")
+      .replace("<p:worksheet ", '<p:worksheet xmlns:p="http://schemas.openxmlformats.org/spreadsheetml/2006/main" ');
+    zip.file(part.name, xml);
+  }
+
+  const parsed = await parseBuildingWorkbook(
+    await zip.generateAsync({ type: "arraybuffer" }),
+  );
+  assert.equal(parsed.error, undefined);
+  assert.equal(new Set(parsed.rooms.map((room) => room.floorId)).size, 5);
+});
+
+test("building import retains floor elevations and reports invalid workbooks clearly", async () => {
+  const ExcelJS = (await import("exceljs/dist/exceljs.min.js")).default;
+  const workbook = new ExcelJS.Workbook();
+  workbook.addWorksheet("BuildingMeta").addRows([
+    ["unit"],
+    ["m"],
+  ]);
+  workbook.addWorksheet("FloorMeta").addRows([
+    ["floor_id", "floor_name", "floor_elevation_m"],
+    ["gf", "Ground", 0],
+    ["l1", "Level 1", 4.25],
+  ]);
+  workbook.addWorksheet("Rooms").addRows([
+    ["floor_id", "room_id", "room_name", "x", "z", "width", "depth", "height"],
+    ["gf", "r1", "Lobby", 0, 0, 5, 4, 3],
+    ["l1", "r2", "Office", 1, 2, 6, 4, 3],
+  ]);
+  const bytes = await workbook.xlsx.writeBuffer();
+  const result = await readBuilding({ arrayBuffer: async () => bytes });
+  assert.deepEqual(result.floors.map((floor) => floor.elevation), [0, 4.25]);
+  assert.deepEqual(result.rooms.map((room) => room.width), [5, 6]);
+
+  const invalid = await parseBuildingWorkbook(new Uint8Array([1, 2, 3]));
+  assert.match(invalid.error, /valid \.xlsx file/);
+  assert.doesNotMatch(invalid.error, /TypeError|Cannot set properties/);
 });
 
 test("local and geographic CSV samples load with KPI values", () => {
