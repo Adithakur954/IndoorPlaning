@@ -3,7 +3,7 @@ import { wifiApLabels } from "../utils/wifiApNames.js";
 import { wifiBandKey } from "../utils/bandVariants.js";
 import { boundaryAreas } from "../utils/geometry.js";
 import { buildSceneZip } from "../utils/sceneExport.js";
-import { areaConfig, areaFloorIds, buildAreas } from "../infra/prediction/areas.js";
+import { areaConfig, areaFloorIds, buildAreas, includesOtherFloorAps } from "../infra/prediction/areas.js";
 import { wifiContractRequest } from "../infra/prediction/adapters.js";
 import {
   cancelJob,
@@ -195,11 +195,13 @@ export function useRayTracedPrediction({
     const area = areaConfig(plan);
     const runFloors = areaFloorIds(plan, area, plan.selectedFloorId);
     const receiverAreas = buildAreas(plan, area, runFloors);
+    // a run on some floors without the other floors' APs (sent only when off: on is the service default)
+    const ownFloorApsOnly = Boolean(runFloors) && !includesOtherFloorAps(area);
     const inputKey = predictionCacheKey(
       wifiContractRequest(plan, { ...rtSettings, receiverGainDbi: Number(plan.rf?.rxGainDbi) || 0 }, { floorIds: runFloors, requestId: "key", areas: receiverAreas }),
       plan,
       null,
-    );
+    ) + (ownFloorApsOnly ? "|own-floor-aps" : "");
     try {
       const { blob, warnings } = await buildSceneZip(plan, { wifiReceiverAreas: receiverAreas });
       if (!guard.current.isCurrent(token)) return;
@@ -212,6 +214,7 @@ export function useRayTracedPrediction({
           ...rtSettings,
           receiverGainDbi: Number(plan.rf?.rxGainDbi) || 0,
           ...(runFloors ? { floorIds: runFloors } : {}),
+          ...(ownFloorApsOnly ? { includeOtherFloorAps: false } : {}),
         },
         fresh,
       );

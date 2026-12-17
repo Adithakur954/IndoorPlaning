@@ -35,6 +35,7 @@ output = {
     "best_step": best["step"],
     "real_plan_check": latest.get("real"),
     "resource_control": json.loads(Path(active["dutyFile"]).read_text()),
+    "last_resource_sample": json.loads((run / "resource-sample.json").read_text(encoding="utf-8-sig")) if (run / "resource-sample.json").exists() else None,
     "stdout": active["stdout"],
     "stderr": active["stderr"],
 }

@@ -290,11 +290,18 @@ def run_optimize(job: OptimizeJob) -> dict:
     originals = [
         ap for ap in config["accessPoints"]
         if ap["floorId"] in elevation and band_of(float(ap["frequencyMHz"])) == job.band
+        and (job.include_other_floor_aps or ap["floorId"] in selected_floors)
     ]
     ignored_other_band = [
         ap["name"] for ap in config["accessPoints"]
         if band_of(float(ap["frequencyMHz"])) != job.band
     ]
+    # Like for like: APs on floors outside this run are not the run's to change. They stay where they are in
+    # "before" and "after" alike (their signal still reaches the floors in the run, as in the prediction), and only
+    # the APs on the floors in the run are kept, moved, removed or ignored and counted.
+    in_run = set(selected_floors)
+    other_idx = [i for i, ap in enumerate(originals) if ap["floorId"] not in in_run]
+    target_aps = [ap for ap in originals if ap["floorId"] in in_run]
     timings["preprocess"] = time.time() - t
     peak_rss = max(peak_rss, process.memory_info().rss / 1e6)
 
@@ -327,7 +334,7 @@ def run_optimize(job: OptimizeJob) -> dict:
     # position (their own power), next to every free mounting position
     reuse = job.existing_handling == "reuse"
     locked_ids = set(job.locked_ap_ids)
-    free_aps = [ap for ap in originals if not (reuse and ap["id"] in locked_ids)] if reuse else []
+    free_aps = [ap for ap in target_aps if ap["id"] not in locked_ids] if reuse else []
     existing_cands = []
     for ap in free_aps:
         existing_cands.append({
@@ -346,12 +353,13 @@ def run_optimize(job: OptimizeJob) -> dict:
     shortlist = list(range(k_all))
     screening_info = {"performed": False}
     # which existing APs stay as they are (their coverage is the starting point)
+    # (APs on floors outside the run always stay)
     if job.existing_handling == "fixed":
         base_idx = list(range(len(originals)))
     elif reuse:
-        base_idx = [i for i, ap in enumerate(originals) if ap["id"] in locked_ids]
+        base_idx = sorted(set(other_idx) | {i for i, ap in enumerate(originals) if ap["id"] in locked_ids})
     else:
-        base_idx = []
+        base_idx = list(other_idx)
     # the limit on new APs applies in every mode ("fewest APs for a target" stops at it too)
     budget, min_count = job.budget, 0
     if reuse:
@@ -381,7 +389,8 @@ def run_optimize(job: OptimizeJob) -> dict:
                    for i in idx]
             coarse_orig[idx] = sim.rows(txs, coarse_grids, job.screening_samples, job.screening_depth, f)
         # worst first: priority from the CURRENT signal of your APs (as on the map), unless they are ignored
-        coarse_current = (coarse_orig.max(axis=0) if len(originals) and job.existing_handling != "ignore"
+        current_idx = list(range(len(originals))) if job.existing_handling != "ignore" else base_idx
+        coarse_current = (coarse_orig[current_idx].max(axis=0) if current_idx
                           else np.full(coarse_targets.n, FLOOR_DBM, np.float32))
         c_base = ((coarse_orig[base_idx] >= c_thr[None, :]).sum(axis=0).astype(np.int32) if base_idx
                   else np.zeros(coarse_targets.n, dtype=np.int32))
@@ -475,7 +484,8 @@ def run_optimize(job: OptimizeJob) -> dict:
     positions = all_positions[shortlist]
     # Worst first: a cell's priority grows with how far its CURRENT signal (your existing APs, as on the map) is
     # below the threshold, so APs go to the red areas before the nearly-good ones.
-    current_dbm = (orig_rows.max(axis=0) if len(originals) and job.existing_handling != "ignore"
+    current_idx = list(range(len(originals))) if job.existing_handling != "ignore" else base_idx
+    current_dbm = (orig_rows[current_idx].max(axis=0).astype(np.float32) if current_idx
                    else np.full(n, FLOOR_DBM, np.float32))
     priority = deficit_priority(current_dbm, thr)
     # APs keep a distance that follows their range (half the radius one AP covers), never under the setting
@@ -570,10 +580,14 @@ def run_optimize(job: OptimizeJob) -> dict:
         })
 
     if reuse:
-        for ap in originals:
+        for ap in target_aps:
             if ap["id"] in locked_ids:
                 actions.append({"id": ap["id"], "name": ap["name"], "floorId": ap["floorId"],
                                 "action": "fixed", "from": _pos(ap), "to": _pos(ap)})
+    elif job.existing_handling == "ignore":
+        # "start from scratch": the result has none of the run's own APs, so Apply removes them (Undo restores them)
+        actions = [{"id": ap["id"], "name": ap["name"], "floorId": ap["floorId"],
+                    "action": "remove", "from": _pos(ap), "to": None} for ap in target_aps]
     counts_by_action = {a: sum(1 for x in actions if x["action"] == a) for a in ("keep", "move", "remove", "fixed")}
     new_count = sum(1 for r in recommendations if r["action"] == "new") if reuse else len(selection.indices)
     weak_zones = _weak_zones(grids, targets, final_counts, job.redundancy)
@@ -620,23 +634,26 @@ def run_optimize(job: OptimizeJob) -> dict:
             "targetAchieved": status == "target-met",
             "bestAchievableWithCandidatesPct": selection.max_possible_pct,
             "newApCount": new_count,
-            "existingApCount": len(originals),
+            # the APs on the floors in this run; APs of other floors stay as they are in before and after
+            "existingApCount": len(target_aps),
+            "otherFloorApCount": len(other_idx),
             "keptApCount": counts_by_action["keep"],
             "movedApCount": counts_by_action["move"],
             "removedApCount": counts_by_action["remove"],
             "fixedApCount": counts_by_action["fixed"],
             "finalApCount": (counts_by_action["keep"] + counts_by_action["move"] + counts_by_action["fixed"]
                              + new_count) if reuse else (
-                (len(originals) if job.existing_handling == "fixed" else 0) + new_count),
-            "message": _message(job, selection, len(originals), counts_by_action, new_count, before_counts, problem)
+                (len(target_aps) if job.existing_handling == "fixed" else 0) + new_count),
+            "message": _message(job, selection, len(target_aps), counts_by_action, new_count, before_counts, problem)
             + ("" if selection.status == "target-met" else _estimate_note(job, estimate, budget))
             + (f" Note: {job.threshold_dbm} dBm is a strict signal requirement and needs many more APs than the "
                "usual -67 dBm for data (-65 dBm for voice)." if job.threshold_dbm > -60 else "")
             + _comparison_note(problem.coverage_pct(before_counts), selection_pct := problem.coverage_pct(final_counts),
-                               len(originals), ignored_other_band),
+                               len(target_aps), ignored_other_band)
+            + _other_floors_note(len(other_idx)),
             "beforeCoveragePct": problem.coverage_pct(before_counts),
             "afterCoveragePct": selection_pct,
-            "worseThanExisting": bool(len(originals)) and selection_pct < problem.coverage_pct(before_counts) - 0.05,
+            "worseThanExisting": bool(len(target_aps)) and selection_pct < problem.coverage_pct(before_counts) - 0.05,
         },
         "before": stats(before_counts),
         "after": stats(final_counts),
@@ -649,7 +666,9 @@ def run_optimize(job: OptimizeJob) -> dict:
         },
         # how the layout was chosen and what the requirement needs on this floor
         "search": {"engine": engine_notes, "estimate": estimate},
-        "existingAps": [{"id": ap["id"], "name": ap["name"], "floorId": ap["floorId"]} for ap in originals],
+        "existingAps": [{"id": ap["id"], "name": ap["name"], "floorId": ap["floorId"]} for ap in target_aps],
+        "otherFloorAps": [{"id": originals[i]["id"], "name": originals[i]["name"], "floorId": originals[i]["floorId"]}
+                          for i in other_idx],
         "existingActions": actions,
         "ignoredOtherBandAps": ignored_other_band,
         "provenance": {
@@ -801,6 +820,13 @@ def _comparison_note(before_pct: float, after_pct: float, n_existing: int, ignor
         return (f" WARNING: this layout covers {after_pct:.1f}%, less than your existing APs "
                 f"({before_pct:.1f}%). Do not apply it; keep the existing APs or allow more new APs.")
     return f" Existing APs: {before_pct:.1f}% → optimised: {after_pct:.1f}%."
+
+
+def _other_floors_note(n_other: int) -> str:
+    if not n_other:
+        return ""
+    return (f" {n_other} AP(s) on floors outside this run stay as they are in both before and after "
+            "(their signal still reaches these floors, as in the prediction).")
 
 
 def _weak_zones(grids: list[FloorGrid], targets: Targets, counts: np.ndarray, k: int, top: int = 8):

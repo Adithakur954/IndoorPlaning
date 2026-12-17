@@ -563,3 +563,90 @@ def classify_rooms(rooms: list, labels: np.ndarray, *, px_per_m: float, building
                                "corridor": "a corridor"}[kind])
         kept.append(room)
     return kept, counts
+
+
+# ---------------------------------------------------------------- step 3: run 7 outputs (advanced path only)
+RF_DEVICE_CLS, EQUIPMENT_CLS, AP_CLS = 16, 17, 6
+
+
+def centre_line_trim(mask: np.ndarray, centre: np.ndarray, reach_px: float) -> int:
+    """Removes wall pixels farther than reach_px from the model's wall centre-line (run 7 'aux' output).
+    A filled area read as wall (an X-crossed void, a parking bay) has no centre-line inside it. In place; returns
+    the number of pixels removed."""
+    import cv2
+
+    r = max(2, int(round(reach_px)))
+    near = cv2.dilate((centre > 0).astype(np.uint8), cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * r + 1, 2 * r + 1)))
+    off = (mask > 0) & (near == 0)
+    mask[off] = 0
+    return int(off.sum())
+
+
+def measure_thickness(walls: list[Wall], labels: np.ndarray, default: float) -> int:
+    """Each wall's own thickness, from the model's wall pixels across it (run 7 is trained with a boundary head,
+    so its wall edges are sharp). Sampled along the middle 70 % of the wall: twice the local distance to the
+    nearest non-wall pixel. A wall with too little wall under it keeps the drawing's thickness. Returns the
+    number of walls measured."""
+    import cv2
+
+    wall_px = np.isin(labels, WALLISH).astype(np.uint8)
+    dt = cv2.distanceTransform(wall_px, cv2.DIST_L2, 5)
+    dt = cv2.dilate(dt, np.ones((5, 5), np.uint8))          # the drawn line may be a pixel or two off the centre
+    h, w = dt.shape
+    measured = 0
+    for wl in walls:
+        if getattr(wl, "virtual", False) or wl.length < 3 * default:
+            continue
+        a, b = np.asarray(wl.a, float), np.asarray(wl.b, float)
+        n = max(5, int(wl.length / 2))
+        ts = np.linspace(0.15, 0.85, n)
+        pts = np.round(a + (b - a) * ts[:, None]).astype(int)
+        ok = (pts[:, 0] >= 0) & (pts[:, 0] < w) & (pts[:, 1] >= 0) & (pts[:, 1] < h)
+        vals = dt[pts[ok, 1], pts[ok, 0]]
+        vals = vals[vals > 0.5]
+        if len(vals) < 0.5 * n:
+            continue
+        t = float(2.0 * np.median(vals))
+        if 0.5 * default <= t <= 4.0 * default:
+            wl.thickness = t
+            measured += 1
+    return measured
+
+
+def detect_devices(labels: np.ndarray, px_per_m: float | None, thickness: float | None = None) -> list[dict]:
+    """Antennas / access points (class 6), RF devices (16: splitters, couplers, combiners, risers) and equipment
+    (17: machines, tanks, racks) read from the label map, one per connected region. Positions in px, and in metres
+    when the scale is known. The type of an RF device (splitter or coupler...) is not known from the mask.
+    Without a scale the sizes are judged against the wall thickness (about 0.15-0.25 m on most drawings): a piece of
+    equipment is at least ~0.6 m on its short side, so wheel-stops, text and hatching bits are not equipment."""
+    from .model import blobs
+
+    out: list[dict] = []
+    top = int(labels.max()) if labels.size else 0
+    ppm2 = (px_per_m or 0.0) ** 2
+    for cls, kind, min_m2, max_m2, min_px in ((AP_CLS, "antenna", 0.01, 4.0, 20), (RF_DEVICE_CLS, "rfDevice", 0.005, 2.0, 12),
+                                              (EQUIPMENT_CLS, "equipment", 0.25, 400.0, 60)):
+        if cls > top:
+            continue
+        mask = labels == cls
+        if not mask.any():
+            continue
+        min_area = max(min_px, min_m2 * ppm2) if ppm2 else min_px
+        if not ppm2 and thickness:
+            unit = max(float(thickness), 1.0)                     # ~0.2 m
+            min_area = max(min_area, {"antenna": 1.5, "rfDevice": 1.0, "equipment": 9.0}[kind] ** 2 * unit * unit)
+        for b in blobs(mask, min_area):
+            if ppm2 and b["area"] > max_m2 * ppm2:
+                continue
+            if kind == "equipment":
+                short = min(b["width"], b["height"])
+                min_short = 0.6 * px_per_m if px_per_m else 3.0 * (thickness or 0)
+                if short < min_short or b["area"] < 0.35 * b["width"] * b["height"]:
+                    continue                                      # a thin mark or a scatter of bits, not a machine
+            d = {"kind": kind, "x": round(b["x"], 1), "y": round(b["y"], 1), "widthPx": b["width"],
+                 "heightPx": b["height"], "areaPx": b["area"]}
+            if px_per_m:
+                d.update({"xM": round(b["x"] / px_per_m, 3), "yM": round(b["y"] / px_per_m, 3),
+                          "widthM": round(b["width"] / px_per_m, 3), "depthM": round(b["height"] / px_per_m, 3)})
+            out.append(d)
+    return out

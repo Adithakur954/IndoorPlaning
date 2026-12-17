@@ -34,14 +34,14 @@ import { unavailableBudget } from "../infra/cellular/das.js";
 import { pendingPatternChoices, runPatterns, withPatternChoices } from "../infra/cellular/patternUpload.js";
 import { jobFloors, mergedRunFloors, runFloorMaps, runJobIds } from "../infra/cellular/runFloors.js";
 import { flushSync } from "react-dom";
+import { explainEirpChanges } from "../infra/cellular/eirpOptimizer.js";
 
 // What a carrier's result depends on: the building and the cellular job inputs.
 export { cellularStamp } from "../utils/savedResults.js";
 
-export function useCellularPrediction({ plan, mutate, showOnMap, floorId }) {
+export function useCellularPrediction({ plan, mutate, showOnMap, floorId, metric = "rsrp", setMetric }) {
   const [licensed, setLicensed] = useState(null); // null until known
   const [carrierId, setCarrierId] = useState(null);
-  const [metric, setMetric] = useState("rsrp");
   const [show, setShow] = useState(true);
   const [run, setRun] = useState(null);
   const [fresh, setFresh] = useState(false);
@@ -51,6 +51,16 @@ export function useCellularPrediction({ plan, mutate, showOnMap, floorId }) {
   const [historyDiff, setHistoryDiff] = useState(null);
   const [note, setNote] = useState(null);
   const [budgetResult, setBudgetResult] = useState(null);
+  // Fix EIRP: a prediction of the suggested changes on a copy of the design (B),
+  // never saved, shown against the saved run (A) until the design changes
+  const [proposal, setProposal] = useState(null); // { carrierId, baseStamp, floorIds, phase | error | maps }
+  const [proposalView, setProposalView] = useState("current"); // "current" (A) | "proposal" (B)
+  const proposalAbort = useRef(null);
+  // the last Fix EIRP run ({ result, plan, floorIds } | { busy } | { error }), kept while the panel is closed
+  const [eirpState, setEirpState] = useState(null);
+  const [eirpActive, setEirpActive] = useState(null); // the change picked in the list or on the plan
+  // the cellular panel's tab and optimisation, kept while a part's properties are open
+  const [panelUi, setPanelUi] = useState({ view: "prediction", optimise: "eirp" });
   const latestPlan = useRef(plan);
   const guard = useRef(createRunGuard());
   const active = useRef(null);
@@ -444,6 +454,114 @@ export function useCellularPrediction({ plan, mutate, showOnMap, floorId }) {
       setNote(`Could not load this historical prediction: ${error.message}`);
     }
   };
+  // what the saved run (A) is checked against: the design's stamp as the run saw it
+  const designStamp = (p, carrierId) => cellularStamp(p, cellularRunProblems(p, carrierId).length ? null : dasDesignInput(p, carrierId, null));
+  const proposalValid = Boolean(proposal?.maps && proposal.carrierId === activeId && proposal.baseStamp === stamp);
+  const showingProposal = proposalValid && proposalView === "proposal";
+  // Predict the design with changes (B) on the given floors. Nothing is saved to the project.
+  const runProposal = async ({ plan: changed, floorIds = null, carrierId: target = activeId, label = "With suggested changes" } = {}) => {
+    if (!changed || !target) return { error: "Nothing to predict." };
+    if (busy || active.current || proposalAbort.current) return { error: "A prediction is already running." };
+    const baseStamp = designStamp(latestPlan.current, target);
+    const planB = floorIds?.length
+      ? { ...changed, cellular: { ...changed.cellular, settings: { ...(changed.cellular?.settings || {}), predictionFloorIds: floorIds } } }
+      : changed;
+    const head = { carrierId: target, baseStamp, floorIds, label };
+    const bad = cellularRunProblems(planB, target);
+    if (bad.length) {
+      setProposal({ ...head, error: bad.join(" ") });
+      return { error: bad.join(" ") };
+    }
+    const abort = new AbortController();
+    proposalAbort.current = abort;
+    const live = () => proposalAbort.current === abort && !abort.signal.aborted;
+    try {
+      setProposal({ ...head, phase: "Building scene" });
+      const { blob } = await buildSceneZip(planB, { sources: "none" });
+      if (!live()) return { cancelled: true };
+      setProposal({ ...head, phase: "Uploading scene" });
+      const { sceneId } = await uploadScene(blob);
+      if (!live()) return { cancelled: true };
+      const job = await submitDasDesign("predict", dasDesignInput(planB, target, null), sceneId, false);
+      if (!live()) {
+        await cancelJob(job.id, { statusUrl: (id) => `/api/simulations/${id}` });
+        return { cancelled: true };
+      }
+      setProposal({ ...head, phase: "Queued", jobId: job.id });
+      const status = await waitForSimulation(job.id, {
+        signal: abort.signal,
+        onStatus: (phase, progress) => live() && setProposal({
+          ...head, jobId: job.id, progress: progress || null,
+          phase: job.cached ? "Loading saved result" : progress?.stage ? `${phase}: ${progress.stage}` : phase,
+        }),
+      });
+      if (!live()) return { cancelled: true };
+      const maps = {};
+      for (const f of status.result.floors) maps[f.floorId] = await getMap(job.id, f.file.split("/").pop());
+      if (!live()) return { cancelled: true };
+      setProposal({ ...head, jobId: job.id, result: status.result, maps });
+      setProposalView("proposal");
+      comparison.setView(null);
+      setHistorySnapshot(null);
+      setShow(true);
+      showOnMap?.();
+      return { ok: true };
+    } catch (error) {
+      if (live()) setProposal({ ...head, error: error.message });
+      return { error: error.message };
+    } finally {
+      if (proposalAbort.current === abort) proposalAbort.current = null;
+    }
+  };
+  const cancelProposal = async () => {
+    const ctl = proposalAbort.current;
+    proposalAbort.current = null;
+    ctl?.abort();
+    if (proposal?.jobId && !proposal.maps) await cancelJob(proposal.jobId, { statusUrl: (id) => `/api/simulations/${id}` }).catch(() => {});
+    setProposal(null);
+  };
+  const clearProposal = () => {
+    proposalAbort.current?.abort();
+    proposalAbort.current = null;
+    setProposal(null);
+    setProposalView("current");
+  };
+  // A (saved run) against B (the changes) on one floor: statistics of both and the cell-by-cell change
+  const proposalCompare = (floorId) => {
+    if (!proposalValid) return null;
+    const area = cellularFloorArea(plan, floorId);
+    const rawA = current?.maps?.[floorId] || null, rawB = proposal.maps[floorId] || null;
+    const a = rawA ? withRsrpView(rawA, rsrpView) : null, b = rawB ? withRsrpView(rawB, rsrpView) : null;
+    return {
+      a: a ? cellularMapStatistics(a, area, { metric, threshold }) : null,
+      b: b ? cellularMapStatistics(b, area, { metric, threshold }) : null,
+      difference: a && b ? cellularDifference(rawA, rawB, area, { metric }) : null,
+      aStale: stale,
+    };
+  };
+  // Fix EIRP: why each change is there, and the parts and cables it touches marked on
+  // the plan while the design is still the one the run saw
+  const eirpExplain = useMemo(() => (eirpState?.result && eirpState.plan ? explainEirpChanges(eirpState.plan, eirpState.result) : []), [eirpState]);
+  const eirpSame = Boolean(eirpState?.plan && eirpState.plan.sources === plan.sources && eirpState.plan.cellular?.cables === plan.cellular?.cables);
+  const eirpMarks = useMemo(() => {
+    if (!eirpExplain.length || !eirpSame) return null;
+    const sources = new Map(), cables = new Map(), affected = new Set();
+    for (const e of eirpExplain) {
+      for (const id of e.sources) sources.set(id, e.key);
+      for (const id of e.cables) cables.set(id, e.key);
+      for (const x of e.effects) affected.add(x.antennaId);
+    }
+    return { sources, cables, affected, active: eirpActive };
+  }, [eirpExplain, eirpSame, eirpActive]);
+  // the change of a part or cable picked on the plan, with its text
+  const eirpChangeFor = (item) => {
+    if (!eirpMarks || !item) return null;
+    const key = item.type === "dascable" ? eirpMarks.cables.get(item.id) : item.type === "source" ? eirpMarks.sources.get(item.id) : null;
+    if (!key) return null;
+    const e = eirpExplain.find((x) => x.key === key);
+    const change = eirpState.result.changes.find((x) => x.key === key);
+    return e && change ? { ...e, text: change.text } : null;
+  };
   const diff = historyDiff?.carrierId === activeId && current ? historyDiff : null;
   // newer (saved current) minus older (historical) on one floor; null when not comparing
   const differenceFor = (floorId) => {
@@ -509,7 +627,7 @@ export function useCellularPrediction({ plan, mutate, showOnMap, floorId }) {
     });
   // the map shown on a floor: a comparison view, a history snapshot or the saved result
   const mapFor = (floorId) => withRsrpView(comparison.run?.floorId === floorId && comparison.view
-    ? comparison.run[comparison.view].map : snapshot?.maps?.[floorId] || current?.maps?.[floorId] || null, rsrpView);
+    ? comparison.run[comparison.view].map : (showingProposal && proposal.maps[floorId]) || snapshot?.maps?.[floorId] || current?.maps?.[floorId] || null, rsrpView);
   // heatmap cells of one floor for the map (empty when nothing is loaded)
   const cellsFor = (floorId) => {
     const d = differenceFor(floorId);
@@ -541,12 +659,31 @@ export function useCellularPrediction({ plan, mutate, showOnMap, floorId }) {
     setFresh,
     note,
     busy,
-    stale: comparisonMap ? false : stale,
+    stale: comparisonMap || showingProposal ? false : stale,
     problems,
     budget,
     budgetError,
     result: comparisonMap?.result || snapshot?.result || current?.result || null,
-    hasResult: Boolean(comparisonMap || snapshot || current),
+    hasResult: Boolean(comparisonMap || snapshot || current || showingProposal),
+    proposal,
+    proposalValid,
+    proposalView: showingProposal ? "proposal" : "current",
+    setProposalView,
+    runProposal,
+    cancelProposal,
+    clearProposal,
+    proposalCompare,
+    hasSavedMap: (floorId) => Boolean(current?.maps?.[floorId]),
+    eirpMarks,
+    eirpExplain,
+    eirpChangeFor,
+    eirpActive,
+    setEirpActive,
+    eirpState,
+    setEirpState,
+    panelUi,
+    setPanelUi,
+    savedStale: stale,
     hasSavedResult: Boolean(current),
     comparison,
     comparisonView: comparisonMap ? comparison.view : null,

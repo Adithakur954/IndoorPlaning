@@ -174,3 +174,43 @@ class ClassifyRoomsTest(unittest.TestCase):
         kept, _ = graph.classify_rooms([self.room(0, 0, 60, 60), self.room(60, 0, 260, 60)], self.labels,
                                        px_per_m=self.PPM, ink=ink)
         self.assertIsNone(kept[0].kind)
+
+
+class Run7OutputsTest(unittest.TestCase):
+    """Run 7's centre-line map, wall thickness per wall, devices from the mask (advanced path only)."""
+
+    def test_centre_line_trim_removes_blob_keeps_wall(self):
+        mask = np.zeros((200, 200), np.uint8)
+        mask[95:105, 10:190] = 255                 # a wall 10 px thick
+        mask[20:80, 20:80] = 255                   # a filled area read as wall: no centre-line in it
+        centre = np.zeros((200, 200), bool)
+        centre[100, 10:190] = True
+        removed = graph.centre_line_trim(mask, centre, 8)
+        self.assertEqual(int((mask[95:105, 10:190] > 0).sum()), 10 * 180)
+        self.assertEqual(int(mask[20:80, 20:80].sum()), 0)
+        self.assertEqual(removed, 60 * 60)
+
+    def test_each_wall_gets_its_own_thickness(self):
+        labels = np.zeros((300, 300), np.uint8)
+        labels[48:52, 20:280] = WALL              # thin partition, 4 px
+        labels[140:160, 20:280] = WALL            # heavy outer wall, 20 px
+        thin = Wall((20.0, 50.0), (280.0, 50.0), 6.0, orientation="h")
+        heavy = Wall((20.0, 150.0), (280.0, 150.0), 6.0, orientation="h")
+        self.assertEqual(graph.measure_thickness([thin, heavy], labels, 6.0), 2)
+        self.assertLess(thin.thickness, 7.0)
+        self.assertGreater(heavy.thickness, 17.0)
+
+    def test_devices_from_mask(self):
+        labels = np.zeros((400, 400), np.uint8)
+        labels[10:20, 10:20] = 6                   # antenna symbol
+        labels[100:106, 100:110] = 16              # splitter
+        labels[200:300, 200:300] = 17              # a machine
+        found = graph.detect_devices(labels, 20.0)
+        self.assertEqual(sorted(d["kind"] for d in found), ["antenna", "equipment", "rfDevice"])
+        machine = next(d for d in found if d["kind"] == "equipment")
+        self.assertAlmostEqual(machine["widthM"], 5.0, places=1)
+
+    def test_run6_mask_has_no_devices_beyond_aps(self):
+        labels = np.zeros((100, 100), np.uint8)
+        labels[10:20, 10:20] = 6
+        self.assertEqual([d["kind"] for d in graph.detect_devices(labels, None)], ["antenna"])

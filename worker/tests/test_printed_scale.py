@@ -81,3 +81,43 @@ class PrintedScaleTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def _dim(text, metres, x, y, how="assumed m", h=20.0):
+    return {"kind": "dimension", "how": how, "text": text, "metres": metres, "x": x, "y": y, "height": h}
+
+
+class ChainScaleTest(unittest.TestCase):
+    """A row of printed sizes (a dimension chain or a grid of bays) gives the scale from the text positions."""
+
+    def test_grid_row_of_equal_bays(self):
+        # TD-A1-02: sixteen 5,800 mm bays printed 114 px apart -> 19.7 px per metre
+        row = [_dim("5,800", 5.8, 730 + 114.2 * i, 500) for i in range(15)]
+        c = ps.chain_scale(row + [_dim("92,800", 92.8, 1471, 476)])
+        self.assertAlmostEqual(c["pxPerM"], 114.2 / 5.8, places=2)
+        self.assertGreaterEqual(c["votes"], 10)
+
+    def test_mixed_chain(self):
+        vals, ppm, x, row = [3.0, 4.5, 3.0, 6.0, 2.4], 20.0, 100.0, []
+        for v in vals:                       # each size at the middle of its own segment
+            row.append(_dim(str(v), v, x + v * ppm / 2, 300))
+            x += v * ppm
+        self.assertAlmostEqual(ps.chain_scale(row)["pxPerM"], ppm, places=3)
+
+    def test_single_wrong_size_is_overruled_by_the_row(self):
+        row = [_dim("5,800", 5.8, 730 + 114.2 * i, 500) for i in range(15)]
+        single = {"pxPerM": 48.35, "confidence": 0.7, "votes": 1, "found": [{"text": "27.92 m"}],
+                  "xPxPerM": 48.35, "yPxPerM": None}
+        out = ps._with_chain(dict(single), ps.chain_scale(row))
+        self.assertAlmostEqual(out["pxPerM"], 19.69, places=1)
+        self.assertEqual(out["overruled"]["texts"], ["27.92 m"])
+        self.assertGreaterEqual(out["confidence"], 0.9)
+
+    def test_two_agreeing_lines_are_kept(self):
+        row = [_dim("5,800", 5.8, 730 + 114.2 * i, 500) for i in range(15)]
+        both = {"pxPerM": 30.0, "confidence": 0.95, "votes": 2, "found": [], "xPxPerM": 30.0, "yPxPerM": 30.0}
+        self.assertEqual(ps._with_chain(dict(both), ps.chain_scale(row))["pxPerM"], 30.0)
+
+    def test_scattered_numbers_are_no_chain(self):
+        texts = [_dim("50", 50, 351, 800), _dim("20", 20, 2875, 1168), _dim("3,800", 3.8, 1223, 1013)]
+        self.assertIsNone(ps.chain_scale(texts))

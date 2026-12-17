@@ -3,7 +3,6 @@ import Field from "../ui/Field.jsx";
 import NoiseSettings from "./NoiseSettings.jsx";
 import { eirpDbm, profileWarnings } from "../../config/apProfiles.js";
 import {
-  ACCURACY_PRESETS,
   AP_ROLES,
   THRESHOLD_PRESETS,
   handlingOf,
@@ -411,66 +410,24 @@ export default function OptimizationPanel({
       <section className="opt-section">
         <h4>Receiver and accuracy</h4>
         {o.setNoiseSettings && <NoiseSettings settings={o.noiseSettings} setSettings={o.setNoiseSettings} />}
-        <div className="inspector-fields">
-          <Field
-            label="Device height (m)"
-            type="number"
-            value={settings.receiverHeightM}
-            onChange={(v) => patch({ receiverHeightM: v })}
-          />
-          <Field
-            label="Grid resolution (m)"
-            type="number"
-            value={settings.resolutionM}
-            onChange={(v) => patch({ resolutionM: Math.max(0.25, v) })}
-          />
+        {/* the optimiser computes "before" and "after" exactly as the prediction (A) does */}
+        <div className="opt-same-as-prediction">
+          <strong>Same as the prediction</strong>
+          <small className="hint">
+            Floors: {o.predicted.allFloors
+              ? "all floors"
+              : plan.floors.filter((f) => o.predicted.floorIds.includes(f.id)).map((f) => f.name || f.id).join(", ")}
+            {!o.predicted.allFloors && (o.predicted.includeOtherFloorAps
+              ? " · APs on other floors included"
+              : " · only these floors' APs")}
+            {" · "}grid {o.predicted.resolutionM} m · ray depth {o.predicted.maxDepth} ·{" "}
+            {o.predicted.samplesPerTx.toLocaleString("en")} rays per AP · device {o.predicted.device}
+            {" · "}receiver plane of the scene (1.5 m above each floor).
+            Change these in the Prediction panel; both A and B then use them.
+          </small>
         </div>
-        <div className="segmented" role="group" aria-label="Accuracy">
-          {Object.keys(ACCURACY_PRESETS).map((key) => (
-            <button
-              key={key}
-              type="button"
-              className={settings.accuracy === key ? "active" : ""}
-              onClick={() =>
-                patch({
-                  accuracy: key,
-                  resolutionM: ACCURACY_PRESETS[key].resolutionM,
-                })
-              }
-            >
-              {key}
-            </button>
-          ))}
-        </div>
-        <small className="hint">
-          {ACCURACY_PRESETS[settings.accuracy].samplesPerTx.toLocaleString()}{" "}
-          rays per AP, depth {ACCURACY_PRESETS[settings.accuracy].maxDepth}.
-          Finer grids and more rays take longer.
-        </small>
-        <Field
-          label="Device"
-          value={settings.device}
-          options={["auto", "gpu", "cpu"]}
-          onChange={(v) => patch({ device: v })}
-        />
         <details>
-          <summary>Floors and rooms in the target</summary>
-          {plan.floors.map((f) => (
-            <label key={f.id} className="check">
-              <input
-                type="checkbox"
-                checked={!settings.excludedFloors.includes(f.id)}
-                onChange={(e) =>
-                  patch({
-                    excludedFloors: e.target.checked
-                      ? settings.excludedFloors.filter((id) => id !== f.id)
-                      : [...settings.excludedFloors, f.id],
-                  })
-                }
-              />
-              {f.name}
-            </label>
-          ))}
+          <summary>Rooms in the target</summary>
           <label className="check">
             <input
               type="checkbox"
@@ -479,7 +436,7 @@ export default function OptimizationPanel({
             />
             Halls and common areas
           </label>
-          {plan.rooms.map((r) => {
+          {plan.rooms.filter((r) => o.predicted.floorIds.includes(r.floorId)).map((r) => {
             const ov = settings.roomOverrides[r.id] || {};
             const set = (changes) =>
               patch({
@@ -576,6 +533,51 @@ export default function OptimizationPanel({
         />
       )}
     </>
+  );
+}
+
+// Wi-Fi only: can the recommended APs be cabled? Each AP needs its own copper run (data and PoE) to a switch in a
+// rack, at most the link limit long. The RF output of a Wi-Fi AP does not depend on its cable; its power supply does.
+function CablingCheck({ o }) {
+  const reach = o.opt.cablingReach;
+  const check = o.cablingCheck;
+  return (
+    <div className="opt-cabling-check">
+      <h4>Cabling (rack, cable, PoE)</h4>
+      {reach?.checked === false && !check && (
+        <small className="hint">
+          No rack is placed, so cable lengths and PoE were not checked. Place racks (and risers) in the Cabling tab,
+          then run again: positions too far from a rack are then left out.
+        </small>
+      )}
+      {reach?.checked && (
+        <small className="hint">
+          {reach.beyond
+            ? `${reach.beyond} mounting position(s) were left out: their cable to the nearest rack would be over ${reach.limitM} m.`
+            : `Every mounting position was within ${reach.limitM} m of cable from a rack.`}
+          {reach.floorsWithout?.length ? " Some floors had no position within reach: add a rack (IDF) there or a riser to a rack." : ""}
+        </small>
+      )}
+      {check?.busy && <small className="hint">Checking the recommended APs against the racks…</small>}
+      {check?.error && <small className="warn">Cabling check failed: {check.error}</small>}
+      {check?.aps?.map((a) => (
+        <div key={a.rank} className={a.ok ? "opt-cable-ok" : "opt-cable-bad"}>
+          <small>
+            {a.action === "move" ? "Moved AP" : a.action === "keep" ? "Kept AP" : "New AP"} {a.rank}:{" "}
+            {a.rack
+              ? `${a.rack} · ${a.permanentLinkM} m cable · PoE ${a.pdVoltageV != null ? `${a.pdVoltageV} V at the AP` : "not checked"} · ${a.check}`
+              : "no cable route to any rack"}
+          </small>
+        </div>
+      ))}
+      {check?.rackProblems?.map((p) => <small key={p} className="warn">{p}</small>)}
+      {check?.aps && (
+        <small className="hint">
+          From the Cabling tab's design with these APs added. A Wi-Fi AP's radio power does not depend on its cable;
+          the cable decides whether the AP gets its data link (≤ {check.limitM} m) and enough PoE power.
+        </small>
+      )}
+    </div>
   );
 }
 
@@ -709,6 +711,7 @@ function OptimizationResults({ plan, o, setSelectedFloor }) {
           ))}
         </>
       )}
+      <CablingCheck o={o} />
       <h4>{r.existingActions?.length ? "New APs" : "Recommended APs"}</h4>
       {r.recommendations
         .filter((rec) => !r.existingActions?.length || rec.action === "new")

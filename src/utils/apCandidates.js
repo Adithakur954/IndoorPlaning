@@ -25,6 +25,7 @@ export const REJECTION_REASONS = {
   furniture: "blocked by furniture",
   outside: "outside the building (or in a room standing apart from it)",
   wallClearance: "too close to a wall for ceiling mounting",
+  cable: "cable to the nearest rack over the link limit (90 m)",
 };
 
 const SIDES = ["north", "east", "south", "west"];

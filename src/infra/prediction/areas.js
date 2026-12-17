@@ -18,6 +18,10 @@ export const DEFAULT_AREA = Object.freeze({ scope: "all", floorIds: [], rooms: [
 
 export const areaConfig = (plan) => ({ ...DEFAULT_AREA, ...(plan?.rf?.predictionArea || {}) });
 
+/** Wi-Fi, a run on some floors: whether the other floors' APs are simulated too (their signal reaches the chosen
+ * floors through the slabs, as in the building). Default yes; only an explicit "no" leaves them out. */
+export const includesOtherFloorAps = (config) => config?.includeOtherFloorAps !== false;
+
 /** The floors a run covers for a configuration (null = every floor). */
 export function areaFloorIds(plan, config, currentFloorId) {
   if (config.scope === "current") return currentFloorId ? [currentFloorId] : null;

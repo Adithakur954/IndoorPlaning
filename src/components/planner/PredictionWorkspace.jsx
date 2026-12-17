@@ -105,6 +105,20 @@ export default function PredictionWorkspace({
         <FloorPicker label="Floors" floors={plan.floors || []} startWith={floorId}
           value={area.scope === "all" ? null : area.scope === "current" ? [floorId] : area.floorIds}
           onChange={(next) => setArea(next ? { scope: "selected", floorIds: next } : { scope: "all" })} />
+        {adaptiveWifi && area.scope !== "all" && (
+          <>
+            <label className="check">
+              <input type="checkbox" checked={area.includeOtherFloorAps !== false}
+                onChange={(e) => setArea({ includeOtherFloorAps: e.target.checked })} />
+              Include APs on other floors
+            </label>
+            <small className="hint">
+              {area.includeOtherFloorAps !== false
+                ? "On: the APs of every floor are simulated, as in the building (signal from the floor above or below comes through the slab). The AP optimiser uses the same choice."
+                : "Off: only the APs on the chosen floors are simulated, to check those floors' own design. The AP optimiser uses the same choice."}
+            </small>
+          </>
+        )}
         {advanced && floorRooms.length > 0 && (
           <details>
             <summary>Rooms on this floor (only ticked rooms are predicted; none ticked = the whole floor)</summary>

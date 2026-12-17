@@ -8,6 +8,7 @@
 // batch without applying leaves the project as it was.
 
 import { pointsOf } from "./geometry.js";
+import { detectedDeviceSources } from "./detectedDevices.js";
 import { duplicateFloor } from "./duplicateFloor.js";
 import { stackElevations, elevationIssues } from "./floorElevations.js";
 import { parseFloorName, typicalRange, uniqueName } from "./floorNaming.js";
@@ -360,6 +361,14 @@ function draftOn(draft, floorId, newId) {
   return out;
 }
 
+/** Advanced reconstruction only: the antennas / RF devices a drawing showed, added as detected equipment to check
+ * (detectedDevices.js). Drawings read with the current reconstruction carry none, so nothing changes for them. */
+function placeDetectedDevices(plan, devices, floorId, workspace, newId) {
+  if (!devices?.length || !workspace) return plan;
+  const added = detectedDeviceSources(plan, devices, floorId, workspace, newId);
+  return added.length ? { ...plan, sources: [...(plan.sources || []), ...added] } : plan;
+}
+
 /** Puts a draft onto a floor: appended, or in place of the floor's rooms, walls, doors, windows and furniture. Equipment, cables and the outline are never touched. */
 function placeGeometry(plan, geometry, floorId, replace) {
   const next = { ...plan };
@@ -398,7 +407,7 @@ function insertByHeight(floors, floor) {
  * Returns { plan, floors: [{ rowKey, floorId, name, created }], skipped: [rowKey], records }.
  * Throws (and changes nothing) when the batch has an error (see batchIssues).
  */
-export function applyBatchImport(plan, drawings, { settings = {}, newId, now = new Date().toISOString(), batchId = "batch" } = {}) {
+export function applyBatchImport(plan, drawings, { settings = {}, newId, now = new Date().toISOString(), batchId = "batch", workspace = null } = {}) {
   if (typeof newId !== "function") throw new Error("applyBatchImport needs newId.");
   const done = new Set((plan.floorImports || []).map((r) => r.importKey));
   const out = { floors: [], skipped: [], records: [] };
@@ -435,6 +444,7 @@ export function applyBatchImport(plan, drawings, { settings = {}, newId, now = n
       next.floors = insertByHeight(next.floors, { id, name: first.name, elevation: first.elevationM, clearHeightM: first.clearHeightM });
       const g = geometryOn(id);
       if (g) next = placeGeometry(next, g, id, false);
+      if (g) next = placeDetectedDevices(next, d.draft?.devices, id, workspace, newId);
       if (image) next.images = { ...(next.images || {}), [id]: image };
       out.floors.push({ rowKey: d.key, floorId: id, name: first.name, created: true });
       out.records.push({ ...record, floorId: id, floorName: first.name, counts: count(g), elevationM: first.elevationM });
@@ -456,6 +466,7 @@ export function applyBatchImport(plan, drawings, { settings = {}, newId, now = n
       const impact = replace ? replacementImpact(next, floorId) : null;
       const g = geometryOn(floorId);
       if (g) next = placeGeometry(next, g, floorId, replace);
+      if (g) next = placeDetectedDevices(next, d.draft?.devices, floorId, workspace, newId);
       if (image) next.images = { ...(next.images || {}), [floorId]: image };
       out.floors.push({ rowKey: d.key, floorId, name: floor.name, created: false });
       out.records.push({

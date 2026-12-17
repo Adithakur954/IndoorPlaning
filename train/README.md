@@ -33,10 +33,11 @@ priority. It refuses a duplicate run and writes its process ID and timestamped l
 `train/.venv/Scripts/python.exe train/status_run7.py`; the current step in the progress log can be newer than
 the last evaluated and saved step. Validation and checkpoint saving happen every 1,000 steps.
 
-The resource control file `train/runs/run7/resource-control.json` contains `{"duty": 0.5}` by default.
+The resource control file `train/runs/run7/resource-control.json` contains `{"duty": 0.75}` by default.
 Changing this value (0.05 to 1) adjusts pauses during training and validation within five seconds without
 restarting. Duty is a share of execution time, not a hard GPU-utilization or VRAM percentage cap; measure
 average GPU use after startup to tune it. Brief utilization peaks can still reach 100%.
+On the RTX 5070 Ti, a 30-sample check at this setting averaged 74% GPU utilization with about 9 GB VRAM used.
 
     train/.venv/Scripts/python.exe train/train_seg.py --smoke                      # ~2 min speed / sanity check
     train/.venv/Scripts/python.exe train/train_seg.py --out train/runs/run1        # full run, resumable with --resume

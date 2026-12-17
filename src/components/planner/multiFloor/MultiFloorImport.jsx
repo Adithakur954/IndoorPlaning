@@ -301,6 +301,8 @@ export default function MultiFloorImport({ open = true, plan, workspace = "wifi"
           rooms: converted.rooms, interiorWalls: converted.interiorWalls, doors: converted.doors, windows: converted.windows,
           furniture: converted.furniture, boundaries: [], wallTypes: converted.wallTypes, materialThickness: converted.materialThickness,
           wallThickness: converted.wallThickness,
+          // advanced reconstruction only: antennas / RF devices found on the drawing (empty otherwise)
+          devices: converted.detectedDevices || [],
         };
         notes = [...(converted.warnings || [])];
         patch(r.key, { printed });
@@ -742,7 +744,7 @@ export function ConfigureStage({ plan, rows, setRows, patch, settings, setSettin
           </tbody>
         </table>
       </div>
-      {workspace === "cellular" && <p className="m-0 text-ui-xs text-text-secondary">No antennas, radio units or cables are made from drawings: place DAS equipment on the new floors afterwards.</p>}
+      {workspace === "cellular" && <p className="m-0 text-ui-xs text-text-secondary">No antennas, radio units or cables are made from drawings: place DAS equipment on the new floors afterwards. (With the beta reconstruction switch at the bottom of this window on, antennas and RF devices found on a drawing are added as detected equipment to check.)</p>}
     </div>
   );
 }

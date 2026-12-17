@@ -5766,3 +5766,12 @@ p.warn {
   grid-template-columns: 1fr 1fr;
   margin-bottom: 8px;
 }
+
+/* Fix EIRP: changes that can be found on the plan, why each is there, A/B coverage */
+.eirp-changes li { margin-bottom: 6px; padding: 2px 4px; border-radius: 4px; }
+.eirp-changes li.active { background: #fff4e0; outline: 1px solid #e8a33d; }
+.eirp-changes .link-button { text-align: left; font-weight: 600; }
+.eirp-why { display: flex; flex-direction: column; gap: 1px; color: #4b5d68; margin-top: 2px; }
+.eirp-ab { margin-top: 10px; border-top: 1px solid #dde5e2; padding-top: 8px; display: flex; flex-direction: column; gap: 6px; }
+.eirp-ab-floor h6 { margin: 6px 0 2px; font-size: 12px; }
+.eirp-ab-floor .mini-table td { white-space: nowrap; }

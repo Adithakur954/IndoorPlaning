@@ -184,7 +184,7 @@ export function CellularAntennaInspector({ plan, antenna: selected, mutate, cell
 // as Wi-Fi keeps its AP profile in Network & RF and its prediction in the editor.
 export { bandsFromBts };
 
-export default function CellularPanel({ plan, mutate, cellular, floorId, selectedSource, setTool, setTab, onOpenSource, parts = "editor" }) {
+export default function CellularPanel({ plan, mutate, cellular, floorId, selectedSource, setTool, setTab, onOpenSource, onFocusItem = null, parts = "editor" }) {
   const editor = parts === "editor";
   const network = parts === "network";
   const c = cellularOf(plan);
@@ -200,9 +200,14 @@ export default function CellularPanel({ plan, mutate, cellular, floorId, selecte
   const [askPatterns, setAskPatterns] = useState(null);
   const [patternAnswers, setPatternAnswers] = useState({});
   // the editor panel shows Prediction or Optimise (tabs at its top)
-  const [view, setView] = useState("prediction");
+  // the tab and optimisation stay as they were while a part's properties are open (kept by the hook)
+  const [localView, setLocalView] = useState("prediction");
+  const view = cellular.panelUi?.view || localView;
+  const setView = (v) => (cellular.setPanelUi ? cellular.setPanelUi((u) => ({ ...u, view: v })) : setLocalView(v));
   // Optimise › which optimisation (each has its own inputs and result)
-  const [optimise, setOptimise] = useState("eirp");
+  const [localOptimise, setLocalOptimise] = useState("eirp");
+  const optimise = cellular.panelUi?.optimise || localOptimise;
+  const setOptimise = (v) => (cellular.setPanelUi ? cellular.setPanelUi((u) => ({ ...u, optimise: v })) : setLocalOptimise(v));
   useEffect(() => {
     if (!network) return;
     const controller = new AbortController();
@@ -632,7 +637,7 @@ export default function CellularPanel({ plan, mutate, cellular, floorId, selecte
             onChange={setOptimise}
           />
         </div>
-        {optimise === "eirp" && <EirpOptimizer plan={plan} mutate={mutate} floorId={floorId} />}
+        {optimise === "eirp" && <EirpOptimizer plan={plan} mutate={mutate} floorId={floorId} cellular={cellular} onFocusItem={onFocusItem} />}
         {optimise === "area" && (usesPortAwareRf(plan)
           ? <p className="hint">Designing an area is not available yet for a BTS fed from radio unit ports. Use Fix EIRP to tune the existing design.</p>
           : <DasOptimizer plan={plan} floorId={floorId} cellular={cellular} setCellular={setCellular} />)}

@@ -7,10 +7,33 @@ import {
 } from "../config/apProfiles.js";
 import { applyOptimization, undoOptimization } from "../utils/applyOptimization.js";
 import { generateAllCandidates } from "../utils/apCandidates.js";
+import { cablingInputs, withCablingReach } from "../utils/apCandidateCabling.js";
+import { requestDesign } from "../infra/wifi/designClient.js";
+import { mergeCatalogue } from "../infra/wifi/catalogueEdit.js";
 import { buildSceneZip } from "../utils/sceneExport.js";
 import { uploadScene } from "../services/simulation.js";
 import { bandPlan } from "../utils/bandVariants.js";
 import { DEFAULT_NOISE_FLOORS, useModelVersion } from "./useRayTracedPrediction.js";
+import { areaConfig, areaFloorIds, includesOtherFloorAps } from "../infra/prediction/areas.js";
+
+// The prediction's rays per AP when it gives none (the simulation service's default).
+const PREDICTION_SAMPLES_PER_TX = 1_000_000;
+
+// What the optimiser takes from the Wi-Fi prediction, so "before" and "after" are computed exactly as the
+// prediction (A) is: the same floors, other floors' APs in or out, grid, ray depth, rays and device.
+export function predictionRunSettings(plan, rt = {}) {
+  const area = areaConfig(plan);
+  const floorIds = areaFloorIds(plan, area, plan.selectedFloorId);
+  return {
+    floorIds: floorIds || (plan.floors || []).map((f) => f.id),
+    allFloors: !floorIds,
+    includeOtherFloorAps: !floorIds || includesOtherFloorAps(area),
+    resolutionM: Number(rt.resolutionM) || 0.5,
+    maxDepth: Number.isFinite(Number(rt.maxDepth)) ? Number(rt.maxDepth) : 5,
+    samplesPerTx: Number(rt.samplesPerTx) || PREDICTION_SAMPLES_PER_TX,
+    device: rt.device || "auto",
+  };
+}
 import {
   isMissingResult,
   planStamp,
@@ -64,6 +87,12 @@ const DEFAULTS = {
   roomOverrides: {}, // roomId -> { include, thresholdDbm, weight }
   excludedFloors: [],
 };
+
+// The panel choices a saved run was made with (only known keys with a value), so reopening a project shows them.
+export const runChoices = (used = {}) =>
+  Object.fromEntries(Object.keys(DEFAULTS)
+    .filter((k) => k !== "band" && k !== "bands" && used[k] !== undefined)
+    .map((k) => [k, used[k]]));
 
 // Projects saved before the "use my existing APs" option called it "reposition".
 export const handlingOf = (settings) =>
@@ -157,9 +186,9 @@ export function useApOptimization({ plan, mutate, setHeatmap, rtActiveOff,
     profiles.find((p) => p.id === settings.profileId) || profiles[0];
   const radio = profile.bands[settings.band];
 
-  const floorIds = plan.floors
-    .map((f) => f.id)
-    .filter((id) => !settings.excludedFloors.includes(id));
+  // the prediction's floors and accuracy (the "Prediction" panel decides them for both A and B)
+  const predicted = predictionRunSettings(plan, noiseSettings);
+  const floorIds = predicted.floorIds;
   const candidateOptions = useMemo(
     () => ({
       mounting: ["wall", "ceiling"].filter((m) => settings.mounting[m]),
@@ -175,7 +204,7 @@ export function useApOptimization({ plan, mutate, setHeatmap, rtActiveOff,
   const candidates = useMemo(
     () =>
       previewOn || run?.phase
-        ? generateAllCandidates(plan, floorIds, candidateOptions)
+        ? withCablingReach(plan, generateAllCandidates(plan, floorIds, candidateOptions))
         : null,
     // plan geometry and exclusions decide candidates
     [
@@ -188,15 +217,15 @@ export function useApOptimization({ plan, mutate, setHeatmap, rtActiveOff,
       plan.windows,
       plan.furniture,
       plan.wallMountable,
+      plan.cabling,
       floorIds.join(),
       candidateOptions,
     ],
   );
 
   const simulationSettings = (band = settings.band, onPlan = plan) => {
-    const preset = ACCURACY_PRESETS[settings.accuracy];
     return {
-      device: settings.device,
+      device: predicted.device,
       noiseFloor24Dbm: noiseSettings.noiseFloor24Dbm,
       noiseFloor5Dbm: noiseSettings.noiseFloor5Dbm,
       noiseFloor6Dbm: noiseSettings.noiseFloor6Dbm,
@@ -217,11 +246,12 @@ export function useApOptimization({ plan, mutate, setHeatmap, rtActiveOff,
       ...(handlingOf(settings) === "reuse"
         ? reuseSettings(onPlan, settings, band)
         : {}),
-      receiverHeightM: settings.receiverHeightM,
-      resolutionM: settings.resolutionM,
-      samplesPerTx: preset.samplesPerTx,
-      maxDepth: preset.maxDepth,
-      screeningResolutionM: Math.max(2, settings.resolutionM),
+      // the receiver plane of the scene export, as the prediction uses (no receiverHeightM)
+      resolutionM: predicted.resolutionM,
+      samplesPerTx: predicted.samplesPerTx,
+      maxDepth: predicted.maxDepth,
+      screeningResolutionM: Math.max(2, predicted.resolutionM),
+      ...(predicted.includeOtherFloorAps ? {} : { includeOtherFloorAps: false }),
       minApSeparationM: settings.minApSeparationM,
       includeCommonArea: settings.includeCommonArea,
       receiverGainDbi: Number(plan.rf?.rxGainDbi) || 0,
@@ -282,13 +312,14 @@ export function useApOptimization({ plan, mutate, setHeatmap, rtActiveOff,
       jobId: job.id,
       finishedAt: new Date().toISOString(),
       threshold: settings.thresholdDbm,
-      settingsUsed: { ...settings, band, profileId: bandProfile.id,
+      settingsUsed: { ...settings, band, profileId: bandProfile.id, predictionUsed: predicted,
         noiseFloor24Dbm: noiseSettings.noiseFloor24Dbm,
         noiseFloor5Dbm: noiseSettings.noiseFloor5Dbm,
         noiseFloor6Dbm: noiseSettings.noiseFloor6Dbm,
       },
       profileUsed: { name: bandProfile.name, band, channel: bandRadio.channel, ...config },
       cached: job.cached,
+      cablingReach: ctx.cabling, // which positions were left out as too far from a rack
       planStamp: ctx.stamp,
       bandStamp: ctx.bandStamps?.[band],
       buildingStamp: ctx.buildingStamp,
@@ -361,11 +392,12 @@ export function useApOptimization({ plan, mutate, setHeatmap, rtActiveOff,
     try {
       const bands = BAND_ORDER.filter((b) => settings.bands.includes(b));
       if (!bands.length) throw Error("Choose at least one band.");
-      const generated = generateAllCandidates(plan, floorIds, candidateOptions);
+      // only positions that can be cabled: within the link limit of a placed rack (when racks are placed)
+      const generated = withCablingReach(plan, generateAllCandidates(plan, floorIds, candidateOptions));
       if (!generated.valid.length)
-        throw Error(
-          "No valid AP mounting positions. Check the mounting type, clearances and excluded rooms.",
-        );
+        throw Error(generated.cabling.checked && generated.cabling.beyond
+          ? `No AP position is within ${generated.cabling.limitM} m of cable from a rack. Add a rack (IDF) on these floors, or a riser to a rack, in the Cabling tab.`
+          : "No valid AP mounting positions. Check the mounting type, clearances and excluded rooms.");
       // one scene per band: your APs on that band (see bandPlan)
       const plans = Object.fromEntries(bands.map((b) => [b, bandPlan(plan, b)]));
       const sceneIds = {};
@@ -375,7 +407,7 @@ export function useApOptimization({ plan, mutate, setHeatmap, rtActiveOff,
         sceneIds[b] = (await uploadScene(blob)).sceneId;
       }
       const ctx = {
-        sceneIds, plans, candidates: generated.valid, controller, stamp,
+        sceneIds, plans, candidates: generated.valid, cabling: generated.cabling, controller, stamp,
         buildingStamp: buildingStamp(plan),
         bandStamps: Object.fromEntries(bands.map((b) => [b, bandStamp(plans[b], b)])),
       };
@@ -546,6 +578,49 @@ export function useApOptimization({ plan, mutate, setHeatmap, rtActiveOff,
     Boolean(modelNow) &&
     opt.result.model?.modelVersion !== modelNow;
 
+  // The recommended layout through the Wi-Fi cabling design (the same one the Cabling tab runs), as if applied:
+  // per new or moved AP its rack, cable length and PoE at the AP, and the racks' own problems (space, power).
+  // null without racks or a result; { busy } while it runs.
+  const [cablingCheck, setCablingCheck] = useState(null);
+  useEffect(() => {
+    const { racks, risers, pathway, rules } = cablingInputs(plan);
+    const recs = opt?.result?.recommendations || [];
+    if (!opt || !racks.length || !recs.length) { setCablingCheck(null); return undefined; }
+    let alive = true;
+    setCablingCheck({ busy: true });
+    let applied;
+    try { applied = applyOptimization(plan, opt.result, fieldsForRun(opt)); }
+    catch (error) { setCablingCheck({ error: error.message }); return undefined; }
+    const before = new Set(plan.sources.map((s) => s.id));
+    const near = (s, r) => s.floorId === r.floorId && Math.hypot(s.x - r.planX, s.z - r.planZ) < 0.05;
+    requestDesign({ plan: applied, racks, risers, pathway, rules, catalogue: mergeCatalogue(plan.cabling?.catalogue) },
+      { channel: "optimiser-cabling" })
+      .then(({ design, stale }) => {
+        if (!alive || stale || !design) return;
+        const rackName = new Map(racks.map((r) => [r.id, r.name || r.id]));
+        const aps = recs.map((r) => {
+          const source = r.existingId
+            ? applied.sources.find((s) => s.id === r.existingId)
+            : applied.sources.find((s) => !before.has(s.id) && near(s, r));
+          const run = source && design.runs.find((x) => x.apId === source.id);
+          return {
+            rank: r.rank, action: r.action, floorId: r.floorId,
+            rack: run ? rackName.get(run.rackId) || run.rackId : null,
+            permanentLinkM: run?.permanentLinkM ?? null,
+            pdVoltageV: run?.pdVoltageV ?? null,
+            ok: Boolean(run) && run.check !== "too long" && run.check !== "PoE",
+            check: run ? run.check : "no route to a rack",
+          };
+        });
+        const rackProblems = (design.violations || [])
+          .filter((v) => v.severity === "error" && racks.some((r) => (r.name || r.id) === v.item))
+          .map((v) => `${v.item}: ${v.message}`);
+        setCablingCheck({ aps, rackProblems, limitM: design.rules?.maxPermanentLinkM ?? rules.maxPermanentLinkM });
+      })
+      .catch((error) => alive && setCablingCheck({ error: error.message }));
+    return () => { alive = false; };
+  }, [opt?.jobId, plan.cabling, plan.sources]); // eslint-disable-line react-hooks/exhaustive-deps
+
   // Show the saved result when a project is opened (and drop it when the
   // project has none, e.g. after opening another project).
   useEffect(() => {
@@ -568,7 +643,8 @@ export function useApOptimization({ plan, mutate, setHeatmap, rtActiveOff,
         setOpt(selected);
         setAltRuns(runs);
         setRecommendedBand(saved.recommendedBand || null);
-        patch({ band: selected.settingsUsed.band, profileId: selected.settingsUsed.profileId });
+        // the panel shows the choices of the run on screen (existing APs, floors, target ...), not the defaults
+        patch({ ...runChoices(selected.settingsUsed), band: selected.settingsUsed.band, profileId: selected.settingsUsed.profileId });
         const noise = Object.fromEntries(Object.keys(DEFAULT_NOISE_FLOORS)
           .filter((k) => Number.isFinite(selected.settingsUsed[k]))
           .map((k) => [k, selected.settingsUsed[k]]));
@@ -607,6 +683,8 @@ export function useApOptimization({ plan, mutate, setHeatmap, rtActiveOff,
     setNoiseSettings,
     patch,
     setSettings,
+    predicted, // the prediction settings a run uses (floors, other floors' APs, grid, rays, device)
+    cablingCheck, // the recommended layout through the cabling design: rack, cable and PoE per AP
     profiles,
     profile,
     radio,

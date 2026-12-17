@@ -296,6 +296,8 @@ export default function Plan2D({
   onZoomCommit,
   // DAS network (cellular): cables drawn on this floor, the part a new cable starts from
   dasCables = [],
+  // Fix EIRP: the parts and cables its changes touch ({ sources, cables: Map id -> change key, affected, active })
+  eirpMarks = null,
   cableFrom = null,
   // the cable being drawn: { x, z } of its start on this floor and its bends here
   cableDraft = null,
@@ -1972,8 +1974,10 @@ export default function Plan2D({
             const lengthSpot = showDasCableLengths && labelSpots[`c:${c.id}`];
             const standaloneLabel = (on && c.floorLink) || (c.isTap ? "tap" : "");
             const labelSpot = lengthSpot || (standaloneLabel && c.anchor && { x: c.anchor.x, y: c.anchor.z - apFont * 0.7 });
+            const eirpKey = eirpMarks?.cables?.get(c.id);
+            const eirpOn = Boolean(eirpKey) && eirpMarks.active === eirpKey;
             return (
-              <g key={c.id} onPointerDown={(e) => {
+              <g key={c.id} data-eirp-change={eirpKey || undefined} onPointerDown={(e) => {
                 e.stopPropagation();
                 if (tool === "select") onSelect(entity("dascable", c.id));
               }}>
@@ -1984,6 +1988,13 @@ export default function Plan2D({
                 ].filter(Boolean).join(". ")}</title>
                 {c.runs.map((run, i) => (
                   <g key={i}>
+                    {/* Fix EIRP: this cable's type changes (dark casing, seen on any heatmap colour;
+                        the picked change orange) */}
+                    {eirpKey && (
+                      <polyline points={run.map((p) => `${p.x},${p.z}`).join(" ")} fill="none" pointerEvents="none"
+                        stroke={eirpOn ? "#ea580c" : "#111827"} strokeOpacity={0.9}
+                        strokeWidth={apStroke * (eirpOn ? 5 : 4)} strokeLinejoin="round" strokeLinecap="round" />
+                    )}
                     {/* wide invisible line: easy to click */}
                     <polyline points={run.map((p) => `${p.x},${p.z}`).join(" ")} fill="none" stroke="transparent" strokeWidth={apStroke * 3.6} />
                     <polyline
@@ -2122,6 +2133,8 @@ export default function Plan2D({
           <g
             key={s.id}
             data-source-id={s.id}
+            data-optimiser-action={overlay?.replacedSources?.get(s.id) || undefined}
+            opacity={overlay?.replacedSources?.has(s.id) ? 0.35 : undefined}
             onPointerDown={(e) => down(e, "source", s.id)}
             onPointerEnter={ports ? () => setHoverId(s.id) : undefined}
             onPointerLeave={ports ? () => setHoverId((h) => (h === s.id ? null : h)) : undefined}
@@ -2131,6 +2144,26 @@ export default function Plan2D({
               <line x1={source.x} y1={source.z} x2={s.x} y2={s.z}
                 stroke="#526777" strokeWidth={apStroke * 0.75} pointerEvents="none" />
             )}
+            {/* optimised view (B): this AP is not in the optimised layout (removed, or moved to an orange "Move AP here") */}
+            {overlay?.replacedSources?.has(s.id) && (
+              <g pointerEvents="none" stroke="#b91c1c" strokeWidth={apStroke * 1.6} strokeLinecap="round">
+                <line x1={s.x - apR * 1.1} y1={s.z - apR * 1.1} x2={+s.x + apR * 1.1} y2={+s.z + apR * 1.1} />
+                <line x1={s.x - apR * 1.1} y1={+s.z + apR * 1.1} x2={+s.x + apR * 1.1} y2={s.z - apR * 1.1} />
+                <title>{overlay.replacedSources.get(s.id) === "move" ? "Moved in the optimised layout" : "Removed in the optimised layout"}</title>
+              </g>
+            )}
+            {/* Fix EIRP: a part or antenna a change touches (dark ring; orange when picked), an antenna it improves (green) */}
+            {eirpMarks?.sources?.has(s.id) ? (
+              <circle cx={s.x} cy={s.z} r={apR * (eirpMarks.active === eirpMarks.sources.get(s.id) ? 2.1 : 1.8)} fill="#ffffff" fillOpacity={0.35}
+                stroke={eirpMarks.active === eirpMarks.sources.get(s.id) ? "#ea580c" : "#111827"}
+                strokeWidth={apStroke * (eirpMarks.active === eirpMarks.sources.get(s.id) ? 2.4 : 1.6)}
+                data-eirp-change={eirpMarks.sources.get(s.id)} pointerEvents="none">
+                <title>Changed by Fix EIRP</title>
+              </circle>
+            ) : eirpMarks?.affected?.has(s.id) ? (
+              <circle cx={s.x} cy={s.z} r={apR * 1.6} fill="none" stroke="#15803d" strokeWidth={apStroke * 1.2}
+                strokeDasharray={`${apR / 2} ${apR / 3}`} data-eirp-affected pointerEvents="none" />
+            ) : null}
             {cableFrom === s.id && (
               <circle cx={s.x} cy={s.z} r={apR * 1.8} fill="none" stroke="#e8790a" strokeWidth={apStroke * 1.5} strokeDasharray={`${apR / 2} ${apR / 3}`} />
             )}

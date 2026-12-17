@@ -415,6 +415,7 @@ def _reconstruct(image_path: str | Path, out_dir: str | Path, *, scale: dict | N
     labels = None
     model_meta: dict | None = None
     model_struct: dict | None = None
+    model_aux = None      # advanced path + a model with centre-line / boundary maps (run 7): (2, h, w) uint8
     if opts.get("engine", "auto") != "classical":
         from . import model as net
 
@@ -422,6 +423,8 @@ def _reconstruct(image_path: str | Path, out_dir: str | Path, *, scale: dict | N
             try:
                 labels, model_meta = net.segment(colour)
                 model_struct = net.structure(labels)
+                if opts.get("reconstruction") == "advanced":
+                    model_aux = net.last_aux()
                 model_meta.update(net.info())
             except Exception as error:   # explicit model jobs must never switch reconstruction engines
                 if opts.get("engine") == "model":
@@ -472,10 +475,14 @@ def _reconstruct(image_path: str | Path, out_dir: str | Path, *, scale: dict | N
         printed = _ps.estimate(colour, texts)
         if printed.get("pxPerM"):
             px_per_m = float(printed["pxPerM"])
-            scale_source = "printed dimensions: " + " and ".join(f"{f['text']}" for f in printed["found"])
+            scale_source = printed.get("source") or (
+                "printed dimensions: " + " and ".join(f"{f['text']}" for f in printed["found"]))
             scale_conf = float(printed["confidence"])
             if scale_conf < 0.9:
                 warnings.append("the scale comes from one printed size only: confirm it against a known length")
+            if printed.get("overruled"):
+                warnings.append(f"a single printed size ({', '.join(printed['overruled']['texts'])}) gave a different "
+                                f"scale and was not used: the row of sizes that agree was used instead")
         elif printed.get("found"):
             warnings.append("the printed sizes disagree with each other: confirm the scale with one known length")
     auto_scale: dict | None = None
@@ -520,6 +527,13 @@ def _reconstruct(image_path: str | Path, out_dir: str | Path, *, scale: dict | N
     # (the thickness opening below is for the classical reading, where thin ink is furniture or text).
     vectorise = labels is not None and opts.get("vectorise", "skeleton") == "skeleton"
     mask = ink.copy() if vectorise else wall_mask(solid_ink, thickness)
+    centre_trimmed = 0
+    if model_aux is not None and vectorise and opts.get("centre_line_trim", True):
+        # advanced + run 7: wall pixels far from the model's wall centre-line are a filled area read as wall
+        from . import graph as _graph
+
+        centre_trimmed = _graph.centre_line_trim(
+            mask, model_aux[0] >= 128, 0.75 * max([thickness] + list(other_thicknesses or [])) + 3)
     for col in (layers.columns if labels is None else []):   # coloured wall piers keep the wall continuous
         x0, y0 = int(col["x"] - col["width"] / 2), int(col["y"] - col["height"] / 2)
         cv2.rectangle(mask, (x0, y0), (x0 + int(col["width"]), y0 + int(col["height"])), 255, -1)
@@ -683,10 +697,15 @@ def _reconstruct(image_path: str | Path, out_dir: str | Path, *, scale: dict | N
         from . import graph
 
         graph_before = graph.wall_graph(walls, join_tol)
+        join_ink = layers.symbol if use_colour else thin_src
+        if model_aux is not None:
+            # run 7's wall centre-line also counts as evidence that a stretch is wall
+            join_ink = np.maximum(join_ink, cv2.dilate(np.where(model_aux[0] >= 128, 255, 0).astype(np.uint8),
+                                                       np.ones((3, 3), np.uint8)))
         graph_stats = graph.join(walls, check_labels, thickness=thickness, tol=join_tol,
                                  max_extend=1.7 * working_px_per_m, free_px=0.6 * working_px_per_m,
                                  max_bridge=max_gap, min_open_px=opts["door_min_m"] * working_px_per_m,
-                                 ink=layers.symbol if use_colour else thin_src, corner_px=1.0 * working_px_per_m)
+                                 ink=join_ink, corner_px=1.0 * working_px_per_m)
         walls = snap_junctions(walls, tol=join_tol)
         if graph_stats["bridged"] or graph_stats["corners"]:
             warnings.append(f"advanced reconstruction: {graph_stats['bridged']} gap(s) and {graph_stats['corners']} "
@@ -749,7 +768,7 @@ def _reconstruct(image_path: str | Path, out_dir: str | Path, *, scale: dict | N
         again = graph.join(walls, check_labels, thickness=thickness, tol=join_tol,
                            max_extend=1.7 * working_px_per_m, free_px=0.6 * working_px_per_m,
                            max_bridge=max_gap, min_open_px=opts["door_min_m"] * working_px_per_m,
-                           ink=layers.symbol if use_colour else thin_src, corner_px=1.0 * working_px_per_m)
+                           ink=join_ink, corner_px=1.0 * working_px_per_m)
         vector.weld(walls, tol=join_tol)
         for k in ("extended", "corners", "bridged", "solidRepairs", "openings"):
             graph_stats[k] += again[k]
@@ -920,6 +939,20 @@ def _reconstruct(image_path: str | Path, out_dir: str | Path, *, scale: dict | N
         from . import model as net
 
         furniture_found = net.furniture(labels_for_gaps, px_per_m)
+    devices_found: list[dict] | None = None
+    if advanced:
+        devices_found = graph.detect_devices(check_labels, px_per_m, thickness)
+        # equipment (machines, tanks, racks) goes in as furniture-like objects the editor already handles
+        for d in devices_found:
+            if d["kind"] == "equipment":
+                item = {"kind": "equipment", "x": d["x"], "y": d["y"], "left": round(d["x"] - d["widthPx"] / 2, 1),
+                        "top": round(d["y"] - d["heightPx"] / 2, 1), "widthPx": d["widthPx"], "depthPx": d["heightPx"],
+                        "areaPx": d["areaPx"]}
+                if px_per_m:
+                    item.update({k: d[k] for k in ("widthM", "depthM", "xM", "yM")})
+                furniture_found.append(item)
+        graph_stats["devices"] = {k: sum(1 for d in devices_found if d["kind"] == k)
+                                  for k in ("antenna", "rfDevice", "equipment")}
     overlay = draw_overlay(colour, walls, openings, rooms, topo["danglingEnds"], texts)
     _draw_furniture(overlay, furniture_found)
     cv2.imwrite(str(out / "overlay.png"), overlay)
@@ -943,6 +976,10 @@ def _reconstruct(image_path: str | Path, out_dir: str | Path, *, scale: dict | N
         found = sum(m is not None for m in mats)
         warnings.append(f"materials legend read ({', '.join(e['label'] for e in legend)}): {found} of {len(walls)} "
                         f"wall(s) took their material from it; check them")
+    if advanced:
+        graph_stats["thicknessMeasured"] = graph.measure_thickness(walls, check_labels, thickness)
+        graph_stats["centreLineTrimmedPx"] = centre_trimmed
+        graph_stats["aux"] = model_aux is not None
     wall_json = []
     for i, wall in enumerate(walls):
         wall_json.append({
@@ -1020,6 +1057,7 @@ def _reconstruct(image_path: str | Path, out_dir: str | Path, *, scale: dict | N
         "graph": graph_stats,
         "model": model_meta,
         "furniture": furniture_found,
+        **({"devices": devices_found} if devices_found is not None else {}),
         "columns": [{**c, "xM": round(c["x"] / px_per_m, 3) if px_per_m else None,
                      "yM": round(c["y"] / px_per_m, 3) if px_per_m else None,
                      "sizeM": round(max(c["width"], c["height"]) / px_per_m, 3) if px_per_m else None}
