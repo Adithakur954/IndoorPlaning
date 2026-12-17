@@ -34,7 +34,8 @@ def load_model(path, device):
     and ONNX export."""
     ck = torch.load(path, map_location=device)
     n = ck.get("n_classes", 6)
-    extra = 1 if ck.get("centreline") else 0
+    # extra output channels after the class scores: centre-line (run 6+), junction / boundary heads (run 7 presets D/E)
+    extra = sum(1 for k in ("centreline", "junction_head", "boundary_head") if ck.get(k))
     model = T.make_model(ck["encoder"], n + extra).to(device).to(memory_format=torch.channels_last)
     model.load_state_dict(ck["model"])
     if extra:

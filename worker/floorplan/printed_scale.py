@@ -12,6 +12,60 @@ import numpy as np
 
 MIN_METRES = 3.0          # a printed overall size, not a door width
 AGREE_PCT = 3.0
+CHAIN_MIN_PAIRS = 3       # a row of printed sizes: at least 3 neighbour pairs that agree
+CHAIN_UNITS = ("m", "assumed m", "mm", "assumed mm")
+
+
+def chain_scale(texts: list[dict]) -> dict | None:
+    """Scale from a ROW of printed sizes along one dimension line (a dimension chain, a grid row of bays).
+
+    Each size is printed at the middle of its own segment, so the distance between two neighbouring numbers is
+    half their two values added together: 5,800 | 5,800 are 5.8 m apart; 3,000 | 4,500 are 3.75 m apart. Every
+    neighbour pair gives pixels per metre without finding any line; the largest group of pairs that agree within
+    AGREE_PCT is the answer. No line has to be measured, so a building edge or a grid line passing by cannot be
+    mistaken for the dimension line. None when no row has CHAIN_MIN_PAIRS agreeing pairs."""
+    dims = [t for t in texts if t.get("kind") == "dimension" and t.get("how") in CHAIN_UNITS
+            and 0.3 <= float(t.get("metres") or 0) <= 500 and "x" in t and "y" in t]
+    best = None
+    for horizontal in (True, False):
+        across, along = ("y", "x") if horizontal else ("x", "y")
+
+        def size(t):
+            box = np.asarray(t["box"], float) if t.get("box") is not None else None
+            if box is not None:
+                return float(min(np.ptp(box[:, 0]), np.ptp(box[:, 1])))
+            return float(t.get("height") or 10.0)
+
+        rows: list[list[dict]] = []
+        for t in sorted(dims, key=lambda t: t[across]):
+            if rows and abs(t[across] - np.mean([r[across] for r in rows[-1]])) <= 0.6 * max(size(t), 6.0):
+                rows[-1].append(t)
+            else:
+                rows.append([t])
+        for row in rows:
+            if len(row) < CHAIN_MIN_PAIRS + 1:
+                continue
+            row.sort(key=lambda t: t[along])
+            pairs = []
+            for a, b in zip(row, row[1:]):
+                gap, half = b[along] - a[along], (float(a["metres"]) + float(b["metres"])) / 2
+                if gap > 0 and half > 0:
+                    pairs.append(gap / half)
+            if len(pairs) < CHAIN_MIN_PAIRS:
+                continue
+            vals = np.asarray(pairs)
+            support = [(np.abs(vals / v - 1) <= AGREE_PCT / 100).sum() for v in vals]
+            k = int(np.argmax(support))
+            members = vals[np.abs(vals / vals[k] - 1) <= AGREE_PCT / 100]
+            if len(members) < CHAIN_MIN_PAIRS:
+                continue
+            value = float(np.median(members))
+            cand = {"pxPerM": value, "votes": int(len(members)), "horizontal": horizontal,
+                    "spreadPct": round(100 * float(np.ptp(members)) / value, 2),
+                    "texts": [t["text"] for t in row]}
+            if best is None or cand["votes"] > best["votes"]:
+                best = cand
+    return best
 
 
 def _text_colour(colour: np.ndarray, box: np.ndarray) -> np.ndarray | None:
@@ -205,8 +259,10 @@ def estimate(colour: np.ndarray, texts: list[dict]) -> dict:
         found.append({"text": t["text"], "metres": float(t["metres"]), "linePx": float(line["length"]),
                       "pxPerM": line["length"] / float(t["metres"]), "horizontal": line["horizontal"],
                       "a": line["a"], "b": line["b"]})
+    chain = chain_scale(texts)
     if not found:
-        return {"pxPerM": None, "confidence": 0.0, "votes": 0, "found": []}
+        out = {"pxPerM": None, "confidence": 0.0, "votes": 0, "found": []}
+        return _with_chain(out, chain)
     hx = [f["pxPerM"] for f in found if f["horizontal"]]
     vy = [f["pxPerM"] for f in found if not f["horizontal"]]
     x = float(np.median(hx)) if hx else None
@@ -226,4 +282,32 @@ def estimate(colour: np.ndarray, texts: list[dict]) -> dict:
             out.update(pxPerM=None, candidate=x, confidence=0.2)
     else:
         out.update(pxPerM=x or y, confidence=0.7, spreadPct=0.0)
+    return _with_chain(out, chain)
+
+
+def _with_chain(out: dict, chain: dict | None) -> dict:
+    """Weighs the row-of-sizes reading against the dimension-line reading. The row wins when the line reading is
+    missing or rests on a single size (confidence below 0.9) and disagrees; two line readings that agree, or a
+    stretched picture, are left as they are. When both agree the scale is trusted more."""
+    if not chain:
+        return out
+    out["chain"] = chain
+    current = out.get("pxPerM")
+    if current and abs(current / chain["pxPerM"] - 1) <= AGREE_PCT / 100:
+        out["confidence"] = max(float(out.get("confidence") or 0), 0.95)
+        out["votes"] = int(out.get("votes") or 0) + chain["votes"]
+        return out
+    if out.get("stretched") or (current and float(out.get("confidence") or 0) >= 0.9):
+        return out
+    if current:
+        out["overruled"] = {"pxPerM": current, "texts": [f["text"] for f in out.get("found", [])]}
+    axis = "xPxPerM" if chain["horizontal"] else "yPxPerM"
+    other = "yPxPerM" if chain["horizontal"] else "xPxPerM"
+    out.update(pxPerM=chain["pxPerM"], confidence=0.95 if chain["votes"] >= 5 else 0.9, votes=chain["votes"],
+               spreadPct=chain["spreadPct"], stretched=False, aspect=1.0)
+    out[axis] = chain["pxPerM"]
+    if out.get(other) and abs(out[other] / chain["pxPerM"] - 1) > AGREE_PCT / 100:
+        out[other] = None
+    out["source"] = (f"a row of printed sizes: {chain['votes']} neighbour pairs agree "
+                     f"({', '.join(chain['texts'][:3])}...)")
     return out

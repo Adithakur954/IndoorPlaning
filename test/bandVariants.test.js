@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { COMPARED_BANDS, planForBand, radioFor } from "../src/utils/bandVariants.js";
+import { COMPARED_BANDS, planForBand, radioFor, switchWifiBand } from "../src/utils/bandVariants.js";
 
 const plan = {
   floors: [],
@@ -96,4 +96,16 @@ test("each band's optimisation starts from all your APs, moved to that band", as
   // the 2.4 GHz result depends on these APs: moving one makes it out of date
   const moved = { ...five, sources: five.sources.map((s, i) => (i ? s : { ...s, x: 2 })) };
   assert.notEqual(bandStamp(bandPlan(moved, "2.4"), "2.4"), bandStamp(low, "2.4"));
+});
+
+test("switching to a band no profile has (6 GHz) uses marked defaults instead of failing", () => {
+  const plan = { apProfiles: [], sources: [
+    { id: "a", kind: "wifi", band: "5", freqMHz: 5180, channel: 36, txPowerDbm: 20 },
+    { id: "b", kind: "wifi", band: "6", freqMHz: 6135, channel: 37, txPowerDbm: 20 },
+  ] };
+  const next = switchWifiBand(plan, "6");
+  const a = next.sources.find((s) => s.id === "a");
+  assert.equal(a.band, "6");
+  assert.ok(a.freqMHz > 5925, "a 6 GHz frequency");
+  assert.equal(radioFor(plan, plan.sources[0], "7").assumed, true, "an unknown band never throws");
 });

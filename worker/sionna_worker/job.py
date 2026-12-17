@@ -26,6 +26,9 @@ class JobSettings:
     diffuse_reflection: bool = False
     seed: int = 42
     floor_ids: list[str] | None = None
+    # with floor_ids: also simulate the APs of the other floors (their signal reaches the selected floors through
+    # the slabs, as in the building); False keeps only the selected floors' own APs
+    include_other_floor_aps: bool = True
     cpu_threads: int | None = None
     receiver_gain_dbi: float = 0.0
     # noise floor (dBm) of a 20 MHz channel per band, for the SNR map: planning
@@ -65,6 +68,8 @@ class JobSettings:
             number("receiver_height_m", 0, 20)
         if self.cpu_threads is not None:
             number("cpu_threads", 1, 256)
+        if not isinstance(self.include_other_floor_aps, bool):
+            raise JobError("'include_other_floor_aps' must be true or false")
         number("receiver_gain_dbi", -20, 30)
         for name in ("noise_floor_24_dbm", "noise_floor_5_dbm", "noise_floor_6_dbm"):
             number(name, -110, -60)
@@ -128,6 +133,7 @@ class OptimizeJob:
     diffuse_reflection: bool = False
     receiver_gain_dbi: float = 0.0
     floor_ids: list | None = None
+    include_other_floor_aps: bool = True       # with floor_ids: the other floors' APs stay in before and after
     refresh_cache: bool = False                # ignore cached rows (still writes them)
     noise_floor_24_dbm: float = -86.0
     noise_floor_5_dbm: float = -88.0
@@ -169,6 +175,8 @@ class OptimizeJob:
                 raise JobError(f"'{name}' must be a list of access point ids")
         if not isinstance(self.allow_new_aps, bool):
             raise JobError("'allow_new_aps' must be true or false")
+        if not isinstance(self.include_other_floor_aps, bool):
+            raise JobError("'include_other_floor_aps' must be true or false")
         if not isinstance(self.candidates, list) or not 1 <= len(self.candidates) <= self.MAX_CANDIDATES:
             raise JobError(f"'candidates' must hold 1 to {self.MAX_CANDIDATES} entries")
         for c in self.candidates:

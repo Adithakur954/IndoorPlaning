@@ -496,3 +496,27 @@ test("calibration applied while processing survives old pixel-only results and q
   assert.equal(latest.status,"review-required");assert.equal(latest.calibrationPending,false);
   assert.deepEqual(latest.draft,{rooms:[]});
 });
+
+// ---- advanced reconstruction: antennas and RF devices found on a drawing ---------------------------------------
+test("detected antennas and RF devices are added as equipment to check (advanced reconstruction only)", () => {
+  const plan = deepFreeze(project());
+  const devices = [{ kind: "antenna", x: 4, z: 3 }, { kind: "antenna", x: 9, z: 6 }, { kind: "rfDevice", x: 6, z: 2 }];
+  const row = drawing({ key: "dev", fileName: "L1.png", draft: { ...draftRooms(), devices }, review: "approved" });
+  const cellular = applyBatchImport(plan, [row], { newId, batchId: "d1", workspace: "cellular" });
+  const floorId = cellular.floors[0].floorId;
+  const added = cellular.plan.sources.filter((s) => s.floorId === floorId);
+  assert.equal(added.filter((s) => s.kind === "cellular").length, 2);
+  const part = added.find((s) => s.kind === "das");
+  assert.equal(part.dasType, "splitter");
+  assert.ok(added.every((s) => s.origin === "detected" && s.typeToCheck && s.note));
+  assert.equal(new Set(added.map((s) => s.name)).size, 3, "every detected item gets its own name");
+
+  const wifi = applyBatchImport(plan, [row], { newId, batchId: "d2", workspace: "wifi" });
+  const aps = wifi.plan.sources.filter((s) => s.floorId === wifi.floors[0].floorId);
+  assert.deepEqual(aps.map((s) => s.kind), ["wifi", "wifi"], "Wi-Fi: antenna symbols become APs, RF devices are left out");
+
+  // a drawing read with the current reconstruction has no devices: no equipment is made from it
+  const current = applyBatchImport(plan, [drawing({ key: "cur", fileName: "L2.png", draft: draftRooms(), review: "approved" })],
+    { newId, batchId: "d3", workspace: "cellular" });
+  assert.equal(current.plan.sources.length, plan.sources.length);
+});

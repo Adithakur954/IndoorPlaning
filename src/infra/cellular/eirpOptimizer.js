@@ -507,3 +507,108 @@ export async function optimizeEirp(plan, options) {
     plan: fixed, target, limits, evaluated: result.evaluated, engine: result.engine,
   };
 }
+
+const signed = (v) => `${v >= 0 ? "+" : "−"}${Math.abs(v).toFixed(1)} dB`;
+
+/**
+ * Why each change of a result is there, and what it touches on the plan.
+ * Each change is taken out of the final set on its own (the others kept) and
+ * the antennas compared: what it adds is the difference. Per change:
+ * { key, kind, sources: [ids drawn on the plan], cables: [ids], floorId,
+ *   effects: [{ antennaId, name, deltaDb (max over bands), bands }],
+ *   neededFor: ["A32 · 900 MHz was 3.1 dB below 10 dBm", ...], why: "..." }.
+ */
+export function explainEirpChanges(plan, result) {
+  const changes = result?.changes || [];
+  if (!changes.length) return [];
+  const carriers = sentCarriers(plan);
+  const keys = new Set((result.before || []).map((r) => r.key));
+  const afterRows = new Map(eirpRows(applyEirpChanges(plan, changes), { carriers }).rows.map((r) => [r.key, r]));
+  const beforeRows = new Map((result.before || []).map((r) => [r.key, r]));
+  const limitOf = (row) => result.limits?.[row.carrierId] || result.target || { min: -Infinity, max: Infinity };
+  const byId = new Map(plan.sources.map((s) => [s.id, s]));
+  const cables = cellularOf(plan).cables;
+  const cableById = new Map(cables.map((c) => [c.id, c]));
+  const name = (id) => byId.get(id)?.name || id;
+  const catalogue = dasCatalogue(plan);
+  return changes.map((change) => {
+    const others = changes.filter((x) => x !== change);
+    const without = eirpRows(applyEirpChanges(plan, others), { carriers });
+    // the effect of this change on each antenna (its largest over the bands)
+    const perAntenna = new Map();
+    for (const w of without.rows) {
+      if (!keys.has(w.key)) continue;
+      const a = afterRows.get(w.key);
+      if (!a || !Number.isFinite(a.eirpDbm) || !Number.isFinite(w.eirpDbm)) continue;
+      const d = a.eirpDbm - w.eirpDbm;
+      if (Math.abs(d) < 0.05) continue;
+      const e = perAntenna.get(w.antennaId) || { antennaId: w.antennaId, name: w.name, deltaDb: 0, bands: [] };
+      if (Math.abs(d) > Math.abs(e.deltaDb)) e.deltaDb = round(d, 1);
+      e.bands.push(w.band);
+      perAntenna.set(w.antennaId, e);
+    }
+    const effects = [...perAntenna.values()].sort((x, y) => y.deltaDb - x.deltaDb);
+    // the antennas this change was needed for: out of range before, moved toward the range
+    const neededFor = [];
+    for (const e of effects)
+      for (const [key, b] of beforeRows) {
+        if (b.antennaId !== e.antennaId) continue;
+        const l = limitOf(b);
+        if (b.eirpDbm < l.min - EPS && e.deltaDb > 0) neededFor.push(`${b.name} · ${b.band} was ${(l.min - b.eirpDbm).toFixed(1)} dB below ${round(l.min)} dBm`);
+        else if (b.eirpDbm > l.max + EPS && e.deltaDb < 0) neededFor.push(`${b.name} · ${b.band} was ${(b.eirpDbm - l.max).toFixed(1)} dB above ${round(l.max)} dBm`);
+        void key;
+      }
+    // what the change touches on the plan
+    const sources = new Set();
+    const touched = new Set();
+    for (const p of change.patches) {
+      if (p.target === "source") sources.add(p.id);
+      else if (p.target === "cable") touched.add(p.id);
+      else if (p.target === "add-source" && p.item?.antennaId) sources.add(p.item.antennaId);
+    }
+    if (change.kind === "attenuator") sources.add(String(change.item).replace(/^att:/, ""));
+    const cable = change.kind === "cable" ? cableById.get(change.item) : null;
+    const anchor = byId.get([...sources][0]) || (cable && (byId.get(cable.from) || byId.get(cable.to)));
+    // the power that now reaches the far end of a changed cable or part
+    const firstCarrier = carriers[0];
+    const nodeGain = (nodeId) => {
+      const now = eirpRows(applyEirpChanges(plan, changes), { carriers: [firstCarrier] }).inputDbm[firstCarrier.id]?.[nodeId];
+      const was = without.inputDbm[firstCarrier.id]?.[nodeId];
+      return Number.isFinite(now) && Number.isFinite(was) ? now - was : null;
+    };
+    const raised = effects.filter((e) => e.deltaDb > 0);
+    const lowered = effects.filter((e) => e.deltaDb < 0);
+    const list = (xs) => xs.slice(0, 6).map((e) => `${e.name} ${signed(e.deltaDb)}`).join(", ") + (xs.length > 6 ? ` and ${xs.length - 6} more` : "");
+    let why;
+    if (change.kind === "cable" && cable) {
+      const was = catalogue.cables[cable.cableId]?.name || cable.cableId;
+      const g = firstCarrier ? nodeGain(cable.to) : null;
+      why = `${was} loses more per metre than the new type. On this run (${name(cable.from)} → ${name(cable.to)}) the thicker cable saves ${g != null ? `${g.toFixed(1)} dB at ${carrierLabel(firstCarrier)}` : "loss"}, ${byId.get(cable.to)?.kind === "cellular" ? `so ${name(cable.to)} gets that much more power.` : `so everything fed through ${name(cable.to)} gets more power.`}`;
+    } else if (change.kind === "coupler") {
+      const s = byId.get(change.item);
+      const was = catalogue.couplers[s?.partId]?.name || s?.partId;
+      const nextPart = catalogue.couplers[change.patches[0]?.set?.partId];
+      const a = catalogue.couplers[s?.partId]?.couplingDb, b = nextPart?.couplingDb;
+      const tapGains = Number.isFinite(a) && Number.isFinite(b) ? b < a : null;
+      const out = cables.filter((c) => c.from === change.item);
+      const side = (port) => out.filter((c) => (c.port || "through") === port).map((c) => name(c.to)).join(", ") || "nothing";
+      why = tapGains == null
+        ? `${was} → ${nextPart?.name}: the split between the tap and through outputs changes.`
+        : `${was} → ${nextPart?.name}: a ${tapGains ? "lower" : "higher"} coupling value sends ${tapGains ? "more" : "less"} power to the tap output (${side("tap")}) and ${tapGains ? "slightly less" : "more"} to the through output (${side("through")}).`;
+    } else if (change.kind === "ports") {
+      why = "The branch that needs more power moves to the through port (little loss); the branch with power to spare takes the tap.";
+    } else if (change.kind === "splitter") {
+      why = "A splitter with fewer ways divides the power among fewer outputs, so each output gets more.";
+    } else if (change.kind === "combiner") {
+      why = "A combiner with a lower insertion loss passes more power on.";
+    } else if (change.kind === "attenuator") {
+      why = "This antenna is stronger than the maximum: an attenuator before it lowers only this antenna.";
+    } else why = "Moves the antennas below toward the range.";
+    return {
+      key: change.key, kind: change.kind, item: change.item,
+      sources: [...sources].filter((id) => byId.has(id)), cables: [...touched].filter((id) => cableById.has(id)),
+      floorId: anchor?.floorId || null,
+      effects, raised: list(raised), lowered: list(lowered), neededFor: [...new Set(neededFor)], why,
+    };
+  });
+}

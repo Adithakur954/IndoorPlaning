@@ -720,19 +720,12 @@ export default function PlannerPage() {
     plan,
     mutate,
     floorId,
+    // The map and both legends use the page's selection. Separate state with
+    // effects copying in both directions can endlessly swap RSRP and SINR.
+    metric: metric === "sinr" ? "sinr" : "rsrp",
+    setMetric,
     showOnMap: () => setPanelMode("cellular"),
   });
-  // One RSRP / SINR choice: the legend's KPI and the cellular map follow each other.
-  const cellularMetric = cellular.metric,
-    setCellularMetric = cellular.setMetric;
-  useEffect(() => {
-    if (workspace === "cellular" && (metric === "rsrp" || metric === "sinr") && metric !== cellularMetric)
-      setCellularMetric(metric);
-  }, [workspace, metric]); // eslint-disable-line react-hooks/exhaustive-deps
-  useEffect(() => {
-    if (workspace === "cellular" && metric !== cellularMetric && (metric === "rsrp" || metric === "sinr"))
-      setMetric(cellularMetric);
-  }, [workspace, cellularMetric]); // eslint-disable-line react-hooks/exhaustive-deps
   const optimization = useApOptimization({
     plan, mutate, setHeatmap,
     noiseSettings: prediction.rtSettings,
@@ -1544,7 +1537,7 @@ export default function PlannerPage() {
   // the approved drawings in one edit (one Undo); an error changes nothing
   const applyFloorBatch = (rows, settings, batchId) => {
     try {
-      const result = applyBatchImport(planRef.current, rows, { settings, newId: uid, batchId });
+      const result = applyBatchImport(planRef.current, rows, { settings, newId: uid, batchId, workspace });
       if (!result.floors.length) {
         setMessage("Nothing was imported: approve at least one drawing.");
         return null;
@@ -3020,6 +3013,12 @@ export default function PlannerPage() {
       weakZones: shown
         ? o.opt.result.weakZones.filter((z) => z.floorId === floorId)
         : [],
+      // B (optimised): your APs this layout removes or moves are shown crossed out, so the map matches the result
+      replacedSources: shown && o.show === "after"
+        ? new Map((o.opt.result.existingActions || [])
+            .filter((a) => a.action === "remove" || a.action === "move")
+            .map((a) => [a.id, a.action]))
+        : null,
       focus: collisionFocus,
       candidates:
         o.previewOn && o.candidates

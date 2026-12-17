@@ -7,13 +7,17 @@ export const COMPARED_BANDS = ["2.4", "5"];
 const FALLBACK = {
   "2.4": { txPowerDbm: 20, gainDbi: 3, channel: 6, widthMHz: 20 },
   5: { txPowerDbm: 20, gainDbi: 3, channel: 36, widthMHz: 20 },
+  // 6 GHz: channel 37 (a preferred scanning channel, 6135 MHz)
+  6: { txPowerDbm: 20, gainDbi: 3, channel: 37, widthMHz: 20 },
 };
 
 export function radioFor(plan, source, band) {
   const profiles = getProfiles(plan);
   const profile = profiles.find((p) => p.id === source.profileId) || profiles[0];
   const cfg = profile?.bands?.[band];
-  const c = cfg || FALLBACK[band];
+  // a band with no default of its own (an unexpected value on an AP) takes the 5 GHz defaults, marked assumed,
+  // so the band switch never fails on it
+  const c = cfg || FALLBACK[band] || FALLBACK[5];
   return {
     profileId: profile?.id,
     band: String(band),

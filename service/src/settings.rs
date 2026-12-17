@@ -15,6 +15,8 @@ pub struct Settings {
     pub refraction: bool,
     pub diffraction: bool,
     pub floor_ids: Option<Vec<String>>,
+    /// With floor_ids: also simulate the other floors' APs (default), or only the selected floors' own APs.
+    pub include_other_floor_aps: bool,
     pub cpu_threads: Option<u32>,
     pub receiver_gain_dbi: f64,
     /// Noise floor (dBm) of a 20 MHz channel per band, for the SNR map.
@@ -35,6 +37,7 @@ impl Default for Settings {
             refraction: true,
             diffraction: false,
             floor_ids: None,
+            include_other_floor_aps: true,
             cpu_threads: None,
             receiver_gain_dbi: 0.0,
             noise_floor_24_dbm: -86.0,
@@ -89,6 +92,7 @@ impl Settings {
             "refraction": self.refraction,
             "diffraction": self.diffraction,
             "floor_ids": self.floor_ids,
+            "include_other_floor_aps": self.include_other_floor_aps,
             "cpu_threads": self.cpu_threads,
             "receiver_gain_dbi": self.receiver_gain_dbi,
             "noise_floor_24_dbm": self.noise_floor_24_dbm,
@@ -110,6 +114,7 @@ impl Settings {
             self.refraction,
             self.diffraction,
             self.floor_ids,
+            self.include_other_floor_aps,
             self.receiver_gain_dbi,
             self.noise_floor_24_dbm,
             self.noise_floor_5_dbm,

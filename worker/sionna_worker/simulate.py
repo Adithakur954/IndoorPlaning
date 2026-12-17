@@ -151,6 +151,9 @@ def run(settings: JobSettings) -> dict:
 
     by_frequency: dict[float, list[dict]] = defaultdict(list)
     for ap in config["accessPoints"]:
+        # "only the selected floors' APs": the other floors' APs are left out
+        if settings.floor_ids and not settings.include_other_floor_aps and ap.get("floorId") not in settings.floor_ids:
+            continue
         by_frequency[float(ap["frequencyMHz"])].append(ap)
 
     process = psutil.Process()

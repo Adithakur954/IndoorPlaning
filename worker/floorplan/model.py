@@ -182,9 +182,19 @@ def info() -> dict:
 TILE = 1536               # drawings larger than MODEL_MAX_SIDE are read at full resolution in tiles of this size
 TILE_OVERLAP = 160         # each tile keeps only its centre; the overlap hides the tile edges
 _cache: list[tuple[bytes, np.ndarray, dict]] = []   # the last few label maps (Auto reads one drawing several times)
+# Models exported with a 2nd output "aux" (run 7 preset E, train/export_onnx.py --aux) also give two maps per pixel:
+# wall centre-line and label boundary probability (uint8 0-255, shape 2 x h x w). Kept per drawing beside the labels;
+# a model without that output (run 6) gives none and nothing changes for it.
+_aux_store: dict[bytes, np.ndarray] = {}
+_last_aux: np.ndarray | None = None
 
 
-def _run(img: np.ndarray) -> np.ndarray:
+def last_aux() -> np.ndarray | None:
+    """The centre-line / boundary maps of the drawing segment() read last, or None (model has no aux output)."""
+    return _last_aux
+
+
+def _run(img: np.ndarray, aux_sink: list | None = None) -> np.ndarray:
     ih, iw = img.shape[:2]
     ph, pw = (-ih) % 32, (-iw) % 32
     if ph or pw:
@@ -192,29 +202,37 @@ def _run(img: np.ndarray) -> np.ndarray:
     x = np.ascontiguousarray((img.astype(np.float32) / 127.5 - 1.0).transpose(2, 0, 1)[None])   # BGR, as in training
     session = _get_session()
     try:
-        logits = session.run(None, {"image": x})[0]
+        outs = session.run(None, {"image": x})
     except Exception as error:
         if _device.get("device") != "gpu":
             raise
         _to_cpu(f"GPU run failed: {error}")
-        logits = _get_session().run(None, {"image": x})[0]
+        outs = _get_session().run(None, {"image": x})
+    logits = outs[0]
+    if aux_sink is not None and len(outs) > 1:
+        aux_sink.append(np.clip(outs[1][0, :2, :ih, :iw] * 255.0 + 0.5, 0, 255).astype(np.uint8))
     return logits[0].argmax(0).astype(np.uint8)[:ih, :iw]
 
 
-def _tiled(bgr: np.ndarray) -> np.ndarray:
+def _tiled(bgr: np.ndarray, aux_holder: dict | None = None) -> np.ndarray:
     h, w = bgr.shape[:2]
     out = np.zeros((h, w), np.uint8)
     step = TILE - 2 * TILE_OVERLAP
     for y0 in range(0, max(1, h - 2 * TILE_OVERLAP), step):
         for x0 in range(0, max(1, w - 2 * TILE_OVERLAP), step):
             ty, tx = max(0, min(y0, h - TILE)), max(0, min(x0, w - TILE))
-            lab = _run(bgr[ty:ty + TILE, tx:tx + TILE])
+            sink: list = []
+            lab = _run(bgr[ty:ty + TILE, tx:tx + TILE], sink if aux_holder is not None else None)
             # keep the tile's centre (its outer TILE_OVERLAP pixels only where the picture ends)
             ky0 = 0 if ty == 0 else TILE_OVERLAP
             kx0 = 0 if tx == 0 else TILE_OVERLAP
             ky1 = lab.shape[0] if ty + lab.shape[0] >= h else lab.shape[0] - TILE_OVERLAP
             kx1 = lab.shape[1] if tx + lab.shape[1] >= w else lab.shape[1] - TILE_OVERLAP
             out[ty + ky0:ty + ky1, tx + kx0:tx + kx1] = lab[ky0:ky1, kx0:kx1]
+            if sink:
+                if "aux" not in aux_holder:
+                    aux_holder["aux"] = np.zeros((2, h, w), np.uint8)
+                aux_holder["aux"][:, ty + ky0:ty + ky1, tx + kx0:tx + kx1] = sink[0][:, ky0:ky1, kx0:kx1]
     return out
 
 
@@ -230,23 +248,36 @@ def segment(bgr: np.ndarray, *, tiles: bool | None = None) -> tuple[np.ndarray, 
     if tiles is None:
         tiles = os.environ.get("FLOORPLAN_TILES", "1") != "0"
     key = hashlib.blake2b(np.ascontiguousarray(bgr).tobytes(), digest_size=16).digest() + bytes([tiles]) + str(MODEL_PATH).encode()
+    global _last_aux
     for k, lab, meta in _cache:
         if k == key:
+            _last_aux = _aux_store.get(key)
             return lab.copy(), {**meta, "cached": True,"cachedInferenceSeconds":meta.get("seconds"),"seconds":round(time.perf_counter()-t0,3)}
+    holder: dict = {}
     if max(h, w) > MODEL_MAX_SIDE and tiles:
-        labels = _tiled(bgr)
+        labels = _tiled(bgr, holder)
         meta = {"inputSize": [w, h], "scaledBy": 1.0, "tiles": True}
     else:
         f = min(1.0, MODEL_MAX_SIDE / max(h, w))
         img = bgr if f >= 1.0 else cv2.resize(bgr, (max(8, round(w * f)), max(8, round(h * f))), interpolation=cv2.INTER_AREA)
-        labels = _run(img)
+        sink: list = []
+        labels = _run(img, sink)
         if f < 1.0:
             labels = cv2.resize(labels, (w, h), interpolation=cv2.INTER_NEAREST)
+        if sink:
+            holder["aux"] = sink[0] if f >= 1.0 else np.stack(
+                [cv2.resize(c, (w, h), interpolation=cv2.INTER_LINEAR) for c in sink[0]])
         meta = {"inputSize": [img.shape[1], img.shape[0]], "scaledBy": round(f, 4)}
     meta["seconds"] = round(time.perf_counter() - t0, 3)
     meta["device"] = device_info()
     _cache.append((key, labels.copy(), meta))
     del _cache[:-3]
+    _last_aux = holder.get("aux")
+    if _last_aux is not None:
+        meta["auxMaps"] = ["centre-line", "boundary"]
+        _aux_store[key] = _last_aux
+    for k in [k for k in _aux_store if all(k != c[0] for c in _cache)]:
+        del _aux_store[k]
     return labels, meta
 
 

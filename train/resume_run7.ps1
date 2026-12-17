@@ -1,4 +1,4 @@
-param([double]$Duty = 0.5)
+param([double]$Duty = 0.75)
 $ErrorActionPreference = 'Stop'
 if ($Duty -lt 0.05 -or $Duty -gt 1) { throw 'Duty must be between 0.05 and 1.' }
 $projectRoot = Split-Path -Parent $PSScriptRoot

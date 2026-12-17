@@ -49,6 +49,7 @@ const BOOLS: &[(&str, &str)] = &[
     ("refraction", "refraction"),
     ("diffraction", "diffraction"),
     ("diffuseReflection", "diffuse_reflection"),
+    ("includeOtherFloorAps", "include_other_floor_aps"),
 ];
 
 /// Checks the request and returns the worker's snake_case settings (without

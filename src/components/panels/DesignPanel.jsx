@@ -493,6 +493,7 @@ export default function DesignPanel({
                 draft,
                 hiddenLayers,
                 dasCables,
+                eirpMarks: workspace === "cellular" ? cellular?.eirpMarks || null : null,
                 cableFrom,
                 cableDraft,
                 antennaPowers,
@@ -651,6 +652,9 @@ export default function DesignPanel({
                 cellular={cellular}
                 floorId={floorId}
                 selectedSource={selected?.type === "source" ? obj : null}
+                onFocusItem={(onFloor) => {
+                  if (onFloor && onFloor !== floorId) setSelectedFloor(onFloor);
+                }}
                 setTool={setTool}
                 setTab={setTab}
               />
@@ -682,6 +686,25 @@ export default function DesignPanel({
               </div>
             ) : obj ? (
               <>
+                {workspace === "cellular" && (() => {
+                  // Fix EIRP: why this part or cable changes in the suggested design
+                  const change = cellular?.eirpChangeFor?.(selected);
+                  return change && (
+                    <section className="inspector-section eirp-inspector-note" data-eirp-note>
+                      <h4>Fix EIRP change</h4>
+                      <p><strong>{change.text}</strong></p>
+                      <p className="hint">{change.why}</p>
+                      {change.raised && <p className="hint">Raises: {change.raised}</p>}
+                      {change.lowered && <p className="hint">Lowers: {change.lowered}</p>}
+                      {change.neededFor.length > 0 && <p className="hint">Needed for: {change.neededFor.join("; ")}</p>}
+                      <button type="button" onClick={() => {
+                        cellular.setEirpActive(change.key);
+                        cellular.setPanelUi?.((u) => ({ ...u, view: "optimise", optimise: "eirp" }));
+                        setPanelMode("cellular");
+                      }}>Back to the Fix EIRP results</button>
+                    </section>
+                  );
+                })()}
                 {selected.type === "source" && obj.kind === "cellular" && (
                   <>
                     <CellularAntennaInspector plan={plan} antenna={obj} mutate={mutate} cellular={cellular} />

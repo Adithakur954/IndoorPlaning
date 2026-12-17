@@ -363,8 +363,8 @@ export function reconstructionToPlan(result, floorId, options = {}) {
     }));
 
   // ---- furniture read by the model: boxes sized from the drawing's scale ----
-  const HEIGHT_M = { desk: 0.75, chair: 0.9, table: 0.75, sofa: 0.8, plant: 0.8, pod: 2.2, storage: 1.8 };
-  const NAME = { desk: "Desk", chair: "Chair", table: "Table", sofa: "Sofa", plant: "Plant", pod: "Phone booth", storage: "Storage" };
+  const HEIGHT_M = { desk: 0.75, chair: 0.9, table: 0.75, sofa: 0.8, plant: 0.8, pod: 2.2, storage: 1.8, equipment: 1.5 };
+  const NAME = { desk: "Desk", chair: "Chair", table: "Table", sofa: "Sofa", plant: "Plant", pod: "Phone booth", storage: "Storage", equipment: "Equipment" };
   const counts = {};
   const detectedFurniture = (result.furniture || [])
     .filter((f) => f.widthM && f.depthM && f.xM != null && f.yM != null)
@@ -389,6 +389,11 @@ export function reconstructionToPlan(result, floorId, options = {}) {
   const apMarkers = (result.markers || [])
     .filter((m) => m.xM != null && m.yM != null)
     .map((m) => ({ x: round(m.xM), z: round(m.yM) }));
+  // advanced reconstruction only (run 7): antennas and RF devices found on the drawing, placed by
+  // detectedDevices.js as equipment to check; the current reconstruction gives none
+  const detectedDevices = (result.devices || [])
+    .filter((d) => (d.kind === "antenna" || d.kind === "rfDevice") && d.xM != null && d.yM != null)
+    .map((d) => ({ kind: d.kind, x: round(d.xM), z: round(d.yM) }));
 
   // ---- wall thickness ---------------------------------------------------------
   // A fine picture (a pixel of at most 3 cm, or walls drawn as two lines whose gap IS the wall) shows the real
@@ -442,6 +447,7 @@ export function reconstructionToPlan(result, floorId, options = {}) {
     furniture,
     furnitureCounts: counts,
     apMarkers,
+    detectedDevices,
     wallThickness,
     thicknessNote,
     materialThickness,

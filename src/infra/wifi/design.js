@@ -946,6 +946,89 @@ export function designWifiCabling({
   };
 }
 
+// The shortest permanent link from each position to any rack, measured exactly as designWifiCabling measures a
+// run (same floor routing, tray and mounting heights, riser legs, service loops and slack), but without assigning
+// switch ports: it is a reach test for many positions at once (the AP optimiser's candidate positions). One
+// shortest-path search per rack and per riser on a position's floor serves every position of that floor.
+// Returns [{ id, permanentLinkM (Infinity when no route), rackId, riserId }] in the order of `positions`.
+export function positionLinkLengths({
+  plan,
+  racks = [],
+  risers = [],
+  pathway = {},
+  positions,
+  rules: overrides = {},
+}) {
+  const rules = { ...DEFAULT_WIFI_RULES, ...overrides };
+  const floorById = new Map((plan.floors || []).map((f) => [f.id, f]));
+  const elevationOf = (id) => Number(floorById.get(id)?.elevation) || 0;
+  const costs = {
+    crossPenaltyM: rules.crossPenaltyM, permitPenaltyM: rules.permitPenaltyM,
+    trayFactor: rules.trayFactor, turnPenaltyM: rules.turnPenaltyM,
+  };
+  const data = new Map();
+  const dataOf = (floorId) => {
+    if (!data.has(floorId)) {
+      const input = floorById.has(floorId) ? floorRoutingInput(plan, floorId, pathway) : null;
+      data.set(floorId, input ? { input, grid: buildRoutingGrid({ ...input, cellM: rules.cellM }), trees: new Map() } : null);
+    }
+    return data.get(floorId);
+  };
+  const route = (floorId, from, to) => {
+    const d = dataOf(floorId);
+    if (!d) return null;
+    const key = `${from.x},${from.z}`;
+    if (!d.trees.has(key)) {
+      let tree = null;
+      try { tree = shortestFrom(d.grid, from, costs); } catch { tree = null; } // a point outside the routable area
+      d.trees.set(key, tree);
+    }
+    const tree = d.trees.get(key);
+    if (!tree) return null;
+    try { return pathTo(d.grid, tree, from, to); } catch { return null; }
+  };
+  const heights = wifiHeights({ plan, pathway: withDefaults(pathway), rules, floorInput: (floorId) => dataOf(floorId)?.input });
+  const trayOf = (floorId) => heights.tray(floorId).value;
+  const rackDropOf = (rack) => Math.abs(trayOf(rack.floorId) - heights.rackPort(rack, trayOf(rack.floorId)).value);
+  const linkOf = (horizontalM, verticalM) => (horizontalM + verticalM + rules.apLoopM + rules.rackLoopM) * (1 + rules.slackFraction);
+  // a rack's leg to a riser does not depend on the position: measure it once
+  const rackLeg = new Map();
+  const rackToRiser = (rack, riser) => {
+    const key = `${rack.id}|${riser.id}`;
+    if (!rackLeg.has(key)) rackLeg.set(key, route(rack.floorId, rack, riser));
+    return rackLeg.get(key);
+  };
+  return positions.map((p, i) => {
+    const best = { id: p.id ?? `pos-${i}`, permanentLinkM: Infinity, rackId: null, riserId: null };
+    if (!dataOf(p.floorId)) return best;
+    const ap = { id: best.id, kind: "wifi", floorId: p.floorId, x: p.x, z: p.z, heightM: p.heightM ?? 2.5 };
+    const apDropM = Math.abs(trayOf(p.floorId) - heights.ap(ap).value);
+    const take = (lengthM, rack, riser) => {
+      if (lengthM < best.permanentLinkM) Object.assign(best, { permanentLinkM: lengthM, rackId: rack.id, riserId: riser?.id ?? null });
+    };
+    for (const rack of racks) {
+      if (!floorById.has(rack.floorId) || !dataOf(rack.floorId)) continue;
+      if (rack.floorId === p.floorId) {
+        const r = route(p.floorId, rack, ap);
+        if (r) take(linkOf(r.horizontalM, apDropM + rackDropOf(rack)), rack, null);
+        continue;
+      }
+      for (const riser of risers) {
+        if (riser.floorIds && !(riser.floorIds.includes(p.floorId) && riser.floorIds.includes(rack.floorId))) continue;
+        const apLeg = route(p.floorId, riser, ap);
+        const leg = rackToRiser(rack, riser);
+        if (!apLeg || !leg) continue;
+        const verticalM = apDropM + rackDropOf(rack)
+          + Math.abs(elevationOf(p.floorId) + trayOf(p.floorId) - (elevationOf(rack.floorId) + trayOf(rack.floorId)))
+          + (Number(riser.extraVerticalM) > 0 ? Number(riser.extraVerticalM) : 0);
+        take(linkOf(apLeg.horizontalM + leg.horizontalM, verticalM), rack, riser);
+      }
+    }
+    if (Number.isFinite(best.permanentLinkM)) best.permanentLinkM = round(best.permanentLinkM, 1);
+    return best;
+  });
+}
+
 // Cabling check for positions that are not in the plan yet (the optimiser's
 // recommended APs). Returns, per position, the permanent link to the best
 // rack and whether it meets the length limit. It does not change the plan.
