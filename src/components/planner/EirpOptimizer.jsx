@@ -80,10 +80,6 @@ export default function EirpOptimizer({ plan, mutate, floorId }) {
 
   return (
     <div className="eirp-optimizer">
-      <p className="hint">
-        Finds the fewest equipment changes that bring every antenna&apos;s EIRP inside the range, for every band the BTS
-        sends. Locked parts and cables are kept; no antenna is made worse.
-      </p>
       {bands.length > 1 && (
         <label className="check" title="Low and high bands lose very differently in the same cables: give each band its own range">
           <input type="checkbox" checked={!perBand} onChange={(e) => setPerBand(!e.target.checked)} />

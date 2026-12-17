@@ -629,6 +629,9 @@ export default function CellularPanel({ plan, mutate, cellular, floorId, selecte
             value={optimise}
             options={["eirp", "area"]}
             optionLabels={{ eirp: "Fix EIRP (existing design)", area: "Design DAS for an area" }}
+            description={optimise === "eirp"
+              ? "Finds the fewest equipment changes that bring every antenna's EIRP inside the range, for every band the BTS sends. Locked parts and cables are kept; no antenna is made worse."
+              : "Designs the DAS for a selected coverage area using the configured antennas, cables and passive equipment."}
             onChange={setOptimise}
           />
         </div>
