@@ -1,5 +1,6 @@
 import React, { useEffect, useId, useRef } from "react";
 import { AppIcon } from "./AppIcon.jsx";
+import InfoPopover from "./InfoPopover.jsx";
 
 const cx = (...names) => names.filter(Boolean).join(" ");
 
@@ -231,13 +232,9 @@ export function Tooltip({ label, children }) {
 export function SectionHeader({ title, description, action, className }) {
   return (
     <div className={cx("flex items-center justify-between gap-3", className)}>
-      <div className="min-w-0">
+      <div className="flex min-w-0 items-center gap-1">
         <h3 className="text-ui-base font-bold text-text">{title}</h3>
-        {description && (
-          <p className="m-0 mt-1 text-ui-sm text-text-secondary">
-            {description}
-          </p>
-        )}
+        {description && <InfoPopover title={typeof title === "string" ? title : undefined} description={description} />}
       </div>
       {action}
     </div>

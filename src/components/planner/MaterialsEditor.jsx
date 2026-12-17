@@ -7,6 +7,7 @@ import {
   ituProperties,
 } from "../../utils/materialModel.js";
 import { cellularOf } from "../../infra/cellular/model.js";
+import InfoPopover from "../ui/InfoPopover.jsx";
 
 const REFERENCE = { "2.4 GHz": 2437, "5 GHz": 5180, "6 GHz": 6175 };
 
@@ -64,13 +65,7 @@ export default function MaterialsEditor({ plan, mutate, workspace = "wifi" }) {
 
   return (
     <section className="materials-editor">
-      <h4>Wall materials</h4>
-      <p className="panel-note">
-        Leave a field empty to keep the default (ITU-R P.2040).{" "}
-        <strong>Loss</strong> is what a wall of that material takes off the
-        signal, for one pass at right angles, at the AP's frequency. Walls only
-        lose signal; they cannot add gain.
-      </p>
+      <h4 className="flex items-center gap-1">Wall materials<InfoPopover title="Wall materials" description="Leave a field empty to keep the default (ITU-R P.2040). Loss is what a wall of that material takes off the signal, for one pass at right angles, at the AP frequency. Walls only lose signal; they cannot add gain." /></h4>
       <label className="field">
         <span>Show defaults for</span>
         <select

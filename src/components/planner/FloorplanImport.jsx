@@ -16,6 +16,7 @@ import { readFloorMeta } from "../../utils/excelPlan.js";
 import { uid } from "../../models/plan.js";
 import { pointsFromPrinted, twoLengthScale } from "../../utils/scaleCalibration.js";
 import { formatLength, metresToUnit, unitToMetres, useMeasurementUnit } from "../../utils/measurementUnits.jsx";
+import InfoPopover from "../ui/InfoPopover.jsx";
 
 const VIEWS = [
   ["overlay.png", "Detected structure"],
@@ -265,14 +266,11 @@ export default function FloorplanImport({
   const m = result?.metrics;
   return (
     <section className="panel floorplan-import">
-      <h2>Floor plan image → building</h2>
-      <p>
-        Upload a PNG, JPG or PDF plan. Walls, doors, windows and rooms are found
+      <h2 className="flex items-center gap-1">Floor plan image → building<InfoPopover title="Floor plan image to building" description={`Upload a PNG, JPG or PDF plan. Walls, doors, windows and rooms are found
         automatically by the trained U-Net model on this computer (no cloud
         service, no key). The scale is taken from the drawing when it prints
         sizes (you check where it was read); otherwise you give two known lengths, one across and one up-down. Check the
-        result and correct it in the editor.
-      </p>
+        result and correct it in the editor.`} /></h2>
       <label className="upload">
         ⇪ Choose floor plan (PNG / JPG / PDF)
         <input

@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useState } from "react";
 import Field from "../ui/Field.jsx";
+import InfoPopover from "../ui/InfoPopover.jsx";
 import CablingMap from "../planner/CablingMap.jsx";
 import { uid } from "../../models/plan.js";
 import { downloadBlob } from "../../utils/sceneExport.js";
@@ -491,14 +492,7 @@ export default function CablingPanel({ plan, floorId, mutate, optimization, proj
     <div className="panel-grid">
       {view === "layout" && (<>
       <section className="panel">
-        <h2>Wi-Fi cabling</h2>
-        <p className="panel-note">
-          Routes one cable from every access point to a rack, then lists the
-          cable, switches, outlets and other parts. This is a{" "}
-          <strong>preliminary estimate</strong> from the plan geometry; lengths
-          and parts are not verified on site. Nothing here changes your plan,
-          predictions or optimisation.
-        </p>
+        <h2 className="flex items-center gap-1">Wi-Fi cabling<InfoPopover title="Wi-Fi cabling" description="Routes one cable from every access point to a rack, then lists the cable, switches, outlets and other parts. This is a preliminary estimate from plan geometry; lengths and parts are not verified on site. Nothing here changes your plan, predictions or optimisation." /></h2>
         {apCount === 0 && (
           <p className="warn">
             The plan has no access points yet. Place APs in the Editor, or run

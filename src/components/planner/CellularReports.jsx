@@ -2,11 +2,11 @@
 import { carrierHeading, cellularExportReadiness, exportPredictionNeeds, reportCarrierOptions, reportSettings } from "../../infra/cellular/reportData.js";
 import { pendingPatternChoices } from "../../infra/cellular/patternUpload.js";
 import FloorPicker from "./FloorPicker.jsx";
-import { useId } from "react";
-import { Box, Cable, Calculator, CheckSquare, CircleHelp, ClipboardList, FileText, GitCompareArrows, Layers3, Presentation, Radio, Settings2, Wifi } from "lucide-react";
+import { Box, Cable, Calculator, CheckSquare, ClipboardList, FileText, GitCompareArrows, Layers3, Presentation, Radio, Settings2, Wifi } from "lucide-react";
 import { downloadBlob } from "../../utils/sceneExport.js";
 import ReportDocumentControl from "./ReportDocumentControl.jsx";
 import { documentMetadata, metadataProblems } from "../../infra/export/reportCentre.js";
+import InfoPopover from "../ui/InfoPopover.jsx";
 
 const reportGroups = [
   { title: "Design & Prediction", reports: [
@@ -31,44 +31,7 @@ const options = reportGroups.flatMap((group) => group.reports);
 const coverageKeys = new Set(["coverage", "coverageBook", "comparison", "compliance"]);
 
 function HelpButton({ text, label }) {
-  const [open, setOpen] = useState(false);
-  const [placement, setPlacement] = useState(null);
-  const root = useRef(null);
-  const button = useRef(null);
-  const popoverId = useId();
-  useEffect(() => {
-    if (!open) return undefined;
-    const place = () => {
-      const rect = button.current?.getBoundingClientRect();
-      if (!rect) return;
-      const width = Math.min(270, window.innerWidth - 16);
-      const left = Math.max(8, Math.min(window.innerWidth - width - 8, rect.right - width));
-      const top = rect.bottom + 120 < window.innerHeight ? rect.bottom + 5 : Math.max(8, rect.top - 120);
-      setPlacement({ left, top, width });
-    };
-    place();
-    const outside = (event) => { if (!root.current?.contains(event.target)) setOpen(false); };
-    const keydown = (event) => {
-      if (event.key === "Escape") { event.stopPropagation(); setOpen(false); button.current?.focus(); }
-    };
-    document.addEventListener("pointerdown", outside);
-    document.addEventListener("keydown", keydown, true);
-    window.addEventListener("resize", place);
-    window.addEventListener("scroll", place, true);
-    return () => {
-      document.removeEventListener("pointerdown", outside);
-      document.removeEventListener("keydown", keydown, true);
-      window.removeEventListener("resize", place);
-      window.removeEventListener("scroll", place, true);
-    };
-  }, [open]);
-  return <span className="report-help" ref={root}>
-    <button ref={button} type="button" className="report-icon-button report-help-button" aria-label={label || "More information"}
-      aria-expanded={open} aria-controls={open ? popoverId : undefined} onClick={(event) => { event.preventDefault(); event.stopPropagation(); setOpen((value) => !value); }}>
-      <CircleHelp aria-hidden="true" size={15} strokeWidth={1.8} />
-    </button>
-    {open && <span id={popoverId} role="tooltip" className="report-help-popover" style={placement || undefined}>{text}</span>}
-  </span>;
+  return <InfoPopover description={text} ariaLabel={label || "More information"} className="report-icon-button report-help-button" />;
 }
 
 function loadPhoto(file) {
