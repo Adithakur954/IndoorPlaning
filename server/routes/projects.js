@@ -26,7 +26,14 @@ projectRouter.get("/:id/portable", async (req, res, next) => {
       includePredictionHistory: req.query.history !== "false",
     });
     if (!archive) return res.status(404).json({ error: "Project not found" });
-    res.set({ "content-type": "application/zip", "content-disposition": `attachment; filename*=UTF-8''${encodeURIComponent(archive.name)}`, "content-length": archive.bytes.length });
+    const filename = archive.name.replace(/["\\\r\n]/g, "_");
+    const asciiFilename = filename.replace(/[^\x20-\x7E]/g, "_");
+    res.set({
+      "content-type": "application/octet-stream",
+      "content-disposition": `attachment; filename="${asciiFilename}"; filename*=UTF-8''${encodeURIComponent(filename)}`,
+      "content-length": archive.bytes.length,
+      "x-content-type-options": "nosniff",
+    });
     return res.send(archive.bytes);
   } catch (error) { return next(error); }
 });

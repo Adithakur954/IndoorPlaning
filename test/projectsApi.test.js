@@ -33,6 +33,13 @@ test("project HTTP API preserves its contract using SQLite storage", async () =>
     assert.equal(item.name, "Office");
     assert.deepEqual(item.plan, plan);
     assert.deepEqual(await (await fetch(base + "/" + item.id)).json(), item);
+    const portable = await fetch(base + "/" + item.id + "/portable");
+    assert.equal(portable.status, 200);
+    assert.match(portable.headers.get("content-type"), /^application\/octet-stream/i);
+    assert.equal(portable.headers.get("x-content-type-options"), "nosniff");
+    assert.match(portable.headers.get("content-disposition"), /filename="Office\.ida"/);
+    assert.match(portable.headers.get("content-disposition"), /filename\*=UTF-8''Office\.ida/);
+    assert.doesNotMatch(portable.headers.get("content-disposition"), /\.ida\.zip/i);
     const list = await (await fetch(base)).json();
     assert.equal(list[0].floorCount, 1);
     assert.equal(list[0].roomCount, 0);
