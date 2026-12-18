@@ -1,6 +1,7 @@
 import { floorWallSolids, ownerOfFace } from "../../utils/wallSolids.js";
 import { snapPoint, snapSettings, snapTargets } from "../../utils/cadSnap.js";
 import { floorDrawOffset, floorStack } from "../../utils/buildingCoords.js";
+import { isValidAlignment } from "../../utils/geographicAlignment.js";
 import { cableRoute3D, DEFAULT_ROUTE_HEIGHT_M, dasCatalogue } from "../../infra/cellular/das.js";
 import { wifiApLabels } from "../../utils/wifiApNames.js";
 import { wifiFloorCableTransitions, wifiRiserCableCount, wifiRiserServedFloors } from "../../infra/wifi/floorPlanOverlay.js";
@@ -1102,7 +1103,15 @@ function Scene({
   // Floor extent, for "fit to view".
   const fitBox = useMemo(() => {
     let box = null;
-    for (const area of heatAreas) {
+    const floors = floorStack(plan).filter((floor) => stackMode !== "floor" || floor.id === floorId);
+    const areas = floors.flatMap((floor) => [
+      ...plan.rooms.filter((room) => room.floorId === floor.id),
+      ...boundaryAreas(plan, floor.id),
+      ...(plan.sources || []).filter((source) => source.floorId === floor.id).map((source) => ({
+        shape: "rectangle", x: Number(source.x) - 0.5, z: Number(source.z) - 0.5, width: 1, depth: 1,
+      })),
+    ]);
+    for (const area of areas) {
       const b = bbox(area);
       if (![b.minX, b.maxX, b.minZ, b.maxZ].every(Number.isFinite)) continue;
       box = box
@@ -1115,9 +1124,6 @@ function Scene({
         : { minX: b.minX, maxX: b.maxX, minZ: b.minZ, maxZ: b.maxZ };
     }
     if (box) {
-      const floors = stackMode === "floor"
-        ? floorStack(plan).filter((f) => f.id === floorId)
-        : floorStack(plan);
       const offsets = floors.map((f) => ({
         floor: f,
         y: stackMode === "floor" ? 0 : floorDrawOffset(plan, f.id, floorId, stackMode),
@@ -1128,7 +1134,8 @@ function Scene({
       }
     }
     return box;
-  }, [heatAreas, plan, floorId, stackMode]);
+  }, [plan, floorId, stackMode]);
+  const northTheta = isValidAlignment(plan.alignment) ? -THREE.MathUtils.degToRad(Number(plan.alignment.rotationDeg)) : 0;
   return (
     <>
       <ambientLight intensity={1.5} />
@@ -1481,6 +1488,7 @@ function Scene({
         apiRef={navApi}
         compassRef={compassRef}
         box={fitBox}
+        northTheta={northTheta}
         fitKey={`${floorId}|${stackMode}|${fitBox ? 1 : 0}`}
         zoom={zoom}
         onZoom={onZoom}
@@ -1570,7 +1578,7 @@ export default function Plan3D(props) {
             compassRef={compassRef}
           />
         </Canvas>
-        <NavControls apiRef={navApi} compassRef={compassRef} />
+        <NavControls apiRef={navApi} compassRef={compassRef} stackMode={floorCount > 1 ? stackMode : "floor"} />
         {quality === "low" && (
           <div
             className="plan3d-badge"

@@ -2,6 +2,7 @@
 import { buildCellularReportData, carrierHeading } from "./reportData.js";
 import { carrierLabel } from "./bands.js";
 import { receiverLegend } from "./mapCells.js";
+import { cellularOf, mapRanges } from "./model.js";
 import { assertReportSnapshot, createReportSnapshot, isReportSnapshot } from "../export/reportSnapshot.js";
 import { sha256Hex } from "../export/checksum.js";
 import { documentControlRows, reportDocumentIds } from "../export/reportCentre.js";
@@ -159,18 +160,24 @@ async function feasibility(data) {
 }
 
 /** Saved maps of the report as model heatmaps (inside the prediction area only). */
-export async function reportHeatmaps(data) {
+export async function reportHeatmaps(data, legendSource = "auto") {
   const { rangesColorFn } = await import("../../utils/heatmapImage.js");
   const { areaMask } = await import("../prediction/areas.js");
   const { cellWeights } = await import("../prediction/statistics.js");
+  const { carriers } = cellularOf(data.plan);
+  const legendCarrier = legendSource === "auto"
+    ? carriers.find((carrier) => Array.isArray(carrier.rsrpLegend?.edges))
+    : carriers.find((carrier) => carrier.id === legendSource);
+  const rsrpRanges = mapRanges(data.plan, "rsrp", legendCarrier?.id);
   const out = [];
   for (const item of data.coverage || []) {
-    const colorOf = rangesColorFn(item.ranges);
+    const ranges = item.metric === "rsrp" ? rsrpRanges : item.ranges;
+    const colorOf = rangesColorFn(ranges.map((range) => ({ ...range, smooth: !item.flat })));
     for (const page of item.pages) {
       const { map, floor, cells } = page;
       const grid = metricGridOf(map, item.metric);
       if (!grid) continue;
-      const { bands: legend, sampleCount, sum } = receiverLegend(cells, item.ranges);
+      const { bands: legend, sampleCount, sum } = receiverLegend(cells, ranges);
       const samples = grid.flatMap((row, iz) => row.map((value, ix) => ({ x:map.xCentersM[ix],z:map.zCentersM[iz],step:map.cellSizeM,value })));
       const weights = cellWeights(samples,floor.predictionArea);
       out.push({
@@ -180,7 +187,7 @@ export async function reportHeatmaps(data) {
         band:String(item.carrier.id),metric:item.metric,variant:"current",
         floorId: floor.id, xCentersM: map.xCentersM, zCentersM: map.zCentersM, cellSizeM: map.cellSizeM, values: grid, colorOf, legend,
         legendStats: { sampleCount, sum, unit: item.unit, target: item.threshold, cumulative:true, smooth:!item.flat },
-        ranges:item.ranges.map((r)=>({...r,min:Number.isFinite(r.min)?r.min:null,max:Number.isFinite(r.max)?r.max:null,smooth:!item.flat})),
+        ranges:ranges.map((r)=>({...r,min:Number.isFinite(r.min)?r.min:null,max:Number.isFinite(r.max)?r.max:null,smooth:!item.flat})),
         grid:{nx:map.xCentersM.length,values:samples.map((s,i)=>weights[i].weight>0&&Number.isFinite(s.value)?s.value:null),
           weights:weights.map((w)=>Math.round(w.weight*16)),cellSizeM:map.cellSizeM},
         mask: [...areaMask({ nx: map.xCentersM.length, nz: map.zCentersM.length, xCentersM: map.xCentersM, zCentersM: map.zCentersM }, floor.predictionArea)].map((v) => v === 1),
@@ -203,11 +210,12 @@ async function customerModelFiles(data, selection) {
     for (const { carrier, rows } of data.budgets) for (const row of rows) {
       if (!antennaPowers.has(row.node.id)) antennaPowers.set(row.node.id, []);
       antennaPowers.get(row.node.id).push({
-        carrierId:carrier.id, carrier: carrierHeading(carrier), sector: row.sector ?? null, portDbm: row.power ?? null, eirpDbm: row.eirp ?? null,
+        carrierId: carrier.id, carrier: carrierHeading(carrier), operator: carrier.operator || null,
+        sector: row.sector ?? null, portDbm: row.power ?? null, eirpDbm: row.eirp ?? null,
       });
     }
   }
-  const { bytes, summary } = await customerModelGlb(data.plan, { network: "cellular", name: data.name, snapshotKey: data.snapshotKey, heatmaps: await reportHeatmaps(data),
+  const { bytes, summary } = await customerModelGlb(data.plan, { network: "cellular", name: data.name, snapshotKey: data.snapshotKey, heatmaps: await reportHeatmaps(data, selection.viewerLegendSource),
     floorIds: data.scope.floorIds, antennaPowers, engineering: selection.viewerEngineering !== false });
   const embed = !selection.viewerCompanion && bytes.length <= 30 * 1024 * 1024;
   data.model3d = { ...summary, glbBytes: bytes.length, embedded: embed,

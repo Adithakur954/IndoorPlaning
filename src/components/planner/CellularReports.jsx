@@ -72,6 +72,7 @@ export default function CellularReports({ plan, onClose, captureProject, onSaveS
   const [viewerCompanion, setViewerCompanion] = useState(false);
   const [viewerEngineering, setViewerEngineering] = useState(true);
   const [viewerSplitView, setViewerSplitView] = useState(false);
+  const [viewerLegendSource, setViewerLegendSource] = useState("auto");
   const [metadata, setMetadata] = useState(() => plan.reportCentre?.metadata || {});
   const metadataIssues = metadataProblems(documentMetadata(metadata, template, plan.name));
   const metadataOk = metadataIssues.length === 0;
@@ -168,7 +169,7 @@ export default function CellularReports({ plan, onClose, captureProject, onSaveS
       const snapshot = await captureProject();
       const { exportCellularReports } = await import("../../infra/cellular/reportExport.js");
       const { blob, name } = await exportCellularReports({
-        snapshot, settings: template, selection: { reports: selected, carrierIds, floorIds, metrics, bundle, allowPartial: !fullyReady && allowPartial, metadata, profile, engineeringData, viewerCompanion, viewerEngineering, viewerSplitView, boqOptions: template.boqOptions }, progress: setStatus,
+        snapshot, settings: template, selection: { reports: selected, carrierIds, floorIds, metrics, bundle, allowPartial: !fullyReady && allowPartial, metadata, profile, engineeringData, viewerCompanion, viewerEngineering, viewerSplitView, viewerLegendSource, boqOptions: template.boqOptions }, progress: setStatus,
       });
       downloadBlob(blob, name);
       onClose();
@@ -366,6 +367,13 @@ export default function CellularReports({ plan, onClose, captureProject, onSaveS
                 {field("currency", "Rate card currency")}{textArea("rates", "Rates (part or service ID, amount per line)", { rows: 3 })}
               </section>}
               {activeReport === "model3d" && <section className="report-carriers"><h4>3D model options</h4>
+                <div className="report-fields"><label>RSRP legend for all carriers
+                  <select value={viewerLegendSource} onChange={(event) => setViewerLegendSource(event.target.value)}>
+                    <option value="auto">Use saved custom legend if available</option>
+                    <option value="">Project RSRP scale</option>
+                    {available.map(({ carrier }) => <option key={carrier.id} value={carrier.id}>{carrierHeading(carrier)}</option>)}
+                  </select>
+                </label></div>
                 <label className="report-choice"><input type="checkbox" checked={viewerCompanion} onChange={(e) => setViewerCompanion(e.target.checked)} />
                   <span>Keep the 3D model as a companion file</span></label>
                 <label className="report-choice"><input type="checkbox" checked={viewerEngineering} onChange={(e) => setViewerEngineering(e.target.checked)} />

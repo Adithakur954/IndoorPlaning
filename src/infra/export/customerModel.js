@@ -7,7 +7,11 @@
 // of the model.
 import { WIFI_AP_COLORS, drawWifiApFace } from "./wifiApFace.js";
 import * as THREE from "three";
-import { pointsOf } from "../../utils/geometry.js";
+import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
+import { boundaryAreas, pointsOf } from "../../utils/geometry.js";
+import { buildWalls } from "../../utils/wallGraph.js";
+import { floorWallSolids } from "../../utils/wallSolids.js";
+import { materialColors } from "../../config/materialColors.js";
 import { cableLengthM, cableRoute3D, dasCatalogue } from "../cellular/das.js";
 import { floorTrays } from "../core/pathway.js";
 import { schematicFeeds } from "../cellular/schematicWires.js";
@@ -15,30 +19,21 @@ import { expandRouteFloors } from "./verticalRoutes.js";
 import { physicalShaftPaths } from "./shaftPaths.js";
 import { shaftTubeGeometry } from "./shaftGeometry.js";
 
-const COLORS = { slab: "#d9dfdc", wall: "#b9c4c0", glass: "#9fd3e6", wifi: WIFI_AP_COLORS.current, wifiOptimised: WIFI_AP_COLORS.added, cellular: "#0891b2", das: "#ea580c", cable: "#334155", estimated: "#94a3b8" };
-const WALL_T = 0.12;
+const COLORS = { slab: "#e0ded5", outdoor: "#cbd2c4", wall: "#ccd1cc", furniture: "#a48a70", wifi: WIFI_AP_COLORS.current, wifiOptimised: WIFI_AP_COLORS.added, das: "#b25b37", cable: "#243449", estimated: "#64748b" };
+const SLAB_DEPTH = 0.08;
 const DEVICE_COLORS = { source: "#a0492d", splitter: "#137363", coupler: "#225192", combiner: "#643b96", riser: "#3c5559", omni: "#263a68", panel: "#1d4ed8" };
 
 const material = (color, extra = {}) => new THREE.MeshStandardMaterial({ color, roughness: 0.85, metalness: 0, ...extra });
 
-function wallBox(a, b, y0, height, thickness, color, userData) {
-  const dx = b.x - a.x,
-    dz = b.z - a.z;
-  const len = Math.hypot(dx, dz);
-  if (!(len > 1e-3)) return null;
-  const mesh = new THREE.Mesh(new THREE.BoxGeometry(len, height, thickness), material(color));
-  mesh.position.set((a.x + b.x) / 2, y0 + height / 2, (a.z + b.z) / 2);
-  mesh.rotation.y = -Math.atan2(dz, dx);
-  mesh.userData = { layer: "walls", ...userData };
-  return mesh;
-}
-
-function slab(points, y, userData) {
+function slab(room, points, y, userData) {
   const shape = new THREE.Shape(points.map((p) => new THREE.Vector2(p.x, -p.z)));
-  const geometry = new THREE.ShapeGeometry(shape);
+  for (const ring of room.holes || []) {
+    if (ring.length >= 3) shape.holes.push(new THREE.Path(ring.map((p) => new THREE.Vector2(p.x, -p.z))));
+  }
+  const geometry = new THREE.ExtrudeGeometry(shape, { depth: SLAB_DEPTH, bevelEnabled: false });
   geometry.rotateX(-Math.PI / 2);
-  const mesh = new THREE.Mesh(geometry, material(COLORS.slab, { side: THREE.DoubleSide }));
-  mesh.position.y = y;
+  const mesh = new THREE.Mesh(geometry, material(room.outdoorSlab ? COLORS.outdoor : COLORS.slab));
+  mesh.position.y = y - SLAB_DEPTH;
   mesh.userData = { layer: "slabs", ...userData };
   return mesh;
 }
@@ -164,14 +159,14 @@ function rfGeometry(node, catalogue) {
   if (node.kind === "wifi") return WIFI_AP_GEOMETRY();
   if (node.kind === "cellular") {
     const model = catalogue.antennas?.[node.antennaModelId];
-    return model?.type === "panel" ? new THREE.BoxGeometry(0.16, 0.46, 0.12) : new THREE.CylinderGeometry(0.06, 0.06, 0.38, 8);
+    return model?.type === "panel" ? new THREE.BoxGeometry(0.16, 0.46, 0.12) : new THREE.CylinderGeometry(0.06, 0.06, 0.38, 16);
   }
   switch (node.dasType) {
     case "source": return new THREE.BoxGeometry(0.52, 0.5, 0.38);
     case "splitter": return new THREE.BoxGeometry(0.26, 0.12, 0.26);
-    case "coupler": return new THREE.CylinderGeometry(0.075, 0.075, 0.32, 8);
+    case "coupler": return new THREE.CylinderGeometry(0.075, 0.075, 0.32, 16);
     case "combiner": return new THREE.BoxGeometry(0.3, 0.16, 0.2);
-    case "riser": return new THREE.CylinderGeometry(0.065, 0.065, 0.7, 8);
+    case "riser": return new THREE.CylinderGeometry(0.065, 0.065, 0.7, 16);
     default: return new THREE.BoxGeometry(0.22, 0.16, 0.18);
   }
 }
@@ -204,6 +199,8 @@ export function buildCustomerModel(plan, { name = "Building", snapshotKey = null
   };
   const summary = { floors: 0, walls: 0, slabs: 0, equipment: 0, cables: 0, heatmaps: 0 };
   const catalogue = plan.cellular ? dasCatalogue(plan) : { antennas: {}, cables: {} };
+  const architecture = { ...plan, rooms: (plan.rooms || []).filter((room) => !room.outdoorSlab),
+    doors: plan.doors || [], windows: plan.windows || [] };
   const floors = (plan.floors || []).filter((floor) => !floorIds || floorIds.includes(floor.id))
     .sort((a, b) => (Number(a.elevation) || 0) - (Number(b.elevation) || 0));
   const included = new Set(floors.map((floor) => floor.id));
@@ -224,29 +221,41 @@ export function buildCustomerModel(plan, { name = "Building", snapshotKey = null
     group.name = floor.name || floor.id;
     group.userData = { kind: "floor", layer: "floor", floorId: floor.id, name: floor.name || floor.id, elevation: Number(floor.elevation) || 0 };
     const y = Number(floor.elevation) || 0;
-    for (const room of (plan.rooms || []).filter((r) => r.floorId === floor.id)) {
+    const rooms = (plan.rooms || []).filter((room) => room.floorId === floor.id);
+    for (const room of rooms.length ? rooms : boundaryAreas(plan, floor.id)) {
       const pts = pointsOf(room).map((p) => ({ x: Number(p.x), z: Number(p.z) }));
       if (pts.length < 3) continue;
       const meta = { kind: "room", name: room.name || room.id, roomId: room.id, material: room.material || null };
-      group.add(slab(pts, y, meta));
+      group.add(slab(room, pts, y, meta));
       summary.slabs++;
-      if (room.outdoorSlab) continue;
-      const height = Number(room.height) || 3;
-      pts.forEach((a, i) => {
-        const w = wallBox(a, pts[(i + 1) % pts.length], y, height, WALL_T, COLORS.wall, { kind: "wall", room: room.name || room.id, material: room.material || null });
-        if (w) {
-          group.add(w);
-          summary.walls++;
-        }
-      });
     }
-    for (const wall of (plan.interiorWalls || []).filter((w) => w.floorId === floor.id)) {
-      const w = wallBox({ x: +wall.x1, z: +wall.z1 }, { x: +wall.x2, z: +wall.z2 }, y, Number(wall.height) || 3, Number(wall.thickness) || WALL_T,
-        wall.material === "glass" ? COLORS.glass : COLORS.wall, { kind: "wall", material: wall.material || null });
-      if (w) {
-        group.add(w);
-        summary.walls++;
-      }
+    const walls = floorWallSolids(architecture, floor.id, { merged: buildWalls(architecture, floor.id), y0: y });
+    for (const solid of walls) {
+      if (!solid.positions.length) continue;
+      const geometry = new THREE.BufferGeometry();
+      geometry.setAttribute("position", new THREE.BufferAttribute(solid.positions, 3));
+      geometry.computeVertexNormals();
+      const color = materialColors[solid.material] || COLORS.wall;
+      const mesh = new THREE.Mesh(geometry, material(color, { flatShading: true }));
+      mesh.userData = { layer: "walls", kind: "wall", material: solid.material };
+      group.add(mesh);
+      summary.walls += solid.ranges.length;
+    }
+    const furniture = new Map();
+    for (const f of (plan.furniture || []).filter((item) => item.floorId === floor.id)) {
+      const [x, z, width, depth, height] = [f.x, f.z, f.width, f.depth, f.height || 0.8].map(Number);
+      if (![x, z, width, depth, height].every(Number.isFinite) || Math.min(width, depth, height) <= 0) continue;
+      const color = materialColors[f.material] || COLORS.furniture;
+      const geometry = new THREE.BoxGeometry(width, height, depth).translate(x + width / 2, y + height / 2, z + depth / 2);
+      if (!furniture.has(color)) furniture.set(color, []);
+      furniture.get(color).push(geometry);
+    }
+    for (const [color, boxes] of furniture) {
+      const mesh = new THREE.Mesh(mergeGeometries(boxes), material(color));
+      boxes.forEach((box) => box.dispose());
+      mesh.name = `${floor.name || floor.id} furniture`;
+      mesh.userData = { layer: "furniture", kind: "furniture", floorId: floor.id };
+      group.add(mesh);
     }
     const kinds = [...(wifiOn ? ["wifi"] : []), ...(cellularOn ? ["cellular", "das"] : [])];
     for (const s of (plan.sources || []).filter((x) => x.floorId === floor.id && kinds.includes(x.kind))) {
@@ -389,11 +398,11 @@ export function buildCustomerModel(plan, { name = "Building", snapshotKey = null
     if (route.points.length < 2) continue;
     const rawRoutePoints=route.points;
     route.points = expandRouteFloors(route.points, floors);
-    const geometry = new THREE.BufferGeometry().setFromPoints(route.points.map((p) => new THREE.Vector3(p.x, p.y, p.z)));
     const feedIds = feeds.cableFeeds.get(cable.id) || new Set();
     const feedIndex = feeds.feeds.findIndex((feed) => feedIds.size === 1 && feed.id === [...feedIds][0]);
     const isJumper = Boolean(catalogue.cables?.[cable.cableId]?.fixedLengthM);
-    const line = new THREE.Line(geometry, new THREE.LineBasicMaterial({ color: route.estimated ? COLORS.estimated : feedIndex >= 0 ? feedPalette[feedIndex % feedPalette.length] : COLORS.cable }));
+    const displayRadiusM = isJumper ? 0.026 : 0.042;
+    const line = new THREE.Mesh(shaftTubeGeometry(route.points, displayRadiusM), new THREE.MeshBasicMaterial({ color: route.estimated ? COLORS.estimated : feedIndex >= 0 ? feedPalette[feedIndex % feedPalette.length] : COLORS.cable }));
     let length = 0;
     for (let i = 1; i < route.points.length; i++) {
       const a = route.points[i - 1],
@@ -416,7 +425,7 @@ export function buildCustomerModel(plan, { name = "Building", snapshotKey = null
       to: to?.name || cable.to,
       estimated: route.estimated,
       routeWarnings: route.issues,
-      routePoints: route.points, servedFloorIds: [...new Set(route.points.map((p) => p.floorId))],
+      routePoints: route.points, displayRadiusM, servedFloorIds: [...new Set(route.points.map((p) => p.floorId))],
     };
     verticalRoutes.push({ network: "cellular", fromId:cable.from,toId:cable.to, points:rawRoutePoints, name: line.name, estimated: route.estimated,issues:route.issues });
     const group = root.children.find((g) => g.userData.floorId === from?.floorId) || root;

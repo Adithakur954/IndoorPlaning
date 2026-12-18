@@ -192,9 +192,9 @@ export function viewerFixture(network) {
       wifiRoutes,
       wifiDesigns,
       antennaPowers:network==="cellular"?new Map([
-        ["a1",[{carrierId:"lte",carrier:"Operator A LTE B3",sector:"S1",portDbm:3,eirpDbm:8},{carrierId:"nr",carrier:"Operator B NR n78",sector:"S2",portDbm:13,eirpDbm:18}]],
-        ["a2",[{carrierId:"lte",carrier:"Operator A LTE B3",sector:"S1",portDbm:9,eirpDbm:12},{carrierId:"nr",carrier:"Operator B NR n78",sector:"S2",portDbm:-3,eirpDbm:2}]],
-        ["a3",[{carrierId:"lte",carrier:"Operator A LTE B3",sector:"S1",portDbm:null,eirpDbm:null}]],
+        ["a1",[{carrierId:"lte",carrier:"Operator A LTE B3",operator:"Operator A",sector:"S1",portDbm:3,eirpDbm:8},{carrierId:"nr",carrier:"Operator B NR n78",operator:"Operator B",sector:"S2",portDbm:13,eirpDbm:18}]],
+        ["a2",[{carrierId:"lte",carrier:"Operator A LTE B3",operator:"Operator A",sector:"S1",portDbm:9,eirpDbm:12},{carrierId:"nr",carrier:"Operator B NR n78",operator:"Operator B",sector:"S2",portDbm:-3,eirpDbm:2}]],
+        ["a3",[{carrierId:"lte",carrier:"Operator A LTE B3",operator:"Operator A",sector:"S1",portDbm:null,eirpDbm:null}]],
       ]):new Map(),
     },
   };

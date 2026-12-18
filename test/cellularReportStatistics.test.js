@@ -337,6 +337,36 @@ test("3D export with no carrier ticked shows every current prediction", async ()
   assert.deepEqual(readiness.items[0].reasons, []);
 });
 
+test("3D export uses one chosen RSRP legend and recounts samples separately for each carrier", async () => {
+  const plan = readyPlan([{ ...nrCarrier }]);
+  const [lte, nr] = plan.cellular.carriers;
+  lte.rsrpLegend = { edges: [-90], colors: ["#102030", "#206030"] };
+  nr.rsrpLegend = { edges: [-100], colors: ["#001050", "#ffcc00"] };
+  plan.savedResults.cellular.runs[nr.id] = {
+    ...plan.savedResults.cellular.runs[lte.id], jobId: "job-nr", stamp: cellularStamp(plan, dasDesignInput(plan, nr.id, null)),
+  };
+  const maps = createExportMapCache({
+    getSimulation: async (jobId) => {
+      const job = doneJob();
+      if (jobId === "job-nr") job.result.carrier = nr;
+      return job;
+    },
+    getMap: async (jobId, file) => gridMap({ floorId: file === "f0.json" ? "f0" : "f1", value: () => jobId === "job-nr" ? -95 : -85 }),
+  });
+  const data = await buildCellularReportData({ project: { name: "P", plan }, settings: settings(),
+    selection: { reports: ["model3d"], carrierIds: [], metrics: ["rsrp", "sinr"] }, maps });
+  const groundRsrp = (heatmaps) => heatmaps.filter((map) => map.floorId === "f0" && map.metric === "rsrp");
+  const [lteMap, nrMap] = groundRsrp(await reportHeatmaps(data));
+  assert.deepEqual(lteMap.ranges, nrMap.ranges);
+  assert.equal(lteMap.legend[0].min, -90);
+  assert.equal(lteMap.legend[0].countAtOrAbove, lteMap.legendStats.sampleCount);
+  assert.equal(nrMap.legend[0].countAtOrAbove, 0);
+  const picked = groundRsrp(await reportHeatmaps(data, nr.id));
+  assert.ok(picked.every((map) => map.legend[0].min === -100 && map.legend[0].color === "#ffcc00"));
+  assert.ok(picked.every((map) => map.legend[0].countAtOrAbove === map.legendStats.sampleCount));
+  assert.deepEqual(plan.cellular.carriers.map((carrier) => carrier.rsrpLegend.edges), [[-90], [-100]]);
+});
+
 test("radio units on a BTS do not make a saved prediction out of date", () => {
   const plan = readyPlan();
   const withBts = { ...plan, sources: [...plan.sources, { id: "bts", kind: "das", dasType: "source", floorId: "f0", name: "BTS1", x: 1, z: 1, heightM: 3, powerDbm: {} }] };

@@ -61,19 +61,20 @@ export function viewerHtml({ title = "Building model", viewerScript, glb = null,
   .legend > .section-actions { top:7px;right:7px; }
   .legend strong, .legend small { display: block; }
   .legend small { margin: 3px 0; color: #50645e; }
-  .legend-row { display: flex; align-items: center; gap: 6px; font-size: 12px; }
-  .legend .legend-average { margin-top: 7px; }
-  .legend .legend-title { margin-top: 8px; font-weight: 700; color: #183e3a; }
+  .legend-heading { display:flex;align-items:center;gap:6px;margin:4px 0; }
+  .legend-heading strong { min-width:0;overflow-wrap:anywhere; }
+  .legend-row { display:grid;grid-template-columns:14px minmax(0,1fr) auto;align-items:center;gap:6px;font-size:12px;line-height:1.35;padding:2px 0; }
+  .legend-coverage { text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums; }
+  .viewport-legend { position:absolute;z-index:2;bottom:42px;width:max-content;max-width:calc(50% - 20px);max-height:50%;overflow:auto;padding:6px 8px;border:1px solid var(--line);border-radius:7px;background:#ffffffed;color:var(--ink);box-shadow:0 3px 12px #193c3915; }
+  .viewport-legend-left { left:10px; }
+  .viewport-legend-right { left:calc(50% + 10px); }
+  .viewer-help-anchor { display:inline-flex;flex:none; }
+  #panel .viewer-help-trigger, .viewer-help-trigger { display:inline-grid;place-items:center;width:18px;height:18px;min-height:18px;padding:0;border:1px solid #adc6be;border-radius:50%;background:#fff;color:#176552;font:700 11px/1 system-ui,sans-serif;cursor:pointer; }
+  .viewer-help-trigger:focus-visible { outline:2px solid var(--accent);outline-offset:2px; }
+  .viewer-help { position:fixed;inset:auto;margin:0;width:min(264px,calc(100vw - 16px));max-height:calc(50vh - 12px);overflow:auto;padding:9px 11px;border:1px solid var(--line);border-radius:7px;background:#fff;color:var(--ink);box-shadow:0 5px 18px #203b3526;font:12px/1.45 system-ui,sans-serif; }
   .legend-tools { display: flex; flex-wrap:wrap;gap: 6px; margin: 6px 0; }
   .legend-tools select { flex: 1; min-width: 0; }
   .legend-tools button.active { background: #e7f4ef; border-color: #2f8f6b; }
-  .band-share { margin: 6px 0; font-size: 12px; }
-  .band-share-head { display: flex; align-items: center; gap: 6px; }
-  .band-share-range { display: inline-flex; align-items: center; gap: 5px; font-weight: 600; color: #1f2f2b; white-space: nowrap; }
-  .band-share-name { padding: 1px 7px; border-radius: 999px; font-size: 10px; font-weight: 700; white-space: nowrap; }
-  .band-share-value { margin-left: auto; white-space: nowrap; font-variant-numeric: tabular-nums; color: #35504a; }
-  .band-share-bar { height: 5px; margin-top: 3px; border-radius: 999px; background: #eef2f1; overflow: hidden; }
-  .band-share-bar span { display: block; height: 100%; border-radius: 999px; }
   .threshold-editor { margin-top: 6px; }
   .threshold-row { display: grid; grid-template-columns: 24px minmax(0, 1fr) 40px 12px 40px 20px 20px; gap: 3px; align-items: center; margin: 4px 0; font-size: 11px; }
   .threshold-row input[type="color"] { width: 24px; height: 22px; padding: 0; }
@@ -82,17 +83,18 @@ export function viewerHtml({ title = "Building model", viewerScript, glb = null,
   .threshold-editor { overflow: hidden; }
   [hidden] { display: none !important; }
   .section-toggle { cursor: pointer; user-select: none; }
-  legend.section-toggle::after, button.section-toggle::after { content: "▾"; margin-left: 6px; font-size: 14px; line-height: 1; color: #50645e; display: inline-block; transition: transform .15s; }
-  fieldset.collapsed > legend.section-toggle::after, .legend.collapsed button.section-toggle::after { transform: rotate(-90deg); }
+  button.section-toggle::after { content: "▾"; margin-left: 6px; font-size: 14px; line-height: 1; color: #50645e; display: inline-block; transition: transform .15s; }
+  fieldset.collapsed > legend .section-toggle::after, .legend.collapsed button.section-toggle::after { transform: rotate(-90deg); }
   fieldset.collapsed > :not(legend):not(.section-actions) { display: none !important; }
   fieldset.collapsed { padding-bottom: 0; }
   button.section-toggle { display: block; width: 100%; text-align: left; padding: 0; border: 0; background: none; font: inherit; font-weight: 700; color: inherit; }
+  #panel legend button.section-heading { width:auto;min-height:22px;padding:0;border:0;background:none;color:inherit;font:inherit; }
   .threshold-error { color: #b42318; font-size: 11px; margin: 4px 0; }
   .swatch { width: 14px; height: 8px; flex: none; border-radius: 2px; }
   .rf-legend-item { font-size: 12px; cursor: pointer; }
   .rf-legend-item input { margin-right: 3px; }
   .equipment-key-icon { width:28px;height:28px;vertical-align:middle;margin-right:4px; }
-  #panel [data-section="antenna-power"] input[type="number"] { width:100%;box-sizing:border-box; }
+  #panel [data-section="antenna-power"] :is(input[type="number"], input[type="search"]) { width:100%;min-height:28px;padding:4px 7px;border:1px solid #cbd8d4;border-radius:6px;color:var(--ink);font:inherit; }
   #power-count { display:block;margin:8px 0; }
   .power-error { color:#b42318;display:block; }
   .rf-legend-item.is-off { color: #84938e; }

@@ -52,6 +52,26 @@ test("customer model exposes catalogue coupling rating as a coupler, not a capac
   assert.equal(coupler.userData.outputCount, null);
 });
 
+test("customer model keeps slab elevations, furniture dimensions, and cable centerlines", () => {
+  const plan = dasPlan();
+  plan.furniture = [{ id: "desk", name: "Desk", floorId: "f0", x: 3, z: 4, width: 2, depth: 1, height: 0.75 }];
+  const { group } = buildCustomerModel(plan, { network: "cellular" });
+  const floor = group.children.find((child) => child.userData.floorId === "f0");
+  const desk = floor.children.find((child) => child.userData.kind === "furniture");
+  desk.geometry.computeBoundingBox();
+  assert.deepEqual(desk.geometry.boundingBox.min.toArray(), [3, 0, 4]);
+  assert.deepEqual(desk.geometry.boundingBox.max.toArray(), [5, 0.75, 5]);
+  const slab = floor.children.find((child) => child.userData.layer === "slabs");
+  slab.geometry.computeBoundingBox();
+  assert.ok(Math.abs(slab.position.y + slab.geometry.boundingBox.max.y) < 1e-6);
+  const cable = floor.children.find((child) => child.userData.kind === "cable");
+  assert.ok(cable.isMesh && cable.userData.displayRadiusM > 0);
+  const { path } = cable.geometry.parameters;
+  const centers = cable.userData.routePoints.map(({ x, y, z }) => [x, y, z]);
+  assert.deepEqual(path.getPoint(0).toArray(), centers[0]);
+  assert.deepEqual(path.getPoint(1).toArray(), centers.at(-1));
+});
+
 test("viewer page: inline script and model, strict CSP, no external URL", async () => {
   const script = await bundleCustomerViewer();
   assert.match(script, /RF equipment legend/i);

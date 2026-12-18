@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import {
   chooseHeatmap,
   metricUnit,
+  predictionLegend,
   rasteriseGrid,
   thresholdScope,
   vocabulary,
@@ -12,6 +13,18 @@ import { expandRouteFloors } from "../src/infra/export/verticalRoutes.js";
 import { buildCustomerModel } from "../src/infra/export/customerModel.js";
 import { dasPlan } from "./fixtures/predictionPlans.js";
 import { physicalShaftPaths } from "../src/infra/export/shaftPaths.js";
+
+test("prediction legends use each viewport's own saved samples and coverage denominator", () => {
+  const floor = (sampleCount, countAtOrAbove) => ({
+    legendStats: { sampleCount, sum: 0, unit: "dBm", cumulative: true },
+    legend: [{ label: "−85 dBm and above", color: "#16834a", countAtOrAbove }],
+  });
+  const left = predictionLegend([floor(40, 10), floor(60, 40)]);
+  const right = predictionLegend([floor(20, 2)]);
+  assert.equal(left.rows[0].coverage, "50.0%");
+  assert.equal(right.rows[0].coverage, "10.0%");
+  assert.equal(predictionLegend([]), null);
+});
 
 test("viewer selections keep each half's KPI, band and design independently, including current/current", () => {
   const maps = [
@@ -43,7 +56,7 @@ test("viewer selections keep each half's KPI, band and design independently, inc
   );
 });
 
-test("Cellular selection and threshold scope use carrier IDs, never Wi-Fi GHz labels", () => {
+test("Cellular selections use carrier IDs while thresholds stay shared by KPI", () => {
   const maps = [
     {
       key: "a",
@@ -65,10 +78,8 @@ test("Cellular selection and threshold scope use carrier IDs, never Wi-Fi GHz la
     maps[1],
   );
   assert.equal(frequencyLabel(maps[0], "cellular"), "Operator A LTE B3");
-  assert.notEqual(
-    thresholdScope(maps[0], "cellular"),
-    thresholdScope(maps[1], "cellular"),
-  );
+  assert.equal(thresholdScope(maps[0]), thresholdScope(maps[1]));
+  assert.notEqual(thresholdScope(maps[0]), thresholdScope({ metric: "sinr" }));
   assert.equal(metricUnit("rsrp"), "dBm");
   assert.equal(metricUnit("sinr"), "dB");
   assert.doesNotMatch(

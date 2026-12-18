@@ -1,11 +1,10 @@
-import React, { useEffect, useRef, useState } from "react";
+import React, { useEffect, useRef } from "react";
 import { useFrame, useThree } from "@react-three/fiber";
 import * as THREE from "three";
 import { AppIcon } from "../ui/AppIcon.jsx";
 
 // Map-style navigation for the 3D view: a camera rig that lives inside the
-// <Canvas> and exposes smooth zoom / rotate / tilt / pan / fit moves, and a
-// "move" control (bottom-left, like a web map) that drives it from the DOM.
+// <Canvas> and exposes smooth zoom / rotate / tilt / pan / fit moves.
 //
 // Plan north is -Z (the "north" wall side is minZ). Orbit angles follow
 // THREE.Spherical: theta = azimuth around +Y (0 = camera south of the target
@@ -30,7 +29,7 @@ function readPose(camera, controls) {
   return { target, radius: s.radius, theta: s.theta, phi: s.phi };
 }
 
-export function CameraRig({ apiRef, compassRef, box, fitKey, zoom = 1, onZoom }) {
+export function CameraRig({ apiRef, compassRef, box, fitKey, northTheta = 0, zoom = 1, onZoom }) {
   const { camera, controls, invalidate, size } = useThree();
   const anim = useRef(null);
   const previousZoom = useRef(zoom);
@@ -67,7 +66,7 @@ export function CameraRig({ apiRef, compassRef, box, fitKey, zoom = 1, onZoom })
         controls.maxPolarAngle,
       ),
     };
-    if (duration <= 0) {
+    if (duration <= 0 || window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) {
       if (anim.current) controls.enableDamping = anim.current.damping;
       anim.current = null;
       apply(to);
@@ -98,30 +97,28 @@ export function CameraRig({ apiRef, compassRef, box, fitKey, zoom = 1, onZoom })
     }
   });
 
-  const fitPose = () => {
+  const fitPose = (theta = northTheta, phi = DEFAULT_PHI) => {
     if (!box) return null;
-    const w = Math.max(1, box.maxX - box.minX),
-      d = Math.max(1, box.maxZ - box.minZ),
-      h = Math.max(0, (box.maxY ?? 0) - (box.minY ?? 0));
-    const vfov = THREE.MathUtils.degToRad(camera.fov || 45);
-    const hfov = 2 * Math.atan(Math.tan(vfov / 2) * (size.width / Math.max(1, size.height)));
-    const radius =
-      (1.15 *
-      Math.max(w / 2 / Math.tan(hfov / 2), d / 2 / Math.tan(vfov / 2), h / 2 / Math.tan(vfov / 2)) +
-      3) / Math.max(0.25, zoom);
-    return {
-      target: new THREE.Vector3((box.minX + box.maxX) / 2, h ? ((box.minY ?? 0) + (box.maxY ?? 0)) / 2 : 0, (box.minZ + box.maxZ) / 2),
-      radius,
-      theta: 0,
-      phi: DEFAULT_PHI,
-    };
+    const target = new THREE.Vector3((box.minX + box.maxX) / 2, ((box.minY ?? 0) + (box.maxY ?? 0)) / 2, (box.minZ + box.maxZ) / 2);
+    const back = new THREE.Vector3().setFromSphericalCoords(1, phi, theta);
+    const right = new THREE.Vector3(Math.cos(theta), 0, -Math.sin(theta));
+    const up = new THREE.Vector3().crossVectors(back, right);
+    const vertical = Math.tan(THREE.MathUtils.degToRad(camera.fov || 45) / 2);
+    const horizontal = vertical * Math.max(1, size.width) / Math.max(1, size.height);
+    let radius = 1;
+    for (const x of [box.minX, box.maxX]) for (const y of [box.minY ?? 0, box.maxY ?? 0]) for (const z of [box.minZ, box.maxZ]) {
+      const corner = new THREE.Vector3(x, y, z).sub(target);
+      const extent = Math.max(Math.abs(corner.dot(right)) / horizontal, Math.abs(corner.dot(up)) / vertical);
+      radius = Math.max(radius, corner.dot(back) + extent * 1.12 + 0.75);
+    }
+    return { target, radius, theta, phi };
   };
 
   // Frame the floor when the view opens or the floor changes.
   useEffect(() => {
     if (!controls) return;
     const pose = fitPose();
-    if (pose) go(pose, 0);
+    if (pose) go({ ...pose, radius: pose.radius / Math.max(0.25, zoom) }, 0);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [controls, fitKey]);
 
@@ -132,7 +129,7 @@ export function CameraRig({ apiRef, compassRef, box, fitKey, zoom = 1, onZoom })
     previousZoom.current = zoom;
     if (!controls || !Number.isFinite(zoom) || zoom <= 0 || previous === zoom) return;
     const { radius } = readPose(camera, controls);
-    go({ radius: radius * previous / zoom }, 0);
+    go({ radius: radius * previous / zoom }, 180);
     // go reads the current camera and controls; this effect runs only when the
     // shared zoom value changes.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -146,15 +143,26 @@ export function CameraRig({ apiRef, compassRef, box, fitKey, zoom = 1, onZoom })
       const el = compassRef.current;
       if (!el) return;
       const { theta, phi } = readPose(camera, controls);
-      const heading = Math.round(((-THREE.MathUtils.radToDeg(theta) % 360) + 360) % 360);
+      const angle = theta - northTheta;
+      const heading = Math.round(((-THREE.MathUtils.radToDeg(angle) % 360) + 360) % 360) % 360;
       const tilt = Math.round(THREE.MathUtils.radToDeg(phi));
-      el.querySelector("svg").style.transform = `rotate(${theta}rad)`;
+      el.querySelector("svg").style.transform = `rotate(${angle}rad)`;
       el.title = `Facing ${heading}° from north, tilted ${tilt}° from top view. Click to face north.`;
     };
     sync();
     controls.addEventListener("change", sync);
     return () => controls.removeEventListener("change", sync);
-  }, [controls, camera, compassRef]);
+  }, [controls, camera, compassRef, northTheta]);
+
+  useEffect(() => {
+    if (!controls) return;
+    const stop = () => {
+      if (anim.current) controls.enableDamping = anim.current.damping;
+      anim.current = null;
+    };
+    controls.addEventListener("start", stop);
+    return () => { controls.removeEventListener("start", stop); stop(); };
+  }, [controls]);
 
   // The API the DOM controls call.
   useEffect(() => {
@@ -168,11 +176,15 @@ export function CameraRig({ apiRef, compassRef, box, fitKey, zoom = 1, onZoom })
         go({ theta: readPose(camera, controls).theta + THREE.MathUtils.degToRad(deg) }),
       tilt: (deg) =>
         go({ phi: readPose(camera, controls).phi + THREE.MathUtils.degToRad(deg) }),
-      north: () => go({ theta: 0 }),
+      north: () => go({ theta: northTheta }),
+      top: () => go({ phi: TOP_PHI }),
+      perspective: () => go({ phi: DEFAULT_PHI }),
       fit: () => {
-        const pose = fitPose();
+        const { theta, phi } = readPose(camera, controls);
+        const pose = fitPose(theta, phi);
         if (pose) go(pose);
       },
+      reset: () => go(fitPose() || { target: new THREE.Vector3(), radius: 35, theta: northTheta, phi: DEFAULT_PHI }),
       // pan relative to the screen: dx right, dy up, in fractions of the view
       pan: (dx, dy) => {
         const { target, radius, theta } = readPose(camera, controls);
@@ -190,87 +202,49 @@ export function CameraRig({ apiRef, compassRef, box, fitKey, zoom = 1, onZoom })
       apiRef.current = null;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [controls, camera, box, size.width, size.height, onZoom, zoom]);
+  }, [controls, camera, box, size.width, size.height, northTheta, onZoom, zoom]);
 
   return null;
 }
 
-const ICONS = {
-  plus: "zoomIn", minus: "zoomOut", up: "arrowUp", down: "arrowDown", left: "arrowLeft", right: "arrowRight",
-  rotL: "rotateLeft", rotR: "rotateRight", tiltUp: "arrowUp", tiltDown: "arrowDown", fit: "fit", move: "move",
-};
+const buttonStyle = "grid size-7 place-items-center rounded-control border-0 bg-transparent p-0 text-text-secondary hover:bg-app hover:text-primary focus-visible:outline-2 focus-visible:outline-primary";
 
-// Bottom-left "move" control, like a web map: one button that opens pan
-// arrows and zoom, plus rotate / tilt around a compass. `apiRef` is filled by <CameraRig>.
-export function NavControls({ apiRef, compassRef }) {
-  const [open, setOpen] = useState(false);
+export function NavControls({ apiRef, compassRef, stackMode }) {
   const call = (name, ...args) => apiRef.current?.[name]?.(...args);
-  // hold to keep moving
-  const timer = useRef(null);
-  const stop = () => {
-    clearInterval(timer.current);
-    timer.current = null;
-  };
-  useEffect(() => stop, []);
-  const hold = (name, ...args) => ({
-    onPointerDown: (e) => {
-      if (e.button !== 0) return;
-      e.preventDefault();
-      call(name, ...args);
-      stop();
-      timer.current = setInterval(() => call(name, ...args), 230);
-    },
-    onPointerUp: stop,
-    onPointerLeave: stop,
-    onPointerCancel: stop,
-    onKeyDown: (e) => {
-      if (e.key === "Enter" || e.key === " ") {
-        e.preventDefault();
-        call(name, ...args);
-      }
-    },
-  });
-  const btn = (cls, label, icon, handlers) => (
-    <button className={`nav3d-btn ${cls}`} title={label} aria-label={label}
-      tabIndex={open ? 0 : -1} {...handlers}>
-      <AppIcon name={icon} />
+  const button = (label, icon, action, ...args) => (
+    <button type="button" className={buttonStyle} title={label} aria-label={label} onClick={() => call(action, ...args)}>
+      <AppIcon name={icon} size={16} />
     </button>
   );
   return (
-    <div className={`nav3d${open ? " open" : ""}`}
-      onPointerDown={(e) => e.stopPropagation()}
-      onKeyDown={(e) => {
-        if (e.key === "Escape" && open) {
-          e.stopPropagation();
-          setOpen(false);
-        }
-      }}>
-      <button className="nav3d-btn nav3d-toggle" aria-expanded={open}
-        title={open ? "Hide move controls" : "Move the view"}
-        aria-label={open ? "Hide move controls" : "Show move controls"}
-        onClick={() => setOpen((v) => !v)}>
-        <AppIcon name={ICONS.move} size={20} />
-      </button>
-      {btn("zin", "Zoom in", ICONS.plus, hold("zoom", 0.8))}
-      {btn("left", "Move left", ICONS.left, hold("pan", -0.2, 0))}
-      {btn("zout", "Zoom out", ICONS.minus, hold("zoom", 1.25))}
-      {btn("up", "Move up", ICONS.up, hold("pan", 0, 0.2))}
-      {btn("down", "Move down", ICONS.down, hold("pan", 0, -0.2))}
-      {btn("right", "Move right", ICONS.right, hold("pan", 0.2, 0))}
-      {btn("rotl", "Rotate left", ICONS.rotL, hold("rotate", -15))}
-      {btn("tiltup", "Tilt towards top view", ICONS.tiltUp, hold("tilt", -8))}
-      <button ref={compassRef} className="nav3d-btn nav3d-compass"
-        aria-label="Face north" tabIndex={open ? 0 : -1}
-        onClick={() => call("north")}>
-        <svg viewBox="-20 -20 40 40" width="30" height="30" aria-hidden="true">
-          <path d="M0 -15 L5 0 L-5 0 Z" fill="#dc2626" />
-          <path d="M0 15 L5 0 L-5 0 Z" fill="#9aa0a6" />
-          <text y="-16.5" textAnchor="middle" fontSize="7" fontWeight="700" fill="#dc2626">N</text>
-        </svg>
-      </button>
-      {btn("tiltdown", "Tilt towards side view", ICONS.tiltDown, hold("tilt", 8))}
-      {btn("rotr", "Rotate right", ICONS.rotR, hold("rotate", 15))}
-      {btn("fit", "Fit the floor in view", ICONS.fit, { onClick: () => call("fit") })}
+    <div className="absolute bottom-3 right-3 z-10 grid gap-1 rounded-card border border-border bg-panel p-1 shadow-popover"
+      role="group" aria-label="3D camera navigation" onPointerDown={(event) => event.stopPropagation()}>
+      <div className="grid grid-cols-3 place-items-center gap-0.5">
+        {button("Rotate anticlockwise", "rotateLeft", "rotate", -15)}
+        {button("Pan up", "arrowUp", "pan", 0, 0.2)}
+        {button("Rotate clockwise", "rotateRight", "rotate", 15)}
+        {button("Pan left", "arrowLeft", "pan", -0.2, 0)}
+        <button type="button" ref={compassRef} className={buttonStyle}
+          aria-label="Reset north orientation" title="Reset north orientation" onClick={() => call("north")}>
+          <svg viewBox="-20 -20 40 40" width="27" height="27" aria-hidden="true">
+            <path d="M0 -12 L5 0 L-5 0 Z" fill="#b42318" />
+            <path d="M0 13 L5 0 L-5 0 Z" fill="#748780" />
+            <text y="-13" textAnchor="middle" fontSize="8" fontWeight="700" fill="#b42318">N</text>
+          </svg>
+        </button>
+        {button("Pan right", "arrowRight", "pan", 0.2, 0)}
+        {button("Tilt towards top view", "chevronUp", "tilt", -10)}
+        {button("Pan down", "arrowDown", "pan", 0, -0.2)}
+        {button("Tilt towards side view", "chevronDown", "tilt", 10)}
+      </div>
+      <div className="grid grid-cols-3 place-items-center gap-0.5 border-t border-border-soft pt-1">
+        {button("Zoom in", "zoomIn", "zoom", 0.8)}
+        {button("Zoom out", "zoomOut", "zoom", 1.25)}
+        {button(stackMode === "floor" ? "Fit selected floor" : "Fit building", "fit", "fit")}
+        {button("Top view", "grid", "top")}
+        {button("Perspective 3D view", "projects", "perspective")}
+        {button("Reset camera", "undo", "reset")}
+      </div>
     </div>
   );
 }

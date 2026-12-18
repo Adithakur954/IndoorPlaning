@@ -98,6 +98,7 @@ try {
   };
   await send("Runtime.enable");
   await send("Page.enable");
+  await send("Emulation.setFocusEmulationEnabled", { enabled: true });
   await send("Emulation.setDeviceMetricsOverride", {
     width: 1600,
     height: 1000,
@@ -275,6 +276,28 @@ try {
         `(()=>{const s=window.__viewer.state;const left=s.heatmap;const select=document.getElementById('right-band');select.value=[...select.options].find(o=>o.value!==document.getElementById('heatmap-band').value).value;select.dispatchEvent(new Event('change'));return s.heatmap===left&&s.compareRight!==left})()`,
       ),
     );
+    check(`${network}: two compact viewport legends follow the independent maps`, await evaluate(`(() => {
+      const state = window.__viewer.state;
+      const legends = [...document.querySelectorAll('.viewport-legend')];
+      return legends.length === 2 && [state.heatmap, state.compareRight].every((key, index) => {
+        const title = state.heatmaps.find((map) => map.key === key).label;
+        return legends[index].querySelector('strong').textContent === title &&
+          [...legends[index].querySelectorAll('.legend-row')].every((row) => row.children.length === 3);
+      }) && !document.querySelector('.band-share-bar');
+    })()`));
+    const help = '.viewport-legend-left .viewer-help-trigger';
+    await evaluate(`document.querySelector(${JSON.stringify(help)}).focus()`);
+    await send("Input.dispatchKeyEvent", { type: "keyDown", key: "Enter", code: "Enter", windowsVirtualKeyCode: 13 });
+    await send("Input.dispatchKeyEvent", { type: "keyUp", key: "Enter", code: "Enter", windowsVirtualKeyCode: 13 });
+    check(`${network}: offline legend information opens with Enter`, await waitFor("Boolean(document.querySelector('.viewport-legend-left .viewer-help:popover-open'))"));
+    await send("Input.dispatchKeyEvent", { type: "keyDown", key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 });
+    await send("Input.dispatchKeyEvent", { type: "keyUp", key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 });
+    check(`${network}: Escape closes legend information`, await waitFor("!document.querySelector('.viewer-help:popover-open')"));
+    check(`${network}: leaving split view restores one sidebar legend`, await evaluate(`(() => {
+      const compare = document.querySelector('#compare'); compare.click();
+      const single = !document.querySelector('.viewport-legend') && Boolean(document.querySelector('#legend .legend-row'));
+      compare.click(); return single;
+    })()`));
     if (network === "wifi")
       check(
         "Wi-Fi: optimised right design has its own APs and no current cabling",
@@ -285,27 +308,35 @@ try {
     check(
       `${network}: threshold editor has correct units and scope`,
       await evaluate(
-        `(()=>{document.getElementById('edit-thresholds').click();const t=document.querySelector('.threshold-editor').innerText;return t.includes('dBm')&&${network === "wifi" ? "t.includes('Wi-Fi')" : "t.includes('Operator A')&&!t.includes('Wi-Fi')"}})()`,
+        `(()=>{document.getElementById('edit-thresholds').click();const t=document.querySelector('.threshold-editor').innerText;return t.includes('dBm')&&${network === "wifi" ? "t.includes('Wi-Fi')" : "t.includes('all exported carriers and floors for this KPI')"}})()`,
       ),
     );
     check(
       `${network}: add threshold and apply without changing samples`,
       await evaluate(
-        `(()=>{const s=window.__viewer.state;window.__originalValues=JSON.stringify(s.heatmaps.map(h=>h.maps.map(m=>m.grid.values)));window.__otherCarrierLegend=JSON.stringify(s.heatmaps.filter(h=>h.carrierId==='nr').map(h=>h.maps.map(m=>m.legend)));const before=document.querySelectorAll('.threshold-row').length;document.querySelector('[aria-label^="Add a band above"]').click();const added=document.querySelectorAll('.threshold-row').length===before+1;document.getElementById('apply-thresholds').click();return added&&!document.querySelector('.threshold-error')&&window.__originalValues===JSON.stringify(s.heatmaps.map(h=>h.maps.map(m=>m.grid.values)))})()`,
+        `(()=>{const s=window.__viewer.state;window.__originalValues=JSON.stringify(s.heatmaps.map(h=>h.maps.map(m=>m.grid.values)));window.__sinrLegends=JSON.stringify(s.heatmaps.filter(h=>h.metric==='sinr').map(h=>h.maps.map(m=>m.legend)));const before=document.querySelectorAll('.threshold-row').length;document.querySelector('[aria-label^="Add a band above"]').click();const added=document.querySelectorAll('.threshold-row').length===before+1;document.getElementById('apply-thresholds').click();return added&&!document.querySelector('.threshold-error')&&window.__originalValues===JSON.stringify(s.heatmaps.map(h=>h.maps.map(m=>m.grid.values)))})()`,
       ),
     );
     if (network === "cellular")
       check(
-        "Cellular: threshold edits do not change another carrier",
+        "Cellular: threshold edits keep the same ranges and colours across carriers",
         await evaluate(
-          `window.__otherCarrierLegend===JSON.stringify(window.__viewer.state.heatmaps.filter(h=>h.carrierId==='nr').map(h=>h.maps.map(m=>m.legend)))`,
+          `(() => { const maps = window.__viewer.state.heatmaps.filter(h => h.metric === 'rsrp').flatMap(h => h.maps);
+            const scale = (map) => JSON.stringify(map.legend.map(({ color, label }) => ({ color, label })));
+            return maps.every(map => scale(map) === scale(maps[0])) && !document.getElementById('edit-right-thresholds'); })()`,
         ),
       );
     if (network === "cellular")
       check(
-        "Cellular: right threshold editor uses the right carrier",
+        "Cellular: editing RSRP leaves SINR unchanged and a split SINR map has its own editor",
         await evaluate(
-          `(()=>{document.getElementById('edit-right-thresholds').click();const text=document.querySelector('.threshold-editor').innerText;const ok=text.includes('Operator B')&&!text.includes('Operator A');document.getElementById('apply-thresholds').click();return ok})()`,
+          `(() => { const state = window.__viewer.state;
+            const unchanged = window.__sinrLegends === JSON.stringify(state.heatmaps.filter(h => h.metric === 'sinr').map(h => h.maps.map(m => m.legend)));
+            const kpi = document.getElementById('right-kpi'); kpi.value = 'sinr'; kpi.dispatchEvent(new Event('change'));
+            document.getElementById('edit-right-thresholds').click();
+            const correctEditor = document.querySelector('.threshold-editor').innerText.includes('SINR thresholds (dB)');
+            document.getElementById('apply-thresholds').click(); kpi.value = 'rsrp'; kpi.dispatchEvent(new Event('change'));
+            return unchanged && correctEditor; })()`,
         ),
       );
     check(
@@ -323,7 +354,16 @@ try {
     check(
       `${network}: exploded cables follow each floor anchor`,
       await evaluate(
-        `(()=>{const s=document.getElementById('floor');s.value='all';s.dispatchEvent(new Event('change'));document.getElementById('exploded').click();const state=window.__viewer.state;const line=state.routes.find(o=>o.isLine);return line.userData.routePoints.every((p,i)=>Math.abs(line.geometry.attributes.position.getY(i)-p.y-state.floors.find(f=>f.id===p.floorId).object.position.y)<.001)})()`,
+        `(() => {
+          const floor = document.querySelector('#floor'); floor.value = 'all'; floor.dispatchEvent(new Event('change'));
+          document.querySelector('#exploded').click();
+          const { state, THREE } = window.__viewer;
+          const cable = state.routes.find((o) => o.userData.kind === 'cable');
+          const { path } = cable.geometry.parameters || {};
+          const centers = cable.userData.routePoints.map((p) => new THREE.Vector3(p.x, p.y + state.floors.find((f) => f.id === p.floorId).object.position.y, p.z));
+          const points = path ? centers.filter((p, i) => !i || p.distanceToSquared(centers[i - 1]) > 1e-12) : centers;
+          return points.every((p, i) => p.distanceTo(path ? path.getPoint(i / (points.length - 1)) : new THREE.Vector3().fromBufferAttribute(cable.geometry.attributes.position, i)) < 0.001);
+        })()`,
       ),
     );
     check(
@@ -342,14 +382,14 @@ try {
       check(
         "Wi-Fi: Cellular power controls remain absent",
         await evaluate(
-          "!document.getElementById('power-metric')&&!document.getElementById('equipment-symbols')",
+          "!document.getElementById('power-metric')",
         ),
       );
     if (network === "cellular") {
       check(
         "Cellular: power filter counts exclude unavailable results",
         await evaluate(
-          `(()=>{const op=document.getElementById('power-operator');op.value='below';op.dispatchEvent(new Event('change'));const n=document.getElementById('power-low');n.value='10';n.dispatchEvent(new Event('input'));const options=[...document.getElementById('power-antenna').options];return options.length===2&&options[1].value==='a1'&&document.getElementById('power-count').innerText.includes('1 unavailable')})()`,
+          `(()=>{const carrier=document.getElementById('power-carrier');carrier.value='lte';carrier.dispatchEvent(new Event('change'));const op=document.getElementById('power-operator');op.value='below';op.dispatchEvent(new Event('change'));const n=document.getElementById('power-low');n.value='10';n.dispatchEvent(new Event('input'));const options=[...document.getElementById('power-antenna').options];return options.length===2&&options[1].value==='a1'&&document.getElementById('power-count').innerText.includes('1 unavailable')})()`,
         ),
       );
       check(
@@ -360,7 +400,7 @@ try {
       );
       await sleep(100);
       const iconPoint = await evaluate(
-        `(()=>{const {state,camera,renderer,THREE}=window.__viewer;const o=state.equipmentObjects.find(o=>o.userData.id==='a1');const p=o.getWorldPosition(new THREE.Vector3()).project(camera);const r=renderer.domElement.getBoundingClientRect();state.selected=null;return {x:r.left+(p.x+1)*r.width/(state.compare?4:2)+18,y:r.top+(1-p.y)*r.height/2}})()`,
+        `(()=>{const {state,camera,renderer,THREE}=window.__viewer;const o=state.equipmentSprites.find(o=>o.userData.symbolFor.userData.id==='a1');const p=o.getWorldPosition(new THREE.Vector3()).project(camera);const r=renderer.domElement.getBoundingClientRect();state.selected=null;return {x:r.left+(p.x+1)*r.width/(state.compare?4:2)+8,y:r.top+(1-p.y)*r.height/2}})()`,
       );
       await send("Input.dispatchMouseEvent", {
         type: "mousePressed",
@@ -412,6 +452,18 @@ try {
           `(()=>{document.getElementById('exploded').click();const list=document.getElementById('power-antenna');list.value='a2';list.dispatchEvent(new Event('change'));const {state,controls,THREE}=window.__viewer;const ok=!state.exploded&&state.selected.userData.id==='a2'&&controls.target.distanceTo(state.selected.getWorldPosition(new THREE.Vector3()))<.01;document.getElementById('exploded').click();return ok})()`,
         ),
       );
+      check("Cellular: operator, floor, name and carrier combine and isolate antennas", await evaluate(`(() => {
+        const set = (id, value, event = 'change') => { const input = document.getElementById(id); input.value = value; input.dispatchEvent(new Event(event)); };
+        set('power-network-operator', 'Operator B');
+        set('power-floor', 'f0');
+        set('power-search', 'A2', 'input');
+        document.getElementById('power-isolate').click();
+        const state = window.__viewer.state;
+        return state.powerMatchIds.size === 1 && state.powerMatchIds.has('a2') &&
+          state.equipmentObjects.find((o) => o.userData.id === 'a2').visible &&
+          !state.equipmentObjects.find((o) => o.userData.id === 'a3').visible &&
+          state.equipmentObjects.find((o) => o.userData.id === 'sp').visible;
+      })()`));
     }
     await sleep(400);
     writeFileSync(

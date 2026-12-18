@@ -129,6 +129,21 @@ test("legacy carrier labels work and duplicate sector rows do not duplicate ante
   assert.equal(result.matches.length, 1);
   assert.deepEqual(result.matches[0].values, [8, 9]);
 });
+
+test("antenna name, floor, operator, carrier and values combine on the same engineering row", () => {
+  const data = [
+    { id: "a", name: "Lobby A1", floorId: "g", antennaPowers: [
+      { carrierId: "c1", operator: "A", eirpDbm: 9 }, { carrierId: "c2", operator: "B", eirpDbm: 17 },
+    ] },
+    { id: "b", name: "Lobby B1", floorId: "g", antennaPowers: [{ carrierId: "c1", operator: "B", eirpDbm: 17 }] },
+    { id: "c", name: "Lobby C1", floorId: "t", antennaPowers: [{ carrierId: "c1", operator: "B", eirpDbm: 17 }] },
+    { id: "d", name: "Lobby D1", floorId: "g", enteredPortPowerDbm: 8 },
+  ];
+  const combined = { ...filter, carrier: "c1", networkOperator: "B", floor: "g", query: " LOBBY ", operator: "between", low: 16, high: 18 };
+  assert.deepEqual(powerFilterResults(data, combined).matches.map(({ antenna }) => antenna.id), ["b"]);
+  assert.deepEqual(powerFilterResults(data, { ...combined, query: "Lobby A1" }).matches, []);
+  assert.deepEqual(powerFilterResults(data, { ...filter, carrier: "all", metric: "portDbm", query: "D1" }).matches[0].values, [8]);
+});
 test("shaft geometry follows piecewise straight segments without spline overshoot", () => {
   const points = [
     { x: 0, y: 0, z: 0 },

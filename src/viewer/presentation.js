@@ -1,6 +1,33 @@
 // Shared viewer mechanics. Network-specific terms and selection scopes live here;
 // neither the Wi-Fi plan nor the Cellular plan is changed by these controls.
 import { rangesColorFn } from "../utils/heatmapImage.js";
+import { receiverShare } from "../infra/cellular/mapCells.js";
+
+export function predictionLegend(maps) {
+  const first = maps[0];
+  if (!first) return null;
+  const stats = maps.map((map) => map.legendStats);
+  const hasArea = stats.every((row) => Number.isFinite(row?.evaluatedAreaM2));
+  const sum = (key) => stats.reduce((total, row) => total + (row?.[key] || 0), 0);
+  const area = hasArea ? sum("evaluatedAreaM2") : 0;
+  const samples = stats.every(Boolean) ? sum("sampleCount") : 0;
+  const share = (value) => `${(100 * value / area).toFixed(1)}%`;
+  const rows = (first.legend || []).map((row, i) => {
+    const bandArea = maps.reduce((total, map) => total + (map.legend?.[i]?.areaM2 || 0), 0);
+    let coverage = "—";
+    if (area && (!stats[0].cumulative || Number.isFinite(row.areaM2))) coverage = share(bandArea);
+    else if (!hasArea && samples && maps.every((map) => Number.isFinite(map.legend?.[i]?.countAtOrAbove))) {
+      coverage = receiverShare(maps.reduce((total, map) => total + map.legend[i].countAtOrAbove, 0), samples);
+    }
+    return { label: row.label, color: row.color, coverage, area: area ? bandArea : null };
+  });
+  const noSignal = sum("noSignalAreaM2");
+  if (area && noSignal > 0) rows.push({ label: "No signal", color: "#828f96", coverage: share(noSignal), area: noSignal });
+  const method = hasArea
+    ? stats[0].cumulative ? "Share of evaluated area at or above the lower edge." : "Share of evaluated area in each signal band."
+    : "Share of saved receiver samples at or above each threshold.";
+  return { rows, area, method, samples, average: samples ? sum("sum") / samples : null, unit: stats[0]?.unit, target: stats[0]?.target, note: first.note };
+}
 
 export const metricUnit = (metric) =>
   ["rssi", "rsrp"].includes(metric) ? "dBm" : "dB";
@@ -37,10 +64,7 @@ export const frequencyLabel = (map, network) =>
     ? `${map?.band} GHz`
     : map?.carrierLabel ||
       (map?.frequencyMHz ? `${map.frequencyMHz} MHz` : map?.label || "Carrier");
-export const thresholdScope = (map, network) =>
-  network === "wifi"
-    ? map?.metric
-    : `${frequencyKey(map, network)}/${map?.metric}`;
+export const thresholdScope = (map) => map?.metric;
 export function chooseHeatmap(maps, current, change, network) {
   const desired = {
     metric: current?.metric,
