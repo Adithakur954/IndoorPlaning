@@ -1,6 +1,5 @@
 import React, { useCallback, useEffect, useId, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { Info } from "lucide-react";
 
 let closeActivePopover = null;
 
@@ -83,7 +82,8 @@ export default function InfoPopover({
       <button
         ref={triggerRef}
         type="button"
-        className={`info-popover-trigger inline-flex size-7 shrink-0 items-center justify-center rounded-full text-text-secondary transition-colors hover:bg-app hover:text-text focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-focus ${className}`}
+        className={`info-popover-trigger inline-flex size-6 shrink-0 items-center justify-center rounded-full border-0 bg-transparent p-0 text-text transition-colors hover:bg-app focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-focus ${className}`}
+        style={{ color: "var(--color-text)" }}
         aria-label={ariaLabel || (title ? `About ${title}` : "More information")}
         aria-haspopup="dialog"
         aria-expanded={open}
@@ -98,7 +98,7 @@ export default function InfoPopover({
           }
         }}
       >
-        <Info size={15} strokeWidth={1.8} aria-hidden="true" />
+        <span aria-hidden="true" className="inline-flex size-4 items-center justify-center rounded-full border border-current text-[11px] font-bold leading-none">i</span>
       </button>
       {open && createPortal(
         <div
@@ -112,7 +112,7 @@ export default function InfoPopover({
           onClick={(event) => event.stopPropagation()}
         >
           {title && <h3 className="m-0 mb-1 text-ui-sm font-bold text-text">{title}</h3>}
-          {description && <div className="whitespace-normal break-words text-ui-sm font-normal leading-relaxed text-text-secondary">{description}</div>}
+          {description && <div className="whitespace-normal break-words text-ui-xs font-normal leading-snug text-text-secondary">{description}</div>}
           {children}
         </div>,
         document.body,

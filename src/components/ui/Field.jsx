@@ -123,7 +123,7 @@ function Field({
     <div
       className={`field grid gap-1 text-ui-sm font-semibold text-text-secondary ${className}`}
     >
-      <div className="flex items-center gap-1"><label htmlFor={controlId}>{displayLabel}</label>{description && <InfoPopover title={displayLabel} description={description} />}</div>
+      <div className="flex items-center gap-1"><label htmlFor={controlId}>{displayLabel}</label>{description && <InfoPopover title={displayLabel} description={description} maxWidth={240} />}</div>
       {options ? (
         <Select id={controlId} value={value ?? ""} onChange={(e) => onChange(e.target.value)}>
           {options.map((o) => (

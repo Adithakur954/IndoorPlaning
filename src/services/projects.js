@@ -3,12 +3,20 @@ import { cleanupResults } from "./maintenance.js";
 
 export const listProjects = () => api("/projects");
 export const getProject = (id) => api(`/projects/${id}`);
+const portableProjectFilename = (name) => {
+  const value = String(name || "project.ida").trim().replace(/\.zip$/i, "");
+  return /\.ida$/i.test(value) ? value : `${value || "project"}.ida`;
+};
 export async function exportProject(id, { mode = "complete", history = true } = {}) {
   const response = await fetch(`/api/projects/${encodeURIComponent(id)}/portable?mode=${encodeURIComponent(mode)}&history=${history}`);
   if (!response.ok) throw Error((await response.json().catch(() => null))?.error || "Project export failed");
   const blob = await response.blob();
   const name = response.headers.get("content-disposition")?.match(/filename\*=UTF-8''([^;]+)/i)?.[1];
-  return { blob, name: name ? decodeURIComponent(name) : "project.ida" };
+  let suggestedName = "project.ida";
+  if (name) {
+    try { suggestedName = decodeURIComponent(name); } catch { suggestedName = name; }
+  }
+  return { blob, name: portableProjectFilename(suggestedName) };
 }
 export async function inspectProjectArchive(file) {
   const response = await fetch("/api/projects/portable/inspect", { method: "POST", headers: { "content-type": "application/octet-stream" }, body: file });
