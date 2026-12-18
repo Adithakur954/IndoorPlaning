@@ -33,6 +33,7 @@ import EirpOptimizer from "./EirpOptimizer.jsx";
 import { usesPortAwareRf } from "../../infra/cellular/rfSignals.js";
 import PredictionWorkspace from "./PredictionWorkspace.jsx";
 import EquipmentLibraryEditor from "./EquipmentLibraryEditor.jsx";
+import { AntennaImportFromProject } from "./AntennaImport.jsx";
 import { usePredictionPreflight } from "../../hooks/usePredictionPreflight.js";
 import RunBlockers from "./RunBlockers.jsx";
 import { buildCellularRequest } from "../../infra/cellular/request.js";
@@ -208,6 +209,11 @@ export default function CellularPanel({ plan, mutate, cellular, floorId, selecte
   const [localOptimise, setLocalOptimise] = useState("eirp");
   const optimise = cellular.panelUi?.optimise || localOptimise;
   const setOptimise = (v) => (cellular.setPanelUi ? cellular.setPanelUi((u) => ({ ...u, optimise: v })) : setLocalOptimise(v));
+  // opened again (Prediction button): the Prediction tab, unless "Back to the Fix EIRP results" asked for Optimise
+  useEffect(() => {
+    if (!cellular.setPanelUi) return;
+    cellular.setPanelUi((u) => (u.resume ? { ...u, resume: false } : { ...u, view: "prediction" }));
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     if (!network) return;
     const controller = new AbortController();
@@ -635,7 +641,7 @@ export default function CellularPanel({ plan, mutate, cellular, floorId, selecte
             options={["eirp", "area"]}
             optionLabels={{ eirp: "Fix EIRP (existing design)", area: "Design DAS for an area" }}
             description={optimise === "eirp"
-              ? "Finds the fewest equipment changes that bring every antenna's EIRP inside the range, for every band the BTS sends. Locked parts and cables are kept; no antenna is made worse."
+              ? "Raises the antennas below the minimum EIRP with the fewest equipment changes, for every band the BTS sends; nothing is lowered. Or keeps every antenna inside a min–max range. Locked parts and cables are kept."
               : "Designs the DAS for a selected coverage area using the configured antennas, cables and passive equipment."}
             onChange={setOptimise}
           />
@@ -1002,6 +1008,10 @@ export default function CellularPanel({ plan, mutate, cellular, floorId, selecte
         </button>
         {catalogueNote?.error && <p className="error">{catalogueNote.error}</p>}
         {catalogueNote?.ok && <p className="hint">{catalogueNote.ok}</p>}
+        <details className="antenna-import-from-project">
+          <summary>Import antenna models from another project</summary>
+          <AntennaImportFromProject plan={plan} mutate={mutate} locked={Boolean(cellular.busy)} />
+        </details>
         <details className="equipment-library"><summary>My Equipment Library ({equipmentLibrary.length} items)</summary><EquipmentLibraryEditor items={equipmentLibrary} onSaved={(item) => setEquipmentLibrary((old) => [...old.filter((current) => current.id !== item.id), item])} onApply={applyGlobalEquipment} onError={(message) => setCatalogueNote({ error: message })} />{equipmentLibrary.filter((item) => item.category === "antennas").map((item) => <div className="button-row" key={item.id}><span>{item.spec.name} · antenna · Rev {item.revision}</span><button type="button" onClick={() => applyGlobalEquipment(item)}>Use in This Project</button></div>)}</details>
         {Object.values(models).map((m) => {
           const imported = Boolean(c.catalogue.antennas[m.id]);

@@ -5,6 +5,7 @@
 // extras). Heatmaps come only from saved prediction maps passed in; nothing is
 // interpolated or invented. Prices, licences and credentials are never part
 // of the model.
+import { WIFI_AP_COLORS, drawWifiApFace } from "./wifiApFace.js";
 import * as THREE from "three";
 import { pointsOf } from "../../utils/geometry.js";
 import { cableLengthM, cableRoute3D, dasCatalogue } from "../cellular/das.js";
@@ -14,7 +15,7 @@ import { expandRouteFloors } from "./verticalRoutes.js";
 import { physicalShaftPaths } from "./shaftPaths.js";
 import { shaftTubeGeometry } from "./shaftGeometry.js";
 
-const COLORS = { slab: "#d9dfdc", wall: "#b9c4c0", glass: "#9fd3e6", wifi: "#7c3aed", wifiOptimised: "#ea580c", cellular: "#0891b2", das: "#ea580c", cable: "#334155", estimated: "#94a3b8" };
+const COLORS = { slab: "#d9dfdc", wall: "#b9c4c0", glass: "#9fd3e6", wifi: WIFI_AP_COLORS.current, wifiOptimised: WIFI_AP_COLORS.added, cellular: "#0891b2", das: "#ea580c", cable: "#334155", estimated: "#94a3b8" };
 const WALL_T = 0.12;
 const DEVICE_COLORS = { source: "#a0492d", splitter: "#137363", coupler: "#225192", combiner: "#643b96", riser: "#3c5559", omni: "#263a68", panel: "#1d4ed8" };
 
@@ -128,20 +129,7 @@ function iconTexture(size, draw) {
 const iconCache = new Map();
 // the AP's face: a white disc with a coloured ring and the Wi-Fi fan
 function wifiFace(color) {
-  if (!iconCache.has(color)) iconCache.set(color, iconTexture(256, (ctx, n) => {
-    const c = n / 2;
-    ctx.fillStyle = "#ffffff";
-    ctx.beginPath(); ctx.arc(c, c, c - 2, 0, Math.PI * 2); ctx.fill();
-    ctx.lineWidth = n * 0.09; ctx.strokeStyle = color;
-    ctx.beginPath(); ctx.arc(c, c, c - n * 0.06, 0, Math.PI * 2); ctx.stroke();
-    ctx.lineCap = "round"; ctx.lineWidth = n * 0.065;
-    const base = c + n * 0.17;
-    for (const r of [0.13, 0.25, 0.37]) {
-      ctx.beginPath(); ctx.arc(c, base, n * r, Math.PI * 1.25, Math.PI * 1.75); ctx.stroke();
-    }
-    ctx.fillStyle = color;
-    ctx.beginPath(); ctx.arc(c, base, n * 0.05, 0, Math.PI * 2); ctx.fill();
-  }));
+  if (!iconCache.has(color)) iconCache.set(color, iconTexture(256, (ctx, n) => drawWifiApFace(ctx, color, n / 2, n / 2 - 2)));
   return iconCache.get(color);
 }
 function wifiApMaterials(color) {
@@ -332,7 +320,7 @@ export function buildCustomerModel(plan, { name = "Building", snapshotKey = null
           layer: "equipment", deviceType: "access-point", kind: "equipment", id: `${s.id}@${design.band}`,
           name: s.name || s.id, type: added ? "Wi-Fi access point (added by the optimiser)" : "Wi-Fi access point",
           floor: floor.name || floor.id, floorId: floor.id, heightAboveFloorM: h,
-          wifi: true, variant: "optimised", band: String(design.band), channel: s.channel ?? null, txPowerDbm: s.txPowerDbm ?? null,
+          wifi: true, added, variant: "optimised", band: String(design.band), channel: s.channel ?? null, txPowerDbm: s.txPowerDbm ?? null,
         };
         group.add(mesh);
       }

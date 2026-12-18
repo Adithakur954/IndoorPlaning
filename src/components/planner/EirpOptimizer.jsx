@@ -1,9 +1,9 @@
-// Optimise › Fix EIRP: the fewest equipment changes that bring every antenna's
-// EIRP inside the range, on the existing design. Logic: infra/cellular/eirpOptimizer.js.
+// Optimise › Fix EIRP: the fewest equipment changes that raise the weak antennas
+// (or, as a choice, keep every antenna inside a range), on the existing design. Logic: infra/cellular/eirpOptimizer.js.
 import React, { useEffect, useMemo, useState } from "react";
 import FloorPicker from "./FloorPicker.jsx";
 import Field from "../ui/Field.jsx";
-import { EIRP_CHANGE_KINDS, applyEirpChanges, explainEirpChanges, optimizeEirp } from "../../infra/cellular/eirpOptimizer.js";
+import { EIRP_CHANGE_KINDS, RAISE_MAX, applyEirpChanges, explainEirpChanges, optimizeEirp } from "../../infra/cellular/eirpOptimizer.js";
 import { cellularOf } from "../../infra/cellular/model.js";
 import { carrierLabel } from "../../infra/cellular/bands.js";
 import { bandsFromBts } from "../../infra/cellular/radioUnitCarrierLink.js";
@@ -31,6 +31,10 @@ export default function EirpOptimizer({ plan, mutate, floorId, cellular = null, 
     return { min: low, max: String(Number(low) + Number(spread)) };
   };
   const setLimit = (id, key, v) => setBandLimits((l) => ({ ...l, [id]: { ...limitOf(id), ...l[id], [key]: String(v) } }));
+  // "raise": only antennas below the minimum are fixed, nothing is lowered;
+  // "range": every antenna inside min..max (strong ones are lowered too)
+  const [goal, setGoal] = useState(saved.goal === "range" ? "range" : "raise");
+  const raise = goal === "raise";
   const [allow, setAllow] = useState(() => ({ ...Object.fromEntries(Object.keys(EIRP_CHANGE_KINDS).map((k) => [k, true])), ...(saved.allow || {}) }));
   const [localState, setLocalState] = useState(null);
   // { busy, progress } | { result, plan, floorIds } | { error } | { applied }
@@ -65,13 +69,13 @@ export default function EirpOptimizer({ plan, mutate, floorId, cellular = null, 
       const c = cellularOf(p);
       return {
         ...p,
-        cellular: { ...(p.cellular || {}), settings: { ...c.settings, eirpTarget: { ...target, spread: Number(spread), floorIds, allow, perBand, limits: perBand ? limits : c.settings.eirpTarget?.limits } } },
+        cellular: { ...(p.cellular || {}), settings: { ...c.settings, eirpTarget: { ...target, goal, spread: Number(spread), floorIds, allow, perBand, limits: perBand ? limits : c.settings.eirpTarget?.limits } } },
       };
     });
     setState({ busy: true, progress: 0 });
     try {
       const result = await optimizeEirp(plan, {
-        ...target, limits, allow, floorIds,
+        ...target, limits, allow, floorIds, goal,
         onProgress: (n) => setState({ busy: true, progress: n }),
       });
       setState({ result, plan, floorIds });
@@ -106,6 +110,12 @@ export default function EirpOptimizer({ plan, mutate, floorId, cellular = null, 
 
   return (
     <div className="eirp-optimizer">
+      <div className="segmented" aria-label="Goal" data-eirp-goal>
+        {[["raise", "Raise weak antennas"], ["range", "Keep all in a range"]].map(([v, label]) => (
+          <button type="button" key={v} className={goal === v ? "active" : undefined} aria-pressed={goal === v}
+            onClick={() => { setGoal(v); setState(null); cellular?.clearProposal(); }}>{label}</button>
+        ))}
+      </div>
       {bands.length > 1 && (
         <label className="check" title="Low and high bands lose very differently in the same cables: give each band its own range">
           <input type="checkbox" checked={!perBand} onChange={(e) => setPerBand(!e.target.checked)} />
@@ -124,18 +134,20 @@ export default function EirpOptimizer({ plan, mutate, floorId, cellular = null, 
             </div>
           ))
         )}
-        <Field label="Range above the minimum (dB)" type="number" min={0} value={spread} onChange={(v) => setSpread(String(v))} />
+        {!raise && <Field label="Range above the minimum (dB)" type="number" min={0} value={spread} onChange={(v) => setSpread(String(v))} />}
         <p className="hint" data-eirp-range>
-          Target: {!perBand || bands.length < 2
-            ? `${min} to ${max} dBm`
-            : bands.map((b) => `${carrierLabel(b)} ${limitOf(b.id).min} to ${limitOf(b.id).max} dBm`).join(" · ")}
+          {raise
+            ? `Antennas below ${!perBand || bands.length < 2 ? min : "their band's minimum"} dBm are raised with the fewest changes. Nothing is lowered.`
+            : `Target: ${!perBand || bands.length < 2
+              ? `${min} to ${max} dBm`
+              : bands.map((b) => `${carrierLabel(b)} ${limitOf(b.id).min} to ${limitOf(b.id).max} dBm`).join(" · ")}`}
         </p>
         <FloorPicker label="Antennas on" floors={plan.floors} value={floorIds} startWith={floorId} onChange={setFloorIds}
           hint={floorIds ? "Only parts and cables on the ticked floors change; the riser feed into them stays as it is." : "Every floor and the riser can change."} />
       </div>
       <details>
         <summary>Allowed changes</summary>
-        {Object.entries(EIRP_CHANGE_KINDS).map(([kind, { label }]) => (
+        {Object.entries(EIRP_CHANGE_KINDS).filter(([kind]) => !(raise && kind === "attenuator")).map(([kind, { label }]) => (
           <label className="check" key={kind}>
             <input type="checkbox" checked={allow[kind] !== false} onChange={(e) => setAllow((a) => ({ ...a, [kind]: e.target.checked }))} />
             {label}
@@ -150,7 +162,7 @@ export default function EirpOptimizer({ plan, mutate, floorId, cellular = null, 
       {state?.applied != null && <p className="hint">{state.applied} change{state.applied === 1 ? "" : "s"} applied. Use Undo to go back.</p>}
 
       {result && (
-        <EirpResult result={result} sameDesign={sameDesign} onApply={apply}
+        <EirpResult result={result} sameDesign={sameDesign} onApply={apply} raise={raise}
           onDiscard={() => { setState(null); cellular?.clearProposal(); }}
           explain={explain} active={active} onPick={pick}
           ab={cellular && result.changes?.length > 0 && (
@@ -162,12 +174,21 @@ export default function EirpOptimizer({ plan, mutate, floorId, cellular = null, 
 }
 
 /** The result of one run: what is wrong, what to change, before and after, and what cannot be reached. */
-export function EirpResult({ result, sameDesign, onApply, onDiscard, explain = [], active = null, onPick = null, ab = null }) {
+export function EirpResult({ result, sameDesign, onApply, onDiscard, explain = [], active = null, onPick = null, ab = null, raise = false }) {
   const afterByKey = new Map((result.after || []).map((r) => [r.key, r]));
+  const [allRows, setAllRows] = useState(false);
+  const rangeText = (l) => (l.max >= RAISE_MAX ? `≥ ${l.min}` : `${l.min} to ${l.max}`);
+  const minText = result.target ? `${result.target.min} dBm` : "the minimum";
   const out = (e, carrierId) => {
     const l = result.limits?.[carrierId] || result.target;
     return Number.isFinite(e) && (e < l.min - 1e-6 || e > l.max + 1e-6);
   };
+  // the table shows the antennas the changes move (and those still out of range); all on request
+  const moved = (b) => {
+    const a = afterByKey.get(b.key);
+    return (a && Math.abs(a.eirpDbm - b.eirpDbm) > 0.05) || out(a?.eirpDbm ?? b.eirpDbm, b.carrierId);
+  };
+  const rows = (result.before || []).filter((b) => allRows || moved(b));
   return (
     <div className="eirp-result" role="status">
       {result.status === "blocked" && (
@@ -176,9 +197,11 @@ export function EirpResult({ result, sameDesign, onApply, onDiscard, explain = [
           <ul className="warn-list">{result.problems.map((p) => <li key={p}>{p}</li>)}</ul>
         </>
       )}
-      {result.status === "in-range" && <p className="hint">Every antenna is already within its band&apos;s EIRP range. Nothing to change.</p>}
+      {result.status === "in-range" && <p className="hint">{raise ? `No antenna is below ${minText}. Nothing to change.` : "Every antenna is already within its band's EIRP range. Nothing to change."}</p>}
       {result.status === "fixed" && (
-        <p className="hint"><strong>Every antenna is within range with {result.changes.length} change{result.changes.length === 1 ? "" : "s"}.</strong></p>
+        <p className="hint"><strong>{raise
+          ? `Every antenna reaches ${minText} with ${result.changes.length} change${result.changes.length === 1 ? "" : "s"}.`
+          : `Every antenna is within range with ${result.changes.length} change${result.changes.length === 1 ? "" : "s"}.`}</strong></p>
       )}
       {result.status === "partial" && (
         <p className="warn">
@@ -189,7 +212,7 @@ export function EirpResult({ result, sameDesign, onApply, onDiscard, explain = [
       )}
 
       {result.feeds?.length > 0 && (
-        <details open>
+        <details>
           <summary>Power into the ticked floors (fixed)</summary>
           <ul className="hint">
             {result.feeds.map((f) => (
@@ -213,20 +236,18 @@ export function EirpResult({ result, sameDesign, onApply, onDiscard, explain = [
       {result.changes?.length > 0 && (
         <>
           <h5>Changes</h5>
-          {explain.length > 0 && <small className="hint">Changed parts and cables are outlined dark on the plan (antennas they improve: green dashed ring). Click a change to outline it orange and show its floor; click a marked item on the plan to see why it changes.</small>}
+          {explain.length > 0 && <small className="hint">Click a change to show it on the plan.</small>}
           <ol className="eirp-changes">{result.changes.map((c) => {
             const e = explain.find((x) => x.key === c.key);
             return (
               <li key={c.key + c.text} data-eirp-change={c.key} className={active === c.key ? "active" : undefined}>
                 {e && onPick ? (
-                  <button type="button" className="link-button" onClick={() => onPick(e)} title="Mark it on the plan (click again to unmark)">{c.text}</button>
+                  <button type="button" className="link-button" onClick={() => onPick(e)} title={e.why}>{c.text}</button>
                 ) : c.text}
-                {e && (
+                {e && (e.raised || e.lowered) && (
                   <div className="eirp-why">
-                    <small>{e.why}</small>
-                    {e.raised && <small>Raises: {e.raised}</small>}
-                    {e.lowered && <small>Lowers: {e.lowered}</small>}
-                    {e.neededFor.length > 0 && <small>Needed for: {e.neededFor.join("; ")}</small>}
+                    {e.raised && <small className="up">▲ {e.raised}</small>}
+                    {e.lowered && <small className="down">▼ {e.lowered}</small>}
                   </div>
                 )}
               </li>
@@ -247,23 +268,30 @@ export function EirpResult({ result, sameDesign, onApply, onDiscard, explain = [
       {result.before?.length > 0 && (
         <details open={result.status !== "in-range"}>
           <summary>EIRP per antenna (dBm)</summary>
-          <table className="mini-table">
-            <thead><tr><th>Antenna</th><th>Band</th><th>Range</th><th>Before</th><th>After</th></tr></thead>
-            <tbody>
-              {result.before.map((b) => {
-                const a = afterByKey.get(b.key);
-                return (
-                  <tr key={b.key}>
-                    <th>{b.name}</th>
-                    <td>{b.band}</td>
-                    <td>{(result.limits?.[b.carrierId] || result.target).min} to {(result.limits?.[b.carrierId] || result.target).max}</td>
-                    <td className={out(b.eirpDbm, b.carrierId) ? "warn" : undefined}>{fmt(b.eirpDbm)}</td>
-                    <td className={out(a?.eirpDbm, b.carrierId) ? "warn" : undefined}>{fmt(a?.eirpDbm)}</td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
+          <div className="segmented" aria-label="Antennas shown" data-eirp-rows>
+            {[[false, "Changed only"], [true, `All (${result.before.length})`]].map(([v, label]) => (
+              <button type="button" key={String(v)} className={allRows === v ? "active" : undefined} aria-pressed={allRows === v} onClick={() => setAllRows(v)}>{label}</button>
+            ))}
+          </div>
+          {rows.length === 0 ? <p className="hint">No antenna changes.</p> : (
+            <table className="mini-table">
+              <thead><tr><th>Antenna</th><th>Band</th><th>Target</th><th>Now</th><th>After</th></tr></thead>
+              <tbody>
+                {rows.map((b) => {
+                  const a = afterByKey.get(b.key);
+                  return (
+                    <tr key={b.key}>
+                      <th>{b.name}</th>
+                      <td>{b.band}</td>
+                      <td>{rangeText(result.limits?.[b.carrierId] || result.target)}</td>
+                      <td className={out(b.eirpDbm, b.carrierId) ? "eirp-out" : undefined}>{fmt(b.eirpDbm)}</td>
+                      <td className={out(a?.eirpDbm, b.carrierId) ? "eirp-out" : undefined}>{fmt(a?.eirpDbm)}</td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          )}
         </details>
       )}
 
@@ -297,37 +325,35 @@ export function EirpAB({ cellular, result, sameDesign, floors, plan }) {
   const unit = cellular.metric === "sinr" ? "dB" : "dBm";
   const runA = () => cellular.runPrediction({ floorIds: floors });
   const runB = () => cellular.runProposal({ plan: result.plan, floorIds: floors });
+  const better = (b, a) => (Number.isFinite(a) && Number.isFinite(b) ? (b - a > 0.05 ? "up" : b - a < -0.05 ? "down" : undefined) : undefined);
   return (
     <section className="eirp-ab" data-eirp-ab>
-      <h5>Coverage: A · Current design vs B · With suggested changes</h5>
-      <p className="hint">
-        B predicts the design with these changes on a copy: nothing in the project changes until Apply.
-        {" "}{band ? carrierLabel(band) : "Band shown"} · {floors.map(floorName).join(", ")}.
-      </p>
+      <h5>Coverage: Current vs Optimised</h5>
+      <p className="hint">{band ? carrierLabel(band) : ""} · {floors.map(floorName).join(", ")}. Nothing in the project changes until Apply.</p>
       {(missingA.length > 0 || cellular.savedStale) && (
         <p className="warn" data-eirp-a-missing>
-          {missingA.length > 0
-            ? `A has no prediction on ${missingA.map(floorName).join(", ")} yet.`
-            : "A (the saved prediction) is out of date for the current design."}
+          {missingA.length > 0 ? `No current prediction on ${missingA.map(floorName).join(", ")} yet.` : "The current prediction is out of date."}
           {" "}
-          <button type="button" disabled={cellular.busy || running} onClick={runA}>Run A · Current design</button>
+          <button type="button" disabled={cellular.busy || running} onClick={runA}>Predict current</button>
         </p>
       )}
-      <div className="button-row">
-        <button type="button" className="primary" disabled={!sameDesign || cellular.busy || running} onClick={runB}
-          title={sameDesign ? undefined : "The design changed since this run: run optimise again"}>
-          {running ? `B: ${p.phase}…` : valid ? "Run B again" : "Run B · With suggested changes"}
-        </button>
-        {running && <button type="button" onClick={cellular.cancelProposal}>Cancel</button>}
-      </div>
-      {p?.error && <p className="error">B could not be predicted: {p.error}</p>}
+      {!valid && (
+        <div className="button-row">
+          <button type="button" className="primary" disabled={!sameDesign || cellular.busy || running} onClick={runB}
+            title={sameDesign ? undefined : "The design changed since this run: run optimise again"}>
+            {running ? `Predicting optimised… (${p.phase})` : "Show optimised coverage"}
+          </button>
+          {running && <button type="button" onClick={cellular.cancelProposal}>Cancel</button>}
+        </div>
+      )}
+      {p?.error && <p className="error">The optimised design could not be predicted: {p.error}</p>}
       {valid && (
         <>
-          <div className="segmented" aria-label="Map shows" data-eirp-ab-view>
-            {[["current", "A · Current design"], ["proposal", "B · With suggested changes"]].map(([v, label]) => (
+          <div className="segmented" aria-label="Heat map shows" data-eirp-ab-view>
+            {[["current", "Current"], ["proposal", "Optimised"]].map(([v, label]) => (
               <button type="button" key={v} className={cellular.proposalView === v ? "active" : undefined}
                 aria-pressed={cellular.proposalView === v} onClick={() => cellular.setProposalView(v)}>
-                {label}
+                {label} heat map
               </button>
             ))}
           </div>
@@ -335,29 +361,29 @@ export function EirpAB({ cellular, result, sameDesign, floors, plan }) {
             {floors.map((id) => {
               const c = cellular.proposalCompare(id);
               if (!c?.a || !c?.b)
-                return <p key={id} className="hint"><strong>{floorName(id)}</strong>: {!c?.a ? "no A map on this floor" : "no B map on this floor"}.</p>;
+                return <p key={id} className="hint"><strong>{floorName(id)}</strong>: {!c?.a ? "no current prediction" : "no optimised prediction"} on this floor.</p>;
               const d = c.difference?.compatible ? c.difference : null;
               const row = (label, a, b, fmtv, unitD) => (
-                <tr><th>{label}</th><td>{fmtv(a)}</td><td>{fmtv(b)}</td><td>{delta(b, a, unitD)}</td></tr>
+                <tr><th>{label}</th><td>{fmtv(a)}</td><td className={better(b, a)}>{fmtv(b)}</td><td className={better(b, a)}>{delta(b, a, unitD)}</td></tr>
               );
               return (
                 <div key={id} className="eirp-ab-floor">
-                  <h6>{floorName(id)}</h6>
+                  {floors.length > 1 && <h6>{floorName(id)}</h6>}
                   <table className="mini-table">
-                    <thead><tr><th></th><th>A</th><th>B</th><th>B − A</th></tr></thead>
+                    <thead><tr><th></th><th>Current</th><th>Optimised</th><th>Change</th></tr></thead>
                     <tbody>
-                      {row(`≥ ${cellular.threshold} ${unit}`, c.a.coveredPct, c.b.coveredPct, pct, " pts")}
-                      {row("Median", c.a.median, c.b.median, fmt, " dB")}
-                      {row("Weakest 10 %", c.a.percentiles?.p10, c.b.percentiles?.p10, fmt, " dB")}
-                      {row("Lowest", c.a.min, c.b.min, fmt, " dB")}
+                      {row(`Area ≥ ${cellular.threshold} ${unit}`, c.a.coveredPct, c.b.coveredPct, pct, " pts")}
+                      {row(`Average (${unit})`, c.averageA, c.averageB, fmt, " dB")}
                     </tbody>
                   </table>
-                  {d && <small className="hint">Cell by cell: {fmt(d.areaM2.improved)} m² at least {d.significantDb} dB better, {fmt(d.areaM2.degraded)} m² at least {d.significantDb} dB worse.</small>}
+                  {d && <small className="hint">Better: {fmt(d.areaM2.improved)} m² · Worse: {fmt(d.areaM2.degraded)} m²</small>}
                 </div>
               );
             })}
           </div>
-          {cellular.savedStale && <small className="warn">A is out of date: run A again for a fair comparison.</small>}
+          <div className="button-row">
+            <button type="button" disabled={!sameDesign || cellular.busy || running} onClick={runB}>Predict optimised again</button>
+          </div>
         </>
       )}
     </section>

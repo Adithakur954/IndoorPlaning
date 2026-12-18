@@ -1475,9 +1475,12 @@ export default function PlannerPage() {
     switchTool: (next) => switchTool(next),
     undoBend: () => draftCable({ type: "undoBend" }),
   };
+  // the cellular Prediction panel stays open on a click on an empty spot or a
+  // floor change; selecting an item opens its properties
+  const keepsPanel = (mode) => mode === "cellular";
   const selectEntity = (entity) => {
     setSelected(entity);
-    setPanelMode("selection");
+    setPanelMode((mode) => (!entity && keepsPanel(mode) ? mode : "selection"));
     // a member of a group selects the whole group
     const g = entity ? groupOf(planRef.current, entity) : null;
     setMulti(g ? liveMembers(planRef.current, g) : []);
@@ -1495,7 +1498,7 @@ export default function PlannerPage() {
     setPlanView(false);
     mutate((p) => ({ ...p, selectedFloorId: id }));
     setSelected(null);
-    setPanelMode("selection");
+    setPanelMode((mode) => (keepsPanel(mode) ? mode : "selection"));
     if (tab !== "design") setTab("design");
   };
   // ＋ opens the Add floor window: an empty floor or a copy of one (rooms, walls, components)
@@ -2862,9 +2865,15 @@ export default function PlannerPage() {
       }
       return createReportSnapshot({ project: item });
     } catch (error) {
-      if (error.status === 409) loadNewer(project.id);
-      else setSaveState("Save failed");
-      throw error;
+      if (error.status !== 409) {
+        setSaveState("Save failed");
+        throw error;
+      }
+      // the stored project is newer (changed in another window or outside the app):
+      // open the newer version and export that, instead of failing the export
+      await open(project.id, { keepMessage: true });
+      setMessage("This project was changed elsewhere since it was opened. The latest version is now open and was exported.");
+      return createReportSnapshot({ project: await getProject(project.id) });
     }
   };
   const downloadPlot = async () => {

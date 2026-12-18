@@ -699,7 +699,7 @@ export default function DesignPanel({
                       {change.neededFor.length > 0 && <p className="hint">Needed for: {change.neededFor.join("; ")}</p>}
                       <button type="button" onClick={() => {
                         cellular.setEirpActive(change.key);
-                        cellular.setPanelUi?.((u) => ({ ...u, view: "optimise", optimise: "eirp" }));
+                        cellular.setPanelUi?.((u) => ({ ...u, view: "optimise", optimise: "eirp", resume: true }));
                         setPanelMode("cellular");
                       }}>Back to the Fix EIRP results</button>
                     </section>

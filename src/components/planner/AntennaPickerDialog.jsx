@@ -11,6 +11,7 @@
 import React, { useState } from "react";
 import { antennaModels } from "../../infra/cellular/model.js";
 import { AntennaPatternPanel } from "./AntennaPatternView.jsx";
+import { AntennaImportFromProject, AntennaUseModel } from "./AntennaImport.jsx";
 
 const makerOf = (m) => m.manufacturer || m.vendor || "Other";
 
@@ -20,6 +21,8 @@ export default function AntennaPickerDialog({ plan, mutate, value, title, mode =
   const models = Object.values(antennaModels(plan));
   const [maker, setMaker] = useState("all");
   const [query, setQuery] = useState("");
+  // the right side shows "copy models from another project" instead of a model
+  const [importing, setImporting] = useState(false);
   const placed = (id) => (plan.sources || []).some((s) => s.kind === "cellular" && s.antennaModelId === id);
   // the model asked for, else the first one on the plan, else the first one
   const [chosen, setChosen] = useState(models.some((m) => m.id === value) ? value : (models.find((m) => placed(m.id)) || models[0])?.id);
@@ -57,7 +60,7 @@ export default function AntennaPickerDialog({ plan, mutate, value, title, mode =
               <div className="pp-list" role="listbox" aria-labelledby="ap-models" tabIndex={0}>
                 {shown.map((m) => (
                   <div key={m.id} role="option" aria-selected={m.id === chosen} className={m.id === chosen ? "selected" : ""}
-                    onClick={() => setChosen(m.id)} onDoubleClick={() => placing && onPick(m.id)}>
+                    onClick={() => { setChosen(m.id); setImporting(false); }} onDoubleClick={() => placing && onPick(m.id)}>
                     <strong>
                       {m.model || m.name}
                       {m.patternFiles?.length > 0 && <em className="pp-tag">Pattern</em>}
@@ -68,9 +71,20 @@ export default function AntennaPickerDialog({ plan, mutate, value, title, mode =
                 {!shown.length && <p className="hint">No model matches.</p>}
               </div>
             </div>
+            <button type="button" className={importing ? "active" : undefined} aria-pressed={importing} onClick={() => setImporting((v) => !v)}
+              title="Copy antenna models, with their uploaded pattern files, from another project">
+              Import from another project…
+            </button>
           </section>
           <section className="part-picker-right" aria-label="Properties">
-            {model ? (
+            {importing ? (
+              <>
+                <div className="pp-title"><strong>Import from another project</strong></div>
+                <p className="hint">The datasheet and the uploaded pattern files are copied, with the pattern choice that project made.</p>
+                <AntennaImportFromProject plan={plan} mutate={mutate} locked={locked}
+                  onImported={(ids) => { if (ids[0]) setChosen(ids[0]); setImporting(false); }} />
+              </>
+            ) : model ? (
               <>
                 <div className="pp-title">
                   <strong>{model.model || model.name}</strong>
@@ -98,6 +112,7 @@ export default function AntennaPickerDialog({ plan, mutate, value, title, mode =
                 {tab === "pattern" && (
                   <AntennaPatternPanel key={model.id} plan={plan} mutate={mutate} modelId={model.id} locked={locked} />
                 )}
+                <AntennaUseModel key={`use-${model.id}`} plan={plan} mutate={mutate} modelId={model.id} locked={locked} />
               </>
             ) : (
               <p className="hint">Choose a model on the left.</p>

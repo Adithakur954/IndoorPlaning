@@ -3993,7 +3993,9 @@ p.warn {
   position: absolute;
   left: 0;
   right: 0;
-  top: 62px;
+  /* directly under the tab row: a gap here makes the mouse leave the ribbon
+     on its way down and the peek folds away */
+  top: 100%;
   background: #fff;
   border-bottom: 1px solid #dce7e2;
   box-shadow: 0 12px 28px #0b2a2222;
@@ -5775,3 +5777,33 @@ p.warn {
 .eirp-ab { margin-top: 10px; border-top: 1px solid #dde5e2; padding-top: 8px; display: flex; flex-direction: column; gap: 6px; }
 .eirp-ab-floor h6 { margin: 6px 0 2px; font-size: 12px; }
 .eirp-ab-floor .mini-table td { white-space: nowrap; }
+.eirp-why .up, .eirp-ab td.up { color: #0f7a4b; }
+.eirp-why .down, .eirp-ab td.down { color: #b42318; }
+.eirp-ab td.up, .eirp-ab td.down { font-weight: 600; }
+[data-eirp-goal], [data-eirp-rows] { margin-bottom: 6px; }
+.eirp-result td.eirp-out { color: #b42318; font-weight: 600; }
+.antenna-import, .antenna-use-model { display: flex; flex-direction: column; gap: 6px; }
+.antenna-import-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
+.antenna-use-model { margin-top: 12px; padding-top: 8px; border-top: 1px solid #dde5e2; }
+.antenna-use-model-row { display: flex; gap: 8px; flex-wrap: wrap; }
+.antenna-use-model-row .pp-field { flex: 1; min-width: 140px; }
+
+/* the (i) info button: panel-wide button styles (border, padding) must not squeeze its icon away */
+button.info-popover-trigger.info-popover-trigger {
+  padding: 0;
+  border: 0;
+  min-width: 0;
+  min-height: 0;
+  background: transparent;
+  box-shadow: none;
+  color: #58716b;
+}
+button.info-popover-trigger.info-popover-trigger:hover {
+  background: #eef3f1;
+  color: #172d26;
+}
+button.info-popover-trigger.info-popover-trigger svg {
+  flex: none;
+  width: 15px;
+  height: 15px;
+}

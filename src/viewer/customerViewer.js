@@ -234,6 +234,7 @@ export function startViewer(container = document.getElementById("viewer")) {
     } else {
       sprite.position.set(center.x, bounds.max.y + Math.max(0.12, size.y * 0.16), center.z);
     }
+    sprite.userData.baseCy = sprite.center.y;
     paintLabel(sprite, labelText(data));
     state.labelSprites.push(sprite);
   }
@@ -255,6 +256,9 @@ export function startViewer(container = document.getElementById("viewer")) {
       // an Ethernet run's length follows its own switch, not the name-label mode
       let visible = (state.labelMode !== "off" || data.wifiCable) && object.visible && object.parent?.visible !== false;
       visible = visible && state[labelGroup(data)];
+      // an Ethernet run's label names its AP and rack: it goes with the Wi-Fi equipment. Only the current design
+      // has cable runs, so left on it would look as if the equipment was hidden in one half of the split view only
+      if (data.wifiCable) visible = visible && state.layers.has("equipment");
       if (!visible) { sprite.visible = false; continue; }
       const world = sprite.getWorldPosition(new THREE.Vector3());
       const distance = camera.position.distanceTo(world);
@@ -268,8 +272,8 @@ export function startViewer(container = document.getElementById("viewer")) {
       const projected = world.project(camera);
       const x = (projected.x + 1) * rect.width / 2, y = (1 - projected.y) * rect.height / 2;
       // the label's screen box (a label drawn above its point has its centre below it: sprite.center)
-      const base = data.kind==="equipment"&&!data.wifi&&data.deviceType!=="rack"&&state.showSymbols
-        ? -(state.symbolSize*(object===selected?1.25:1)/2+6)/height : (sprite.userData.baseCy ??= sprite.center.y);
+      const base = data.kind==="equipment"&&data.deviceType!=="rack"&&state.showSymbols
+        ? -(state.symbolSize*(object===selected?1.25:1)/2+6)/height : sprite.userData.baseCy;
       const boxAt = (cy) => ({ x1: x - width / 2, x2: x + width / 2, y1: y - (1 - cy) * height, y2: y + cy * height });
       const collides = (box) => occupied.some((b) => box.x1 < b.x2 + 5 && box.x2 + 5 > b.x1 && box.y1 < b.y2 + 3 && box.y2 + 3 > b.y1);
       // Wi-Fi labels (APs, racks, Ethernet lengths) are few and all wanted: one that would overlap another is
@@ -291,7 +295,7 @@ export function startViewer(container = document.getElementById("viewer")) {
 
   function addEquipmentSymbol(object){
     const data=object.userData;
-    if(data.kind!=="equipment"||data.wifi||data.deviceType==="rack")return;
+    if(data.kind!=="equipment"||data.deviceType==="rack")return;
     const shape=object.geometry?object:object.children.find(c=>c.geometry);
     if(!shape)return;
     shape.geometry.computeBoundingBox();
@@ -953,9 +957,9 @@ export function startViewer(container = document.getElementById("viewer")) {
       rightChoices,
       el("fieldset",{"data-section":"floors"},el("legend",{text:"Building floors"}),el("label", {}, "Floor ", floorSel),el("label", {}, explode, " Exploded floors")),
       el("fieldset", {}, el("legend", { text: "Layers" }), ...layers),
-      powerPanel(),
+      ...[powerPanel()].filter(Boolean),
       el("fieldset", {}, el("legend", { text: "Equipment labels" }), el("label", {}, "Labels ", labelMode), el("label", {}, "Size ", labelSize), ...labelChecks,
-        ...(wifiModel?[]:[el("label",{},el("input",{id:"equipment-symbols",type:"checkbox",checked:state.showSymbols?"":null,on:{change:e=>state.showSymbols=e.target.checked}})," Show floor-plan equipment symbols"),
+        ...([el("label",{},el("input",{id:"equipment-symbols",type:"checkbox",checked:state.showSymbols?"":null,on:{change:e=>state.showSymbols=e.target.checked}}),wifiModel?" Show Wi-Fi AP symbols":" Show floor-plan equipment symbols"),
           el("label",{},"Symbol size",el("input",{id:"equipment-symbol-size",type:"range",min:"20",max:"56",step:"2",value:state.symbolSize,"aria-label":"Equipment symbol size",on:{input:e=>state.symbolSize=Number(e.target.value)}}))])),
       el("fieldset", {}, el("legend", { text: wifiModel ? "Wi-Fi equipment" : "RF Equipment Legend" }), rfLegendBox),
       appearance,

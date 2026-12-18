@@ -19,6 +19,7 @@ import {
   getMap,
   getSimulation,
   mapToCells,
+  mergeChannelMaps,
   submitSimulation,
   uploadScene,
   waitForSimulation,
@@ -113,8 +114,11 @@ export function useRayTracedPrediction({
   const loadMaps = async (jobId, result, currentPlan) => {
     const maps = {};
     const names = wifiApLabels(currentPlan.sources);
-    for (const floor of result.floors) {
-      const map = await getMap(jobId, floor.file.split("/").pop());
+    // 5 GHz APs on different channels give several maps per floor: show them as one
+    const files = Map.groupBy(result.floors, (f) => f.floorId);
+    for (const [id, entries] of files) {
+      const floor = { floorId: id };
+      const map = mergeChannelMaps(await Promise.all(entries.map((f) => getMap(jobId, f.file.split("/").pop()))));
       map.accessPoints = (map.accessPoints || []).map((ap) => ({ ...ap, name: names.get(ap.id) || ap.name }));
       const areas = [
         ...currentPlan.rooms.filter((r) => r.floorId === floor.floorId),

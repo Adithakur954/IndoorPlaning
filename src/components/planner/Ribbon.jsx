@@ -278,9 +278,14 @@ export default function Ribbon(props) {
   const [sceneAllFloors, setSceneAllFloors] = useState(true);
   const [sceneFurniture, setSceneFurniture] = useState(false);
   const open = !collapsed || peek;
+  // a click on a tab always opens the ribbon and it stays open; only the
+  // ^ button folds it (a double click used to fold it by accident)
   const pick = (id) => {
     setTab(id);
-    if (collapsed) setPeek(true);
+    if (collapsed) {
+      setCollapsed(false);
+      setPeek(false);
+    }
   };
   const toolBtn = (id, icon, label, title) => (
     <Big
@@ -336,10 +341,6 @@ export default function Ribbon(props) {
             onClick={() => {
               if (activePage !== "design") onPageChange?.("design");
               pick(id);
-            }}
-            onDoubleClick={() => {
-              setCollapsed((c) => !c);
-              setPeek(false);
             }}
           >
             {label}

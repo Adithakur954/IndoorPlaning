@@ -83,7 +83,7 @@ export default function InfoPopover({
       <button
         ref={triggerRef}
         type="button"
-        className={`inline-flex size-7 shrink-0 items-center justify-center rounded-full text-text-secondary transition-colors hover:bg-app hover:text-text focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-focus ${className}`}
+        className={`info-popover-trigger inline-flex size-7 shrink-0 items-center justify-center rounded-full text-text-secondary transition-colors hover:bg-app hover:text-text focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-focus ${className}`}
         aria-label={ariaLabel || (title ? `About ${title}` : "More information")}
         aria-haspopup="dialog"
         aria-expanded={open}

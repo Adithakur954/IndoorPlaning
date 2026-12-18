@@ -527,6 +527,10 @@ export function useCellularPrediction({ plan, mutate, showOnMap, floorId, metric
     setProposalView("current");
   };
   // A (saved run) against B (the changes) on one floor: statistics of both and the cell-by-cell change
+  const meanOf = (cells) => {
+    const v = cells.map((c) => c.dbm).filter(Number.isFinite);
+    return v.length ? v.reduce((t, x) => t + x, 0) / v.length : null;
+  };
   const proposalCompare = (floorId) => {
     if (!proposalValid) return null;
     const area = cellularFloorArea(plan, floorId);
@@ -536,6 +540,9 @@ export function useCellularPrediction({ plan, mutate, showOnMap, floorId, metric
       a: a ? cellularMapStatistics(a, area, { metric, threshold }) : null,
       b: b ? cellularMapStatistics(b, area, { metric, threshold }) : null,
       difference: a && b ? cellularDifference(rawA, rawB, area, { metric }) : null,
+      // the mean over the floor, as the legend gives it
+      averageA: a ? meanOf(cellularPredictionCells(a, area, { metric, threshold })) : null,
+      averageB: b ? meanOf(cellularPredictionCells(b, area, { metric, threshold })) : null,
       aStale: stale,
     };
   };

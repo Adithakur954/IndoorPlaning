@@ -1,6 +1,9 @@
 import { drawSymbolCanvas } from "../infra/cellular/editorSymbols.js";
+import { WIFI_AP_COLORS, drawWifiApFace } from "../infra/export/wifiApFace.js";
 
 export function equipmentSymbolDescriptor(data) {
+  // models exported before `added` was stored say it in the type text
+  if (data.wifi) return { wifi: true, color: data.added || /added by the optimiser/.test(data.type || "") ? WIFI_AP_COLORS.added : WIFI_AP_COLORS.current };
   if (data.editorSymbol) return data.editorSymbol;
   const antenna = ["antenna", "panel-antenna"].includes(data.deviceType);
   return {
@@ -33,7 +36,11 @@ export function equipmentIconCanvas(
     ctx.lineWidth = 4;
     ctx.stroke();
   }
-  const { item, part } = equipmentSymbolDescriptor(data);
+  const { item, part, wifi, color } = equipmentSymbolDescriptor(data);
+  if (wifi) {
+    drawWifiApFace(ctx, color, 80, 60);
+    return canvas;
+  }
   // Same renderer, port fan and ratings as the floor-plan editor.
   drawSymbolCanvas(ctx, item, part, 80, 80, 43, 8);
   return canvas;

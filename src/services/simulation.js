@@ -62,6 +62,37 @@ export async function waitForSimulation(
   }
 }
 
+// The worker writes one map per channel (frequency) and floor. Merges a floor's
+// channel maps into one: each cell takes the channel whose AP is strongest
+// there, with that AP's SNR. All maps of a floor share one receiver grid.
+export function mergeChannelMaps(maps) {
+  if (maps.length < 2) return maps[0];
+  const base = maps[0];
+  if (maps.some((m) => m.zCentersM.length !== base.zCentersM.length || m.xCentersM.length !== base.xCentersM.length))
+    throw Error("The channel maps of this floor have different grids. Run the prediction again.");
+  const offsets = [];
+  maps.reduce((n, m) => (offsets.push(n), n + m.accessPoints.length), 0);
+  const withSnr = maps.every((m) => m.bestSnrDb);
+  const bestDbm = [], bestApIndex = [], bestSnrDb = [];
+  base.zCentersM.forEach((_, iy) => {
+    const power = [], index = [], snr = [];
+    base.xCentersM.forEach((__, ix) => {
+      let k = -1;
+      maps.forEach((m, i) => {
+        const v = m.bestDbm[iy][ix];
+        if (Number.isFinite(v) && (k < 0 || v > maps[k].bestDbm[iy][ix])) k = i;
+      });
+      power.push(k < 0 ? null : maps[k].bestDbm[iy][ix]);
+      index.push(k < 0 ? -1 : offsets[k] + maps[k].bestApIndex[iy][ix]);
+      snr.push(k < 0 || !withSnr ? null : maps[k].bestSnrDb[iy][ix]);
+    });
+    bestDbm.push(power);
+    bestApIndex.push(index);
+    bestSnrDb.push(snr);
+  });
+  return { ...base, accessPoints: maps.flatMap((m) => m.accessPoints), bestDbm, bestApIndex, bestSnrDb: withSnr ? bestSnrDb : undefined };
+}
+
 // Converts a worker radio map into heatmap cells for the floor's rooms. Cells
 // outside every room are dropped, so statistics describe the building only.
 // `skip` lists rooms that are not receiver areas (storage, plant rooms): their

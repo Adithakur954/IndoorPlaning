@@ -31,6 +31,8 @@ import { runRfJob } from "./rfWorkerClient.js";
 import { bandsFromBts } from "./radioUnitCarrierLink.js";
 
 const EPS = 1e-6;
+// the maximum used when only weak antennas are raised (no antenna is too strong)
+export const RAISE_MAX = 999;
 export const EIRP_CHANGE_KINDS = {
   ports: { label: "Coupler tap / through", cost: 1 },
   coupler: { label: "Coupler value", cost: 2 },
@@ -423,14 +425,20 @@ export function eirpCandidates(plan, { outKeys, limits, target, floorIds = null,
  */
 export async function optimizeEirp(plan, options) {
   const { min, max, floorIds = null, maxChanges = 20, beamWidth = 6, onProgress } = options;
-  const allow = { ports: true, coupler: true, splitter: true, combiner: true, cable: true, attenuator: true, ...(options.allow || {}) };
-  const target = { min: Number(min), max: Number(max) };
+  // goal "raise" (the panel's default): only antennas below the minimum are fixed; a strong
+  // antenna is never a problem, so nothing is lowered to meet a maximum and no
+  // attenuator is added. goal "range": every antenna inside min..max.
+  const raise = options.goal === "raise";
+  const allow = { ports: true, coupler: true, splitter: true, combiner: true, cable: true, attenuator: !raise, ...(options.allow || {}) };
+  if (raise) allow.attenuator = false;
+  const top = (v) => (raise ? RAISE_MAX : Number(v));
+  const target = { min: Number(min), max: top(max) };
   const carriers = sentCarriers(plan);
   // each band's range: its own when given, else the common one
   const limits = {};
   for (const c of carriers) {
     const own = options.limits?.[c.id];
-    limits[c.id] = own ? { min: Number(own.min), max: Number(own.max) } : target;
+    limits[c.id] = own ? { min: Number(own.min), max: top(own.max) } : target;
     const l = limits[c.id];
     if (!Number.isFinite(l.min) || !Number.isFinite(l.max) || l.min > l.max)
       throw new Error(`${carrierLabel(c)}: enter a minimum EIRP at or below the maximum.`);
