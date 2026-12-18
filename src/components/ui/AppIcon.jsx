@@ -1,14 +1,17 @@
 import React from "react";
 import {
-  ArrowDown, ArrowLeft, ArrowRight, ArrowUp, Boxes, Check, ChevronDown, ChevronRight,
+  ArrowDown, ArrowLeft, ArrowRight, ArrowUp, Boxes, Cable, Check, ChevronDown, ChevronRight, CornerDownRight, CornerRightDown,
   CircleHelp, Clock3, Copy, Download, FilePlus2, FolderOpen, Grid2X2, Hexagon, List,
-  Maximize, Minus, MoreHorizontal, MousePointer2, Move, Pencil, Pentagon, Radio, RectangleHorizontal, RotateCcw, RotateCw,
+  Maximize, Minus, MoreHorizontal, MousePointer2, Move, Pencil, Pentagon, Plus, Radio, RectangleHorizontal, RotateCcw, RotateCw, Route,
   Search, Settings, Settings2, Share2, Star, Trash2, Upload, Wifi, X, ZoomIn, ZoomOut,
 } from "lucide-react";
 
 const ICONS = {
   add: FilePlus2, arrowDown: ArrowDown, arrowLeft: ArrowLeft, arrowRight: ArrowRight, arrowUp: ArrowUp,
+  cable: Cable, direct: Minus, manual: Pencil, orthogonal: CornerDownRight, route: Route, plus: Plus,
+  orthogonalHorizontal: CornerRightDown,
   check: Check, chevronDown: ChevronDown, chevronRight: ChevronRight, close: X, copy: Copy,
+  flip: RotateCw, snap: Settings2, undo: RotateCcw, deleteBend: Minus, straighten: Minus, tidy: Route,
   delete: Trash2, download: Download, folderOpen: FolderOpen, help: CircleHelp, move: Move,
   minus: Minus, rotateLeft: RotateCcw, rotateRight: RotateCw, search: Search, settings: Settings,
   upload: Upload, zoomIn: ZoomIn, zoomOut: ZoomOut, fit: Maximize,

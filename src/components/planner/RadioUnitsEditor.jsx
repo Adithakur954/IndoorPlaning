@@ -16,7 +16,7 @@ import OptionPicker from "./OptionPicker.jsx";
 import InfoPopover from "../ui/InfoPopover.jsx";
 import RadioUnitCarriers from "./RadioUnitCarriers.jsx";
 import { useRadioUnitOptions } from "../../services/radioUnitOptions.js";
-import { cellularOf, newSector } from "../../infra/cellular/model.js";
+import { cellularOf } from "../../infra/cellular/model.js";
 import {
   DUPLEX_MODES,
   POWER_BASES,
@@ -330,6 +330,7 @@ function UnitBody({
   sectors,
   carriers,
   issues,
+  onAddSector,
 }) {
   const set = (fields) => onChange(patchRadioUnit(part, unit.id, fields));
   const bad = (field) =>
@@ -364,8 +365,8 @@ function UnitBody({
       )
     : 0;
   return (
-    <div className="grid gap-2 p-2 pt-1">
-      <fieldset className={`${groupStyle} md:col-span-2 md:grid-cols-2`}>
+    <div className="@container grid w-full min-w-0 gap-2 p-2 pt-1">
+      <fieldset className={`${groupStyle} min-w-0 grid-cols-1 [&>*]:min-w-0 @md:grid-cols-2`}>
         <legend className="flex items-center px-1 text-ui-sm font-bold text-text">
           Basic configuration
           <InfoPopover
@@ -404,12 +405,12 @@ function UnitBody({
           description="Band selection supplies a valid default; override only for a specific channel."
         />
         {info && (
-          <small className="text-ui-xs text-text-secondary md:col-span-2">
+          <small className="text-ui-xs text-text-secondary @md:col-span-2">
             Band {unit.band}: {info.dl[0]}–{info.dl[1]} MHz downlink ·{" "}
             {info.duplex}
           </small>
         )}
-        <div className="grid grid-cols-1 items-end gap-2 sm:grid-cols-3 md:col-span-2">
+        <div className="grid min-w-0 grid-cols-1 items-end gap-2 @lg:col-span-2 @lg:grid-cols-3">
           <Field
             label={`Output power (${unit.power.unit})`}
             type="number"
@@ -439,7 +440,7 @@ function UnitBody({
             </small>
           )}
         </div>
-        <div className="grid grid-cols-2 gap-2 md:col-span-2">
+        <div className="grid min-w-0 grid-cols-1 gap-2 @md:col-span-2 @md:grid-cols-2">
           <span className="text-ui-sm text-text-secondary">
             {unit.ports.length} RF output port
             {unit.ports.length === 1 ? "" : "s"}
@@ -448,19 +449,16 @@ function UnitBody({
             Default connector: {unit.connector || "not set"}
           </span>
         </div>
-        <div className="md:col-span-2">
+        <div className="min-w-0 @md:col-span-2">
           {picker("connector", "Default connector type", "connector")}
         </div>
       </fieldset>
-      <details className={`${groupStyle} md:col-span-2`}>
-        <summary className="flex cursor-pointer items-center px-1 text-ui-sm font-bold text-text">
-          Equipment details
-          <InfoPopover
-            title="Equipment details"
-            description="Optional manufacturer and asset details for this radio unit."
-          />
+      <details className={`${groupStyle} group relative w-full min-w-0`}>
+        <summary className="flex cursor-pointer items-center pr-8 text-ui-sm font-bold text-text">
+          <span className="mr-auto">Equipment details</span><AppIcon name="chevronDown" size={15} className="text-muted transition-transform group-open:rotate-180" />
         </summary>
-        <div className="grid gap-2 md:grid-cols-2">
+        <InfoPopover className="absolute right-3 top-2 z-10" title="Equipment details" description="Optional manufacturer and asset details for this radio unit." />
+        <div className="grid min-w-0 gap-2 @md:grid-cols-2">
           <Field
             label="Equipment ID"
             value={unit.equipmentId}
@@ -483,16 +481,13 @@ function UnitBody({
           </label>
         </div>
       </details>
-      <details className={`${groupStyle} md:col-span-2`}>
-        <summary className="flex cursor-pointer items-center px-1 text-ui-sm font-bold text-text">
-          Advanced RF settings
-          <InfoPopover
-            title="Advanced RF settings"
-            description="Exact frequency, duplex, MIMO, sector, carrier assignment and individual RF port settings."
-          />
+      <details className={`${groupStyle} group relative w-full min-w-0`}>
+        <summary className="flex cursor-pointer items-center pr-8 text-ui-sm font-bold text-text">
+          <span className="mr-auto">Advanced RF settings</span><AppIcon name="chevronDown" size={15} className="text-muted transition-transform group-open:rotate-180" />
         </summary>
-        <div className="grid gap-2 md:grid-cols-2">
-          <div className="grid gap-2">
+        <InfoPopover className="absolute right-3 top-2 z-10" title="Advanced RF settings" description="Exact frequency, duplex, MIMO, sector, carrier assignment and individual RF port settings." />
+        <div className="grid min-w-0 gap-2 @md:grid-cols-2">
+          <div className="grid min-w-0 gap-2">
             {picker("frequency", "Downlink frequency (MHz)", "freqMHz", {
               numeric: true,
               labelOf: (f) => `${f} MHz`,
@@ -537,7 +532,10 @@ function UnitBody({
               }}
               onChange={(v) => set({ sectorId: v })}
             />
-            <div className="md:col-span-2">
+            {onAddSector && <Button size="sm" className="w-fit" onClick={onAddSector}>
+              + Add sector
+            </Button>}
+            <div className="@md:col-span-2">
               <PortsField
                 plan={plan}
                 unit={unit}
@@ -548,7 +546,7 @@ function UnitBody({
             </div>
           </div>
           <details
-            className="grid gap-2 rounded-control border border-border-soft p-2"
+            className="grid min-w-0 gap-2 rounded-control border border-border-soft p-2"
             open={carrierErrors > 0 || undefined}
           >
             <summary className="cursor-pointer text-ui-sm font-semibold text-text">
@@ -592,14 +590,6 @@ export default function RadioUnitsEditor({
   const sectors = plan ? cellularOf(plan).sectors : [];
   const carriers = plan ? cellularOf(plan).carriers : [];
   const duplicateIds = plan ? duplicateEquipmentIds(plan) : new Set();
-  const addSector = () =>
-    mutate((p) => {
-      const sectors = cellularOf(p).sectors;
-      return {
-        ...p,
-        cellular: { ...p.cellular, sectors: [...sectors, newSector(sectors)] },
-      };
-    });
   const duplicate = (unitId) => {
     const id = newId();
     onChange(duplicateRadioUnit(part, unitId, id));
@@ -653,11 +643,6 @@ export default function RadioUnitsEditor({
           />
         </div>
         <div className="flex flex-wrap gap-1.5">
-          {mutate && (
-            <Button size="sm" onClick={addSector}>
-              + Add sector
-            </Button>
-          )}
           <Button
             size="sm"
             variant="primary"
@@ -834,6 +819,7 @@ export function RadioUnitConfigPage({
   part,
   unitId,
   isNew,
+  onAddSector,
   onChange,
   onBack,
   onCancel,
@@ -851,7 +837,7 @@ export function RadioUnitConfigPage({
   });
   const update = (next) => onChange(next);
   return (
-    <div className="grid min-h-full grid-rows-[auto_1fr_auto]">
+    <div className="grid w-full min-w-0 gap-2">
       <header className="sticky top-0 z-10 flex items-center gap-2 border-b border-border-soft bg-panel px-1 py-2">
         <IconButton label="Back to BTS" onClick={onBack}>
           <AppIcon name="arrowLeft" size={16} />
@@ -869,7 +855,7 @@ export function RadioUnitConfigPage({
           </h3>
         </div>
       </header>
-      <div className="grid content-start gap-2 p-1 md:grid-cols-2">
+      <div className="grid w-full min-w-0 content-start gap-2 p-1">
         <UnitBody
           plan={plan}
           unit={unit}
@@ -879,8 +865,9 @@ export function RadioUnitConfigPage({
           sectors={sectors}
           carriers={carriers}
           issues={issues}
+          onAddSector={onAddSector}
         />
-        <div className="md:col-span-2">
+        <div className="w-full min-w-0">
           <Issues issues={issues} />
         </div>
       </div>

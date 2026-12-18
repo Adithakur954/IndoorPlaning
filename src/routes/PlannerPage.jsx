@@ -148,6 +148,7 @@ import {
   cableLengthEstimated,
   cableLengthM,
     cableRoute, displayCableRoute,
+  dasCatalogue,
   dasPlacementModel,
   newDasPart,
   connectorOf,
@@ -159,6 +160,7 @@ import {
 import { buildConnection, componentPorts, findPort, withCable } from "../infra/cellular/physicalPorts.js";
 import {
   EMPTY_DRAFT,
+  ROUTING_MODE_IDS,
   cableDraftReducer,
   clickBends,
   draftActive,
@@ -281,18 +283,25 @@ export default function PlannerPage() {
   // types chosen in the DAS tool bar for the next part or cable placed; the
   // routing mode stays for the next cables until it is changed
   const [chosenDasOptions, setDasOptions] = useState(() => {
-    let routeMode = "orthogonal";
+    const options = { cable: "auto", cableConnectors: 2, cableExtraM: 0, routeMode: "direct", routeFirst: "horizontal", autoAdvance: true };
     try {
-      const saved = localStorage.getItem("cellular.cableRouteMode");
-      if (["direct", "manual", "orthogonal"].includes(saved)) routeMode = saved;
+      options.cable = localStorage.getItem("cellular.cableType") || "auto";
+      const routeMode = localStorage.getItem("cellular.cableRouteMode");
+      if (ROUTING_MODE_IDS.includes(routeMode)) options.routeMode = routeMode;
+      if (localStorage.getItem("cellular.cableRouteFirst") === "vertical") options.routeFirst = "vertical";
     } catch { /* browser storage can be disabled */ }
-    return { cable: "auto", cableConnectors: 2, cableExtraM: 0, routeMode, routeFirst: "horizontal", autoAdvance: true };
+    return options;
   });
   useEffect(() => {
-    try { localStorage.setItem("cellular.cableRouteMode", chosenDasOptions.routeMode); } catch { /* optional preference */ }
-  }, [chosenDasOptions.routeMode]);
+    try {
+      localStorage.setItem("cellular.cableType", chosenDasOptions.cable);
+      localStorage.setItem("cellular.cableRouteMode", chosenDasOptions.routeMode);
+      localStorage.setItem("cellular.cableRouteFirst", chosenDasOptions.routeFirst);
+    } catch { /* optional preferences */ }
+  }, [chosenDasOptions.cable, chosenDasOptions.routeMode, chosenDasOptions.routeFirst]);
   const dasOptions = useMemo(() => ({
     ...chosenDasOptions,
+    cable: Object.hasOwn(dasCatalogue(plan).cables, chosenDasOptions.cable) ? chosenDasOptions.cable : "auto",
     ...Object.fromEntries(["splitter", "coupler", "combiner", "riser"].map((type) =>
       [type, dasPlacementModel(plan, type, chosenDasOptions[type])],
     )),
@@ -1728,7 +1737,7 @@ export default function PlannerPage() {
       cableId: dasOptions.cable,
       points,
       routeMode: routingMode(dasOptions.routeMode),
-      // chosen in the Cable pop-up
+      // advanced cable settings
       connectors: dasOptions.cableConnectors ?? 2,
       extraM: dasOptions.cableExtraM ?? 0,
       defaultCableId: DEFAULT_CABLE_ID,
@@ -2861,6 +2870,7 @@ export default function PlannerPage() {
   const [wifiReportsOpen, setWifiReportsOpen] = useState(false);
   const [wifiReportsSelected, setWifiReportsSelected] = useState([]);
   const [catalogueDialogOpen, setCatalogueDialogOpen] = useState(false);
+  const [cableCatalogueOpen, setCableCatalogueOpen] = useState(false);
   const captureReportProject = async () => {
     clearTimeout(saveTimer.current);
     const v = ++version.current;
@@ -3494,6 +3504,7 @@ export default function PlannerPage() {
               workspace={workspace}
               dasOptions={dasOptions}
               setDasOptions={setDasOptions}
+              onOpenCableCatalogue={() => setCableCatalogueOpen(true)}
               tool={tool}
               setTool={switchTool}
               snap={snap}
@@ -3674,7 +3685,13 @@ export default function PlannerPage() {
               </div>
             )}
             <div className="main-editor-content" hidden={tab !== "design" || showPlan}>
-              <DesignPanel {...panelProps} onCatalogueDialogChange={setCatalogueDialogOpen} />
+              <DesignPanel
+                {...panelProps}
+                active={tab === "design" && !showPlan}
+                onCatalogueDialogChange={setCatalogueDialogOpen}
+                cableCatalogueOpen={cableCatalogueOpen}
+                setCableCatalogueOpen={setCableCatalogueOpen}
+              />
             </div>
             {workspace === "wifi" && <div className="main-editor-content" hidden={!showPlan}>
               <WifiDesignPlan
@@ -3691,6 +3708,7 @@ export default function PlannerPage() {
             </div>}
             {workspace === "cellular" && <div className="main-editor-content" hidden={!showPlan}>
               <DasSchematic
+                active={tab === "design" && showPlan}
                 plan={plan}
                 mutate={mutate}
                 uid={uid}

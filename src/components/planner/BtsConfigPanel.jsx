@@ -1,5 +1,5 @@
 ﻿// Compact BTS summary with a shared dialog for equipment and radio-unit settings.
-import React, { useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import Field from "../ui/Field.jsx";
 import {
   Badge,
@@ -9,23 +9,22 @@ import {
   Input,
   Textarea,
 } from "../ui/Controls.jsx";
-import InfoPopover from "../ui/InfoPopover.jsx";
+import InfoPopover, { closeInfoPopover } from "../ui/InfoPopover.jsx";
 import OptionPicker from "./OptionPicker.jsx";
 import RadioUnitsEditor, { RadioUnitConfigPage } from "./RadioUnitsEditor.jsx";
 import SlidingDialogPages from "./SlidingDialogPages.jsx";
 import { linkRadioUnitCarriers } from "../../infra/cellular/radioUnitCarrierLink.js";
+import { newSector } from "../../infra/cellular/model.js";
 import {
   cablesOnPorts,
   cablesOfRadioUnit,
   componentPorts,
   withoutCables,
 } from "../../infra/cellular/physicalPorts.js";
-import { allocateRadioUnitPower } from "../../infra/cellular/carrierMapping.js";
 import { useRadioUnitOptions } from "../../services/radioUnitOptions.js";
 import {
   addRadioUnit,
   normalizeRadioUnit,
-  wattsToDbm,
 } from "../../infra/cellular/radioUnits.js";
 import {
   BTS_STATUSES,
@@ -40,17 +39,13 @@ import {
 const newId = () =>
   globalThis.crypto?.randomUUID?.() ||
   `ru-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
-const formatPower = (watts) =>
-  Number.isFinite(watts) && watts > 0
-    ? `${wattsToDbm(watts).toFixed(1)} dBm (${watts.toFixed(watts < 1 ? 3 : 1)} W)`
-    : "—";
-
 export default function BtsConfigPanel({
   plan,
   part,
   onChange: replacePart,
   mutate,
   settingsContent = null,
+  active = true,
 }) {
   // every change of the BTS or radio unit links matching carrier data automatically: one step, one undo
   const onChange = (next) =>
@@ -69,9 +64,15 @@ export default function BtsConfigPanel({
           return changedUnits ? linkRadioUnitCarriers(updated) : updated;
         })
       : replacePart(next);
+  const addSector = () => mutate?.((p) => {
+    const sectors = p.cellular?.sectors || [];
+    return { ...p, cellular: { ...(p.cellular || {}), sectors: [...sectors, newSector(sectors)] } };
+  });
   const [open, setOpen] = useState(false);
   const [page, setPage] = useState("overview");
   const [pageBusy, setPageBusy] = useState(false);
+  const pageBusyRef = useRef(false);
+  const closeDialogRef = useRef(null);
   const [ruDraft, setRuDraft] = useState(null);
   const [ruBase, setRuBase] = useState(null);
   const [ruId, setRuId] = useState(null);
@@ -96,11 +97,13 @@ export default function BtsConfigPanel({
     duplicateIds: duplicateEquipmentIds(plan),
   });
   const pageRequest = (next) => {
-    if (pageBusy) return;
+    if (next === page || pageBusyRef.current || pageBusy) return;
+    closeInfoPopover();
+    pageBusyRef.current = true;
     setPage(next);
   };
   const openRadioUnit = ({ kind, unitId }) => {
-    if (pageBusy) return;
+    if (pageBusy || pageBusyRef.current) return;
     const baseline = structuredClone(part);
     const id = kind === "new" ? newId() : unitId;
     const draftPart = kind === "new" ? addRadioUnit(baseline, id) : baseline;
@@ -130,6 +133,7 @@ export default function BtsConfigPanel({
     pageRequest("overview");
   };
   const closeDialog = () => {
+    closeInfoPopover();
     if (dirty && btsDirty) {
       if (!window.confirm("Discard unsaved radio unit and BTS detail changes?"))
         return;
@@ -151,6 +155,10 @@ export default function BtsConfigPanel({
     setRuId(null);
     setBtsForm(null);
   };
+  closeDialogRef.current = closeDialog;
+  useEffect(() => {
+    if (!active && open) closeDialogRef.current?.();
+  }, [active, open]);
   const saveBtsAndClose = () => {
     if (btsDirty)
       onChange({ ...patchBts(part, displayBts), name: displayName });
@@ -211,6 +219,7 @@ export default function BtsConfigPanel({
     pageRequest("overview");
   };
   const transitionChanged = (busy) => {
+    pageBusyRef.current = busy;
     setPageBusy(busy);
     if (!busy && page === "overview") {
       setRuDraft(null);
@@ -225,6 +234,7 @@ export default function BtsConfigPanel({
         part={ruDraft}
         unitId={ruId}
         isNew={ruIsNew}
+        onAddSector={mutate ? addSector : null}
         onChange={setRuDraft}
         onBack={discardRadioUnit}
         onCancel={discardRadioUnit}
@@ -323,14 +333,12 @@ export default function BtsConfigPanel({
             </p>
           ))}
         </div>
-        <details className="rounded-card border border-border-soft bg-panel p-3">
-          <summary className="flex cursor-pointer items-center gap-1 text-ui-sm font-semibold text-text">
-            Additional Equipment Details
-            <InfoPopover
-              title="Additional equipment details"
-              description="Optional asset identifiers, physical dimensions, descriptions and installation notes."
-            />
+        <details className="group relative rounded-card border border-border-soft bg-panel p-3">
+          <summary className="flex cursor-pointer items-center gap-1 pr-8 text-ui-sm font-semibold text-text">
+            <span className="mr-auto">Additional Equipment Details</span>
+            <span aria-hidden="true" className="text-muted transition-transform group-open:-rotate-180">⌄</span>
           </summary>
+          <InfoPopover className="absolute right-3 top-2 z-10" title="Additional equipment details" description="Optional asset identifiers, physical dimensions, descriptions and installation notes." />
           <div className="mt-2 grid gap-2 sm:grid-cols-2">
             <Field
               label="Equipment ID"
@@ -373,54 +381,6 @@ export default function BtsConfigPanel({
             </label>
           </div>
         </details>
-        <div className="grid gap-2 rounded-card border border-border-soft bg-panel p-3">
-          <div className="flex items-center gap-1 text-ui-sm font-bold text-text">
-            BTS summary
-            <InfoPopover
-              title="BTS summary"
-              description="Ports are counted from the saved physical connections. Power totals include allocations the RF engineering model can evaluate."
-            />
-          </div>
-          {(() => {
-            const allPorts = componentPorts(plan, part).filter(
-              (port) => port.direction !== "in",
-            );
-            const validAllocations = units
-              .map((unit) => allocateRadioUnitPower(normalizeRadioUnit(unit)))
-              .filter(
-                (allocation) =>
-                  allocation.pairs.some(
-                    (pair) =>
-                      pair.status === "ok" &&
-                      Number.isFinite(pair.allocatedDbm),
-                  ) &&
-                  !allocation.issues.some((issue) => issue.level === "error"),
-              );
-            const totalAllocatedW = validAllocations.reduce(
-              (sum, allocation) => sum + allocation.totalAllocatedW,
-              0,
-            );
-            const operators = new Set(
-              units.map((unit) => unit.operator).filter(Boolean),
-            );
-            return (
-              <div className="grid grid-cols-2 gap-2 text-ui-sm sm:grid-cols-3">
-                <span>{units.length} radio units</span>
-                <span>{operators.size} operators</span>
-                <span>{allPorts.length} RF output ports</span>
-                <span>
-                  {allPorts.filter((port) => port.cableIds.length).length}{" "}
-                  connected
-                </span>
-                <span>
-                  {allPorts.filter((port) => !port.cableIds.length).length}{" "}
-                  available
-                </span>
-                <span>Evaluated RF power: {formatPower(totalAllocatedW)}</span>
-              </div>
-            );
-          })()}
-        </div>
         <RadioUnitsEditor
           plan={plan}
           part={part}
@@ -465,14 +425,11 @@ export default function BtsConfigPanel({
 
       <Dialog
         open={open}
+        stableLayout
         onClose={closeDialog}
         onRequestClose={closeDialog}
         title={`${part.name || "BTS"} settings`}
-        description={
-          page === "overview"
-            ? "Equipment details and radio units for this BTS."
-            : undefined
-        }
+        description="Equipment details and radio units for this BTS."
         footer={
           page === "overview" ? (
             <Button variant="primary" onClick={saveBtsAndClose}>
@@ -482,6 +439,7 @@ export default function BtsConfigPanel({
         }
       >
         <SlidingDialogPages
+          active={open}
           page={page}
           direction={page === "radio" ? "forward" : "backward"}
           renderPage={renderPage}

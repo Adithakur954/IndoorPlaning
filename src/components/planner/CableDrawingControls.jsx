@@ -1,11 +1,11 @@
-// Controls of the DAS Cable tool (Tailwind): the routing mode, the compact port
-// picker beside the equipment, and the chip that follows the pointer while a
-// cable is drawn. Presentation only: the cable is validated and saved by the
-// planner through physicalPorts.js.
-import React from "react";
+// Cable drawing and editing controls. Cable validation and persistence remain
+// owned by the planner and physicalPorts.js.
+import React, { useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { dasCatalogue } from "../../infra/cellular/das.js";
 import { ROUTING_MODES } from "../../infra/cellular/cableDrawing.js";
 import { formatLength } from "../../utils/measurementUnits.jsx";
+import { AppIcon, IconButton } from "../ui/AppIcon.jsx";
 
 const STATUS = {
   compatible: { dot: "bg-[#16a34a]", text: "text-text", note: "text-success" },
@@ -108,50 +108,122 @@ export function CablePortPicker({ item, choices, starting, at, onPick, onClose }
   );
 }
 
-const MODE_NAMES = Object.fromEntries(ROUTING_MODES.map(([id, label]) => [id, label]));
+const RIBBON_ROUTES = [
+  { mode: "orthogonal", first: "horizontal", icon: "orthogonalHorizontal", label: "Orthogonal: horizontal first" },
+  { mode: "orthogonal", first: "vertical", icon: "orthogonal", label: "Orthogonal: vertical first" },
+  { mode: "direct", icon: "direct", label: "Direct" },
+  { mode: "manual", icon: "manual", label: "Manual" },
+];
 
-/** Compact viewport controls for the active draft; placed outside the SVG so pan and zoom are unaffected. */
-export function CableDrawingToolbar({ mode, first, onChange, snap, onSnap, onUndo, onCancel, length }) {
-  return <div className="cable-drawing-toolbar absolute left-3 top-3 z-30 flex max-w-[calc(100%-1.5rem)] flex-wrap items-center gap-1 rounded-card border border-border bg-panel/95 p-1.5 shadow-popover" role="toolbar" aria-label="Cable drawing controls" onPointerDown={(e) => e.stopPropagation()}>
-    {ROUTING_MODES.map(([id, label]) => <button key={id} type="button" title={`${label} routing`} aria-pressed={mode === id} onClick={() => onChange({ routeMode: id })} className={`rounded-control px-2 py-1 text-ui-xs font-semibold ${mode === id ? "bg-primary text-white" : "text-text-secondary hover:bg-app"}`}>{label}</button>)}
-    {mode === "orthogonal" && <button type="button" title="Flip first bend orientation (Tab)" aria-label="Flip orthogonal bend orientation" onClick={() => onChange({ routeFirst: first === "vertical" ? "horizontal" : "vertical" })} className="rounded-control px-2 py-1 text-ui-xs hover:bg-app">↔</button>}
-    <button type="button" title="Toggle snapping" aria-pressed={snap} onClick={onSnap} className="rounded-control px-2 py-1 text-ui-xs hover:bg-app">Snap {snap ? "On" : "Off"}</button>
-    <button type="button" title="Remove last point (Backspace)" onClick={onUndo} className="rounded-control px-2 py-1 text-ui-xs hover:bg-app">Undo point</button>
-    <span className="px-1 text-ui-xs text-text-secondary" aria-live="polite">{Number.isFinite(length) ? formatLength(length) : "—"}</span>
-    <button type="button" title="Cancel cable (Esc)" onClick={onCancel} className="rounded-control px-2 py-1 text-ui-xs text-error-strong hover:bg-app">Cancel</button>
+export function CableRibbonControls({ plan, active, options, onOpenCatalogue, onActivate, onChange }) {
+  const { cable = "auto", routeMode = "direct", routeFirst = "horizontal" } = options;
+  return (
+    <div className="ribbon-cable-controls">
+      <div className="ribbon-cable-type">
+        <button type="button" className={`ribbon-small${active ? " active" : ""}`} aria-haspopup="dialog" title="Open cable catalogue" onClick={onOpenCatalogue}>
+          <AppIcon name="cable" size={15} />
+          <span>Cable</span>
+        </button>
+        <select aria-label="Cable type" value={cable} onChange={(event) => onChange({ cable: event.target.value })}>
+          <option value="auto">Auto</option>
+          {Object.entries(dasCatalogue(plan).cables).map(([id, item]) => (
+            <option key={id} value={id}>{item.name || item.model || id}</option>
+          ))}
+        </select>
+      </div>
+      <div className="ribbon-cable-routes" role="group" aria-label="Cable routing mode">
+        {RIBBON_ROUTES.map(({ mode, first, icon, label }) => (
+          <IconButton
+            key={icon}
+            icon={icon}
+            label={label}
+            size={16}
+            aria-pressed={routeMode === mode && (!first || routeFirst === first)}
+            onClick={() => {
+              onChange({ routeMode: mode, ...(first && { routeFirst: first }) });
+              onActivate();
+            }}
+          />
+        ))}
+      </div>
+    </div>
+  );
+}
+
+function useFixedMenu(anchorRef, open) {
+  const [style, setStyle] = useState({ left: 8, top: 8 });
+  useEffect(() => {
+    if (!open) return undefined;
+    const place = () => {
+      const r = anchorRef.current?.getBoundingClientRect();
+      if (r) setStyle({ left: Math.max(8, Math.min(r.left, innerWidth - 220)), top: Math.max(8, Math.min(r.bottom + 6, innerHeight - 240)) });
+    };
+    place(); addEventListener("resize", place); addEventListener("scroll", place, true);
+    return () => { removeEventListener("resize", place); removeEventListener("scroll", place, true); };
+  }, [anchorRef, open]);
+  return style;
+}
+
+function useDismiss(open, setOpen, selector, anchorRef) {
+  useEffect(() => {
+    if (!open) return undefined;
+    const close = (e) => {
+      if (e.type === "keydown" && e.key === "Escape") setOpen(false);
+      else if (e.type === "pointerdown" && !e.target.closest?.(selector) && !anchorRef.current?.contains(e.target)) setOpen(false);
+    };
+    addEventListener("keydown", close); addEventListener("pointerdown", close);
+    return () => { removeEventListener("keydown", close); removeEventListener("pointerdown", close); };
+  }, [open, setOpen, selector, anchorRef]);
+}
+
+function CableSettings({ options, onChange, onManage, anchorRef }) {
+  const [open, setOpen] = useState(false);
+  const style = useFixedMenu(anchorRef, open);
+  useDismiss(open, setOpen, "[data-cable-settings]", anchorRef);
+  return <>
+    <span ref={anchorRef} className="cable-settings-anchor"><IconButton icon="settings2" label="Cable settings" aria-expanded={open} aria-haspopup="dialog" onClick={() => setOpen((v) => !v)} /></span>
+    {open && createPortal(<div data-cable-settings className="cable-settings-popover" style={style} role="dialog" aria-label="Cable settings">
+      <label className="cable-setting-check"><input type="checkbox" checked={options?.autoAdvance !== false} onChange={(e) => onChange({ autoAdvance: e.target.checked })} /> Suggest next output</label>
+      <label className="cable-setting-label">Connectors per cable<input type="number" min="0" step="1" value={options?.cableConnectors ?? 2} onChange={(e) => onChange({ cableConnectors: Math.max(0, Number(e.target.value) || 0) })} /></label>
+      <label className="cable-setting-label">Extra length (m)<input type="number" min="0" step="0.5" value={options?.cableExtraM ?? 0} onChange={(e) => onChange({ cableExtraM: Math.max(0, Number(e.target.value) || 0) })} /></label>
+      {onManage && <button type="button" className="cable-settings-manage" onClick={onManage}>Manage cable catalogue…</button>}
+    </div>, document.body)}
+  </>;
+}
+
+/** Single contextual toolbar for drawing, selected cable editing and tidy confirmation. */
+export function CableContextToolbar({ state, snap, onSnap, onUndo, onCancel, length, undoDisabled, options, onOptionsChange, onManageSettings, cable, editMode, onEditMode, onOrthogonal, onFlip, onStraighten, onTidy, onDelete, onApplyTidy, onCancelTidy, hasBends, hasPreview, unit = "m" }) {
+  const anchor = useRef(null);
+  if (!state) return null;
+  return <div className="cable-context-toolbar" role="toolbar" aria-label={`${state} cable controls`} onPointerDown={(e) => e.stopPropagation()}>
+    {state === "drawing" && <>
+      <IconButton icon="snap" label={`Snapping ${snap ? "on" : "off"}`} title={`Toggle snapping (${snap ? "on" : "off"})`} aria-pressed={snap} className={snap ? "active" : ""} onClick={onSnap} />
+      <IconButton icon="undo" label="Undo last point" title="Undo last point (Backspace)" disabled={undoDisabled} onClick={onUndo} />
+      <CableSettings options={options} onChange={onOptionsChange} onManage={onManageSettings} anchorRef={anchor} />
+      {hasPreview && Number.isFinite(length) && <span className="cable-context-length" aria-live="polite">{formatLength(length, unit)}</span>}
+      <IconButton icon="close" label="Cancel cable drawing" title="Cancel drawing (Esc)" className="danger" onClick={onCancel} />
+    </>}
+    {state === "editing" && <>
+      <span className="cable-context-title" title={cable?.id}>{cable?.name || cable?.id || "Cable"}</span>
+      {Number.isFinite(cable?.lengthM) && <span className="cable-context-length">{formatLength(cable.lengthM, unit)}</span>}
+      <IconButton icon="move" label="Move cable segment" title="Move cable segment" aria-pressed={editMode === "move"} className={editMode === "move" ? "active" : ""} onClick={() => onEditMode(editMode === "move" ? null : "move")} />
+      <IconButton icon="add" label="Add bend" title="Add bend: click a cable segment" aria-pressed={editMode === "add"} className={editMode === "add" ? "active" : ""} onClick={() => onEditMode(editMode === "add" ? null : "add")} />
+      <IconButton icon="deleteBend" label="Remove bend" title="Remove bend: click a bend handle" aria-pressed={editMode === "remove"} className={editMode === "remove" ? "active" : ""} disabled={!hasBends} onClick={() => onEditMode(editMode === "remove" ? null : "remove")} />
+      <IconButton icon="orthogonal" label="Convert to orthogonal" title="Convert to orthogonal" onClick={onOrthogonal} />
+      <IconButton icon="flip" label="Flip bend orientation" title="Flip bend orientation" onClick={onFlip} />
+      <IconButton icon="straighten" label="Straighten cable" title="Straighten cable" onClick={onStraighten} />
+      <IconButton icon="tidy" label="Auto tidy cable" title="Preview auto tidy route" onClick={onTidy} />
+      <IconButton icon="delete" label="Delete cable" title="Delete cable" className="danger" onClick={onDelete} />
+    </>}
+    {state === "preview" && <><span className="cable-context-title">Tidy route preview</span><button type="button" className="cable-context-action" onClick={onApplyTidy}>Apply</button><button type="button" className="cable-context-action" onClick={onCancelTidy}>Cancel</button></>}
   </div>;
 }
 
-/** Beside the pointer while drawing: start, target or why not, length, cable type, mode, checks. */
-export function CableDraftChip({ info, at, unit = "m" }) {
+export function CableDraftStatus({ info, at }) {
   if (!info || !at) return null;
-  return (
-    <div
-      className="pointer-events-none absolute z-10 grid max-w-72 gap-0.5 rounded-control border border-border bg-panel/95 px-2 py-1 text-ui-xs text-text shadow-popover"
-      style={{ left: at.left + 16, top: at.top + 14 }}
-      role="status"
-      aria-live="polite"
-      data-cable-chip="true"
-    >
-      <span className="text-text-secondary">
-        From <strong className="text-text">{info.from}</strong>
-        {info.fromFloor ? ` (${info.fromFloor})` : ""}
-      </span>
-      {info.target && (
-        <span className={info.target.ok ? "font-semibold text-success" : "text-error-strong"}>
-          {info.target.ok ? `→ ${info.target.name}: click to connect` : `${info.target.name}: ${info.target.reason}`}
-        </span>
-      )}
-      <span>
-        {Number.isFinite(info.lengthM) ? `≈ ${formatLength(info.lengthM, unit)}` : "Length unknown"} · {info.cable} · {MODE_NAMES[info.mode] || info.mode}
-        {info.bends ? ` · ${info.bends} bend${info.bends === 1 ? "" : "s"}` : ""}
-      </span>
-      {info.flags.slice(0, 2).map((f) => (
-        <span key={f.text} className={f.level === "warning" ? "text-warning-strong" : "text-muted"}>
-          {f.level === "warning" ? "⚠ " : ""}
-          {f.text}
-        </span>
-      ))}
-    </div>
-  );
+  const error = info.flags?.find((f) => f.level === "error");
+  const warning = info.flags?.find((f) => f.level === "warning");
+  const message = info.target && !info.target.ok ? `${info.target.name}: ${info.target.reason}` : info.target?.ok ? `Connect to ${info.target.name}` : "Select destination port";
+  const text = info.target && !info.target.ok ? message : error?.text || warning?.text || message;
+  return <div className="cable-draft-status" style={{ left: at.left + 14, top: at.top + 12 }} role="status" aria-live="polite">{text}</div>;
 }

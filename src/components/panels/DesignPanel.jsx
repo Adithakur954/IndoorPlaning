@@ -41,6 +41,7 @@ import { applyGeometryFixes } from "../../utils/buildingValidation.js";
 import { wifiRiserCableCount, wifiRiserServedFloors } from "../../infra/wifi/floorPlanOverlay.js";
 
 export default function DesignPanel({
+  active = true,
   wifiBand,
   zoom,
   setZoom,
@@ -164,6 +165,8 @@ export default function DesignPanel({
   startCableAt,
   locateEquipment,
   onCatalogueDialogChange,
+  cableCatalogueOpen = false,
+  setCableCatalogueOpen,
   labelMode,
   setLabelMode,
   labelScale,
@@ -175,12 +178,13 @@ export default function DesignPanel({
   const wifiHoverMetric = workspace === "wifi" && ["rssi", "snr"].includes(metric)
     ? mapMode === "optimise" && optimization?.view === "coverage" && optimization?.show !== "off" ? "rssi" : metric
     : null;
-  // the Splitter, Coupler, Combiner and Riser tools open the "Select part" window;
-  // the Cable tool starts drawing at once (its cable type is in the tool bar: Change…)
+  // Placement tools open the part picker. Cable routing shortcuts start drawing directly.
   const [partDialog, setPartDialog] = useState(false);
   useEffect(() => {
     setPartDialog(Boolean(PART_TYPES[tool]) && tool !== "dascable");
   }, [tool]);
+  const pickerTool = cableCatalogueOpen ? "dascable" : tool;
+  const pickerType = active && (partDialog || cableCatalogueOpen) ? PART_TYPES[pickerTool] : null;
   // the Place antenna tool opens the "Select antenna" window the same way
   // (model, datasheet and pattern: upload .msi / .zip, uploaded or default)
   const [antennaDialog, setAntennaDialog] = useState(false);
@@ -188,9 +192,9 @@ export default function DesignPanel({
     setAntennaDialog(tool === "cellular" && workspace === "cellular");
   }, [tool, workspace]);
   useEffect(() => {
-    onCatalogueDialogChange?.(partDialog || antennaDialog);
+    onCatalogueDialogChange?.(Boolean(pickerType) || antennaDialog);
     return () => onCatalogueDialogChange?.(false);
-  }, [partDialog, antennaDialog, onCatalogueDialogChange]);
+  }, [pickerType, antennaDialog, onCatalogueDialogChange]);
   // the wall waiting for a click on the 2D plan that says where to split it
   const [splitPick, setSplitPick] = useState(null);
   // walls lit on the plan while the pointer is on a button that uses them
@@ -340,15 +344,15 @@ export default function DesignPanel({
               view={view}
               cableSuggestion={cableSuggestion}
               startCableAt={startCableAt}
-              onCableSettings={() => setPartDialog(true)}
+              onCableSettings={() => setCableCatalogueOpen(true)}
               onPartSettings={() => setPartDialog(true)}
             />
           )}
-          {partDialog && PART_TYPES[tool] && dasOptions && (
+          {pickerType && dasOptions && (
             <PartPickerDialog
-              key={tool}
-              tool={tool}
-              value={dasOptions[PART_TYPES[tool].option]}
+              key={pickerTool}
+              tool={pickerTool}
+              value={dasOptions[pickerType.option]}
               extras={{ connectors: dasOptions.cableConnectors, extraM: dasOptions.cableExtraM }}
               plan={plan}
               mutate={mutate}
@@ -356,14 +360,23 @@ export default function DesignPanel({
               onPick={(id, extras) => {
                 setDasOptions((o) => ({
                   ...o,
-                  [PART_TYPES[tool].option]: id,
+                  [pickerType.option]: id,
                   ...(extras ? { cableConnectors: extras.connectors, cableExtraM: extras.extraM } : {}),
                 }));
-                setPartDialog(false);
+                if (cableCatalogueOpen) {
+                  setCableCatalogueOpen(false);
+                  if (tool !== "dascable") setTool("dascable");
+                } else {
+                  setPartDialog(false);
+                }
               }}
               onCancel={() => {
-                setPartDialog(false);
-                setTool("select");
+                if (cableCatalogueOpen) {
+                  setCableCatalogueOpen(false);
+                } else {
+                  setPartDialog(false);
+                  setTool("select");
+                }
               }}
             />
           )}
@@ -1081,7 +1094,7 @@ export default function DesignPanel({
                 {selected.type === "source" && obj.kind === "das" && (
                   <>
                     {plan.equipmentNaming === BUILDING_EQUIPMENT_NAMES && <p className="hint"><strong>{obj.name}</strong></p>}
-                    <DasPartInspector plan={plan} part={obj} mutate={mutate} cellular={cellular} onConnectPort={startCableAt} onLocate={locateEquipment} />
+                    <DasPartInspector plan={plan} part={obj} mutate={mutate} cellular={cellular} onConnectPort={startCableAt} onLocate={locateEquipment} settingsActive={active} />
                     <button type="button" className="danger-text" onClick={deleteObj}>
                       Delete {obj.name} and its cables (Delete key)
                     </button>

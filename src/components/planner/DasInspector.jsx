@@ -87,7 +87,7 @@ export function InstallationFloorField({ plan, item, mutate, label = "Installati
 
 const activeCarrier = (plan, cellular) => cellularOf(plan).carriers.find((x) => x.id === cellular?.carrierId) || null;
 
-export function DasPartInspector({ plan, part, mutate, cellular, onConnectPort, onLocate }) {
+export function DasPartInspector({ plan, part, mutate, cellular, onConnectPort, onLocate, settingsActive = true }) {
   const c = cellularOf(plan);
   const carrier = activeCarrier(plan, cellular);
   const [modelProblem, setModelProblem] = React.useState("");
@@ -118,6 +118,8 @@ export function DasPartInspector({ plan, part, mutate, cellular, onConnectPort, 
       </p>
       {part.dasType === "source" && (
         <BtsConfigPanel
+          key={part.id}
+          active={settingsActive}
           plan={plan}
           part={part}
           mutate={mutate}
@@ -423,6 +425,8 @@ export function DasToolBar({
         </button>
       </div>
     );
+  // Cable drawing controls live in the 2D canvas contextual toolbar.
+  if (tool === "dascable" && view === "2d") return null;
   const set = (key, value) => setDasOptions((o) => ({ ...o, [key]: value }));
   const choice = (key, items) => (
     <div className="segmented" role="group">

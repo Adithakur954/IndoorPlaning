@@ -146,7 +146,7 @@ export default function OptionPicker({
 
   return (
     <div
-      className="relative grid gap-1 text-ui-sm text-text-secondary"
+      className="relative grid w-full min-w-0 gap-1 text-ui-sm text-text-secondary"
       ref={box}
     >
       <span className="font-semibold">{label}</span>
@@ -159,13 +159,13 @@ export default function OptionPicker({
         aria-controls={menuId}
         aria-expanded={open}
         aria-invalid={invalid || undefined}
-        className={`h-[30px] w-full justify-between px-2 text-left font-normal text-text ${invalid ? "border-error" : ""}`}
+        className={`h-auto min-h-9 w-full min-w-0 justify-between gap-2 px-2 py-1.5 text-left font-normal leading-tight text-text ${invalid ? "border-error" : ""}`}
         onClick={() => setOpen((current) => !current)}
       >
-        <span className={shown ? "truncate" : "truncate text-muted"}>
+        <span className={`min-w-0 whitespace-normal break-words text-left ${shown ? "" : "text-muted"}`}>
           {shown ? labelOf(shown) : "Choose…"}
         </span>
-        <span aria-hidden="true">▾</span>
+        <span className="shrink-0" aria-hidden="true">▾</span>
       </Button>
       {open &&
         createPortal(

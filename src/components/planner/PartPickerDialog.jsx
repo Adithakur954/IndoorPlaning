@@ -467,7 +467,7 @@ export default function PartPickerDialog({ tool, value, extras, plan, mutate, ca
             </label>
             <label className="pp-field">
               <span>Search</span>
-              <input type="search" placeholder="Model or name" value={query} onChange={(e) => setQuery(e.target.value)} />
+              <input type="search" placeholder="Model or name" autoFocus={type === "cable"} value={query} onChange={(e) => setQuery(e.target.value)} />
             </label>
             <div className="pp-field">
               <span id="pp-models">Model ({shown.length})</span>

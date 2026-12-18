@@ -3,6 +3,10 @@ import { createPortal } from "react-dom";
 
 let closeActivePopover = null;
 
+export function closeInfoPopover() {
+  closeActivePopover?.();
+}
+
 /** Compact, viewport-positioned context for supplementary interface guidance. */
 export default function InfoPopover({
   title,
@@ -15,6 +19,7 @@ export default function InfoPopover({
 }) {
   const [open, setOpen] = useState(false);
   const [position, setPosition] = useState({ top: -1000, left: -1000 });
+  const [portalTarget, setPortalTarget] = useState(null);
   const triggerRef = useRef(null);
   const panelRef = useRef(null);
   const panelId = useId();
@@ -22,7 +27,7 @@ export default function InfoPopover({
   const dismiss = useCallback((restoreFocus = false) => {
     setOpen(false);
     if (closeActivePopover === dismiss) closeActivePopover = null;
-    if (restoreFocus) requestAnimationFrame(() => triggerRef.current?.focus());
+    if (restoreFocus) requestAnimationFrame(() => triggerRef.current?.focus({ preventScroll: true }));
   }, []);
 
   const reposition = useCallback(() => {
@@ -31,19 +36,36 @@ export default function InfoPopover({
     if (!trigger || !panel) return;
     const anchor = trigger.getBoundingClientRect();
     const bounds = panel.getBoundingClientRect();
+    const dialog = trigger.closest("dialog[open]");
+    const overlay = dialog?.querySelector("[data-dialog-overlay-root]");
+    const target = overlay || dialog || document.body;
+    const targetRect = target === document.body
+      ? { left: 0, top: 0, right: window.innerWidth, bottom: window.innerHeight, width: window.innerWidth, height: window.innerHeight }
+      : target.getBoundingClientRect();
     const margin = 8;
     const gap = 8;
+    const minX = targetRect.left + margin;
+    const maxX = targetRect.right - margin;
+    const minY = targetRect.top + margin;
+    const maxY = targetRect.bottom - margin;
     let left = placement === "left" ? anchor.left - bounds.width - gap : placement === "right" ? anchor.right + gap : anchor.left + (anchor.width - bounds.width) / 2;
     let top = placement === "top" ? anchor.top - bounds.height - gap : anchor.bottom + gap;
-    if (placement !== "top" && placement !== "bottom" && (left + bounds.width > window.innerWidth - margin || left < margin)) {
+    if (placement !== "top" && placement !== "bottom" && (left + bounds.width > maxX || left < minX)) {
       top = anchor.bottom + gap;
       left = anchor.left + (anchor.width - bounds.width) / 2;
     }
-    if (top + bounds.height > window.innerHeight - margin && anchor.top - bounds.height - gap >= margin) top = anchor.top - bounds.height - gap;
-    if (top < margin) top = Math.min(window.innerHeight - bounds.height - margin, anchor.bottom + gap);
-    left = Math.max(margin, Math.min(left, window.innerWidth - bounds.width - margin));
-    top = Math.max(margin, Math.min(top, window.innerHeight - bounds.height - margin));
-    setPosition({ top, left });
+    if (top + bounds.height > maxY && anchor.top - bounds.height - gap >= minY) top = anchor.top - bounds.height - gap;
+    if (top < minY) top = Math.min(maxY - bounds.height, anchor.bottom + gap);
+    left = Math.max(minX, Math.min(left, maxX - bounds.width));
+    top = Math.max(minY, Math.min(top, maxY - bounds.height));
+    if (target === document.body) setPosition({ top, left, dialog: false, width: null });
+    else {
+      // getBoundingClientRect includes ancestor scrolling and transforms. Convert
+      // the resulting viewport point back into the overlay's local CSS pixels.
+      const scaleX = targetRect.width ? target.offsetWidth / targetRect.width : 1;
+      const scaleY = targetRect.height ? target.offsetHeight / targetRect.height : 1;
+      setPosition({ top: (top - targetRect.top) * scaleY, left: (left - targetRect.left) * scaleX, dialog: true, width: Math.max(120, Math.min(maxWidth, targetRect.width - margin * 2)) });
+    }
   }, [placement]);
 
   useEffect(() => {
@@ -51,6 +73,9 @@ export default function InfoPopover({
     closeActivePopover?.();
     closeActivePopover = dismiss;
     reposition();
+    const dialog = triggerRef.current?.closest("dialog[open]");
+    const onDialogClose = () => dismiss(false);
+    dialog?.addEventListener("close", onDialogClose);
     const onPointerDown = (event) => {
       if (!triggerRef.current?.contains(event.target) && !panelRef.current?.contains(event.target)) dismiss(false);
     };
@@ -73,6 +98,7 @@ export default function InfoPopover({
       window.removeEventListener("resize", reposition);
       window.removeEventListener("scroll", reposition, true);
       observer?.disconnect();
+      dialog?.removeEventListener("close", onDialogClose);
       if (closeActivePopover === dismiss) closeActivePopover = null;
     };
   }, [open, dismiss, reposition]);
@@ -89,25 +115,34 @@ export default function InfoPopover({
         aria-expanded={open}
         aria-controls={panelId}
         onPointerDown={(event) => event.stopPropagation()}
+        onKeyDown={(event) => {
+          if (event.key === "Escape" && open) {
+            event.preventDefault();
+            event.stopPropagation();
+            dismiss(true);
+          }
+        }}
         onClick={(event) => {
           event.stopPropagation();
           if (open) dismiss(false);
           else {
             closeActivePopover?.();
+            const dialog = triggerRef.current?.closest("dialog[open]");
+            setPortalTarget(dialog?.querySelector("[data-dialog-overlay-root]") || dialog || document.body);
             setOpen(true);
           }
         }}
       >
         <span aria-hidden="true" className="inline-flex size-4 items-center justify-center rounded-full border border-current text-[11px] font-bold leading-none">i</span>
       </button>
-      {open && createPortal(
+      {open && portalTarget && createPortal(
         <div
           ref={panelRef}
           id={panelId}
           role="dialog"
           aria-label={title || ariaLabel || "Additional information"}
-          className="fixed z-[10000] max-h-[min(70vh,32rem)] overflow-y-auto rounded-card border border-border-soft bg-panel p-3 text-ui-sm text-text shadow-dialog"
-          style={{ top: position.top, left: position.left, width: `min(${typeof maxWidth === "number" ? `${maxWidth}px` : maxWidth}, calc(100vw - 16px))` }}
+          className={`${position.dialog ? "absolute pointer-events-auto" : "fixed"} z-[10000] max-h-[min(70vh,32rem)] overflow-y-auto rounded-card border border-border-soft bg-panel p-3 text-ui-sm text-text shadow-dialog`}
+          style={{ top: position.top, left: position.left, width: position.dialog ? `${position.width}px` : `min(${typeof maxWidth === "number" ? `${maxWidth}px` : maxWidth}, calc(100vw - 16px))`, maxHeight: position.dialog ? "min(70vh,32rem,calc(100% - 16px))" : undefined }}
           onPointerDown={(event) => event.stopPropagation()}
           onClick={(event) => event.stopPropagation()}
         >
@@ -115,7 +150,7 @@ export default function InfoPopover({
           {description && <div className="whitespace-normal break-words text-ui-xs font-normal leading-snug text-text-secondary">{description}</div>}
           {children}
         </div>,
-        document.body,
+        portalTarget,
       )}
     </>
   );

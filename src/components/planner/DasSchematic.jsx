@@ -362,7 +362,7 @@ function DesignInspectorDivider({ setWidth }) {
   );
 }
 
-export default function DasSchematic({ plan, mutate, uid, carrier, budget, onOpenFloor, setMessage, onExportReports, projectName = "Indoor Planner" }) {
+export default function DasSchematic({ plan, mutate, uid, carrier, budget, onOpenFloor, setMessage, onExportReports, projectName = "Indoor Planner", active = true }) {
   const [inspectorWidth, setInspectorWidth] = useState(() => {
     try {
       const saved = Number(localStorage.getItem(INSPECTOR_WIDTH_KEY));
@@ -1173,6 +1173,8 @@ export default function DasSchematic({ plan, mutate, uid, carrier, budget, onOpe
                 )}
                 {part.dasType === "source" && (
                   <BtsConfigPanel
+                    key={part.id}
+                    active={active}
                     plan={plan}
                     part={part}
                     mutate={mutate}

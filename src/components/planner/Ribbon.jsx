@@ -3,13 +3,14 @@
 // to its tab row to give the plan more room (the ^ button, or double-click a
 // tab); the choice is remembered.
 import React, { useEffect, useRef, useState } from "react";
-import { Box, ChevronDown, Settings2, Cable, Route, CornerDownRight, Minus } from "lucide-react";
+import { Box, Settings2 } from "lucide-react";
 import { LAYERS } from "../../config/layers.js";
 import { LegendMenu } from "./EditorMenu.jsx";
 import ApProfileEditor from "./ApProfileEditor.jsx";
 import { Dialog, Button } from "../ui/Controls.jsx";
 import { buildSceneGlb, buildSceneZip, downloadBlob } from "../../utils/sceneExport.js";
 import { ZOOM_PREVIEW_EVENT } from "./viewport/viewportConstants.js";
+import { CableRibbonControls } from "./CableDrawingControls.jsx";
 
 const ICON_PATHS = {
   undo: "M9 14 4 9l5-5M4 9h10a6 6 0 0 1 0 12h-3",
@@ -235,6 +236,7 @@ export default function Ribbon(props) {
     setStackMode,
     dasOptions = {},
     setDasOptions,
+    onOpenCableCatalogue,
   } = props;
   const [ribbonZoom, setRibbonZoom] = useState(zoom);
   useEffect(() => setRibbonZoom(zoom), [zoom]);
@@ -519,18 +521,20 @@ export default function Ribbon(props) {
                     {toolBtn("riser", "riser", "Shaft", "Shaft (riser): takes the feeder from the BTS or a part and carries it to another floor")}
                   </Group>
                   <Group label="Cables">
-                    <div className="relative flex h-full items-stretch">
-                      <button type="button" className={`ribbon-small${tool === "dascable" ? " active" : ""}`} aria-pressed={tool === "dascable"} title="Draw a cable (C)" onClick={() => { setTool("dascable"); setPeek(false); }}>
-                        <Cable size={16} aria-hidden="true" /><span>Cable</span>
-                        <span className="ml-1 border-l border-border pl-1 text-[10px] uppercase text-muted">{dasOptions.routeMode || "orthogonal"}</span>
-                      </button>
-                      <details className="group relative">
-                        <summary className="ribbon-small list-none px-2" aria-label="Choose cable routing mode" title="Cable routing mode"><ChevronDown size={14} /></summary>
-                        <div className="absolute left-0 top-full z-50 mt-1 grid min-w-36 rounded-card border border-border bg-panel p-1 shadow-popover">
-                          {[["direct", "Direct", Minus], ["manual", "Manual", Route], ["orthogonal", "Orthogonal", CornerDownRight]].map(([mode, label, ModeIcon]) => <button key={mode} type="button" className="flex items-center gap-2 rounded-control px-2 py-1.5 text-left text-ui-sm hover:bg-app" aria-pressed={dasOptions.routeMode === mode} onClick={() => { setDasOptions((o) => ({ ...o, routeMode: mode })); setTool("dascable"); setPeek(false); }}><ModeIcon size={14} />{label}</button>)}
-                        </div>
-                      </details>
-                    </div>
+                    <CableRibbonControls
+                      plan={plan}
+                      active={tool === "dascable"}
+                      options={dasOptions}
+                      onOpenCatalogue={() => {
+                        setPeek(false);
+                        onOpenCableCatalogue();
+                      }}
+                      onActivate={() => {
+                        if (tool !== "dascable") setTool("dascable");
+                        setPeek(false);
+                      }}
+                      onChange={(fields) => setDasOptions((options) => ({ ...options, ...fields }))}
+                    />
                   </Group>
                 </>
               ) : (

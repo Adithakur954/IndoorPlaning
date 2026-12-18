@@ -164,35 +164,69 @@ export function Dialog({
   className,
   labelledBy,
   onRequestClose,
+  stableLayout = false,
 }) {
   const ref = useRef(null);
+  const openRef = useRef(open);
+  const closeRequestRef = useRef(onRequestClose || onClose);
+  const closingFromState = useRef(false);
+  const returnFocus = useRef(null);
   const generatedId = useId();
   const titleId = labelledBy || `${generatedId}-title`;
+  openRef.current = open;
+  closeRequestRef.current = onRequestClose || onClose;
+
+  const requestClose = () => closeRequestRef.current?.();
+  const restoreFocus = () => {
+    const target = returnFocus.current;
+    returnFocus.current = null;
+    if (target?.isConnected) requestAnimationFrame(() => target.focus?.({ preventScroll: true }));
+  };
 
   useEffect(() => {
     const element = ref.current;
     if (!element) return;
-    if (open && !element.open) element.showModal();
-    else if (!open && element.open) element.close();
+    if (open && !element.open) {
+      returnFocus.current = document.activeElement;
+      element.showModal();
+    } else if (!open && element.open) {
+      closingFromState.current = true;
+      element.close();
+    }
   }, [open]);
+
+  useEffect(() => () => {
+    const element = ref.current;
+    if (element?.open) {
+      closingFromState.current = true;
+      element.close();
+    }
+    restoreFocus();
+  }, []);
 
   return (
     <dialog
       ref={ref}
       aria-labelledby={titleId}
-      onClose={onClose}
+      onClick={(event) => {
+        if (event.target === event.currentTarget) requestClose();
+      }}
+      onClose={() => {
+        if (closingFromState.current) closingFromState.current = false;
+        else if (openRef.current) requestClose();
+        restoreFocus();
+      }}
       onCancel={(event) => {
-        if (onRequestClose) {
-          event.preventDefault();
-          onRequestClose();
-        } else onClose?.();
+        event.preventDefault();
+        requestClose();
       }}
       className={cx(
-        "w-[min(720px,calc(100vw-2rem))] max-w-none max-h-[88vh] overflow-hidden rounded-dialog border border-border-soft bg-panel p-0 text-text shadow-dialog backdrop:bg-overlay",
+        "fixed left-1/2 top-1/2 m-0 w-[min(720px,calc(100vw-2rem))] max-w-none max-h-[calc(100dvh-2rem)] -translate-x-1/2 -translate-y-1/2 overflow-hidden rounded-dialog border border-border-soft bg-panel p-0 text-text shadow-dialog backdrop:bg-overlay",
+        stableLayout && "h-[min(760px,calc(100dvh-2rem))] flex-col open:flex",
         className,
       )}
     >
-      <header className="flex items-center justify-between gap-3 border-b border-border-soft bg-app px-4 py-3">
+      <header className="flex shrink-0 items-center justify-between gap-3 border-b border-border-soft bg-app px-4 py-3">
         <div className="min-w-0">
           <h2 id={titleId} className="text-ui-lg font-bold text-text">
             {title}
@@ -203,23 +237,19 @@ export function Dialog({
             </p>
           )}
         </div>
-        <IconButton
-          label="Close dialog"
-          onClick={() =>
-            onRequestClose ? onRequestClose() : ref.current?.close()
-          }
-        >
+        <IconButton label="Close dialog" onClick={requestClose}>
           <AppIcon name="close" size={16} />
         </IconButton>
       </header>
-        <div className="max-h-[calc(88vh-7rem)] overflow-auto p-4" data-dialog-content>
+        <div className={cx(stableLayout ? "min-h-0 flex-1 overflow-hidden p-4" : "max-h-[calc(88vh-7rem)] overflow-auto p-4")} data-dialog-content>
         {children}
       </div>
       {footer && (
-        <footer className="flex items-center justify-end gap-2 border-t border-border-soft bg-app px-4 py-3">
+        <footer className="flex shrink-0 items-center justify-end gap-2 border-t border-border-soft bg-app px-4 py-3">
           {footer}
         </footer>
       )}
+      <div data-dialog-overlay-root className="pointer-events-none absolute inset-0 z-[100] overflow-visible" aria-live="off" />
     </dialog>
   );
 }
