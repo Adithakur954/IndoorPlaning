@@ -10,6 +10,7 @@ import { floorWallSolids } from "./wallSolids.js";
 import { heatmapCanvas } from "./heatmapImage.js";
 import { materialColors, materialLabels } from "../config/materialColors.js";
 import { cableRoute3D } from "../infra/cellular/das.js";
+import { openEndedBands } from "./logOverlay.js";
 
 // legend text of one colour band (the same wording as the 2D report maps)
 const fmt = (v) => (Number.isFinite(v) ? String(Math.round(v)) : "");
@@ -263,7 +264,27 @@ async function draw3d({ plan, floorId, cells = [], ranges = [], aps = [], rfLege
   renderer.render(scene, camera);
 
   // the page image: title, the 3D view, the legend
-  const legendItems = ranges.length && heat ? ranges.map((r) => ({ color: r.color, label: bandLabel(r) })) : [];
+  const bandPercentages = [];
+  if (cells.length && ranges.length) {
+    const bands = openEndedBands(ranges);
+    const totalArea = cells.reduce((sum, cell) => sum + (Number(cell.step) > 0 ? Number(cell.step) ** 2 : 1), 0);
+    for (const range of bands) {
+      const area = cells.reduce((sum, cell) => {
+        if (!Number.isFinite(cell.dbm)) return sum;
+        const min = Number(range.min ?? -Infinity), max = Number(range.max ?? Infinity);
+        return cell.dbm >= min && cell.dbm < max
+          ? sum + (Number(cell.step) > 0 ? Number(cell.step) ** 2 : 1)
+          : sum;
+      }, 0);
+      bandPercentages.push(totalArea ? (area / totalArea) * 100 : NaN);
+    }
+  }
+  const legendItems = ranges.length && heat
+    ? ranges.map((r, i) => {
+        const pct = bandPercentages[i];
+        return { color: r.color, label: `${bandLabel(r)}${Number.isFinite(pct) ? ` (${pct.toFixed(1)}%)` : ""}` };
+      })
+    : [];
   const height = TITLE_H + VIEW_H + LEGEND_H + (rfLegend.length ? 28 + Math.ceil((rfLegend.length + 1) / 5) * 26 : 0);
   const out = document.createElement("canvas");
   out.width = W;
