@@ -321,6 +321,7 @@ export default function Plan2D({
   onCableUnpick,
   // the whole route of a drawn cable replaced (an orthogonal segment moved)
   onCableRoute,
+  onCableDelete,
   // bumped by the shared tool switch (Cursor, V): unfinished drawing is dropped
   drawingReset = 0,
   // reshape a drawn cable: (cableId, "insert" | "move" | "remove", index in its bends, point)
@@ -1482,7 +1483,9 @@ export default function Plan2D({
         {tidyPreview?.id === selected.id ? <><span className="px-2 text-ui-xs text-text-secondary">Tidy route preview</span><button type="button" className="rounded-control px-2 py-1 text-ui-xs hover:bg-app" onClick={() => { onCableRoute?.(tidyPreview.id, tidyPreview.points); setTidyPreview(null); }}>Apply</button><button type="button" className="rounded-control px-2 py-1 text-ui-xs hover:bg-app" onClick={() => setTidyPreview(null)}>Cancel</button></> : <>
           <button type="button" title="Preview the supported corridor and door route" className="rounded-control px-2 py-1 text-ui-xs hover:bg-app" onClick={() => { const points = tidyCablePoints(plan, selected.id); if (points) setTidyPreview({ id: selected.id, points }); }}>Auto tidy</button>
           <button type="button" title="Convert this cable geometry to horizontal and vertical runs" className="rounded-control px-2 py-1 text-ui-xs hover:bg-app" onClick={() => { const c = plan.cellular?.cables?.find((item) => item.id === selected.id); const a = plan.sources.find((item) => item.id === c?.from), b = plan.sources.find((item) => item.id === c?.to); if (c && a && b) onCableRoute?.(c.id, routeBends("orthogonal", { floorId: a.floorId, x: +a.x, z: +a.z }, c.points || [], { floorId: b.floorId, x: +b.x, z: +b.z }, { first: cableOptions?.routeFirst })); }}>Orthogonal</button>
+          <button type="button" title="Flip horizontal-first and vertical-first bends" className="rounded-control px-2 py-1 text-ui-xs hover:bg-app" onClick={() => { const c = plan.cellular?.cables?.find((item) => item.id === selected.id); const a = plan.sources.find((item) => item.id === c?.from), b = plan.sources.find((item) => item.id === c?.to); if (c && a && b) onCableRoute?.(c.id, routeBends("orthogonal", { floorId: a.floorId, x: +a.x, z: +a.z }, c.points || [], { floorId: b.floorId, x: +b.x, z: +b.z }, { first: cableOptions?.routeFirst === "vertical" ? "horizontal" : "vertical" })); }}>Flip</button>
           <button type="button" title="Remove same-floor bends" className="rounded-control px-2 py-1 text-ui-xs hover:bg-app" onClick={() => { const c = plan.cellular?.cables?.find((item) => item.id === selected.id); const a = plan.sources.find((item) => item.id === c?.from), b = plan.sources.find((item) => item.id === c?.to); if (c && a && b) onCableRoute?.(c.id, routeBends("direct", { floorId: a.floorId, x: +a.x, z: +a.z }, c.points || [], { floorId: b.floorId, x: +b.x, z: +b.z })); }}>Straighten</button>
+          <button type="button" title="Delete selected cable" className="rounded-control px-2 py-1 text-ui-xs text-error-strong hover:bg-app" onClick={() => onCableDelete?.()}>Delete</button>
         </>}
       </div>}
       {wifiCablingMessage && <div className={`map-status${plan.cabling?.racks?.length ? " error" : ""}`} role="status">{wifiCablingMessage}</div>}

@@ -509,6 +509,7 @@ export default function DesignPanel({
                 onCableCancel: cancelCable,
                 onCableUnpick: unpickCable,
                 onCableRoute: routeCable,
+                onCableDelete: deleteObj,
                 drawingReset,
                 splitWallId: splitPick,
                 onCableBend: bendCable,
