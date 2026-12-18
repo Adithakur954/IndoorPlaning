@@ -280,9 +280,17 @@ export default function PlannerPage() {
   const cablePick = cableDraftState.pick;
   // types chosen in the DAS tool bar for the next part or cable placed; the
   // routing mode stays for the next cables until it is changed
-  const [chosenDasOptions, setDasOptions] = useState({
-    cable: "auto", cableConnectors: 2, cableExtraM: 0, routeMode: "manual", routeFirst: "horizontal", autoAdvance: true,
+  const [chosenDasOptions, setDasOptions] = useState(() => {
+    let routeMode = "orthogonal";
+    try {
+      const saved = localStorage.getItem("cellular.cableRouteMode");
+      if (["direct", "manual", "orthogonal"].includes(saved)) routeMode = saved;
+    } catch { /* browser storage can be disabled */ }
+    return { cable: "auto", cableConnectors: 2, cableExtraM: 0, routeMode, routeFirst: "horizontal", autoAdvance: true };
   });
+  useEffect(() => {
+    try { localStorage.setItem("cellular.cableRouteMode", chosenDasOptions.routeMode); } catch { /* optional preference */ }
+  }, [chosenDasOptions.routeMode]);
   const dasOptions = useMemo(() => ({
     ...chosenDasOptions,
     ...Object.fromEntries(["splitter", "coupler", "combiner", "riser"].map((type) =>
@@ -3484,6 +3492,8 @@ export default function PlannerPage() {
               setStackMode={setStackMode}
               showTools={tab === "design" && !showPlan}
               workspace={workspace}
+              dasOptions={dasOptions}
+              setDasOptions={setDasOptions}
               tool={tool}
               setTool={switchTool}
               snap={snap}

@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { floorCorridors, tidyFloorCables } from "../src/infra/cellular/cableTidy.js";
+import { floorCorridors, tidyCablePoints, tidyFloorCables } from "../src/infra/cellular/cableTidy.js";
 
 const rect = (id, name, x, z, width, depth) => ({ id, name, floorId: "f", shape: "rectangle", x, z, width, depth, height: 3 });
 const plan = () => ({
@@ -43,4 +43,11 @@ test("cables run along the corridor and turn once at 90° into the room; equipme
     const chain = [s.find((x) => x.id === c.from), ...c.points, s.find((x) => x.id === c.to)];
     for (let i = 1; i < chain.length; i++) assert.ok(chain[i].x === chain[i - 1].x || chain[i].z === chain[i - 1].z, id);
   }
+});
+
+test("selected-cable tidy proposes the shared route without changing the plan; inter-floor cable is skipped", () => {
+  const p = plan();
+  assert.deepEqual(tidyCablePoints(p, "k3"), [{ floorId: "f", x: 5, z: 12 }]);
+  assert.deepEqual(pts(p, "k3"), [[5, 10]]);
+  assert.equal(tidyCablePoints(p, "k4"), null);
 });

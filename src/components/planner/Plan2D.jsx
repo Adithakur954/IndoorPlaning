@@ -45,7 +45,8 @@ import {
   routingMode,
 } from "../../infra/cellular/cableDrawing.js";
 import { connectorLayout, nearestPort } from "./connectorLayout.js";
-import { CableDraftChip, CablePortPicker, cableTypeLabel } from "./CableDrawingControls.jsx";
+import { CableDraftChip, CableDrawingToolbar, CablePortPicker, cableTypeLabel } from "./CableDrawingControls.jsx";
+import { tidyCablePoints } from "../../infra/cellular/cableTidy.js";
 
 const AP_FONT = 0.4;
 
@@ -313,6 +314,9 @@ export default function Plan2D({
   // options (routing mode, cable type), and the ways out of a draft
   cablePoints = [],
   cableOptions = null,
+  onCableOptionsChange,
+  onCableUndoPoint,
+  onSnapChange,
   onCableCancel,
   onCableUnpick,
   // the whole route of a drawn cable replaced (an orthogonal segment moved)
@@ -364,8 +368,11 @@ export default function Plan2D({
     // where the wall being split would be cut, under the pointer
     [splitCursor, setSplitCursor] = useState(null),
     // Cable tool: the pointer (snapped) and the compatible port it is pulled onto
-    [cableCursor, setCableCursor] = useState(null);
+    [cableCursor, setCableCursor] = useState(null),
+    [routePreview, setRoutePreview] = useState(null),
+    [tidyPreview, setTidyPreview] = useState(null);
   const root = useRef(null);
+  const cableKeys = useRef(null);
   const cancelMarquee = () => {
     for (const gesture of [pendingRoom.current, rfBoxDraft.current]) {
       const target = gesture?.target || svg.current;
@@ -517,6 +524,23 @@ export default function Plan2D({
   const displayCables = useMemo(() => floorCableDisplay(dasCables, apStroke * 4), [dasCables, apStroke]);
   // ---- Cable tool: ports, their connectors and port snapping ------------------
   const drawingCable = tool === "dascable";
+  cableKeys.current = { cableOptions, cablePoints, cableCursor, onCableOptionsChange, onCableUndoPoint, onCableCancel, onPlace };
+  useEffect(() => {
+    if (!drawingCable) return undefined;
+    const onKey = (e) => {
+      const k = cableKeys.current || {};
+      const t = e.target;
+      if (t?.isContentEditable || ["INPUT", "TEXTAREA", "SELECT"].includes(t?.tagName) || e.ctrlKey || e.metaKey || e.altKey) return;
+      const key = e.key.toLowerCase();
+      if (["d", "m", "o"].includes(key)) { e.preventDefault(); k.onCableOptionsChange?.({ routeMode: ({ d: "direct", m: "manual", o: "orthogonal" })[key] }); }
+      else if (e.key === "Tab" && routingMode(k.cableOptions?.routeMode) === "orthogonal") { e.preventDefault(); k.onCableOptionsChange?.({ routeFirst: k.cableOptions?.routeFirst === "vertical" ? "horizontal" : "vertical" }); }
+      else if (e.key === "Backspace" && k.cablePoints?.length) { e.preventDefault(); k.onCableUndoPoint?.(); }
+      else if (e.key === "Escape") { e.preventDefault(); k.onCableCancel?.(); }
+      else if (e.key === "Enter" && k.cableCursor?.spot?.choice?.status === "compatible" && k.cableCursor?.spot?.componentId) { e.preventDefault(); k.onPlace?.("dascable", { id: k.cableCursor.spot.componentId }); }
+    };
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
+  }, [drawingCable]);
   // what a click on each port of each item on this floor would do (portChoices:
   // free / used / not for this cable), relative to the cable's start
   const cableChoices = useMemo(() => {
@@ -952,17 +976,18 @@ export default function Plan2D({
     }
     if (d.type === "cable-segment") {
       const at = equipmentPoint(point(e, false), e, true);
-      onCableRoute?.(d.cableId, moveRouteSegment(d.route, d.index, at));
+      d.previewPoints = moveRouteSegment(d.route, d.index, at);
+      setRoutePreview({ id: d.cableId, route: [d.route[0], ...d.previewPoints, d.route[d.route.length - 1]] });
       d.moved = true;
       return;
     }
     if (d.type === "cable-bend") {
       const at = equipmentPoint(point(e, false), e, true);
-      // a handle in the middle of a piece becomes a bend once it is pulled
-      if (d.insert) {
-        onCableBend?.(d.cableId, "insert", d.index, at);
-        d.insert = false;
-      } else onCableBend?.(d.cableId, "move", d.index, at);
+      const points = [...(d.route || []).slice(1, -1)];
+      if (d.insert) points.splice(d.index, 0, { floorId, x: at.x, z: at.z });
+      else if (points[d.index]) points[d.index] = { ...points[d.index], x: at.x, z: at.z };
+      d.previewPoints = points;
+      setRoutePreview({ id: d.cableId, route: [d.route[0], ...points, d.route[d.route.length - 1]] });
       return;
     }
     if (d.type === "curve-control") {
@@ -1017,6 +1042,11 @@ export default function Plan2D({
     }
     const ended = drag.current;
     drag.current = null;
+    if (ended?.previewPoints && e?.type !== "pointercancel") {
+      if (ended.type === "cable-segment") onCableRoute?.(ended.cableId, ended.previewPoints);
+      else onCableBend?.(ended.cableId, ended.insert ? "insert" : "move", ended.index, ended.previewPoints[ended.insert ? ended.index : ended.index]);
+    }
+    if (ended?.type === "cable-segment" || ended?.type === "cable-bend") setRoutePreview(null);
     if (ended?.preview) {
       onWifiDrag?.(false);
       ended.preview.removeAttribute("transform");
@@ -1447,6 +1477,14 @@ export default function Plan2D({
   };
   return (
     <div className="plan2d" ref={root}>
+      {drawingCable && <CableDrawingToolbar mode={routingMode(cableOptions?.routeMode)} first={cableOptions?.routeFirst || "horizontal"} onChange={onCableOptionsChange} snap={snap} onSnap={() => onSnapChange?.(!snap)} onUndo={onCableUndoPoint} onCancel={onCableCancel} length={draftInfo?.lengthM} />}
+      {selected?.type === "dascable" && tool === "select" && <div className="absolute bottom-3 left-3 z-30 flex flex-wrap items-center gap-1 rounded-card border border-border bg-panel/95 p-1.5 shadow-popover" role="toolbar" aria-label="Selected cable editing" onPointerDown={(e) => e.stopPropagation()}>
+        {tidyPreview?.id === selected.id ? <><span className="px-2 text-ui-xs text-text-secondary">Tidy route preview</span><button type="button" className="rounded-control px-2 py-1 text-ui-xs hover:bg-app" onClick={() => { onCableRoute?.(tidyPreview.id, tidyPreview.points); setTidyPreview(null); }}>Apply</button><button type="button" className="rounded-control px-2 py-1 text-ui-xs hover:bg-app" onClick={() => setTidyPreview(null)}>Cancel</button></> : <>
+          <button type="button" title="Preview the supported corridor and door route" className="rounded-control px-2 py-1 text-ui-xs hover:bg-app" onClick={() => { const points = tidyCablePoints(plan, selected.id); if (points) setTidyPreview({ id: selected.id, points }); }}>Auto tidy</button>
+          <button type="button" title="Convert this cable geometry to horizontal and vertical runs" className="rounded-control px-2 py-1 text-ui-xs hover:bg-app" onClick={() => { const c = plan.cellular?.cables?.find((item) => item.id === selected.id); const a = plan.sources.find((item) => item.id === c?.from), b = plan.sources.find((item) => item.id === c?.to); if (c && a && b) onCableRoute?.(c.id, routeBends("orthogonal", { floorId: a.floorId, x: +a.x, z: +a.z }, c.points || [], { floorId: b.floorId, x: +b.x, z: +b.z }, { first: cableOptions?.routeFirst })); }}>Orthogonal</button>
+          <button type="button" title="Remove same-floor bends" className="rounded-control px-2 py-1 text-ui-xs hover:bg-app" onClick={() => { const c = plan.cellular?.cables?.find((item) => item.id === selected.id); const a = plan.sources.find((item) => item.id === c?.from), b = plan.sources.find((item) => item.id === c?.to); if (c && a && b) onCableRoute?.(c.id, routeBends("direct", { floorId: a.floorId, x: +a.x, z: +a.z }, c.points || [], { floorId: b.floorId, x: +b.x, z: +b.z })); }}>Straighten</button>
+        </>}
+      </div>}
       {wifiCablingMessage && <div className={`map-status${plan.cabling?.racks?.length ? " error" : ""}`} role="status">{wifiCablingMessage}</div>}
       {shown("compass") && <PlanCompass alignment={plan.alignment} />}
       {(poly.length > 0 || wallStart || tool === "rectangle" || splitTarget) && (
@@ -2007,6 +2045,8 @@ export default function Plan2D({
                     />
                   </g>
                 ))}
+                {routePreview?.id === c.id && <polyline points={routePreview.route.filter((p) => p.floorId === floorId).map((p) => `${p.x},${p.z}`).join(" ")} fill="none" stroke="#e8790a" strokeWidth={apStroke * 2} strokeDasharray={`${apR * 0.35} ${apR * 0.25}`} strokeLinejoin="round" pointerEvents="none" />}
+                {tidyPreview?.id === c.id && c.route?.length > 1 && <polyline points={[c.route[0], ...tidyPreview.points, c.route[c.route.length - 1]].filter((p) => p.floorId === floorId).map((p) => `${p.x},${p.z}`).join(" ")} fill="none" stroke="#16a34a" strokeWidth={apStroke * 2} strokeDasharray={`${apR * 0.35} ${apR * 0.25}`} strokeLinejoin="round" pointerEvents="none" />}
                 {labelSpot && (
                   <text x={labelSpot.x} y={labelSpot.y} fontSize={apFont * 0.85} fontWeight={600}
                     fill={on ? "#9a3412" : c.otherFloor ? "#1d4ed8" : "#5b21b6"} textAnchor="middle" dominantBaseline="middle"
@@ -2052,7 +2092,7 @@ export default function Plan2D({
                       return (
                         <g key={`m${i}`} className="cable-mid" onPointerDown={(e) => {
                           e.stopPropagation();
-                          drag.current = { type: "cable-bend", cableId: c.id, index: i, insert: true, pointer: { x: e.clientX, y: e.clientY } };
+                          drag.current = { type: "cable-bend", cableId: c.id, index: i, insert: true, route: c.route, pointer: { x: e.clientX, y: e.clientY } };
                           svg.current.setPointerCapture(e.pointerId);
                         }}>
                           <title>Pull to bend the cable here</title>
@@ -2066,7 +2106,7 @@ export default function Plan2D({
                       p.floorId !== floorId ? null : (
                         <g key={`b${j}`} className="cable-bend" onPointerDown={(e) => {
                           e.stopPropagation();
-                          drag.current = { type: "cable-bend", cableId: c.id, index: j, insert: false, pointer: { x: e.clientX, y: e.clientY } };
+                          drag.current = { type: "cable-bend", cableId: c.id, index: j, insert: false, route: c.route, pointer: { x: e.clientX, y: e.clientY } };
                           svg.current.setPointerCapture(e.pointerId);
                         }} onDoubleClick={(e) => {
                           e.stopPropagation();

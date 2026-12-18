@@ -110,6 +110,18 @@ export function CablePortPicker({ item, choices, starting, at, onPick, onClose }
 
 const MODE_NAMES = Object.fromEntries(ROUTING_MODES.map(([id, label]) => [id, label]));
 
+/** Compact viewport controls for the active draft; placed outside the SVG so pan and zoom are unaffected. */
+export function CableDrawingToolbar({ mode, first, onChange, snap, onSnap, onUndo, onCancel, length }) {
+  return <div className="cable-drawing-toolbar absolute left-3 top-3 z-30 flex max-w-[calc(100%-1.5rem)] flex-wrap items-center gap-1 rounded-card border border-border bg-panel/95 p-1.5 shadow-popover" role="toolbar" aria-label="Cable drawing controls" onPointerDown={(e) => e.stopPropagation()}>
+    {ROUTING_MODES.map(([id, label]) => <button key={id} type="button" title={`${label} routing`} aria-pressed={mode === id} onClick={() => onChange({ routeMode: id })} className={`rounded-control px-2 py-1 text-ui-xs font-semibold ${mode === id ? "bg-primary text-white" : "text-text-secondary hover:bg-app"}`}>{label}</button>)}
+    {mode === "orthogonal" && <button type="button" title="Flip first bend orientation (Tab)" aria-label="Flip orthogonal bend orientation" onClick={() => onChange({ routeFirst: first === "vertical" ? "horizontal" : "vertical" })} className="rounded-control px-2 py-1 text-ui-xs hover:bg-app">↔</button>}
+    <button type="button" title="Toggle snapping" aria-pressed={snap} onClick={onSnap} className="rounded-control px-2 py-1 text-ui-xs hover:bg-app">Snap {snap ? "On" : "Off"}</button>
+    <button type="button" title="Remove last point (Backspace)" onClick={onUndo} className="rounded-control px-2 py-1 text-ui-xs hover:bg-app">Undo point</button>
+    <span className="px-1 text-ui-xs text-text-secondary" aria-live="polite">{Number.isFinite(length) ? formatLength(length) : "—"}</span>
+    <button type="button" title="Cancel cable (Esc)" onClick={onCancel} className="rounded-control px-2 py-1 text-ui-xs text-error-strong hover:bg-app">Cancel</button>
+  </div>;
+}
+
 /** Beside the pointer while drawing: start, target or why not, length, cable type, mode, checks. */
 export function CableDraftChip({ info, at, unit = "m" }) {
   if (!info || !at) return null;

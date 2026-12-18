@@ -202,3 +202,13 @@ export function tidyFloorCables(plan, floorId, { reachM = 6 } = {}) {
   });
   return { plan: { ...plan, cellular: { ...(plan.cellular || {}), cables } }, changed, skipped };
 }
+
+/** Proposed bends for one selected cable, using the same floor tidy engine. */
+export function tidyCablePoints(plan, cableId, options = {}) {
+  const cable = cellularOf(plan).cables.find((item) => item.id === cableId);
+  const from = plan.sources.find((item) => item.id === cable?.from);
+  const to = plan.sources.find((item) => item.id === cable?.to);
+  if (!cable || !from || !to || from.floorId !== to.floorId || (cable.points || []).some((p) => p.floorId && p.floorId !== from.floorId)) return null;
+  const result = tidyFloorCables(plan, from.floorId, options);
+  return result.plan.cellular.cables.find((item) => item.id === cableId)?.points || null;
+}

@@ -163,6 +163,7 @@ export function Dialog({
   footer,
   className,
   labelledBy,
+  onRequestClose,
 }) {
   const ref = useRef(null);
   const generatedId = useId();
@@ -180,7 +181,12 @@ export function Dialog({
       ref={ref}
       aria-labelledby={titleId}
       onClose={onClose}
-      onCancel={onClose}
+      onCancel={(event) => {
+        if (onRequestClose) {
+          event.preventDefault();
+          onRequestClose();
+        } else onClose?.();
+      }}
       className={cx(
         "w-[min(720px,calc(100vw-2rem))] max-w-none max-h-[88vh] overflow-hidden rounded-dialog border border-border-soft bg-panel p-0 text-text shadow-dialog backdrop:bg-overlay",
         className,
@@ -197,7 +203,12 @@ export function Dialog({
             </p>
           )}
         </div>
-        <IconButton label="Close dialog" onClick={() => ref.current?.close()}>
+        <IconButton
+          label="Close dialog"
+          onClick={() =>
+            onRequestClose ? onRequestClose() : ref.current?.close()
+          }
+        >
           <AppIcon name="close" size={16} />
         </IconButton>
       </header>
