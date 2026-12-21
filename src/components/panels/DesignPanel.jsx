@@ -228,7 +228,7 @@ export default function DesignPanel({
     ? plan.interiorWalls.filter((w) => w.floorId === obj.floorId)
     : [];
   const wallTolerance = Math.max(0.3, Number(plan.wallThickness) || 0.2);
-  const mergeCandidates = floorWalls.length ? mergeableWalls(floorWalls, obj.id, wallTolerance) : [];
+  const mergeCandidates = floorWalls.length && !obj.curve ? mergeableWalls(floorWalls.filter((wall) => !wall.curve), obj.id, wallTolerance) : [];
   const light = (ids) => ({
     onMouseEnter: () => setWallHighlight(ids),
     onMouseLeave: () => setWallHighlight([]),
@@ -427,7 +427,7 @@ export default function DesignPanel({
             />
           )}
           {autoNoMap ? null : workspace === "cellular" && cellular?.hasResult && cellular.show ? (
-            <CellularLegend cellular={cellular} floorId={floorId} />
+            <CellularLegend cellular={cellular} floorId={floorId} showingVolume={view !== "2d" && Boolean(cellular.volumeFor?.(floorId))} />
           ) : (
           <MapLegend
             workspace={workspace}
@@ -597,6 +597,12 @@ export default function DesignPanel({
                 overlay,
                 heatmap,
                 heatmapOpacity,
+                cellularVolume: workspace === "cellular" && cellular?.volumeFor ? {
+                  forFloor: cellular.volumeFor,
+                  metric: cellular.metric,
+                  rsrpView: cellular.rsrpView,
+                  ranges: cellular.ranges,
+                } : null,
                 logsVisible,
                 logGrid,
                 metric,
@@ -807,7 +813,9 @@ export default function DesignPanel({
                       : selected.type === "boundary"
                         ? ["name", "height", "material"]
                       : selected.type === "wall"
-                        ? ["name", "x1", "z1", "x2", "z2", "length", "angleDeg", ...(obj.curve ? ["radius"] : []), "height", "thickness", "material"]
+                        ? obj.curve
+                          ? ["name", "radius", "height", "thickness", "material"]
+                          : ["name", "x1", "z1", "x2", "z2", "length", "angleDeg", "height", "thickness", "material"]
                         : selected.type === "furniture"
                           ? ["name", "x", "z", "width", "depth", "height"]
                           : obj.wallId
@@ -1231,7 +1239,7 @@ export default function DesignPanel({
                         : "Merge into one wall"}
                     </button>
                   ))}
-                {selected.type === "wall" && (
+                {selected.type === "wall" && !obj.curve && (
                   <button
                     type="button"
                     className={`secondary-button${splitPick === obj.id ? " active" : ""}`}

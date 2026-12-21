@@ -69,6 +69,7 @@ class JobChecks(unittest.TestCase):
             (lambda j: j["carrier"].update(rsrpOffsetDb=20), "does not match"),
             (lambda j: j["patterns"]["omni"].update(h=[0] * 10), "needs 360"),
             (lambda j: j["settings"].update(ueBodyLossDb=-1), "ueBodyLossDb"),
+            (lambda j: j["settings"].update(volumeCoverage="true"), "volumeCoverage"),
             (lambda j: j.update(antennas=[]), "at least one antenna"),
             (lambda j: j.update(mode="optimize"), "not a cellular job"),
         ]:
@@ -171,6 +172,23 @@ class SionnaRun(unittest.TestCase):
         self.assertLess(abs(got - expected), 3.0, (got, expected))
         self.assertEqual(result["network"], "cellular")
         self.assertEqual(m["accessPoints"], [{"id": "s1", "name": "Sector 1"}])
+
+    def test_volume_keeps_the_standard_2d_map(self):
+        antennas = [antenna("a", (4, -4, 2.7))]
+        patterns = {"omni": parametric(5, 360, 70)}
+        _, flat = self.predict(antennas, patterns, samplesPerTx=40_000)
+        result, maps = self.predict(antennas, patterns, samplesPerTx=40_000, volumeCoverage=True)
+        self.assertTrue(result["volumeCoverage"])
+        m = maps["f1"]
+        for key in ("planeHeightM", "xCentersM", "zCentersM", "bestDbm", "bestSinrDb"):
+            self.assertEqual(m[key], flat["f1"][key])
+        volume = m["volume"]
+        self.assertEqual(volume["heightM"], 3)
+        self.assertEqual(len(volume["layers"]), 6)
+        bottom, top = volume["layers"][0], volume["layers"][-1]
+        self.assertNotEqual(bottom["sectorSumRsrpDbm"], top["sectorSumRsrpDbm"])
+        count = len(volume["xCentersM"]) * len(volume["zCentersM"])
+        self.assertTrue(all(len(grid) == count for layer in volume["layers"] for grid in layer.values()))
 
     def test_a_panel_is_stronger_in_front_than_behind(self):
         # panel at x = 10 facing +x (yaw 0) vs facing -x (yaw 180): the +x side gets more in the first case

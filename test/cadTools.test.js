@@ -2,7 +2,7 @@
 // walls, parallel / extension snapping. Every tool is one topology transaction.
 import assert from "node:assert/strict";
 import test from "node:test";
-import { addWalls } from "../src/utils/geometryTopology.js";
+import { addWalls, moveWalls } from "../src/utils/geometryTopology.js";
 import {
   addArcWall,
   alignWalls,
@@ -21,6 +21,9 @@ import {
 import { snapPoint, snapSettings, snapTargets } from "../src/utils/cadSnap.js";
 import { areaOf } from "../src/utils/geometry.js";
 import { createHistory, recordEdit, stepHistory } from "../src/utils/editHistory.js";
+import { rotateInteriorWall } from "../src/utils/rotate.js";
+import { curvedWallRuns } from "../src/utils/wallCurves.js";
+import { joinWallFragments } from "../src/utils/wallJoin.js";
 
 const wall = (id, x1, z1, x2, z2, extra = {}) => ({
   id,
@@ -213,6 +216,59 @@ test("curved wall controls edit through-point and radius as one logical wall", (
   const invalid = editArcWall(radiusEdit.plan, selectedId, { radius: 1 }, makeId);
   assert.ok(invalid.error);
   assert.equal(invalid.plan, radiusEdit.plan, "invalid radius leaves geometry untouched");
+});
+
+test("a curve renders as one smooth run and moves together when dragged by one piece", () => {
+  const makeId = ids();
+  const result = addArcWall(emptyPlan(), { floorId: "f1" }, { x: 0, z: 0 }, { x: 4, z: 0 }, { x: 2, z: -2 }, makeId);
+  const [run] = curvedWallRuns(result.plan, "f1");
+  assert.equal(run.ids.length, result.ids.length);
+  assert.match(run.path, /^M.* A/);
+  const pastOpening = curvedWallRuns(result.plan, "f1", new Set([run.ids[2]]));
+  assert.equal(pastOpening.length, 2);
+  const moved = moveWalls(result.plan, [run.ids[1]], 5, 2);
+  assert.deepEqual(moved.interiorWalls[0].curve.start, { x: 5, z: 2 });
+  const [movedRun] = curvedWallRuns(moved, "f1");
+  assert.equal(movedRun.ids.length, run.ids.length);
+  assert.ok(near(movedRun.centre.x, 7) && near(movedRun.centre.z, 2));
+  const turned = rotateInteriorWall(moved, run.ids[1], 90);
+  const [turnedRun] = curvedWallRuns(turned, "f1");
+  assert.equal(turnedRun.ids.length, run.ids.length);
+  assert.ok(near(turnedRun.radius, run.radius));
+});
+
+test("joining straight fragments closes a gap and preserves a door from a reversed piece", () => {
+  const plan = emptyPlan({
+    interiorWalls: [wall("a", 0, 0, 2, 0), wall("b", 5, 0.08, 2.45, 0), wall("c", 5.3, 0.08, 7, 0)],
+    doors: [{ id: "door", wallId: "b", floorId: "f1", offset: 0.5, width: 0.9, height: 2.1 }],
+  });
+  const result = joinWallFragments(plan, ["a", "b", "c"], "straight", ids());
+  assert.equal(result.error, undefined);
+  assert.deepEqual(result.ids, ["a"]);
+  const [joined] = result.plan.interiorWalls;
+  assert.deepEqual([joined.x1, joined.z1, joined.x2, joined.z2], [0, 0, 7, 0]);
+  assert.equal(result.plan.doors[0].wallId, "a");
+  assert.ok(near(result.plan.doors[0].offset, 3.6, 0.002));
+  assert.equal(plan.interiorWalls.length, 3);
+});
+
+test("joining a broken curved run finds one arc without changing unrelated walls", () => {
+  const at = (a) => ({ x: 4 * Math.cos(a), z: 4 * Math.sin(a) });
+  const segment = (id, a, b) => {
+    const p = at(a), q = at(b);
+    return wall(id, p.x, p.z, q.x, q.z);
+  };
+  const unrelated = wall("left", 10, 0, 10, 5);
+  const plan = emptyPlan({ interiorWalls: [segment("mid", 0.9, 0.55), unrelated, segment("end", 1.0, 1.35), segment("start", 0, 0.4)] });
+  const result = joinWallFragments(plan, ["mid", "end", "start"], "curve", ids());
+  assert.equal(result.error, undefined);
+  assert.equal(result.plan.interiorWalls.find((w) => w.id === "left"), unrelated);
+  const [run] = curvedWallRuns(result.plan, "f1");
+  assert.ok(near(run.radius, 4));
+  assert.deepEqual(new Set(result.ids), new Set(run.ids));
+  const invalid = joinWallFragments(plan, ["start", "left"], "straight", ids());
+  assert.ok(invalid.error);
+  assert.equal(invalid.plan, plan);
 });
 
 test("curved wall endpoint editing moves connected walls and hosted openings atomically", () => {

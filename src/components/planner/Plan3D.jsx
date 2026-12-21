@@ -1,4 +1,5 @@
 import { floorWallSolids, ownerOfFace } from "../../utils/wallSolids.js";
+import { curvedWallRuns } from "../../utils/wallCurves.js";
 import { snapPoint, snapSettings, snapTargets } from "../../utils/cadSnap.js";
 import { floorDrawOffset, floorStack } from "../../utils/buildingCoords.js";
 import { isValidAlignment } from "../../utils/geographicAlignment.js";
@@ -25,6 +26,7 @@ import {
 import { buildWalls } from "../../utils/wallGraph.js";
 import { materialColors } from "../../config/materialColors.js";
 import { Heatmap3D } from "./SmoothHeatmap.jsx";
+import CellularCoverageVolume from "./CellularCoverageVolume.jsx";
 import { CameraRig, NavControls, navKeyHandler } from "./Nav3D.jsx";
 import {
   getFloorLogs,
@@ -32,6 +34,23 @@ import {
   getMetricColor,
   getMetricRanges,
 } from "../../utils/logOverlay.js";
+
+function curveMeshes(plan, floorId) {
+  const hosted = new Set([...plan.doors, ...plan.windows].filter((opening) => opening.wallId).map((opening) => opening.wallId));
+  return curvedWallRuns(plan, floorId, hosted).map((run) => {
+    const shape = new THREE.Shape();
+    const { centre, angle, sweep, radius, thickness, height } = run;
+    const end = angle + sweep;
+    const outer = radius + thickness / 2, inner = radius - thickness / 2;
+    shape.absarc(centre.x, centre.z, outer, angle, end, sweep < 0);
+    shape.absarc(centre.x, centre.z, inner, end, angle, sweep > 0);
+    shape.closePath();
+    const geometry = new THREE.ExtrudeGeometry(shape, { depth: height, bevelEnabled: false, curveSegments: 64 });
+    geometry.rotateX(Math.PI / 2);
+    geometry.translate(0, height, 0);
+    return { ...run, geometry };
+  });
+}
 
 // All walls of a floor from the shared wall model: walls between rooms (or a
 // room and the building shell) once each, plus loose walls, at their real
@@ -135,7 +154,9 @@ function OtherFloors({ plan, floorId, mode }) {
     const out = [];
     for (const f of floors) {
       const y = floorDrawOffset(plan, f.id, floorId, mode);
-      const solids = floorWallSolids(plan, f.id, { merged: buildWalls(plan, f.id), minThickness: 0.01 });
+      const curves = curveMeshes(plan, f.id);
+      const omitLoose = new Set(curves.flatMap((run) => run.ids));
+      const solids = floorWallSolids(plan, f.id, { merged: buildWalls(plan, f.id), minThickness: 0.01, omitLoose });
       const positions = new Float32Array(solids.reduce((n, g) => n + g.positions.length, 0));
       let o = 0;
       for (const g of solids) {
@@ -158,7 +179,7 @@ function OtherFloors({ plan, floorId, mode }) {
           return g;
         })
         .filter(Boolean);
-      out.push({ id: f.id, name: f.name, y, walls, slabs });
+      out.push({ id: f.id, name: f.name, y, walls, slabs, curves });
     }
     return out;
   }, [floors, mode, plan.rooms, plan.interiorWalls, plan.doors, plan.windows, plan.boundaries, plan.wallTypes, plan.wallThickness, plan.materialOverrides, floorId]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -167,6 +188,7 @@ function OtherFloors({ plan, floorId, mode }) {
       parts.forEach((p) => {
         p.walls.dispose();
         p.slabs.forEach((g) => g.dispose());
+        p.curves.forEach((curve) => curve.geometry.dispose());
       }),
     [parts],
   );
@@ -178,6 +200,11 @@ function OtherFloors({ plan, floorId, mode }) {
           <mesh geometry={p.walls} raycast={none}>
             <meshStandardMaterial color="#9fb3b0" transparent opacity={0.35} depthWrite={false} />
           </mesh>
+          {p.curves.map((curve) => (
+            <mesh key={curve.ids[0]} geometry={curve.geometry} raycast={none}>
+              <meshStandardMaterial color="#9fb3b0" transparent opacity={0.35} depthWrite={false} />
+            </mesh>
+          ))}
           {p.slabs.map((g, i) => (
             <mesh key={i} geometry={g} raycast={none}>
               <meshStandardMaterial color="#cfe3de" transparent opacity={0.3} side={THREE.DoubleSide} depthWrite={false} />
@@ -535,12 +562,17 @@ function Walls3D({ plan, floorId, tool, onSelect, selected, snapAt, onMove, onDr
     (dx, dz) => dragged.current && onMove?.("wall", dragged.current, dx, dz),
     () => dragged.current && onDragEnd?.("wall", dragged.current),
   );
-  const groups = useMemo(
-    () =>
-      floorWallSolids(plan, floorId, {
+  const { groups, curves } = useMemo(
+    () => {
+      const curves = curveMeshes(plan, floorId);
+      const omitLoose = new Set(curves.flatMap((run) => run.ids));
+      const groups = floorWallSolids(plan, floorId, {
         merged: buildWalls(plan, floorId),
         minThickness: 0.01,
-      }),
+        omitLoose,
+      });
+      return { groups, curves };
+    },
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [
       plan.rooms,
@@ -568,7 +600,7 @@ function Walls3D({ plan, floorId, tool, onSelect, selected, snapAt, onMove, onDr
   // one shared material per wall material (not one per wall piece)
   const materials = useMemo(() => {
     const out = {};
-    for (const g of groups) {
+    for (const g of [...groups, ...curves]) {
       const key = materialColors[g.material] ? g.material : "drywall";
       out[key] ||= new THREE.MeshStandardMaterial({
         color: materialColors[key] || materialColors.drywall,
@@ -577,22 +609,27 @@ function Walls3D({ plan, floorId, tool, onSelect, selected, snapAt, onMove, onDr
       });
     }
     return out;
-  }, [groups]);
+  }, [groups, curves]);
+  const selectedWallIds = useMemo(() => {
+    if (selected?.type === "room") {
+      const room = (plan.rooms || []).find((item) => item.id === selected.id && item.wallBound);
+      return new Set(room?.wallIds || []);
+    }
+    if (selected?.type !== "wall") return new Set();
+    const walls = plan.interiorWalls || [];
+    const curveId = walls.find((wall) => wall.id === selected.id)?.curve?.id;
+    return new Set(curveId ? walls.filter((wall) => wall.curve?.id === curveId).map((wall) => wall.id) : [selected.id]);
+  }, [selected, plan.rooms, plan.interiorWalls]);
   // the selected wall (or the walls of the selected room) highlighted
   const highlight = useMemo(() => {
     if (!selected) return null;
-    // a room found from walls: its walls
-    const room =
-      selected.type === "room" &&
-      (plan.rooms || []).find((r) => r.id === selected.id && r.wallBound);
-    const roomWalls = new Set(room ? room.wallIds || [] : []);
     const parts = [];
     for (const g of groups)
       for (const r of g.ranges)
         if (
           r.owner &&
           ((r.owner.type === selected.type && r.owner.id === selected.id) ||
-            (r.owner.type === "wall" && roomWalls.has(r.owner.id)))
+            (r.owner.type === "wall" && selectedWallIds.has(r.owner.id)))
         )
           parts.push(g.positions.subarray(r.start * 9, r.end * 9));
     if (!parts.length) return null;
@@ -606,13 +643,27 @@ function Walls3D({ plan, floorId, tool, onSelect, selected, snapAt, onMove, onDr
     geometry.setAttribute("position", new THREE.BufferAttribute(positions, 3));
     geometry.computeVertexNormals();
     return geometry;
-  }, [groups, selected, plan.rooms]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [groups, selected, selectedWallIds]);
   useEffect(() => () => geometries.forEach((g) => g.dispose()), [geometries]);
+  useEffect(() => () => curves.forEach((curve) => curve.geometry.dispose()), [curves]);
   useEffect(() => () => highlight?.dispose(), [highlight]);
   useEffect(
     () => () => Object.values(materials).forEach((m) => m.dispose()),
     [materials],
   );
+  const pickWall = (e, owner) => {
+    if (tool !== "select" || !owner) return;
+    e.stopPropagation();
+    onSelect({ type: owner.type, id: owner.id });
+    if (owner.type === "wall" && onMove) {
+      dragged.current = owner.id;
+      wallDrag.start(e);
+    }
+  };
+  const endWallDrag = (e) => {
+    wallDrag.end(e);
+    dragged.current = null;
+  };
   return (
     <group>
       {groups.map((g, i) => (
@@ -620,24 +671,22 @@ function Walls3D({ plan, floorId, tool, onSelect, selected, snapAt, onMove, onDr
           key={g.material}
           geometry={geometries[i]}
           material={materials[materialColors[g.material] ? g.material : "drywall"]}
-          onPointerDown={(e) => {
-            if (tool !== "select") return;
-            const hit = ownerOfFace(g, e.faceIndex);
-            if (!hit?.owner) return;
-            e.stopPropagation();
-            onSelect({ type: hit.owner.type, id: hit.owner.id });
-            // a loose wall can be dragged directly (junctions follow, topology on release)
-            if (hit.owner.type === "wall" && onMove) {
-              dragged.current = hit.owner.id;
-              wallDrag.start(e);
-            }
-          }}
+          onPointerDown={(e) => pickWall(e, ownerOfFace(g, e.faceIndex)?.owner)}
           onPointerMove={(e) => wallDrag.move(e)}
-          onPointerUp={(e) => {
-            wallDrag.end(e);
-            dragged.current = null;
-          }}
+          onPointerUp={endWallDrag}
         />
+      ))}
+      {curves.map((curve) => (
+        <group key={curve.ids[0]}>
+          <mesh geometry={curve.geometry} material={materials[materialColors[curve.material] ? curve.material : "drywall"]}
+            onPointerDown={(e) => pickWall(e, { type: "wall", id: curve.ids[0] })}
+            onPointerMove={(e) => wallDrag.move(e)} onPointerUp={endWallDrag} />
+          {curve.ids.some((id) => selectedWallIds.has(id)) && (
+            <mesh geometry={curve.geometry} renderOrder={3} raycast={() => null}>
+              <meshBasicMaterial color="#f59e0b" transparent opacity={0.55} depthTest={false} />
+            </mesh>
+          )}
+        </group>
       ))}
       {highlight && (
         <mesh geometry={highlight} renderOrder={3}>
@@ -1003,6 +1052,7 @@ function Scene({
   overlay,
   heatmap,
   heatmapOpacity = 0.8,
+  cellularVolume,
   logsVisible,
   logGrid,
   metric,
@@ -1164,7 +1214,7 @@ function Scene({
         <planeGeometry args={[1000, 1000]} />
         <meshBasicMaterial transparent opacity={0} depthWrite={false} />
       </mesh>
-      {heatmap && (
+      {heatmap && !cellularVolume?.forFloor(floorId) && (
         <Heatmap3D
           cells={predictions}
           rooms={heatAreas}
@@ -1177,6 +1227,24 @@ function Scene({
           holdKey={floorId}
         />
       )}
+      {heatmap && cellularVolume && floorStack(plan).map((floor) => {
+        if (stackMode === "floor" && floor.id !== floorId) return null;
+        const volume = cellularVolume.forFloor(floor.id);
+        return volume && (
+          <CellularCoverageVolume
+            key={floor.id}
+            volume={volume}
+            plan={plan}
+            floorId={floor.id}
+            offset={floorDrawOffset(plan, floor.id, floorId, stackMode)}
+            metric={cellularVolume.metric}
+            rsrpView={cellularVolume.rsrpView}
+            ranges={cellularVolume.ranges}
+            opacity={heatmapOpacity}
+            quality={quality}
+          />
+        );
+      })}
       {logsVisible &&
         (logGrid
           ? cells.map((c) => (

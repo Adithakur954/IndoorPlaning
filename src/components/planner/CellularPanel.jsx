@@ -328,7 +328,7 @@ export default function CellularPanel({ plan, mutate, cellular, floorId, selecte
       return;
     }
     if (kind === "all") cellular.runAllPredictions();
-    else cellular.runPrediction();
+    else cellular.runPrediction({ volume: kind === "volume" });
   };
   const openAntennaEdit = (model) => setAntennaEdit({
     id: model.id,
@@ -473,6 +473,14 @@ export default function CellularPanel({ plan, mutate, cellular, floorId, selecte
             {cellular.busy ? `${cellular.run.phase}…` : "Run prediction"}
           </button>
         )}
+        <button
+          type="button"
+          onClick={() => startRun("volume")}
+          disabled={cellular.busy || !carrier || noFloorTicked || cellular.problems.length > 0 || Boolean(report?.blocking)}
+          title="Predict full-height coverage for the selected carrier and floors"
+        >
+          Run 3D prediction
+        </button>
         {askPatterns && cellular.pendingPatterns?.length > 0 && !cellular.busy && (
           <div className="pp-report" role="dialog" aria-label="Choose the antenna patterns for this run">
             <p><strong>Antenna pattern files are uploaded. Which pattern should this run use?</strong></p>

@@ -37,7 +37,7 @@ function BandRow({ color, label, name, value }) {
   );
 }
 
-export default function CellularLegend({ cellular, floorId }) {
+export default function CellularLegend({ cellular, floorId, showingVolume = false }) {
   const [open, setOpen] = useState(true);
   const [areaDisplay, setAreaDisplay] = useAreaDisplay();
   if (!cellular?.hasResult || !cellular.show) return null;
@@ -109,6 +109,7 @@ export default function CellularLegend({ cellular, floorId }) {
               </div>
             )}
             {cellular.comparingHistory && <small className="map-legend-note">{comparisonLabel}</small>}
+            {showingVolume && <small className="map-legend-note">Band statistics use the 2D receiver plane.</small>}
             <div className="band-shares">
               {areaShares ? areaShares.bands.toReversed().map((band) => {
                 const range = bandRangeLabel(band, bandUnit);

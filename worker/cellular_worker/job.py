@@ -86,6 +86,7 @@ class CellularJob:
     device: str = "auto"
     resolution_m: float = 1.0
     receiver_height_m: float = 1.5
+    volume_coverage: bool = False
     max_depth: int = 5
     samples_per_tx: int = 1_000_000
     diffraction: bool = False
@@ -166,6 +167,9 @@ class CellularJob:
             ))
 
         s = raw.get("settings") or {}
+        volume_coverage = s.get("volumeCoverage", False)
+        if not isinstance(volume_coverage, bool):
+            raise CellularJobError("'volumeCoverage' must be true or false")
         floor_ids = s.get("floorIds")
         if floor_ids is not None and (not isinstance(floor_ids, list) or not all(isinstance(x, str) for x in floor_ids)):
             raise CellularJobError("'floorIds' must be a list of floor ids")
@@ -179,6 +183,7 @@ class CellularJob:
             antennas=antennas, patterns=patterns,
             resolution_m=_num(s, "resolutionM", 0.1, 10) if "resolutionM" in s else 1.0,
             receiver_height_m=_num(s, "receiverHeightM", 0, 20) if "receiverHeightM" in s else 1.5,
+            volume_coverage=volume_coverage,
             max_depth=int(_num(s, "maxDepth", 0, 20)) if "maxDepth" in s else 5,
             samples_per_tx=int(_num(s, "samplesPerTx", 10_000, 100_000_000)) if "samplesPerTx" in s else 1_000_000,
             diffraction=bool(s.get("diffraction", False)),

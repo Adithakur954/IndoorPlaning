@@ -119,6 +119,7 @@ import {
   trimWall,
   wallAt,
 } from "../utils/cadTools.js";
+import { joinWallFragments } from "../utils/wallJoin.js";
 import {
   createHistory,
   recordEdit,
@@ -744,7 +745,10 @@ export default function PlannerPage() {
     // effects copying in both directions can endlessly swap RSRP and SINR.
     metric: metric === "sinr" ? "sinr" : "rsrp",
     setMetric,
-    showOnMap: () => setPanelMode("cellular"),
+    showOnMap: ({ volume } = {}) => {
+      setPanelMode("cellular");
+      if (volume && view === "2d") setView("split");
+    },
   });
   const optimization = useApOptimization({
     plan, mutate, setHeatmap,
@@ -919,6 +923,19 @@ export default function PlannerPage() {
   const [roomResize, setRoomResize] = useState(null); // { room: as it was before }
   const patchObj = (key, value, growthDirection = 1) => {
     if (!selected) return;
+    if (selected.type === "wall" && ["name", "height", "material", "thickness"].includes(key)) {
+      const wall = planRef.current.interiorWalls.find((item) => item.id === selected.id);
+      if (wall?.curve) {
+        const thickness = key === "thickness" ? parseThickness(value) : null;
+        if (thickness?.error) { setMessage(thickness.error); return; }
+        mutate((p) => {
+          const ids = new Set(curveWallIds(p, selected.id));
+          return { ...p, interiorWalls: p.interiorWalls.map((item) => ids.has(item.id)
+            ? { ...item, [key]: thickness ? thickness.value ?? undefined : value } : item) };
+        });
+        return;
+      }
+    }
     if (selected.type === "room" && (key === "width" || key === "depth")) {
       const room = planRef.current.rooms.find((r) => r.id === selected.id);
       setRoomResize((old) => (old?.room.id === selected.id ? old : room ? { room } : null));
@@ -1153,7 +1170,7 @@ export default function PlannerPage() {
     const items = multi.length ? multi : selected ? [selected] : [];
     const ids = new Set();
     for (const it of items) {
-      if (it.type === "wall") ids.add(it.id);
+      if (it.type === "wall") for (const id of curveWallIds(p, it.id)) ids.add(id);
       if (it.type === "room") {
         const r = p.rooms.find((x) => x.id === it.id && x.wallBound);
         for (const id of r?.wallIds || []) if (p.interiorWalls.some((w) => w.id === id)) ids.add(id);
@@ -1162,10 +1179,11 @@ export default function PlannerPage() {
     return [...ids];
   };
   const toggleMulti = (entity) => {
+    const items = entity.type === "wall" ? curveWallIds(planRef.current, entity.id).map((id) => ({ type: "wall", id })) : [entity];
+    const matches = (item) => items.some((part) => part.type === item.type && part.id === item.id);
     setMulti((list) => {
-      const base = list.length ? list : selected && selected.type !== entity.type ? [selected] : selected ? [selected] : [];
-      const has = base.some((x) => x.type === entity.type && x.id === entity.id);
-      return has ? base.filter((x) => !(x.type === entity.type && x.id === entity.id)) : [...base, entity];
+      const base = list.length ? list : selected ? [selected] : [];
+      return base.some(matches) ? base.filter((item) => !matches(item)) : [...base, ...items];
     });
     setSelected(entity);
   };
@@ -2140,7 +2158,7 @@ export default function PlannerPage() {
         () =>
           applyTopology(rotateInteriorWall(p, selected.id, deg), w.floorId, {
             makeId: uid,
-            changedIds: [selected.id],
+            changedIds: curveWallIds(p, selected.id),
           }).plan,
       );
     }
@@ -2738,6 +2756,18 @@ export default function PlannerPage() {
     });
     selectEntity({ type: "wall", id: keepId });
     setMessage(`${a.name || "Wall"} and ${b.name || "wall"} merged into one wall.`);
+  };
+  const selectedFragments = () => multi.filter((item) => item.type === "wall" &&
+    planRef.current.interiorWalls.some((wall) => wall.id === item.id && wall.floorId === floorId && !wall.curve));
+  const joinSelectedWalls = (kind) => {
+    const result = joinWallFragments(planRef.current, selectedFragments().map(({ id }) => id), kind, uid);
+    if (result.error) { setMessage(result.error); return; }
+    mutate(() => result.plan);
+    const joined = { type: "wall", id: result.ids[0] };
+    selectEntity(joined);
+    const members = liveMembers(result.plan, groupOf(result.plan, joined));
+    setMulti(members.length > 1 ? members : []);
+    setMessage([kind === "curve" ? "Joined into one curved wall." : "Joined into one straight wall.", ...result.warnings.slice(0, 1)].join(" "));
   };
   // Turns a room into loose walls, one per side (a rectangle gives four), so
   // each wall can be moved, broken or deleted on its own. Each wall keeps its
@@ -3594,6 +3624,8 @@ export default function PlannerPage() {
                 canUngroup: Boolean(selectedGroup),
               }}
               onDelete={deleteObj}
+              onJoinWalls={joinSelectedWalls}
+              canJoinWalls={selectedFragments().length >= 2}
               panelMode={panelMode}
               openPanel={openRightPanel}
               isStatic={plan.property?.static !== false}

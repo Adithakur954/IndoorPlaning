@@ -1929,18 +1929,26 @@ export function moveWalls(
   { tolerance = TOPOLOGY_TOLERANCE } = {},
 ) {
   const set = new Set(ids);
-  const walls = (plan.interiorWalls || []).filter((w) => set.has(w.id));
-  if (!walls.length) return plan;
-  const floorId = walls[0].floorId;
+  const selected = (plan.interiorWalls || []).filter((w) => set.has(w.id));
+  if (!selected.length) return plan;
+  const floorId = selected[0].floorId;
   const floorWalls = plan.interiorWalls.filter(onFloor(floorId));
+  const curves = new Set(selected.map((wall) => wall.curve?.id).filter(Boolean));
+  const walls = floorWalls.filter((wall) => set.has(wall.id) || curves.has(wall.curve?.id));
+  for (const wall of walls) set.add(wall.id);
   const points = [];
-  for (const w of walls)
+  for (const w of walls) {
     for (const p of [
       { x: num(w.x1), z: num(w.z1) },
       { x: num(w.x2), z: num(w.z2) },
-    ])
-      if (!points.some((q) => dist(p, q) <= tolerance)) points.push(p);
+    ]) {
+      const shared = points.find((q) => dist(p, q) <= tolerance);
+      if (!shared) points.push({ ...p, curve: Boolean(w.curve?.id) });
+      else if (w.curve?.id) shared.curve = true;
+    }
+  }
   const moves = points.map((p) => {
+    if (p.curve) return { ...p, dx, dz };
     const others = floorWalls.filter(
       (w) =>
         !set.has(w.id) &&
@@ -1966,7 +1974,22 @@ export function moveWalls(
     }
     return { ...p, dx, dz };
   });
-  return moveWallEnds(plan, floorId, moves, { tolerance, carried: ids });
+  const moved = moveWallEnds(plan, floorId, moves, { tolerance, carried: set });
+  if (!curves.size) return moved;
+  const records = new Map();
+  const shift = (p) => p && ({ ...p, x: num(p.x) + dx, z: num(p.z) + dz });
+  return {
+    ...moved,
+    interiorWalls: moved.interiorWalls.map((wall) => {
+      const curve = wall.curve;
+      if (wall.floorId !== floorId || !curves.has(curve?.id)) return wall;
+      if (!records.has(curve.id)) records.set(curve.id, {
+        ...curve, cx: num(curve.cx) + dx, cz: num(curve.cz) + dz,
+        start: shift(curve.start), end: shift(curve.end), through: shift(curve.through),
+      });
+      return { ...wall, curve: records.get(curve.id) };
+    }),
+  };
 }
 
 // ---- metrics --------------------------------------------------------------------------------

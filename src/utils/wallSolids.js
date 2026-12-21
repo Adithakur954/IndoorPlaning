@@ -423,7 +423,7 @@ export function insetRing(points, offsets) {
 export function floorWallSolids(
   plan,
   floorId,
-  { merged = [], looseWallPieces = cutLooseWall, minThickness = 0, y0 = 0 } = {},
+  { merged = [], looseWallPieces = cutLooseWall, minThickness = 0, y0 = 0, omitLoose = null } = {},
 ) {
   const segs = floorWallSegments(plan, floorId, merged).map((s) => ({
     ...s,
@@ -457,7 +457,7 @@ export function floorWallSolids(
     );
   });
   for (const w of plan.interiorWalls || []) {
-    if (w.floorId !== floorId || !fps.has(w.id)) continue;
+    if (w.floorId !== floorId || !fps.has(w.id) || omitLoose?.has(w.id)) continue;
     const pieces = looseWallPieces
       ? looseWallPieces(w, plan.doors || [], plan.windows || []).pieces
       : [{ from: 0, to: fps.get(w.id).length, bottom: 0, top: Number(w.height) || 3 }];

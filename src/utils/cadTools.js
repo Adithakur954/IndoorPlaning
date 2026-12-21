@@ -384,13 +384,12 @@ export function arcPoints(start, end, through, { maxError = 0.01, maxSegments = 
 
 /**
  * A curved wall from start to end through `through`: a chain of straight
- * walls (chords within 1 cm of the arc) sharing one `curve` record, added in
- * one transaction. The topology engine works on the exact chords, so rooms,
- * junctions, RF and exports stay robust; `curve` keeps the arc itself.
+ * walls sharing one `curve` record. The topology engine uses the chords for
+ * rooms, junctions, RF and exports. `curve` keeps the full arc for rendering.
  */
-export function addArcWall(plan, template, start, end, through, makeId, options = {}) {
+export function arcWallSegments(template, start, end, through, makeId, options = {}) {
   const arc = arcPoints(start, end, through, options);
-  if (!arc) return fail(plan, "The three points are in a line: draw a straight wall instead.");
+  if (!arc) return null;
   const curve = {
     id: makeId(),
     cx: arc.centre.x,
@@ -403,8 +402,8 @@ export function addArcWall(plan, template, start, end, through, makeId, options 
   };
   const walls = arc.points.slice(0, -1).map((p, i) => ({
     ...properties(template),
-    id: makeId(),
-    name: template.name ? `${template.name} ${i + 1}` : `Curved wall ${i + 1}`,
+    id: i === 0 && options.keepId ? options.keepId : makeId(),
+    name: template.name || "Curved wall",
     x1: p.x,
     z1: p.z,
     x2: arc.points[i + 1].x,
@@ -412,6 +411,13 @@ export function addArcWall(plan, template, start, end, through, makeId, options 
     curve,
     curveSegmentIndex: i,
   }));
+  return { walls, curve };
+}
+
+export function addArcWall(plan, template, start, end, through, makeId, options = {}) {
+  const segments = arcWallSegments(template, start, end, through, makeId, options);
+  if (!segments) return fail(plan, "The three points are in a line: draw a straight wall instead.");
+  const { walls, curve } = segments;
   const result = addWalls(plan, walls, makeId);
   if (!result.added) return fail(plan, result.error);
   return { plan: result.plan, warnings: result.warnings || [], ids: result.wallIds, curve };

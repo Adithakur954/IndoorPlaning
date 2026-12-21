@@ -119,6 +119,9 @@ export function rotateParts(
     furnitureIds = new Set(furniture),
     wallIds = new Set(walls),
     boundaryIds = new Set(boundaries);
+  const curveIds = new Set(plan.interiorWalls.filter((wall) => wallIds.has(wall.id) && wall.curve?.id).map((wall) => wall.curve.id));
+  const curves = new Map();
+  const turnPoint = (point) => roundPoint(rotatePoint(point, pivot, deg));
   const k = quarterTurns(deg);
   let { doors, windows, wallTypes } = plan;
   const roomsOut = plan.rooms.map((room) => {
@@ -188,10 +191,19 @@ export function rotateParts(
       };
     }),
     interiorWalls: plan.interiorWalls.map((w) => {
-      if (!wallIds.has(w.id)) return w;
-      const a = roundPoint(rotatePoint({ x: +w.x1, z: +w.z1 }, pivot, deg));
-      const b = roundPoint(rotatePoint({ x: +w.x2, z: +w.z2 }, pivot, deg));
-      return { ...w, x1: a.x, z1: a.z, x2: b.x, z2: b.z };
+      const curve = w.curve;
+      if (!wallIds.has(w.id) && !curveIds.has(curve?.id)) return w;
+      const a = turnPoint({ x: +w.x1, z: +w.z1 }), b = turnPoint({ x: +w.x2, z: +w.z2 });
+      if (curve?.id && !curves.has(curve.id)) {
+        const centre = turnPoint({ x: curve.cx, z: curve.cz });
+        curves.set(curve.id, {
+          ...curve, cx: centre.x, cz: centre.z,
+          ...(curve.start && { start: turnPoint(curve.start) }),
+          ...(curve.end && { end: turnPoint(curve.end) }),
+          ...(curve.through && { through: turnPoint(curve.through) }),
+        });
+      }
+      return { ...w, x1: a.x, z1: a.z, x2: b.x, z2: b.z, ...(curve?.id && { curve: curves.get(curve.id) }) };
     }),
     boundaries: (plan.boundaries || []).map((b) =>
       boundaryIds.has(b.id)
@@ -240,10 +252,13 @@ export function rotateFurniture(plan, id, deg) {
 export function rotateInteriorWall(plan, id, deg) {
   const w = plan.interiorWalls.find((x) => x.id === id);
   if (!w) return plan;
+  if (!w.curve?.id) return rotateParts(plan, { walls: [id] }, { x: (+w.x1 + +w.x2) / 2, z: (+w.z1 + +w.z2) / 2 }, deg);
+  const walls = plan.interiorWalls.filter((wall) => wall.curve?.id === w.curve.id);
+  const bounds = boundsOf(walls.flatMap((wall) => [{ x: +wall.x1, z: +wall.z1 }, { x: +wall.x2, z: +wall.z2 }]));
   return rotateParts(
     plan,
     { walls: [id] },
-    { x: (+w.x1 + +w.x2) / 2, z: (+w.z1 + +w.z2) / 2 },
+    { x: bounds.x + bounds.width / 2, z: bounds.z + bounds.depth / 2 },
     deg,
   );
 }

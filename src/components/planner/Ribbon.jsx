@@ -206,6 +206,8 @@ export default function Ribbon(props) {
     // copy / paste / duplicate / group (PlannerPage)
     editActions = null,
     onDelete,
+    onJoinWalls,
+    canJoinWalls,
     panelMode,
     openPanel,
     isStatic,
@@ -504,6 +506,16 @@ export default function Ribbon(props) {
                 {toolBtn("measureangle", "angle", "Angle", "Click a point, the corner, then a point on the other side: the angle stays on the plan")}
                 {toolBtn("measurearea", "area", "Area", "Click corner after corner, then the first corner again: the area and perimeter stay on the plan")}
               </Group>
+              {onJoinWalls && (
+                <Group label="Join walls" stack>
+                  <Small icon="wall" label="Join straight" disabled={!canJoinWalls}
+                    title="Shift-click the wall pieces, then join them into one straight wall"
+                    onClick={() => onJoinWalls("straight")} />
+                  <Small icon="arcwall" label="Join as curve" disabled={!canJoinWalls}
+                    title="Shift-click the wall pieces that follow a curve, then join them into one curved wall"
+                    onClick={() => onJoinWalls("curve")} />
+                </Group>
+              )}
               <Group label="Openings">
                 {toolBtn("door", "door", "Door", "Click on a wall to add a door")}
                 {toolBtn("window", "window", "Window", "Click on a wall to add a window")}

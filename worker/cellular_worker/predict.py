@@ -28,6 +28,10 @@ from .job import MAX_CELLS_PER_MAP, CellularJob, CellularJobError
 from .kpi import FLOOR_DBM, cell_grids, noise_per_re_dbm
 from .version import model_info
 
+MAX_VOLUME_CELLS = 240_000
+MAX_VOLUME_SIDE = 256
+MAX_VOLUME_LAYERS = 24
+
 
 def _rounded(grid: np.ndarray, digits: int = 1) -> list:
     out = np.round(grid, digits).astype(object)
@@ -40,6 +44,29 @@ def _write_progress(out_dir: Path, done: int, total: int, label: str) -> None:
         (out_dir / "progress.json").write_text(json.dumps({"done": done, "total": total, "stage": label}))
     except OSError:
         pass
+
+
+def _volume_grid(config: dict, floor: dict, cell: float) -> tuple[float, float, int]:
+    height = floor.get("clearHeightM")
+    if not isinstance(height, (int, float)) or not math.isfinite(height) or height <= 0:
+        room_heights = [room.get("heightM") for room in config.get("rooms", []) if room.get("floorId") == floor["id"]]
+        height = max((h for h in room_heights if isinstance(h, (int, float)) and math.isfinite(h) and h > 0), default=3.0)
+    layers = min(MAX_VOLUME_LAYERS, math.ceil(height / 0.5))
+    width, depth = floor["radioMapPlane"]["size"]
+    # Keep the plane resolution when it fits. Coarsen only the additional 3D grid.
+    cell = max(cell, max(width, depth) / MAX_VOLUME_SIDE, math.sqrt(width * depth * layers / MAX_VOLUME_CELLS))
+    while True:
+        nx, nz = math.ceil(width / cell), math.ceil(depth / cell)
+        if max(nx, nz) <= MAX_VOLUME_SIDE and nx * nz * layers <= MAX_VOLUME_CELLS:
+            return height, cell, layers
+        cell *= 1.05
+
+
+def _coordinates(centers: np.ndarray) -> dict:
+    return {
+        "xCentersM": np.round(centers[0, :, 0], 4).tolist(),
+        "zCentersM": np.round(-centers[:, 0, 1], 4).tolist(),
+    }
 
 
 def run(job: CellularJob, session: dict | None = None) -> dict:
@@ -90,20 +117,16 @@ def run(job: CellularJob, session: dict | None = None) -> dict:
 
     (out_dir / "maps").mkdir(parents=True, exist_ok=True)
     summaries = []
-    steps, step = len(floors) * len(groups), 0
+    volumes = {f["id"]: _volume_grid(config, f, job.resolution_m) for f in floors} if job.volume_coverage else {}
+    steps, step = (len(floors) + sum(v[2] for v in volumes.values())) * len(groups), 0
     deg = math.pi / 180.0
-    for floor in floors:
-        plane = floor["radioMapPlane"]
-        cell = job.resolution_m
-        nx, ny = math.ceil(plane["size"][0] / cell), math.ceil(plane["size"][1] / cell)
-        if nx * ny > MAX_CELLS_PER_MAP:
-            raise CellularJobError(f"{floor['name']}: {nx}x{ny} cells is too many; use a coarser grid")
-        height = floor["elevationM"] + job.receiver_height_m
+
+    def trace(plane, height, cell, label):
+        nonlocal step
         rss = None
         centers = None
-        t0 = time.time()
         for key, members in groups.items():
-            _write_progress(out_dir, step, steps, f"{floor['name']}: {job.patterns[key].model or key}")
+            _write_progress(out_dir, step, steps, f"{label}: {job.patterns[key].model or key}")
             step += 1
             scene.tx_array = rt.PlanarArray(num_rows=1, num_cols=1, pattern=names[key], polarization="V")
             for name in list(scene.transmitters):
@@ -128,8 +151,18 @@ def run(job: CellularJob, session: dict | None = None) -> dict:
                 centers = np.array(radio_map.cell_centers)
             rss[members] = part
         dr.sync_thread()
+        return cell_grids(rss, sector_of, len(job.sectors), job.carrier.rsrp_offset_db, noise_re, rx_adjustment), centers
+
+    for floor in floors:
+        plane = floor["radioMapPlane"]
+        cell = job.resolution_m
+        nx, ny = math.ceil(plane["size"][0] / cell), math.ceil(plane["size"][1] / cell)
+        if nx * ny > MAX_CELLS_PER_MAP:
+            raise CellularJobError(f"{floor['name']}: {nx}x{ny} cells is too many; use a coarser grid")
+        height = floor["elevationM"] + job.receiver_height_m
+        t0 = time.time()
+        g, centers = trace(plane, height, cell, floor["name"])
         seconds = time.time() - t0
-        g = cell_grids(rss, sector_of, len(job.sectors), job.carrier.rsrp_offset_db, noise_re, rx_adjustment)
         strongest = job.rsrp_combining == "strongest-antenna"
         # the map's RSRP: the sector total (default) or the strongest single
         # antenna; with the latter the serving cell is that antenna's sector
@@ -150,8 +183,7 @@ def run(job: CellularJob, session: dict | None = None) -> dict:
             "planeHeightM": float(height),
             "cellSizeM": cell,
             "shape": [int(best.shape[0]), int(best.shape[1])],
-            "xCentersM": np.round(centers[0, :, 0], 4).tolist(),
-            "zCentersM": np.round(-centers[:, 0, 1], 4).tolist(),
+            **_coordinates(centers),
             "sectors": job.sectors,
             # the same names as a Wi-Fi map so shared map code can read it: the "access points" are the cells
             "accessPoints": [{"id": s["id"], "name": s["name"]} for s in job.sectors],
@@ -167,6 +199,26 @@ def run(job: CellularJob, session: dict | None = None) -> dict:
             "noisePerReDbm": round(float(noise_re), 2),
             "nullMeans": "no received power reached the cell",
         }
+        if floor["id"] in volumes:
+            clear_height, volume_cell, layer_count = volumes[floor["id"]]
+            layers = []
+            for layer in range(layer_count):
+                above_floor = clear_height * (layer + 0.5) / layer_count
+                layer_grids, volume_centers = trace(
+                    plane, floor["elevationM"] + above_floor, volume_cell,
+                    f"{floor['name']} 3D coverage {layer + 1}/{layer_count}",
+                )
+                layers.append({
+                    "sectorSumRsrpDbm": _rounded(layer_grids["bestRsrpDbm"].ravel()),
+                    "strongestAntennaRsrpDbm": _rounded(layer_grids["strongestAntennaRsrpDbm"].ravel()),
+                    "bestSinrDb": _rounded(layer_grids["sinrDb"].ravel()),
+                })
+            payload["volume"] = {
+                "heightM": clear_height,
+                "cellSizeM": volume_cell,
+                **_coordinates(volume_centers),
+                "layers": layers,
+            }
         (out_dir / "maps" / file_name).write_text(json.dumps(payload), encoding="utf-8")
         reached = best[best > FLOOR_DBM]
         summaries.append({
@@ -195,6 +247,7 @@ def run(job: CellularJob, session: dict | None = None) -> dict:
             "noiseFigureDb": job.ue_noise_figure_db,
         },
         "rsrpCombining": job.rsrp_combining,
+        **({"volumeCoverage": True} if job.volume_coverage else {}),
         "patterns": patterns_used,
         "backend": backend,
         "versions": {"sionna-rt": version("sionna-rt"), "mitsuba": mi.__version__, "drjit": dr.__version__,
