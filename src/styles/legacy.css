@@ -2510,6 +2510,26 @@ body.resizing-panel {
   letter-spacing: 0.1em;
   text-transform: uppercase;
 }
+.cellular-legend-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.cellular-legend-heading h4 {
+  margin: 0;
+}
+.cellular-legend-selects {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+}
+.cellular-legend-selects select {
+  min-width: 0;
+}
+.cellular-legend .band-shares {
+  gap: 4px;
+  margin: 6px 0;
+}
 .map-legend-row {
   display: flex;
   align-items: center;
@@ -2547,37 +2567,6 @@ body.resizing-panel {
 }
 .settings-choice small {
   color: #6b7f79;
-}
-.map-legend-gradient {
-  display: flex;
-  gap: 8px;
-  height: 260px;
-  margin: 10px 0 12px;
-}
-.map-legend-gradient-bar {
-  flex: none;
-  width: 16px;
-  border: 2px solid #222;
-}
-.map-legend-gradient-ticks {
-  position: relative;
-  flex: 1;
-}
-.map-legend-gradient-ticks span {
-  position: absolute;
-  left: 0;
-  transform: translateY(50%);
-  color: #1d3fbf;
-  white-space: nowrap;
-}
-.map-legend-gradient-ticks span::before {
-  content: "";
-  display: inline-block;
-  width: 6px;
-  height: 1px;
-  margin-right: 3px;
-  vertical-align: middle;
-  background: #222;
 }
 .map-legend-row i.line {
   height: 5px;
@@ -5567,6 +5556,9 @@ p.warn {
 }
 .map-legend:has(.threshold-bands) {
   width: 430px;
+}
+.map-legend.cellular-legend {
+  width: min(270px, calc(100% - 20px));
 }
 .map-legend-tools {
   display: flex;

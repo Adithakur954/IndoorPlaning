@@ -3550,6 +3550,7 @@ export default function PlannerPage() {
               activePage={tab}
               onProjects={() => navigate("/")}
               onPageChange={setTab}
+              importActions={{ drawings: openFloorBatch, building: importBuilding, logs: importLogs }}
               availablePages={[
                 ["design", "Editor"],
                 ["data", "Imports & logs"],
