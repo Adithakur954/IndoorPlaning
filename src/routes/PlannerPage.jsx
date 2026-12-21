@@ -119,7 +119,7 @@ import {
   trimWall,
   wallAt,
 } from "../utils/cadTools.js";
-import { joinWallFragments } from "../utils/wallJoin.js";
+import { connectWallEnds, joinWallFragments } from "../utils/wallJoin.js";
 import {
   createHistory,
   recordEdit,
@@ -2757,10 +2757,25 @@ export default function PlannerPage() {
     selectEntity({ type: "wall", id: keepId });
     setMessage(`${a.name || "Wall"} and ${b.name || "wall"} merged into one wall.`);
   };
-  const selectedFragments = () => multi.filter((item) => item.type === "wall" &&
-    planRef.current.interiorWalls.some((wall) => wall.id === item.id && wall.floorId === floorId && !wall.curve));
+  const joinWalls = useMemo(() => {
+    if (!multi.length) return [];
+    const floorWalls = new Map(plan.interiorWalls.filter((wall) => wall.floorId === floorId).map((wall) => [wall.id, wall]));
+    return multi.filter((item) => item.type === "wall").map(({ id }) => floorWalls.get(id)).filter(Boolean);
+  }, [multi, floorId, plan.interiorWalls]);
+  const selectedFragments = joinWalls.filter((wall) => !wall.curve);
+  const selectedCurves = new Map(joinWalls.filter((wall) => wall.curve?.id).map((wall) => [wall.curve.id, wall.curve]));
+  const canConnectWallEnds = selectedFragments.length === 1 && selectedCurves.size === 1;
   const joinSelectedWalls = (kind) => {
-    const result = joinWallFragments(planRef.current, selectedFragments().map(({ id }) => id), kind, uid);
+    const current = planRef.current;
+    if (kind === "connect") {
+      const straight = current.interiorWalls.find((wall) => wall.id === selectedFragments[0]?.id);
+      const result = connectWallEnds(current, straight, selectedCurves.values().next().value, uid);
+      if (result.error) { setMessage(result.error); return; }
+      mutate(() => result.plan);
+      setMessage(["Wall ends connected.", ...result.warnings.slice(0, 1)].join(" "));
+      return;
+    }
+    const result = joinWallFragments(current, selectedFragments.map(({ id }) => id), kind, uid);
     if (result.error) { setMessage(result.error); return; }
     mutate(() => result.plan);
     const joined = { type: "wall", id: result.ids[0] };
@@ -3625,7 +3640,8 @@ export default function PlannerPage() {
               }}
               onDelete={deleteObj}
               onJoinWalls={joinSelectedWalls}
-              canJoinWalls={selectedFragments().length >= 2}
+                canJoinWalls={selectedFragments.length >= 2}
+                canConnectWallEnds={canConnectWallEnds}
               panelMode={panelMode}
               openPanel={openRightPanel}
               isStatic={plan.property?.static !== false}

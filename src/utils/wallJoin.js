@@ -1,10 +1,43 @@
-import { arcPoints, arcWallSegments } from "./cadTools.js";
-import { applyTopology, MIN_WALL_LENGTH, moveWallEnds, TOPOLOGY_TOLERANCE } from "./geometryTopology.js";
+import { arcPoints, arcWallSegments, extendWallToPoint } from "./cadTools.js";
+import { addWalls, applyTopology, MIN_WALL_LENGTH, moveWallEnds, TOPOLOGY_TOLERANCE } from "./geometryTopology.js";
 import { wallThicknessOf } from "./wallSolids.js";
 
 const ends = (wall) => [{ x: +wall.x1, z: +wall.z1 }, { x: +wall.x2, z: +wall.z2 }];
 const distance = (a, b) => Math.hypot(a.x - b.x, a.z - b.z);
 const lengthOf = (wall) => distance(...ends(wall));
+
+/** Close the gap between a straight wall and an existing arc. */
+export function connectWallEnds(plan, straight, curve, makeId) {
+  const fail = (error) => ({ plan, error });
+  if (!straight || straight.curve || !curve?.id || !(lengthOf(straight) >= MIN_WALL_LENGTH)) {
+    return fail("Select one straight wall and one curved wall to connect.");
+  }
+  const arcEnds = plan.interiorWalls.filter((wall) => wall.floorId === straight.floorId && wall.curve?.id === curve.id).flatMap(ends);
+  const tips = [curve.start, curve.end].filter(Boolean).flatMap((tip) => {
+    const points = arcEnds.filter((point) => distance(tip, point) <= TOPOLOGY_TOLERANCE);
+    return points.length ? [points.reduce((a, b) => distance(a, tip) <= distance(b, tip) ? a : b)] : [];
+  });
+  if (!tips.length) return fail("The curved wall has no endpoint to connect on this floor.");
+
+  const line = ends(straight);
+  const pairs = line.flatMap((from, index) => tips.map((to) => ({ from, to, index, gap: distance(from, to) })));
+  const { from, to, index, gap } = pairs.reduce((a, b) => a.gap <= b.gap ? a : b);
+  if (gap <= TOPOLOGY_TOLERANCE) return fail("These wall ends already meet.");
+  const other = line[1 - index];
+  const dx = from.x - other.x, dz = from.z - other.z;
+  const tx = to.x - from.x, tz = to.z - from.z;
+  const aligned = Math.abs(dx * tz - dz * tx) / lengthOf(straight) <= 1e-6 && dx * tx + dz * tz > 0;
+  const fixedLength = (plan.constraints || []).some((constraint) => constraint.type === "dimension" && constraint.wallId === straight.id);
+  if (aligned && !fixedLength) return extendWallToPoint(plan, straight, index === 0 ? "start" : "end", to, makeId);
+
+  const link = {
+    id: makeId(), floorId: straight.floorId, name: "Wall connector", material: straight.material,
+    height: straight.height, thickness: straight.thickness, x1: from.x, z1: from.z, x2: to.x, z2: to.z,
+  };
+  const result = addWalls(plan, link, makeId);
+  if (!result.wallIds?.length) return fail(result.error || "An existing wall already spans this gap.");
+  return { plan: result.plan, ids: result.wallIds, warnings: result.warnings };
+}
 
 function project(wall, point) {
   const [a, b] = ends(wall);

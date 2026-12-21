@@ -208,6 +208,7 @@ export default function Ribbon(props) {
     onDelete,
     onJoinWalls,
     canJoinWalls,
+    canConnectWallEnds,
     panelMode,
     openPanel,
     isStatic,
@@ -514,6 +515,9 @@ export default function Ribbon(props) {
                   <Small icon="arcwall" label="Join as curve" disabled={!canJoinWalls}
                     title="Shift-click the wall pieces that follow a curve, then join them into one curved wall"
                     onClick={() => onJoinWalls("curve")} />
+                  <Small icon="extend" label="Connect ends" disabled={!canConnectWallEnds}
+                    title="Shift-click a straight wall and a curved wall, then connect their closest ends"
+                    onClick={() => onJoinWalls("connect")} />
                 </Group>
               )}
               <Group label="Openings">

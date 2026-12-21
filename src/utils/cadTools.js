@@ -188,6 +188,14 @@ export function extendWall(plan, wallId, end, makeId, { maxDistance = 100 } = {}
   if (best == null)
     return fail(plan, "Nothing to extend to: no wall, room side or boundary lies ahead of that end.");
   const to = { x: from.x + dir.x * best, z: from.z + dir.z * best };
+  return { ...extendWallToPoint(plan, w, atEnd, to, makeId), ids: [wallId], length: best };
+}
+
+/** Extend a straight wall to a known point on the same line. */
+export function extendWallToPoint(plan, wall, atEnd, to, makeId) {
+  const { a, b } = ends(wall);
+  const extra = Math.hypot(to.x - (atEnd === "start" ? a.x : b.x), to.z - (atEnd === "start" ? a.z : b.z));
+  const wallId = wall.id;
   const next = {
     ...plan,
     interiorWalls: plan.interiorWalls.map((x) =>
@@ -200,13 +208,13 @@ export function extendWall(plan, wallId, end, makeId, { maxDistance = 100 } = {}
     // an opening measured from end 1 stays in place when end 1 moves back
     ...(atEnd === "start"
       ? {
-          doors: (plan.doors || []).map((o) => (o.wallId === wallId ? { ...o, offset: num(o.offset) + best } : o)),
-          windows: (plan.windows || []).map((o) => (o.wallId === wallId ? { ...o, offset: num(o.offset) + best } : o)),
+          doors: (plan.doors || []).map((o) => (o.wallId === wallId ? { ...o, offset: num(o.offset) + extra } : o)),
+          windows: (plan.windows || []).map((o) => (o.wallId === wallId ? { ...o, offset: num(o.offset) + extra } : o)),
         }
       : {}),
   };
-  const result = applyTopology(next, w.floorId, { makeId, changedIds: [wallId] });
-  return { plan: result.plan, warnings: result.warnings, ids: [wallId], length: best };
+  const result = applyTopology(next, wall.floorId, { makeId, changedIds: [wallId] });
+  return { plan: result.plan, warnings: result.warnings, ids: result.splits[wallId] || [wallId], length: extra };
 }
 
 // ---- trim ---------------------------------------------------------------------------------

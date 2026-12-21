@@ -23,7 +23,7 @@ import { areaOf } from "../src/utils/geometry.js";
 import { createHistory, recordEdit, stepHistory } from "../src/utils/editHistory.js";
 import { rotateInteriorWall } from "../src/utils/rotate.js";
 import { curvedWallRuns } from "../src/utils/wallCurves.js";
-import { joinWallFragments } from "../src/utils/wallJoin.js";
+import { connectWallEnds, joinWallFragments } from "../src/utils/wallJoin.js";
 
 const wall = (id, x1, z1, x2, z2, extra = {}) => ({
   id,
@@ -269,6 +269,38 @@ test("joining a broken curved run finds one arc without changing unrelated walls
   const invalid = joinWallFragments(plan, ["start", "left"], "straight", ids());
   assert.ok(invalid.error);
   assert.equal(invalid.plan, plan);
+});
+
+test("connecting a straight wall to an arc extends the closest end and preserves openings and the curve", () => {
+  const makeId = ids();
+  const straight = wall("line", 0, 0, -5, 0);
+  const branch = wall("branch", -5, 0, -5, 3);
+  const base = emptyPlan({ interiorWalls: [straight, branch],
+    doors: [{ id: "entry", wallId: straight.id, floorId: "f1", offset: 1, width: 0.9, height: 2.1 }] });
+  const arc = addArcWall(base, { floorId: "f1" }, { x: 1, z: 0 }, { x: 4, z: 3 }, { x: 3.4, z: 1.2 }, makeId);
+  const result = connectWallEnds(arc.plan, straight, arc.curve, makeId);
+  assert.equal(result.error, undefined);
+  assert.deepEqual(result.plan.interiorWalls.find((item) => item.id === straight.id), { ...straight, x1: 1 });
+  assert.deepEqual(result.plan.interiorWalls.find((item) => item.id === branch.id), branch);
+  assert.equal(result.plan.doors[0].offset, 2);
+  assert.deepEqual(curvedWallRuns(result.plan, "f1"), curvedWallRuns(arc.plan, "f1"));
+  const repeated = connectWallEnds(result.plan, result.plan.interiorWalls.find((item) => item.id === straight.id), arc.curve, makeId);
+  assert.match(repeated.error, /already meet/);
+  assert.equal(repeated.plan, result.plan);
+});
+
+test("connecting an offset arc fills the gap while preserving both wall shapes", () => {
+  const makeId = ids();
+  const straight = wall("line", -5, 0, 0, 0, { thickness: 0.25 });
+  const arc = addArcWall(emptyPlan({ interiorWalls: [straight] }), { floorId: "f1" },
+    { x: 1, z: 0.5 }, { x: 4, z: 3 }, { x: 3.4, z: 1.2 }, makeId);
+  const result = connectWallEnds(arc.plan, straight, arc.curve, makeId);
+  assert.equal(result.error, undefined);
+  assert.deepEqual(result.plan.interiorWalls.find((item) => item.id === straight.id), straight);
+  const connector = result.plan.interiorWalls.find((item) => item.id === result.ids[0]);
+  assert.deepEqual([connector.x1, connector.z1, connector.x2, connector.z2], [0, 0, 1, 0.5]);
+  assert.equal(connector.thickness, straight.thickness);
+  assert.deepEqual(curvedWallRuns(result.plan, "f1"), curvedWallRuns(arc.plan, "f1"));
 });
 
 test("curved wall endpoint editing moves connected walls and hosted openings atomically", () => {
