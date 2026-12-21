@@ -109,6 +109,13 @@ export function importRowReady(row) {
     )
   );
 }
+/** The drawing is read and placed in metres; only the scale found on it still needs the user's yes. */
+export const scaleToCheck = (row) =>
+  Boolean(row?.draft && row.image && row.calibration?.xPxPerM > 0 && !["verified"].includes(row.calibration.status) && !row.acceptUnverified);
+/** The drawing can be read now: nobody has given a scale and the model has not seen it yet. */
+export const readyToRead = (row) =>
+  row.importMode !== "image" && row.status === "calibration-required" && !row.detected && !row.queued && row.pixelWidth > 0 &&
+  !(row.fileType === "pdf" && !row.pageUpload) && row.review !== "rejected";
 export function importRowAction(row) {
   if (
     ["skipped", "cancelled"].includes(row.status) ||
@@ -124,6 +131,8 @@ export function importRowAction(row) {
   )
     return "Processing";
   if (row.status === "failed") return "Retry needed";
+  // read, and its scale found on the drawing: the user only confirms it
+  if (scaleToCheck(row)) return "Check the scale";
   if (
     !row.calibration?.xPxPerM ||
     (row.calibration.status !== "verified" && !row.acceptUnverified)

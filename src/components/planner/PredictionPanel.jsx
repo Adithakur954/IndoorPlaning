@@ -40,6 +40,7 @@ export default function PredictionPanel({
   mutate,
   setTool,
   floorId,
+  onShowItem = null,
 }) {
   const unit = useMeasurementUnit();
   const {
@@ -173,7 +174,7 @@ export default function PredictionPanel({
       >
         {busy ? `${run.phase}…` : "Run prediction"}
       </button>
-      {!busy && <RunBlockers report={report} mutate={mutate} />}
+      <RunBlockers plan={plan} report={report} mutate={mutate} busy={busy} onShow={onShowItem} onRun={plan.sources.length ? runPrediction : null} />
       {busy && prediction.cancelPrediction && (
         <button type="button" onClick={prediction.cancelPrediction}>
           Cancel run
@@ -320,7 +321,7 @@ export default function PredictionPanel({
           {" ? "}{entry.sampling.unresolvedCells.toLocaleString()} of {entry.sampling.receiverCells.toLocaleString()} cells unresolved
         </p>
       ))}
-      {floorStats && (
+      {floorStats && !busy && (
         <details className="inspector-section prediction-stats">
           <summary>Statistics of this floor (simulated samples)</summary>
           {[["RSSI", floorStats.rssi, "dBm"], ["SNR", floorStats.snr, "dB"]].filter(([, s]) => s).map(([name, s, u]) => (
@@ -338,7 +339,8 @@ export default function PredictionPanel({
           <small className="hint">{floorStats.rssi.policy}</small>
         </details>
       )}
-      {rt.result && (
+      {/* the previous run's notes and figures are not shown while a new run is on */}
+      {rt.result && !busy && (
         <>
           {noApsLeft && (
             <p className="warn">
@@ -348,8 +350,7 @@ export default function PredictionPanel({
           )}
           {stale && !noApsLeft && !busy && !run?.error && (
             <p className="panel-note">
-              Out of date: the plan changed after this run (the heatmap is shown faded). The prediction updates
-              automatically in a moment.
+              Out of date: updating automatically.
             </p>
           )}
           {predictionMetric === "snr" &&

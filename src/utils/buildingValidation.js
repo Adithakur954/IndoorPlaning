@@ -2,24 +2,11 @@
 // ray tracing: valid room outlines, no duplicates, openings that fit their wall,
 // rooms that lie on the drawing. Returns plain sentences, and for every error
 // that can be undone safely a fix (errorFixes[i] for errors[i], else null):
-//   { label, remove: { rooms?, doors?, windows?, interiorWalls? }, rehome? }
-// applyGeometryFixes() applies them.
+//   { label, done?, item?, remove: { rooms?, doors?, windows?, interiorWalls? }, rehome?,
+//     set?: { [list]: { [id]: changed fields } }, alt?: the other way to fix it }
+// applyGeometryFixes() applies them; repairFloors() repeats until nothing is left to fix.
 import { areaOf, bbox, pointsOf } from "./geometry.js";
-
-const cross = (a, b, c) => (b.x - a.x) * (c.z - a.z) - (b.z - a.z) * (c.x - a.x);
-const crosses = (a, b, c, d) =>
-  cross(a, b, c) * cross(a, b, d) < -1e-9 && cross(c, d, a) * cross(c, d, b) < -1e-9;
-
-function selfIntersects(points) {
-  const n = points.length;
-  for (let i = 0; i < n; i += 1)
-    for (let j = i + 2; j < n; j += 1) {
-      if (i === 0 && j === n - 1) continue;
-      if (crosses(points[i], points[(i + 1) % n], points[j], points[(j + 1) % n]))
-        return true;
-    }
-  return false;
-}
+import { openingFixes, outlineFix, selfIntersects } from "./geometryRepair.js";
 
 export function validateBuilding(plan, floorId) {
   const errors = [];
@@ -59,11 +46,15 @@ export function validateBuilding(plan, floorId) {
   rooms.forEach((room, i) => {
     const pts = pointsOf(room);
     if (pts.some((p) => !Number.isFinite(p.x) || !Number.isFinite(p.z)))
-      err(`${room.name}: has a corner without a valid position.`);
+      err(`${room.name}: has a corner without a valid position.`, cornerFix(room, pts));
     else if (selfIntersects(pts))
-      err(`${room.name}: its outline crosses itself.`);
+      err(`${room.name}: its outline crosses itself.`, outlineFix(room, plan));
     if (areas[i] < 0.5) warnings.push(`${room.name}: is smaller than 0.5 m².`);
-    if (!(Number(room.height) > 0)) err(`${room.name}: has no height.`);
+    if (!(Number(room.height) > 0)) {
+      const height = Number(plan.floors?.find((f) => f.id === floorId)?.clearHeight) || 3;
+      err(`${room.name}: has no height.`, { label: `Set it to ${height} m`, done: `${room.name}: height set to ${height} m`,
+        item: { type: "room", id: room.id }, set: { rooms: { [room.id]: { height } } } });
+    }
     for (const j of twins.get(i) || []) {
       // the copy to delete: one not bound to walls, nothing on it (openings,
       // equipment, furniture) and no other room built from it
@@ -88,6 +79,19 @@ export function validateBuilding(plan, floorId) {
       c = pts[(i + 1) % pts.length];
     return Math.hypot(c.x - a.x, c.z - a.z);
   };
+  // the openings of each wall together: how a misplaced one is fixed depends on the others
+  const walled = new Map();
+  for (const [kind, list] of [["door", doors], ["window", windows]])
+    for (const item of list) {
+      const wall = item.wallId ? plan.interiorWalls.find((w) => w.id === item.wallId) : null;
+      const room = item.wallId ? null : rooms.find((r) => r.id === item.roomId);
+      const length = wall ? Math.hypot(wall.x2 - wall.x1, wall.z2 - wall.z1) : room ? edgeLength(room, item) : null;
+      if (length == null) continue;
+      const key = wall ? `wall|${wall.id}` : `${room.id}|${item.wallSide ?? item.edgeIndex}`;
+      if (!walled.has(key)) walled.set(key, { length, where: wall ? wall.name || "Wall" : room.name, items: [] });
+      walled.get(key).items.push({ kind, item });
+    }
+  const fixOf = new Map([...walled.values()].flatMap((w) => [...openingFixes(w.items, w.length, w.where)]));
   const seen = new Map();
   for (const [kind, list] of [["door", doors], ["window", windows]])
     for (const item of list) {
@@ -102,13 +106,13 @@ export function validateBuilding(plan, floorId) {
         const start = Number(item.offset || 0),
           width = Number(item.width || 0);
         if (start < -0.01 || start + width > length + 0.01)
-          err(`A ${kind} on ${w.name || "a wall"} runs past the end of the wall.`);
+          err(`A ${kind} on ${w.name || "a wall"} runs past the end of the wall.`, fixOf.get(item.id));
         const key = `wall|${w.id}`;
         const others = seen.get(key) || [];
         for (const o of others)
           if (start < o.start + o.width && o.start < start + width)
-            err(`Two openings overlap on ${w.name || "a wall"}.`);
-        seen.set(key, [...others, { start, width }]);
+            err(`Two openings overlap on ${w.name || "a wall"}.`, fixOf.get(item.id) || fixOf.get(o.id));
+        seen.set(key, [...others, { id: item.id, start, width }]);
         continue;
       }
       const room = rooms.find((r) => r.id === item.roomId);
@@ -120,20 +124,20 @@ export function validateBuilding(plan, floorId) {
       const start = Number(item.offset || 0),
         width = Number(item.width || 0);
       if (length == null) {
-        err(`A ${kind} in ${room.name} is not on any wall.`);
+        err(`A ${kind} in ${room.name} is not on any wall.`, { label: `Delete the ${kind}`, done: `${room.name}: ${kind} deleted`, remove: { [`${kind}s`]: [item.id] } });
         continue;
       }
       if (!(width > 0.2)) warnings.push(`A ${kind} in ${room.name} is narrower than 0.2 m.`);
       if (start < -0.01 || start + width > length + 0.01)
-        err(`A ${kind} in ${room.name} runs past the end of its wall.`);
+        err(`A ${kind} in ${room.name} runs past the end of its wall.`, fixOf.get(item.id));
       if (Number(item.height) > Number(room.height))
         warnings.push(`A ${kind} in ${room.name} is taller than the room.`);
       const key = `${room.id}|${item.wallSide ?? item.edgeIndex}`;
       const others = seen.get(key) || [];
       for (const o of others)
         if (start < o.start + o.width && o.start < start + width)
-          err(`Two openings overlap on a wall of ${room.name}.`);
-      seen.set(key, [...others, { start, width }]);
+          err(`Two openings overlap on a wall of ${room.name}.`, fixOf.get(item.id) || fixOf.get(o.id));
+      seen.set(key, [...others, { id: item.id, start, width }]);
     }
 
   const walls = plan.interiorWalls.filter((w) => w.floorId === floorId);
@@ -185,14 +189,51 @@ export function validateBuilding(plan, floorId) {
   return { errors, warnings, errorFixes };
 }
 
-/** The fixes found by validateBuilding, applied: items removed, references cleaned. */
+// the valid corners of a room, when they still make an outline
+function cornerFix(room, points) {
+  const good = points.filter((p) => Number.isFinite(p.x) && Number.isFinite(p.z));
+  if (room.shape !== "polygon" || good.length < 3) return null;
+  return { label: "Remove the bad corner", done: `${room.name}: bad corner removed`, item: { type: "room", id: room.id },
+    set: { rooms: { [room.id]: { polygonPoints: good } } } };
+}
+
+/**
+ * Every fault of the floors that has a fix, fixed. One fix can uncover or settle
+ * another, so the floors are checked again after each pass. settle: what the
+ * editor does after an edit (rooms follow their walls), so a repair that would
+ * not last is seen here. Returns { plan, done: [what was done, in words], left }.
+ */
+export function repairFloors(plan, floorIds, settle = (p) => p) {
+  let current = plan;
+  const done = [];
+  const check = () => floorIds.map((id) => validateBuilding(current, id));
+  for (let pass = 0; pass < 5; pass++) {
+    const fixes = new Map(check().flatMap((v) => v.errorFixes).filter(Boolean).map((fix) => [JSON.stringify([fix.remove, fix.set]), fix]));
+    if (!fixes.size) break;
+    const list = [...fixes.values()];
+    done.push(...list.map((fix) => fix.done || fix.label));
+    current = settle(applyGeometryFixes(current, list), current);
+  }
+  return { plan: current, done, left: check().reduce((n, v) => n + v.errors.length, 0) };
+}
+
+/** The fixes found by validateBuilding, applied: items changed or removed, references cleaned. */
 export function applyGeometryFixes(plan, fixes) {
+  const changed = { rooms: new Map(), doors: new Map(), windows: new Map() };
+  const patch = (list, items) => (changed[list].size ? (items || []).map((x) => {
+    if (!changed[list].has(x.id)) return x;
+    const next = { ...x, ...changed[list].get(x.id) };
+    for (const key of Object.keys(next)) if (next[key] === undefined) delete next[key];
+    return next;
+  }) : items || []);
   const gone = { rooms: new Set(), doors: new Set(), windows: new Set(), interiorWalls: new Set() };
   const rehome = new Map();
   for (const fix of fixes || []) {
     if (!fix) continue;
     for (const [list, ids] of Object.entries(fix.remove || {})) for (const id of ids) gone[list]?.add(id);
     for (const [from, to] of Object.entries(fix.rehome || {})) rehome.set(from, to);
+    for (const [list, items] of Object.entries(fix.set || {}))
+      for (const [id, fields] of Object.entries(items)) changed[list]?.set(id, { ...changed[list].get(id), ...fields });
   }
   // a wall kept for another may itself be removed: follow to the last one kept
   const home = (id) => {
@@ -218,12 +259,12 @@ export function applyGeometryFixes(plan, fixes) {
   const removedIds = new Set(Object.values(gone).flatMap((set) => [...set]));
   return {
     ...plan,
-    rooms: (plan.rooms || []).filter((r) => !gone.rooms.has(r.id)).map((r) =>
+    rooms: patch("rooms", plan.rooms).filter((r) => !gone.rooms.has(r.id)).map((r) =>
       Array.isArray(r.wallIds) && r.wallIds.some((id) => gone.interiorWalls.has(id))
         ? { ...r, wallIds: [...new Set(r.wallIds.map((id) => (gone.interiorWalls.has(id) ? home(id) : id)).filter(Boolean))] }
         : r),
-    doors: openings(plan.doors, gone.doors),
-    windows: openings(plan.windows, gone.windows),
+    doors: openings(patch("doors", plan.doors), gone.doors),
+    windows: openings(patch("windows", plan.windows), gone.windows),
     interiorWalls: (plan.interiorWalls || []).filter((w) => !gone.interiorWalls.has(w.id)),
     ...(Array.isArray(plan.groups) && {
       groups: plan.groups

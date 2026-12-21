@@ -53,6 +53,8 @@ import { createReportSnapshot } from "../infra/export/reportSnapshot.js";
 import AddFloorDialog from "../components/planner/AddFloorDialog.jsx";
 import MoveFloorDialog from "../components/planner/MoveFloorDialog.jsx";
 import { moveFloorContents, floorsInOrder } from "../utils/moveFloorContents.js";
+import { scaleFloors, undoFloorScale } from "../utils/floorScale.js";
+import FloorSizeDialog from "../components/planner/FloorSizeDialog.jsx";
 import MultiFloorImport from "../components/planner/multiFloor/MultiFloorImport.jsx";
 import { applyBatchImport } from "../utils/batchImport.js";
 import { duplicateFloor } from "../utils/duplicateFloor.js";
@@ -140,6 +142,7 @@ import {
 import { DEFAULT_LEGEND_SECTIONS } from "../components/planner/MapLegend.jsx";
 import { useCellularPrediction } from "../hooks/useCellularPrediction.js";
 import { cellularOf, newAntennaFields } from "../infra/cellular/model.js";
+import { nearestConnections, suggestedMode } from "../infra/cellular/nearestConnection.js";
 import { BUILDING_EQUIPMENT_NAMES, nextEquipmentName, syncEquipmentNames } from "../infra/cellular/equipmentNames.js";
 import {
   DAS_TYPES,
@@ -843,6 +846,8 @@ export default function PlannerPage() {
       // the cellular map changes with its run, carrier, metric and targets
       cellular.show,
       cellular.comparisonView,
+      cellular.proposalView, // before / after of a design not applied yet
+      cellular.proposal,
       cellular.result,
       cellular.carrierId,
       cellular.metric,
@@ -910,8 +915,14 @@ export default function PlannerPage() {
     source: "sources",
     boundary: "boundaries",
   };
+  // a room size just typed: it may mean that the whole floor has the wrong size
+  const [roomResize, setRoomResize] = useState(null); // { room: as it was before }
   const patchObj = (key, value, growthDirection = 1) => {
     if (!selected) return;
+    if (selected.type === "room" && (key === "width" || key === "depth")) {
+      const room = planRef.current.rooms.find((r) => r.id === selected.id);
+      setRoomResize((old) => (old?.room.id === selected.id ? old : room ? { room } : null));
+    }
     const list = listKey[selected.type];
     // a typed wall end moves the junction there (joined walls follow), then
     // one topology commit
@@ -1532,6 +1543,47 @@ export default function PlannerPage() {
       setMessage(e.message);
     }
   };
+  // correct a floor's size after import (wrong A-B / C-D): everything on it follows
+  const [floorSize, setFloorSize] = useState(null); // the dialog: { floorId, box, ab, cd }
+  const [floorSized, setFloorSized] = useState(null); // the last correction, to keep or undo
+  const correctFloorSize = (room = null) => {
+    if (!room) return setFloorSize({ floorId });
+    const was = roomResize?.room.id === room.id ? roomResize.room : null;
+    const typed = was && Math.abs(num(room.width) - num(was.width)) + Math.abs(num(room.depth) - num(was.depth)) > 1e-6;
+    // sizes typed on the room are its real sizes: the whole floor takes them, from the room as it was
+    const b = bbox(typed ? was : room);
+    setFloorSize({
+      floorId: room.floorId,
+      room: typed ? was : null,
+      box: { x: b.minX, z: b.minZ, width: b.maxX - b.minX, depth: b.maxZ - b.minZ },
+      ...(typed && num(room.width) !== num(was.width) ? { ab: num(room.width) } : {}),
+      ...(typed && num(room.depth) !== num(was.depth) ? { cd: num(room.depth) } : {}),
+    });
+  };
+  const beforeRoomEdit = (p, was) =>
+    was ? { ...p, rooms: p.rooms.map((r) => (r.id === was.id ? { ...r, x: was.x, z: was.z, width: was.width, depth: was.depth } : r)) } : p;
+  const applyFloorSize = ({ floorIds, factors }) => {
+    const before = beforeRoomEdit(planRef.current, floorSize.room);
+    const result = scaleFloors(before, floorIds, factors);
+    if (result.error) return result.error;
+    mutate(() => result.plan);
+    setFloorSize(null);
+    setRoomResize(null);
+    setFloorSized({ before, after: result.plan, floorIds, warnings: result.warnings });
+    return "";
+  };
+  // a later edit of the same things ends the question (Ctrl+Z still goes back)
+  const floorSizedAs = useRef(null);
+  useEffect(() => {
+    if (!floorSized) floorSizedAs.current = null;
+    else if (!floorSizedAs.current) floorSizedAs.current = plan;
+    else if (["rooms", "interiorWalls", "doors", "windows", "furniture", "sources", "images", "cellular", "cabling"].some((k) => plan?.[k] !== floorSizedAs.current[k])) setFloorSized(null);
+  }, [plan, floorSized]);
+  useEffect(() => setRoomResize(null), [selected?.id]);
+  const undoFloorSize = () => {
+    mutate((p) => undoFloorScale(p, floorSized.before, floorSized.after));
+    setFloorSized(null);
+  };
   const createFloor = ({ name, elevation, copyFrom, building, components, image }) => {
     const id = uid();
     mutate((p) => {
@@ -1651,7 +1703,7 @@ export default function PlannerPage() {
   // one end of a cable chosen (Cable tool): the first is its start, the second
   // finishes it. An output joins an input; the signal runs output -> input.
   // Both are physical ports (physicalPorts.js): a radio unit port carries its unit.
-  const chooseCableEnd = ({ id, port, radioUnitId }) => {
+  const chooseCableEnd = ({ id, port, radioUnitId, suggested = false }) => {
     const item = plan.sources.find((s) => s.id === id);
     const end = item && findPort(plan, id, port);
     if (!end) return;
@@ -1680,7 +1732,7 @@ export default function PlannerPage() {
     const startItem = plan.sources.find((s) => s.id === cableStartPort.id);
     const at = (s) => ({ floorId: s.floorId, x: +s.x, z: +s.z });
     // the routing mode turns the clicked bends into the saved route
-    const bends = routeBends(dasOptions.routeMode, at(startItem), cablePoints, at(item), { first: dasOptions.routeFirst });
+    const bends = routeBends(suggested && !cablePoints.length ? suggestedMode(dasOptions.routeMode) : dasOptions.routeMode, at(startItem), cablePoints, at(item), { first: dasOptions.routeFirst });
     addCable(ends.from, ends.to, ends.reversed ? [...bends].reverse() : bends);
   };
   // a cable started at a port from the port list (Connect) or a suggestion
@@ -1696,6 +1748,15 @@ export default function PlannerPage() {
     () => (tool === "dascable" && dasOptions.autoAdvance && !cableStartPort ? nextOutputSuggestion(plan, cableDraftState.last) : null),
     [tool, dasOptions.autoAdvance, cableStartPort, plan, cableDraftState.last],
   );
+  // while a cable is drawn: the nearest parts it can go to (offered, never connected by itself)
+  const nearConnections = useMemo(() => {
+    if (tool !== "dascable" || !cableStartPort || cablePick) return null;
+    try {
+      return nearestConnections(plan, cableStartPort, dasOptions);
+    } catch {
+      return null; // the RF engine is still loading
+    }
+  }, [tool, cableStartPort, cablePick, plan, dasOptions]);
   // the equipment at the other end of a port or cable, on its own floor
   const locateEquipment = (componentId) => {
     const item = plan.sources.find((s) => s.id === componentId);
@@ -3028,7 +3089,8 @@ export default function PlannerPage() {
   };
   const overlay = useMemo(() => {
     const o = optimization;
-    const shown = workspace === "wifi" && o.opt && o.show !== "off" && optOnMap;
+    // not the previous result while a new run is on
+    const shown = workspace === "wifi" && o.opt && !o.busy && o.show !== "off" && optOnMap;
     const existing = wifiApLabels(plan.sources);
     const next = wifiApNameAllocator(plan.sources.concat([...existing.values()].map((name) => ({ kind: "wifi", name }))));
     return {
@@ -3060,6 +3122,7 @@ export default function PlannerPage() {
   }, [
     optOnMap,
     optimization.opt,
+    optimization.busy,
     optimization.show,
     optimization.previewOn,
     optimization.candidates,
@@ -3226,6 +3289,7 @@ export default function PlannerPage() {
     unpickCable: () => draftCable({ type: "unpick" }),
     routeCable,
     cableSuggestion,
+    nearConnections,
     drawingReset,
     tool,
     setTool: switchTool,
@@ -3380,7 +3444,7 @@ export default function PlannerPage() {
       workspace === "cellular"
         ? cellular.show && cellular.hasResult
         : optOnMap
-          ? Boolean(optimization.opt) && optimization.show !== "off"
+          ? Boolean(optimization.opt) && !optimization.busy && optimization.show !== "off"
           : heatmap,
     wifiBand,
     // an out-of-date prediction is shown faded until the new one is in
@@ -3404,6 +3468,8 @@ export default function PlannerPage() {
     deleteFloor,
     clearFloor,
     moveFloor,
+    correctFloorSize,
+    roomResize,
     warnings,
     setHeatmap,
     coverage,
@@ -3679,6 +3745,18 @@ export default function PlannerPage() {
                 <button onClick={() => { setMessage(""); setMessageHeld(false); }}>×</button>
               </div>
             )}
+            {floorSized && (
+              <div className="notice floor-size-bar" role="status" data-floor-sized>
+                <span>
+                  {floorSized.floorIds.map((id) => plan.floors.find((f) => f.id === id)?.name).filter(Boolean).join(", ")} resized. Is it right?
+                  {floorSized.warnings.map((w) => <small key={w} style={{ display: "block" }}>{w}</small>)}
+                </span>
+                <span>
+                  <button type="button" onClick={() => setFloorSized(null)} data-floor-size-keep>Keep</button>
+                  <button type="button" onClick={undoFloorSize} data-floor-size-undo>Undo</button>
+                </span>
+              </div>
+            )}
             {busy && (
               <div className="notice" role="status">
                 Processing floor plan or session…
@@ -3781,6 +3859,9 @@ export default function PlannerPage() {
       )}
       {moveFloorFrom && (
         <MoveFloorDialog plan={plan} currentFloorId={moveFloorFrom} onMove={applyFloorMove} onClose={() => setMoveFloorFrom(null)} />
+      )}
+      {floorSize && (
+        <FloorSizeDialog plan={beforeRoomEdit(plan, floorSize.room)} start={floorSize} onApply={applyFloorSize} onClose={() => setFloorSize(null)} />
       )}
       {addFloorOpen && (
         <AddFloorDialog plan={plan} currentFloorId={floorId} onAdd={createFloor} onClose={() => setAddFloorOpen(false)} />

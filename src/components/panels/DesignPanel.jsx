@@ -2,7 +2,7 @@ import LogManager from "../planner/LogManager.jsx";
 import ReviewPanel from "../planner/ReviewPanel.jsx";
 import CollisionsPanel from "../planner/CollisionsPanel.jsx";
 import RotateControls from "../planner/RotateControls.jsx";
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import Plan2D from "../planner/Plan2D.jsx";
 import Plan3D from "../planner/Plan3D.jsx";
 import RoomMaterials from "../planner/RoomMaterials.jsx";
@@ -27,6 +27,7 @@ import PartPickerDialog, { PART_TYPES } from "../planner/PartPickerDialog.jsx";
 import AntennaPickerDialog from "../planner/AntennaPickerDialog.jsx";
 import { defaultAntennaModel } from "../../infra/cellular/model.js";
 import { dasTypeLabel } from "../../infra/cellular/das.js";
+import { designPreview } from "../../infra/cellular/autoDesign.js";
 import { BUILDING_EQUIPMENT_NAMES } from "../../infra/cellular/equipmentNames.js";
 import { cellularOf } from "../../infra/cellular/model.js";
 import PredictionPanel from "../planner/PredictionPanel.jsx";
@@ -121,6 +122,8 @@ export default function DesignPanel({
   floor,
   deleteFloor,
   moveFloor,
+  correctFloorSize,
+  roomResize,
   clearFloor,
   warnings,
   panelMode,
@@ -156,6 +159,7 @@ export default function DesignPanel({
   undoCableBend,
   unpickCable,
   cableSuggestion = null,
+  nearConnections = null,
   drawingReset = 0,
   routeCable,
   portInfo = {},
@@ -175,6 +179,22 @@ export default function DesignPanel({
   setStackMode,
 }) {
   const unit = useMeasurementUnit();
+  // an automatic DAS design shown on the plan until it is added or the plan changes
+  const auto = workspace === "cellular" ? cellular?.panelUi?.autoDesign : null;
+  const autoShown = auto?.result && auto.sources === plan.sources && auto.cables === plan.cellular?.cables ? auto.result : null;
+  const autoNew = autoShown && auto.view !== "old" ? autoShown : null; // "Now" shows the plan as it is
+  const autoPreview = useMemo(() => designPreview(autoNew, floorId), [autoNew, floorId]);
+  // the new design without its own prediction: the old design's heat map would mislead
+  const autoNoMap = Boolean(autoPreview) && cellular?.proposalView !== "proposal";
+  // a fault of the checks shown on its floor: selected on the plan, the prediction panel stays open
+  const showItem = (onFloor, item) => {
+    if (onFloor && onFloor !== floorId) setSelectedFloor(onFloor);
+    const list = { room: plan.rooms, door: plan.doors, window: plan.windows, wall: plan.interiorWalls }[item?.type];
+    const found = list?.find((x) => x.id === item.id);
+    if (!found) return;
+    setSelected(item);
+    setPanelMode(panelMode);
+  };
   const wifiHoverMetric = workspace === "wifi" && ["rssi", "snr"].includes(metric)
     ? mapMode === "optimise" && optimization?.view === "coverage" && optimization?.show !== "off" ? "rssi" : metric
     : null;
@@ -343,6 +363,8 @@ export default function DesignPanel({
               chooseCableEnd={chooseCableEnd}
               view={view}
               cableSuggestion={cableSuggestion}
+              nearConnections={nearConnections}
+              onConnectNear={(n) => chooseCableEnd({ ...n, suggested: true })}
               startCableAt={startCableAt}
               onCableSettings={() => setCableCatalogueOpen(true)}
               onPartSettings={() => setPartDialog(true)}
@@ -404,7 +426,7 @@ export default function DesignPanel({
               }}
             />
           )}
-          {workspace === "cellular" && cellular?.hasResult && cellular.show ? (
+          {autoNoMap ? null : workspace === "cellular" && cellular?.hasResult && cellular.show ? (
             <CellularLegend cellular={cellular} floorId={floorId} />
           ) : (
           <MapLegend
@@ -421,7 +443,7 @@ export default function DesignPanel({
             predictions={predictions}
             overlay={overlay}
             provenance={
-              optimization.opt && optimization.show !== "off" && mapMode === "optimise"
+              optimization.opt && !optimization.busy && optimization.show !== "off" && mapMode === "optimise"
                 ? "opt"
                 : rt.active
                   ? "rt"
@@ -496,7 +518,7 @@ export default function DesignPanel({
                 predictions,
                 probeMetric: workspace === "cellular" ? cellular.metric : wifiHoverMetric,
                 overlay,
-                heatmap,
+                heatmap: heatmap && !autoNoMap,
                 heatmapOpacity,
                 logsVisible,
                 logGrid,
@@ -507,6 +529,9 @@ export default function DesignPanel({
                 hiddenLayers,
                 dasCables,
                 eirpMarks: workspace === "cellular" ? cellular?.eirpMarks || null : null,
+                designPreview: autoPreview,
+                nearConnections,
+                onConnectNear: (n) => chooseCableEnd({ ...n, suggested: true }),
                 cableFrom,
                 cableDraft,
                 antennaPowers,
@@ -669,6 +694,7 @@ export default function DesignPanel({
                 cellular={cellular}
                 floorId={floorId}
                 selectedSource={selected?.type === "source" ? obj : null}
+                onShowItem={showItem}
                 onFocusItem={(onFloor) => {
                   if (onFloor && onFloor !== floorId) setSelectedFloor(onFloor);
                 }}
@@ -694,6 +720,7 @@ export default function DesignPanel({
                 mutate={mutate}
                 setTool={setTool}
                 floorId={floorId}
+                onShowItem={showItem}
               />
             ) : selected?.type === "wifiRiser" && obj ? (
               <div className="inspector-fields">
@@ -925,6 +952,14 @@ export default function DesignPanel({
                     );
                   })}
                 </div>
+                {selected.type === "room" && obj && correctFloorSize && (
+                  <div className="room-whole-floor">
+                    {roomResize?.room.id === obj.id && <small>Only this room changed. Was the import size wrong?</small>}
+                    <button type="button" onClick={() => correctFloorSize(obj)} data-room-floor-size>
+                      Correct whole floor instead…
+                    </button>
+                  </div>
+                )}
                 {selected.type === "boundary" && (
                   <div className="inspector-fields">
                     <Field
@@ -1323,6 +1358,11 @@ export default function DesignPanel({
                       }))
                     }
                   />
+                )}
+                {correctFloorSize && (
+                  <button type="button" className="secondary" onClick={() => correctFloorSize()} data-floor-size-open>
+                    Correct floor size…
+                  </button>
                 )}
                 {plan.floors.length > 1 && moveFloor && (
                   <button type="button" className="secondary" onClick={() => moveFloor(floorId)} data-move-floor-open>

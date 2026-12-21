@@ -33,7 +33,8 @@ class Wall:
 
 
 # --------------------------------------------------------------------------
-def estimate_thickness(ink: np.ndarray, long_px: float, default: float = 6.0) -> tuple[float, list[float]]:
+def estimate_thickness(ink: np.ndarray, long_px: float, default: float = 6.0, *,
+                       same_limit: bool = False) -> tuple[float, list[float]]:
     """Stroke width (px) of the walls, among strokes thicker than a drawn line.
 
     Stroke width = 2 x distance-to-background along the skeleton. Each width
@@ -41,7 +42,12 @@ def estimate_thickness(ink: np.ndarray, long_px: float, default: float = 6.0) ->
     furniture outlines and symbols do not (a stroke counts as long from `long_px`
     pixels, about 2.5 m). Of the peaks that score well, the thinnest is returned
     (partitions), the others are listed as candidates.
+
+    `same_limit` (advanced reconstruction): every peak is judged with the same `long_px`. Without it (the current
+    reconstruction, kept as it was) a peak's score becomes the length asked of the next peak, so thin partitions
+    can be lost and the thick outer wall is returned for the whole drawing.
     """
+    limit = long_px
     binary = ink > 0
     if binary.sum() < 50:
         return default, []
@@ -64,6 +70,8 @@ def estimate_thickness(ink: np.ndarray, long_px: float, default: float = 6.0) ->
         centre = edges[i] + 0.5
         sel = (skeleton & (widths >= centre * 0.8) & (widths <= centre * 1.2)).astype(np.uint8)
         count, _, stats, _ = cv2.connectedComponentsWithStats(sel, connectivity=8)
+        if same_limit:
+            long_px = limit
         long_px = sum(int(stats[k, cv2.CC_STAT_AREA]) for k in range(1, count)
                       if max(stats[k, cv2.CC_STAT_WIDTH], stats[k, cv2.CC_STAT_HEIGHT]) >= max(long_px, 10 * centre))
         scores[i] = float(long_px)

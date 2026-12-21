@@ -26,10 +26,11 @@ import { PatternChoiceList } from "./AntennaPatternView.jsx";
 import FloorPicker from "./FloorPicker.jsx";
 import { openAntennaSetup } from "./antennaSetup.js";
 import { designPlanNotices } from "../../infra/cellular/designPlanView.js";
-import { AntennaFeed, InstallationFloorField } from "./DasInspector.jsx";
+import { AntennaFeed, InstallationFloorField, LockField } from "./DasInspector.jsx";
 import { BUILDING_EQUIPMENT_NAMES } from "../../infra/cellular/equipmentNames.js";
 import DasOptimizer from "./DasOptimizer.jsx";
 import EirpOptimizer from "./EirpOptimizer.jsx";
+import AutoDasDesign from "./AutoDasDesign.jsx";
 import { usesPortAwareRf } from "../../infra/cellular/rfSignals.js";
 import PredictionWorkspace from "./PredictionWorkspace.jsx";
 import EquipmentLibraryEditor from "./EquipmentLibraryEditor.jsx";
@@ -119,6 +120,7 @@ export function CellularAntennaInspector({ plan, antenna: selected, mutate, cell
       {plan.equipmentNaming === BUILDING_EQUIPMENT_NAMES
         ? <p className="hint">Antenna <strong>{selected.name}</strong></p>
         : <Field label="Name" value={selected.name} onChange={(v) => patchAntenna({ name: v })} />}
+      <LockField item={selected} patch={patchAntenna} />
       <Field
         label="Antenna model"
         value={selected.antennaModelId || ""}
@@ -185,7 +187,7 @@ export function CellularAntennaInspector({ plan, antenna: selected, mutate, cell
 // as Wi-Fi keeps its AP profile in Network & RF and its prediction in the editor.
 export { bandsFromBts };
 
-export default function CellularPanel({ plan, mutate, cellular, floorId, selectedSource, setTool, setTab, onOpenSource, onFocusItem = null, parts = "editor" }) {
+export default function CellularPanel({ plan, mutate, cellular, floorId, selectedSource, setTool, setTab, onOpenSource, onFocusItem = null, onShowItem = null, parts = "editor" }) {
   const editor = parts === "editor";
   const network = parts === "network";
   const c = cellularOf(plan);
@@ -497,7 +499,8 @@ export default function CellularPanel({ plan, mutate, cellular, floorId, selecte
             <p className="hint">Each run keeps the patterns it used; changing the choice makes the saved maps out of date.</p>
           </details>
         )}
-        {!cellular.busy && !noFloorTicked && <RunBlockers report={report} mutate={mutate} />}
+        {!noFloorTicked && <RunBlockers plan={plan} report={report} mutate={mutate} busy={cellular.busy} onShow={onShowItem}
+          onRun={carrier && !cellular.problems.length ? () => startRun(runBands.length > 1 ? "all" : "one") : null} />}
         {cellular.busy && <button type="button" onClick={cellular.cancelPrediction}>Cancel run</button>}
         {cellular.run?.error && <p className="error">{cellular.run.error}</p>}
         {cellular.note && <p className="warn">{cellular.note}</p>}
@@ -516,7 +519,7 @@ export default function CellularPanel({ plan, mutate, cellular, floorId, selecte
                 Clear results
               </button>}
             </div>
-            {cellular.stale && (
+            {cellular.stale && !cellular.busy && (
               <p className="warn">
                 {cellular.autoPredict && !cellular.run?.error
                   ? "The design changed: the prediction is being updated."
@@ -638,15 +641,18 @@ export default function CellularPanel({ plan, mutate, cellular, floorId, selecte
           <Field
             label="What to optimise"
             value={optimise}
-            options={["eirp", "area"]}
-            optionLabels={{ eirp: "Fix EIRP (existing design)", area: "Design DAS for an area" }}
+            options={["eirp", "auto", "area"]}
+            optionLabels={{ eirp: "Fix EIRP (existing design)", auto: "Automatic DAS Design", area: "Design DAS for an area" }}
             description={optimise === "eirp"
               ? "Raises the antennas below the minimum EIRP with the fewest equipment changes, for every band the BTS sends; nothing is lowered. Or keeps every antenna inside a min–max range. Locked parts and cables are kept."
+              : optimise === "auto"
+              ? "Places the antennas, splitters, couplers and cables of this floor for the coverage and minimum EIRP you type."
               : "Designs the DAS for a selected coverage area using the configured antennas, cables and passive equipment."}
             onChange={setOptimise}
           />
         </div>
         {optimise === "eirp" && <EirpOptimizer plan={plan} mutate={mutate} floorId={floorId} cellular={cellular} onFocusItem={onFocusItem} />}
+        {optimise === "auto" && <AutoDasDesign plan={plan} mutate={mutate} floorId={floorId} cellular={cellular} />}
         {optimise === "area" && (usesPortAwareRf(plan)
           ? <p className="hint">Designing an area is not available yet for a BTS fed from radio unit ports. Use Fix EIRP to tune the existing design.</p>
           : <DasOptimizer plan={plan} floorId={floorId} cellular={cellular} setCellular={setCellular} />)}

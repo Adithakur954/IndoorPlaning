@@ -132,7 +132,10 @@ try {
       if(path.endsWith('/run')){const body=JSON.parse(options.body);jobs[id]={body};globalThis.lastImportRequest=body;return json({status:'running'});}
       if(options.method==='DELETE'||path.endsWith('/cancel'))return json({removed:true,status:'cancelled'});
       if(globalThis.holdImportResult)return json({status:'running'});
-      const result=structuredClone(fixture);result.engine='model';result.scale={...result.scale,confirmed:true,pxPerM:10};
+      const result=structuredClone(fixture);result.engine='model';const given=jobs[id].body?.scale;
+      // no length was sent: the drawing has a printed size only when the test says so
+      result.scale=given?{...result.scale,confirmed:true,pxPerM:10}:{...result.scale,confirmed:false,pxPerM:globalThis.printedScale?10:null,confidence:globalThis.printedScale?0.95:0,source:'printed sizes',printedLines:globalThis.printedScale?[{text:'90 M',metres:90,horizontal:true,a:[50,30],b:[950,30],agrees:true}]:[]};
+      globalThis.runs=(globalThis.runs||0)+1;
       result.image={...result.image,widthPx:1000,heightPx:500};
       return json({status:'done',result});
     };
@@ -211,7 +214,7 @@ try {
     return waitFor(
       waitReady
         ? "document.querySelector('[data-row-action]')?.textContent.startsWith('Ready')"
-        : "!!lastImportRequest",
+        : "!!lastImportRequest?.scale",
     );
   };
   for (const mode of ["first", "above", "below", "replace"]) {
@@ -306,6 +309,17 @@ try {
       valid,
     );
   }
+  await evaluate("printedScale=true;mountImporter('first')");
+  check("read first: the model starts on step 1 without any length", await waitFor("!!lastImportRequest&&!lastImportRequest.scale"));
+  await waitFor("document.querySelectorAll('[data-destination]').length===1");
+  await evaluate("document.querySelector('[data-next-stage]').click()");
+  check("read first: the printed scale is shown to check", await waitFor("document.querySelector('[data-scale-check]')?.textContent.includes('90 M')"));
+  await evaluate("document.querySelector('[data-next-stage]').click()");
+  check("read first: import waits for the scale to be checked", await evaluate("!document.querySelector('[data-import]')"));
+  await evaluate("lastImportRequest=null;document.querySelector('[data-scale-right]').click()");
+  check("read first: yes is enough, the model does not run again",
+    await waitFor("document.querySelector('[data-row-action]')?.textContent.startsWith('Ready')") && await evaluate("lastImportRequest===null"));
+  await evaluate("printedScale=false");
   await evaluate("mountImporter('above',2)");
   await waitFor("document.querySelectorAll('[data-destination]').length===2");
   await evaluate("document.querySelector('[data-next-stage]').click()");
@@ -381,6 +395,7 @@ try {
   check(
     "navigation: Back during processing keeps the review mounted",
     await waitFor("!!document.querySelector('[data-working]')"),
+    await evaluate("document.body.innerText.slice(0,900)"),
   );
   await clickText("Edit dimensions");
   await waitFor("!!document.querySelector('[data-calibration-canvas]')");

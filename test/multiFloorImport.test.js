@@ -7,6 +7,7 @@ import {
   draftSummary, drawingSize, engineeringReady, newDrawing, nextToProcess, replacementImpact,
   scaleFromSize, statusAfterCalibration, suggestTargets, workerScale,applyDrawingCalibration,finishDrawingReading,
 } from "../src/utils/batchImport.js";
+import { importRowAction, readyToRead, scaleToCheck } from "../src/utils/floorImportFlow.js";
 import { extentOverlap, fitRigid, geometryExtent, imageCentre, movePoint, moveDraft } from "../src/utils/floorAlignment.js";
 import { buildingPreview, floorArea } from "../src/utils/buildingPreview.js";
 import { buildingStamp, planStamp } from "../src/utils/savedResults.js";
@@ -519,4 +520,16 @@ test("detected antennas and RF devices are added as equipment to check (advanced
   const current = applyBatchImport(plan, [drawing({ key: "cur", fileName: "L2.png", draft: draftRooms(), review: "approved" })],
     { newId, batchId: "d3", workspace: "cellular" });
   assert.equal(current.plan.sources.length, plan.sources.length);
+});
+
+// ---- the drawing is read first, the scale is checked afterwards ------------------------------------------------
+test("a drawing is read without any length; a scale found on it is confirmed once", () => {
+  const fresh = { importMode: "reconstruct", status: "calibration-required", pixelWidth: 800, fileType: "image" };
+  assert.equal(readyToRead(fresh), true);
+  for (const no of [{ importMode: "image" }, { queued: true }, { detected: {} }, { pixelWidth: 0 }, { review: "rejected" }, { status: "cancelled" }])
+    assert.equal(readyToRead({ ...fresh, ...no }), false, JSON.stringify(no));
+  const read = { ...fresh, status: "review-required", draft: draftRooms(), image: {}, calibration: { xPxPerM: 10, yPxPerM: 10, status: "suggested" } };
+  assert.equal(scaleToCheck(read), true);
+  assert.equal(importRowAction(read), "Check the scale");
+  assert.equal(scaleToCheck({ ...read, calibration: { ...read.calibration, status: "verified" } }), false);
 });

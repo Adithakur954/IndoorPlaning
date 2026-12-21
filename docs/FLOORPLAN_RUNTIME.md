@@ -56,3 +56,12 @@ cargo test --locked --manifest-path service/Cargo.toml --bin floorplan-geometry
 Use `node scripts/bench-floorplan.mjs <existing-spec.json> [output-directory]` to compare reference geometry, a fresh native worker and a warm native worker. The benchmark writes new jobs under `outputs/` by default and does not update the source job or project. It checks exact equality of walls, rooms, openings, columns, furniture, scale and topology before reporting success. The input must be a local trusted job specification. Keep customer drawings and results out of Git.
 
 A local run on the reported 10,348 × 5,302 drawing (processed at 8,000 × 4,099) measured 25.9 s reference, 23.3 s native cold and 15.4 s native warm. Outputs were identical: 732 walls, 37 rooms and 107 openings. These are one-machine, one-drawing measurements, not general latency guarantees. Further hotspots remain in wall extraction, joining/snapping and overlays. Compare representative drawings before migrating them; compiled OpenCV/GEOS calls do not automatically benefit from a Rust wrapper.
+
+## Advanced reconstruction (on by default)
+
+The import's "Advanced reconstruction (beta)" switch sends `options.reconstruction: "rebuild"`; off sends `"current"`, whose output is unchanged. `worker/floorplan/advanced.py` then reads the drawing in one of two ways:
+
+- **CAD PDF with wall layers:** `cad_pdf.py` takes walls, doors, glass and columns from the PDF's own lines by layer name. No model runs.
+- **Picture, scan or PDF without such layers:** the trained model labels the page, as in the current import.
+
+Both feed `rebuild.py`, which makes walls, openings and rooms. `result.readFrom` is `"cad-lines"` or `"picture"`; `result.doubtful` lists what was left out and why.

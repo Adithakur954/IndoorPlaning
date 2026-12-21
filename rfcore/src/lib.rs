@@ -12,11 +12,14 @@
 //! - `antennaFeeds` `{ contract, carrierId, defaultSectors? }` → `{ feeds, error? }`:
 //!   each antenna's input power with the application's combination rules
 //! - `eirpOptimize` the Fix EIRP search (see [`eirp`])
+//! - `dasAutoDesign` Automatic DAS Design of a floor, `rankConnections` the parts
+//!   a cable can go to, best first (see [`autodesign`])
 //! - `patternParse` `{ files: [{ name, text }] }` → measured antenna patterns
 //!   (`.msi`) read, checked and resampled for the prediction (see [`pattern`])
 //!
 //! A failed request answers `{ "error": text }`.
 
+pub mod autodesign;
 pub mod contract;
 pub mod eirp;
 pub mod feeds;
@@ -79,6 +82,8 @@ pub fn handle_with(req: &Value, progress: &mut dyn FnMut(usize)) -> Value {
             _ => Err("antennaFeeds: contract and carrierId are required".into()),
         },
         "eirpOptimize" => eirp::optimize(req, progress),
+        "dasAutoDesign" => autodesign::design(req, progress),
+        "rankConnections" => autodesign::rank_connections(req),
         "patternParse" => pattern::parse_request(req),
         other => Err(format!("unknown op: {other}")),
     };

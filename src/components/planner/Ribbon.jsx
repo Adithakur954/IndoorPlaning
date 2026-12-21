@@ -3,7 +3,7 @@
 // to its tab row to give the plan more room (the ^ button, or double-click a
 // tab); the choice is remembered.
 import React, { useEffect, useRef, useState } from "react";
-import { Box, Settings2 } from "lucide-react";
+import { Box, ChevronDown, Settings2 } from "lucide-react";
 import { LAYERS } from "../../config/layers.js";
 import { LegendMenu } from "./EditorMenu.jsx";
 import ApProfileEditor from "./ApProfileEditor.jsx";

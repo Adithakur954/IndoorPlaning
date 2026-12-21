@@ -11,10 +11,10 @@ Open **Imports & logs / Import floor drawings (PNG / JPG / PDF)**. The same dial
 | Step | Required actions | Optional actions |
 | --- | --- | --- |
 | Drawings and destination | Select images/PDF pages. Choose an empty initial floor, add above, add below, or replace a selected floor's plan. Confirm replacement after reading its impact. | Edit the new floor name, floor-to-floor spacing, clear height or rotation; use background-only tracing. |
-| Dimensions and review | Mark known A-B/C-D lengths, enter their real distances and apply dimensions. Processing and result review happen here. Inspect each included drawing. | One-length calibration with a not-stretched confirmation; checked whole-drawing size; OCR dimension suggestions; edit dimensions; re-run; exclude/restore; align to a reference floor. |
+| Dimensions and review | The drawing is already being read when this opens. Check the scale found on it: **Yes, use this scale**, or **Change a length**. Review the result here. Inspect each included drawing. | One-length calibration with a not-stretched confirmation; checked whole-drawing size; OCR dimension suggestions; edit dimensions; re-run; exclude/restore; align to a reference floor. |
 | Confirm import | Check destination actions, elevations, building preview and exclusions; click Import N floors. | Return to correct a drawing or destination. |
 
-There is no separate Approve stage/button. Continuing opens an unfinished drawing and explains what remains. A drawing can be left out only by explicit exclusion/cancellation/rejection. The confirmation lists excluded drawings. Entering dimensions normally happens before the first model run, avoiding an initial unscaled reconstruction and a second mandatory pass.
+There is no separate Approve stage/button. Continuing opens an unfinished drawing and explains what remains. A drawing can be left out only by explicit exclusion/cancellation/rejection. The confirmation lists excluded drawings. Reading starts by itself as soon as a drawing is added; no length is asked first. A new scale re-uses the saved model labels and text, so the redo takes seconds.
 
 ## Placement and existing projects
 
@@ -27,6 +27,8 @@ Replacing a plan requires explicit confirmation and removes its old rooms, walls
 All imports are one undoable plan edit. Closing before import changes nothing in the project. Completed imports participate in normal autosave, reopening, project duplication and project export/import. The in-progress dialog is not persisted across a full application reload.
 
 ## Dimensions and reconstruction
+
+The scale comes from all sizes printed on the drawing together. Sizes that do not fit the others are listed, and the scale must be confirmed once before import. A length is asked for only when no usable size is printed. **Change a length** opens the editor below with the points and lengths already filled in.
 
 Click A and B at the ends of a known length, then C and D on a length in the other direction. Enter the actual endpoint distances in the displayed units; click **Apply dimensions and process**. Two directions detect and correct a stretched image. A single length requires the **not stretched (A-B only)** confirmation. Whole-drawing dimensions must refer to the complete image, including margins, and require checking before verification.
 
@@ -77,7 +79,7 @@ npm run build
 node scripts/e2e-simple-floor-import.mjs
 ```
 
-The browser regression mounts the actual importer with production CSS and synthetic image/API results. It covers three-step navigation, required dimensions, 90/40 calibration reaching the trained-model request, first/above/below/replacement destinations, confirmation, multiple drawings, preserved planning and explicit exclusions. It writes screenshots and check results under `outputs/simple-floor-import-e2e/`. This verifies UI/state integration, not segmentation accuracy. Real worker/PDF API coverage lives in `test/floorplanApi.test.js`, `test/floorplanBatchApi.test.js` and the worker tests.
+The browser regression mounts the actual importer with production CSS and synthetic image/API results. It covers three-step navigation, the scale check, 90/40 calibration reaching the trained-model request, first/above/below/replacement destinations, confirmation, multiple drawings, preserved planning and explicit exclusions. It writes screenshots and check results under `outputs/simple-floor-import-e2e/`. This verifies UI/state integration, not segmentation accuracy. Real worker/PDF API coverage lives in `test/floorplanApi.test.js`, `test/floorplanBatchApi.test.js` and the worker tests.
 
 The older `scripts/e2e-multi-floor-import.mjs` targets the previous seven-stage UI and is historical; use the regression above for current navigation. Keep real customer drawings, generated jobs and project databases out of Git.
 

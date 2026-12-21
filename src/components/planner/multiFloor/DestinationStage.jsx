@@ -6,7 +6,7 @@ import {
   importDestinationText,
   setImportDestination,
 } from "../../../utils/floorImportFlow.js";
-import { BUSY, replacementImpact } from "../../../utils/batchImport.js";
+import { drawingSize, replacementImpact } from "../../../utils/batchImport.js";
 
 export default function DestinationStage({
   plan,
@@ -14,6 +14,7 @@ export default function DestinationStage({
   patch,
   settings,
   setRotation,
+  stopReading,
   issues,
   floorsByRow,
 }) {
@@ -185,18 +186,20 @@ export default function DestinationStage({
                 </label>
                 <label className="flex gap-2 items-center">
                   <Checkbox
-                    disabled={BUSY.has(row.status) || row.queued}
                     checked={row.importMode === "image"}
-                    onChange={(e) =>
-                      patch(row.key, {
-                        importMode: e.target.checked ? "image" : "advanced",
+                    onChange={(e) => {
+                      const image = e.target.checked;
+                      stopReading?.(row.key);
+                      patch(row.key, (cur) => ({
+                        importMode: image ? "image" : "advanced",
                         draft: null,
                         image: null,
-                        status: "calibration-required",
+                        detected: null,
+                        status: drawingSize(cur) ? "calibrated" : "calibration-required",
                         review: "pending",
                         queued: false,
-                      })
-                    }
+                      }));
+                    }}
                   />
                   Background only for manual tracing
                 </label>

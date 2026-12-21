@@ -584,7 +584,7 @@ export function startViewer(container = document.getElementById("viewer")) {
 
     const editable = (map) => map?.metric && map.maps.some((m) => m.grid && m.ranges);
     const tools = el("div", { class: "legend-tools" });
-    if (network() === "wifi" && maps.some((map) => map.maps.some((m) => Number.isFinite(m.legendStats?.evaluatedAreaM2)))) {
+    if (maps.some((map) => map.maps.some((m) => Number.isFinite(m.legendStats?.evaluatedAreaM2)))) {
       tools.append(el("select", { id: "area-display", "aria-label": "Show in the legend", on: { change: (e) => { state.areaDisplay = e.target.value; legend(); } } },
         ...AREA_DISPLAYS.map(([id, label]) => el("option", { value: id, text: label, selected: state.areaDisplay === id ? "" : null }))));
     }
@@ -633,7 +633,7 @@ export function startViewer(container = document.getElementById("viewer")) {
       Number.isFinite(legend.target) ? "Target: " + legend.target + " " + legend.unit + "." : "", legend.note];
     title.append(helpButton("prediction coverage", details.filter(Boolean).join(" ")));
     for (const row of legend.rows) {
-      const area = network() === "wifi" && row.area !== null && state.areaDisplay !== "pct" ? " · " + formatBandArea(row.area, state.areaDisplay) : "";
+      const area = row.area !== null && state.areaDisplay !== "pct" ? " · " + formatBandArea(row.area, state.areaDisplay) : "";
       block.append(el("div", { class: "legend-row" },
         el("span", { class: "swatch", style: "background:" + row.color }),
         el("span", { text: row.label }),
@@ -688,8 +688,10 @@ export function startViewer(container = document.getElementById("viewer")) {
         name: r.name || null, label: cumulative ? `≥ ${Number.isFinite(r.min)?r.min:"−∞"} ${unit}` : bandRangeLabel(r, unit),
         areaM2:cumulative?area.slice(i).reduce((a,b)=>a+b,0):area[i],countAtOrAbove:Number.isFinite(r.min)?counts.slice(i).reduce((a,b)=>a+b,0):null })).reverse();
       const original=data.legendStats||{};
+      // shares by sample count: the total must come from the same cells as the counts, or a share passes 100%
+      const recount=cumulative&&!Number.isFinite(original.evaluatedAreaM2);
       data.legendStats = { ...original,...(!cumulative||Number.isFinite(original.evaluatedAreaM2)?{evaluatedAreaM2:evaluated,noSignalAreaM2:noSignal}:{}),cumulative,
-        sampleCount:Number.isFinite(original.sampleCount)?original.sampleCount:sampleCount,sum:Number.isFinite(original.sum)?original.sum:sum };
+        sampleCount:!recount&&Number.isFinite(original.sampleCount)?original.sampleCount:sampleCount,sum:!recount&&Number.isFinite(original.sum)?original.sum:sum };
       delete data.__renderKey;
     }
   }

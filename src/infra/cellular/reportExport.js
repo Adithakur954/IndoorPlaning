@@ -3,6 +3,8 @@ import { buildCellularReportData, carrierHeading } from "./reportData.js";
 import { carrierLabel } from "./bands.js";
 import { receiverLegend } from "./mapCells.js";
 import { cellularOf, mapRanges } from "./model.js";
+import { cellularMapStatistics } from "./mapStatistics.js";
+import { bandRangeLabel } from "../../utils/thresholdBands.js";
 import { assertReportSnapshot, createReportSnapshot, isReportSnapshot } from "../export/reportSnapshot.js";
 import { sha256Hex } from "../export/checksum.js";
 import { documentControlRows, reportDocumentIds } from "../export/reportCentre.js";
@@ -132,13 +134,13 @@ async function feasibility(data) {
   }
   const overview = slide("Building and equipment");
   const sources = [...data.nodes.values()].filter((node) => node.dasType === "source");
-  overview.addText(`${data.floors.length} floors | ${data.area.toFixed(1)} mÂ² recorded area\n${sources.map((node) =>
+  overview.addText(`${data.floors.length} floors | ${data.area.toFixed(1)} m² recorded area\n${sources.map((node) =>
     `${node.name} on ${data.floors.find((floor) => floor.id === node.floorId)?.name || "unassigned floor"}`).join("\n")}`,
   { x: 0.55, y: 1.2, w: 12.1, h: 2, fontSize: 15, fit: "shrink", valign: "top" });
   for (let offset = 0; offset < data.floors.length; offset += 12) {
     const list = slide("Floor areas");
     data.floors.slice(offset, offset + 12).forEach((floor, i) =>
-      list.addText(`${floor.name}  |  ${floor.area.toFixed(1)} mÂ²  |  ${floor.areaBasis}`,
+      list.addText(`${floor.name}  |  ${floor.area.toFixed(1)} m²  |  ${floor.areaBasis}`,
         { x: 0.55, y: 1.1 + i * 0.46, w: 12.1, h: 0.38, fontSize: 15 }));
   }
   const observations = data.settings.observations.trim();
@@ -177,7 +179,16 @@ export async function reportHeatmaps(data, legendSource = "auto") {
       const { map, floor, cells } = page;
       const grid = metricGridOf(map, item.metric);
       if (!grid) continue;
-      const { bands: legend, sampleCount, sum } = receiverLegend(cells, ranges);
+      const { bands: counted, sampleCount, sum } = receiverLegend(cells, ranges);
+      // the area in each band, from the same statistics as the legend in the app, so both show the same numbers
+      const shares = cellularMapStatistics(map, floor.predictionArea, { metric: item.metric, threshold: item.threshold, ranges })?.areaBands;
+      const legend = shares
+        ? shares.bands.toReversed().map((band, i) => ({
+            color: band.color, min: Number.isFinite(band.min) ? band.min : null, max: Number.isFinite(band.max) ? band.max : null,
+            name: band.name || null, label: bandRangeLabel(band, item.unit), areaM2: band.areaM2,
+            countAtOrAbove: counted[i]?.countAtOrAbove ?? null,
+          }))
+        : counted;
       const samples = grid.flatMap((row, iz) => row.map((value, ix) => ({ x:map.xCentersM[ix],z:map.zCentersM[iz],step:map.cellSizeM,value })));
       const weights = cellWeights(samples,floor.predictionArea);
       out.push({
@@ -186,7 +197,8 @@ export async function reportHeatmaps(data, legendSource = "auto") {
         carrierId:item.carrier.id,carrierLabel:carrierHeading(item.carrier),frequencyMHz:map.frequencyMHz||item.carrier.freqMHz,
         band:String(item.carrier.id),metric:item.metric,variant:"current",
         floorId: floor.id, xCentersM: map.xCentersM, zCentersM: map.zCentersM, cellSizeM: map.cellSizeM, values: grid, colorOf, legend,
-        legendStats: { sampleCount, sum, unit: item.unit, target: item.threshold, cumulative:true, smooth:!item.flat },
+        legendStats: { ...(shares ? { evaluatedAreaM2: shares.evaluatedM2, noSignalAreaM2: shares.noSignalM2 } : {}),
+          sampleCount, sum, unit: item.unit, target: item.threshold, cumulative: !shares, smooth: !item.flat },
         ranges:ranges.map((r)=>({...r,min:Number.isFinite(r.min)?r.min:null,max:Number.isFinite(r.max)?r.max:null,smooth:!item.flat})),
         grid:{nx:map.xCentersM.length,values:samples.map((s,i)=>weights[i].weight>0&&Number.isFinite(s.value)?s.value:null),
           weights:weights.map((w)=>Math.round(w.weight*16)),cellSizeM:map.cellSizeM},

@@ -22,6 +22,28 @@ export function twoLengthScale(pointA, pointB, lengthM, pointC, pointD, heightM)
   return { xPxPerM, yPxPerM, stretchPct: 100 * Math.abs(xPxPerM / yPxPerM - 1) };
 }
 
+/**
+ * What the scale step starts with once the drawing has been read: the longest printed size across (A-B) and up-down
+ * (C-D) that fits the scale found, in original pixels. A direction without one gets a line of its own, with the length
+ * that scale gives it, so no field is ever empty when the scale is known.
+ */
+export function startingPoints(printedLines, calibration, pixelWidth, pixelHeight) {
+  const { xPxPerM: kx, yPxPerM: ky } = calibration || {};
+  if (!(kx > 0 && ky > 0)) return pointsFromPrinted(printedLines);
+  const fits = (l) => {
+    const px = Math.hypot(l.b[0] - l.a[0], l.b[1] - l.a[1]);
+    // a very short line is a poor one to set a whole sheet from
+    const sheet = (l.horizontal ? pixelWidth : pixelHeight) || 0;
+    return l.agrees !== false && px >= 0.1 * sheet && Math.abs(px / l.metres / (l.horizontal ? kx : ky) - 1) <= 0.08;
+  };
+  const found = pointsFromPrinted((Array.isArray(printedLines) ? printedLines : []).filter(fits));
+  const w = pixelWidth || 0, h = pixelHeight || 0;
+  return {
+    ab: found.ab || (w ? { a: [0.1 * w, 0.95 * h], b: [0.9 * w, 0.95 * h], metres: (0.8 * w) / kx, text: null } : null),
+    cd: found.cd || (h ? { a: [0.05 * w, 0.1 * h], b: [0.05 * w, 0.9 * h], metres: (0.8 * h) / ky, text: null } : null),
+  };
+}
+
 /** Points for the scale step from the sizes the worker found printed on the drawing (original picture pixels):
  * the longest horizontal one becomes A-B, the longest vertical one C-D. */
 export function pointsFromPrinted(printedLines) {

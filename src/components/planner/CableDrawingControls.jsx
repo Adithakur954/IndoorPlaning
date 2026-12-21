@@ -227,3 +227,19 @@ export function CableDraftStatus({ info, at }) {
   const text = info.target && !info.target.ok ? message : error?.text || warning?.text || message;
   return <div className="cable-draft-status" style={{ left: at.left + 14, top: at.top + 12 }} role="status" aria-live="polite">{text}</div>;
 }
+
+/** Cable tool: the free ports nearest to the cable's start; a click connects, ignoring it is fine. */
+export function NearestConnections({ list, onConnect, unit = "m", onPlan = false }) {
+  if (!list || !onConnect) return null;
+  return (
+    <div className={`near-connections${onPlan ? " on-plan" : ""}`} data-near-connections onPointerDown={(e) => e.stopPropagation()}>
+      {list.length ? "Nearest:" : "No free port on this floor. Add a splitter or coupler."}
+      {list.map((n) => (
+        <button key={n.key} type="button" onClick={() => onConnect(n)} className={n.meets ? undefined : "weak"}
+          title={`Connect to ${n.name}${Number.isFinite(n.lossDb) ? `, cable loss ${n.lossDb.toFixed(1)} dB` : ""}${n.meets ? "" : ". Below the minimum EIRP"}`}>
+          {n.name} · {formatLength(n.lengthM, unit)}{Number.isFinite(n.eirpDbm) ? ` · EIRP ${n.eirpDbm.toFixed(1)} dBm` : ""}
+        </button>
+      ))}
+    </div>
+  );
+}

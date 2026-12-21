@@ -2809,6 +2809,16 @@ p.warn {
 .map-legend {
   width: 240px;
 }
+.opt-results .opt-summary {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.4;
+}
+.opt-message summary {
+  font-size: 11px;
+  color: #58716b;
+  cursor: pointer;
+}
 .opt-results .source-list-item {
   display: block;
   width: 100%;
@@ -5500,6 +5510,20 @@ p.warn {
   margin: 0;
   padding-left: 16px;
 }
+.run-fix-buttons { display: flex; flex-wrap: wrap; gap: 4px; margin: 3px 0; }
+.run-blockers .run-fix-buttons button { margin: 0; }
+.run-fixed {
+  display: grid;
+  gap: 6px;
+  margin-top: 6px;
+  padding: 8px 10px;
+  border: 1px solid #a7d7c5;
+  border-radius: 6px;
+  background: #f0faf6;
+  color: #14532d;
+  font-size: 12px;
+}
+.run-fixed ul { margin: 0; padding-left: 16px; }
 .run-blockers li button,
 .review-fix {
   margin-left: 6px;
@@ -5771,3 +5795,42 @@ button.info-popover-trigger.info-popover-trigger svg {
   width: 15px;
   height: 15px;
 }
+
+/* Correct floor size (FloorSizeDialog) and its Keep / Undo bar */
+.floor-size-dialog { width: min(680px, 100%); max-height: 100%; }
+.floor-size-dialog .add-floor-body { overflow-y: auto; }
+.floor-size-drawing {
+  width: 100%;
+  height: min(42vh, 380px);
+  border: 1px solid #d3dfda;
+  border-radius: 8px;
+  background: #fff;
+  touch-action: none;
+}
+.floor-size-lengths { grid-template-columns: 1fr 1fr; }
+.floor-size-others { max-height: 130px; overflow-y: auto; }
+.floor-size-bar button { margin-left: 8px; }
+.room-whole-floor { display: grid; gap: 6px; margin: 8px 0; }
+
+/* Automatic DAS Design; Cable tool: nearest connections */
+.auto-das-result { margin-top: 10px; border-top: 1px solid #dde5e2; padding-top: 8px; display: flex; flex-direction: column; gap: 8px; }
+.auto-das-result p { margin: 0; }
+.auto-das-result .mini-table { width: 100%; font-size: 12px; }
+.auto-das-result .mini-table th { text-align: left; font-weight: 600; font-size: 12px; padding: 3px 6px 3px 0; }
+.auto-das-result .mini-table td { white-space: nowrap; padding: 3px 6px 3px 0; }
+.auto-das details summary { font-size: 12px; font-weight: 600; padding: 6px 0; cursor: pointer; }
+.auto-das-feeds { grid-column: 1 / -1; font-size: 12px; }
+.auto-das-feeds > span { font-weight: 600; }
+.auto-das-result td.good { color: #0f7a4b; font-weight: 600; }
+.auto-das-result td.bad { color: #b42318; font-weight: 600; }
+.auto-das-head { margin: 12px 0 2px; font-size: 13px; }
+.auto-das-list { font-size: 12px; }
+.auto-das-list .check { display: flex; align-items: flex-start; gap: 6px; padding: 2px 0; font-size: 12px; }
+.auto-das-list em { font-style: normal; color: #0f7a4b; font-size: 11px; }
+.auto-das-list small { color: #6b7b76; }
+.auto-das-quick { display: flex; gap: 6px; margin-bottom: 4px; }
+.auto-das-quick button { min-height: 0; padding: 2px 8px; font-size: 12px; }
+.near-connections.on-plan { position: absolute; top: 58px; left: 10px; z-index: 29; max-width: calc(100% - 20px); padding: 5px 8px; border: 1px solid #dce7e2; border-radius: 9px; background: rgb(255 255 255 / 96%); }
+.near-connections { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 6px; font-size: 12px; }
+.near-connections button:first-of-type { border-color: #15803d; color: #14532d; font-weight: 600; }
+.near-connections button.weak { border-color: #d97706; color: #92400e; }

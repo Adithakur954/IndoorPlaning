@@ -23,7 +23,7 @@ import { ACCEPT, LIMITS, isPdf, parsePageRange, raster, readPictureFile, screenF
 import CalibrateStage from "./CalibrateStage.jsx";
 import { AlignStage, ImportStage, ReviewStage } from "./ReviewStages.jsx";
 import DestinationStage from "./DestinationStage.jsx";
-import {defaultImportDestination,importRowAction,importRowReady} from "../../../utils/floorImportFlow.js";
+import {defaultImportDestination,importRowAction,importRowReady,readyToRead} from "../../../utils/floorImportFlow.js";
 
 export const STAGES = [
   ["files", "Drawings and destination"],
@@ -60,7 +60,8 @@ export class ImportStageBoundary extends React.Component {
   }
 }
 
-const ADVANCED_RECON_KEY = "floorplan.advancedReconstruction";
+// a new key: a choice saved while this was an opt-in test does not switch it off now
+const ADVANCED_RECON_KEY = "floorplan.advancedReconstruction.v2";
 
 export default function MultiFloorImport({ open = true, plan, workspace = "wifi", onApply, onClose, initialFiles = null }) {
   const [stage, setStage] = useState("files");
@@ -76,16 +77,23 @@ export default function MultiFloorImport({ open = true, plan, workspace = "wifi"
   const [alignmentOpen,setAlignmentOpen]=useState(false);
   const selectionVersion=useRef("");
   const [dragOver, setDragOver] = useState(false);
-  // "Advanced reconstruction (beta)": opt-in, off by default; the current reconstruction stays the default.
+  // "Advanced reconstruction (beta)": on by default; unticked = the earlier reconstruction.
+  // On = options.reconstruction "rebuild" (worker/floorplan/advanced.py). The earlier "advanced" value still works in the worker.
   // Remembered on this computer. Read through a ref so a drawing starting later uses the latest choice.
   const [advancedRecon, setAdvancedRecon] = useState(() => {
-    try { return localStorage.getItem(ADVANCED_RECON_KEY) === "1"; } catch { return false; }
+    try { return localStorage.getItem(ADVANCED_RECON_KEY) !== "0"; } catch { return true; }
   });
   const advancedReconRef = useRef(advancedRecon);
   advancedReconRef.current = advancedRecon;
   const toggleAdvancedRecon = (on) => {
     setAdvancedRecon(on);
     try { localStorage.setItem(ADVANCED_RECON_KEY, on ? "1" : "0"); } catch { /* private mode: not remembered */ }
+    // drawings already read, or being read, are read again the chosen way
+    for (const r of rowsRef.current)
+      if (r.importMode !== "image" && (r.detected || controllers.current.has(r.key)) && !["skipped", "cancelled", "imported"].includes(r.status) && r.review !== "rejected") {
+        stopReading(r.key);
+        retry(r.key);
+      }
   };
   const batchId = useMemo(() => `b${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`, []);
   const rowsRef = useRef(rows);
@@ -94,6 +102,7 @@ export default function MultiFloorImport({ open = true, plan, workspace = "wifi"
   filesRef.current = files;
   const created = useRef(new Set()); // worker uploads made by this batch (removed when it closes)
   const controllers = useRef(new Map());
+  const stops = useRef(new Map()); // key -> the cancel request a new reading of the drawing waits for
   const previews = useRef(new Map()); // key -> { url, width, height, previewScale } of a picture row
   const keySeq = useRef(0);
   const nextKey = (p) => `${p}${(keySeq.current += 1)}`;
@@ -186,9 +195,19 @@ export default function MultiFloorImport({ open = true, plan, workspace = "wifi"
   },[files,stage]); // eslint-disable-line react-hooks/exhaustive-deps
   const statusUpdate = (r) => ({ ...r, status: r.status === "reading" ? (drawingSize(r) ? "calibrated" : "calibration-required") : statusAfterCalibration(r) });
 
+  // a reading in progress is dropped: its result no longer reaches the drawing (see `live` in process)
+  const stopReading = (key) => {
+    const running = controllers.current.get(key);
+    if (!running) return;
+    controllers.current.delete(key);
+    running.abort();
+    const r = rowsRef.current.find((x) => x.key === key);
+    if (r?.workerId || r?.pageUpload?.id) stops.current.set(key, cancelReconstruction(r.workerId || r.pageUpload.id));
+  };
+
   // ---- rotation: the drawing's pixels change, so its scale is asked for again ---------------------------------------
   const setRotation = async (r, rotate) => {
-    if(BUSY.has(r.status)||r.queued){setNotice("Wait for this drawing to finish processing before rotating it.");return;}
+    stopReading(r.key); // it is read again the new way up
     const reset = { rotate, workerId:null,queued:false,detected:null,printed:null,calibration: { status: "uncalibrated", source: null, xPxPerM: null, yPxPerM: null }, calibrationDraft:null,calibrationPending:false,draft: null, image: null, review: "pending" };
     previews.current.delete(r.key);
     if (r.fileType === "pdf") {
@@ -248,9 +267,10 @@ export default function MultiFloorImport({ open = true, plan, workspace = "wifi"
 
   const process = useCallback(async (r) => {
     const submittedScale=workerScale(r.calibration);
-    const finish=(change)=>patch(r.key,cur=>finishDrawingReading(cur,submittedScale,change));
     const ac = new AbortController();
     controllers.current.set(r.key, ac);
+    const live=()=>controllers.current.get(r.key)===ac;
+    const finish=(change)=>live()&&patch(r.key,cur=>finishDrawingReading(cur,submittedScale,change));
     const level = floorsByRow.get(r.key);
     const clear = level?.clearHeightM || settings.clearHeightM;
     patch(r.key, { status: r.importMode === "image" ? "reading" : "reconstructing", error: null, queued: false, startedAt: Date.now() });
@@ -268,15 +288,18 @@ export default function MultiFloorImport({ open = true, plan, workspace = "wifi"
         image = { url: pic.url, widthM: size.widthM, heightM: size.heightM, ...source };
       } else {
         const id = await ensureUpload(r, ac.signal);
+        await stops.current.get(r.key);
+        stopIfCancelled();
         // without a scale the model still reads the drawing: it finds the scale when sizes are printed on it
-        await runReconstruction(id, { scale: submittedScale, options: { ocr: true, engine: "model", wall_style: "auto", reconstruction: advancedReconRef.current ? "advanced" : "current" } });
+        await runReconstruction(id, { scale: submittedScale, options: { ocr: true, engine: "model", wall_style: "auto", reconstruction: advancedReconRef.current ? "rebuild" : "current" } });
         const result = await waitForReconstruction(id, { signal: ac.signal });
         stopIfCancelled();
+        if(!live())return;
         if(JSON.stringify(workerScale(rowsRef.current.find(x=>x.key===r.key)?.calibration))!==JSON.stringify(submittedScale)){finish({});return;}
         detected = {
           walls: (result.walls || []).length, openings: (result.openings || []).length, rooms: (result.rooms || []).length,
           seconds: result.metrics?.totalSeconds ?? null, device: result.metrics?.device || null, gpuName: result.metrics?.gpuName || null,
-          deviceFallback: result.metrics?.deviceFallback || null,
+          deviceFallback: result.metrics?.deviceFallback || null, cadLines: result.readFrom === "cad-lines",
         };
         const printed = result.scale?.printedLines || [];
         if (!result.scale?.pxPerM) {
@@ -291,7 +314,7 @@ export default function MultiFloorImport({ open = true, plan, workspace = "wifi"
           const k = result.image?.resizeFactor || 1;
           const x = result.scale.printedPxPerM?.xPxPerM || result.scale.pxPerM / k;
           const y = result.scale.printedPxPerM?.yPxPerM || x;
-          suggestedCalibration={status:"suggested",source:result.scale.source||"printed sizes",xPxPerM:x,yPxPerM:y};
+          suggestedCalibration={status:"suggested",source:result.scale.source||"printed sizes",xPxPerM:x,yPxPerM:y,doubt:!(result.scale.confidence>=0.7)};
         }
         const converted = reconstructionToPlan(result, `draft:${r.key}`, { height: clear });
         const pic = await raster(fileUrl(id, "deskewed.png"));
@@ -305,21 +328,27 @@ export default function MultiFloorImport({ open = true, plan, workspace = "wifi"
           devices: converted.detectedDevices || [],
         };
         notes = [...(converted.warnings || [])];
-        patch(r.key, { printed });
+        if(live())patch(r.key, { printed });
       }
-      patch(r.key, (cur) => finishDrawingReading(cur,submittedScale,{
+      if(live())patch(r.key, (cur) => finishDrawingReading(cur,submittedScale,{
         status: cur.importMode === "image" ? "ready" : "review-required",
         review: cur.importMode === "image" ? "approved" : "pending",
         image, draft, notes, detected, workerId: cur.workerId,
         ...(suggestedCalibration?{calibration:suggestedCalibration}:{}),
       }));
     } catch (err) {
-      if(err.cancelled)patch(r.key,cur=>cur.status==="skipped"?{}:{status:"cancelled"});else finish({status:"failed",error:err.message});
+      if(!live())return;
+      if(err.cancelled||ac.signal.aborted)patch(r.key,cur=>cur.status==="skipped"?{}:{status:"cancelled"});else finish({status:"failed",error:err.message});
     } finally {
-      controllers.current.delete(r.key);
+      if(live())controllers.current.delete(r.key);
     }
   }, [floorsByRow, settings.clearHeightM, patch]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  // every drawing is read as soon as it is there, without asking for anything: the sizes printed on it give the scale
+  useEffect(() => {
+    const keys = rows.filter(readyToRead).map((r) => r.key);
+    if (keys.length) setRows((list) => list.map((r) => (keys.includes(r.key) && readyToRead(r) ? { ...r, status: "waiting", queued: true } : r)));
+  }, [rows]);
   useEffect(() => {
     for (const r of nextToProcess(rows, { concurrency: LIMITS.concurrency, paused })) {
       if (controllers.current.has(r.key)) continue;
@@ -375,6 +404,7 @@ export default function MultiFloorImport({ open = true, plan, workspace = "wifi"
     if(blocked){
       setCurrent(blocked.key);
       if(importRowAction(blocked)==="Set dimensions")setEditingKey(blocked.key);
+      if(importRowAction(blocked)==="Check the scale"&&blocked.key!==editingKey){setNotice(`${blocked.name}: say whether the scale found on the drawing is right, below the picture.`);return;}
       setNotice(`${blocked.name}: ${blocked.key===editingKey?"apply dimensions and process":importRowAction(blocked).toLowerCase()}. Complete this floor or explicitly exclude it before continuing.`);
       return;
     }
@@ -402,7 +432,7 @@ export default function MultiFloorImport({ open = true, plan, workspace = "wifi"
       <span className="mr-auto text-ui-sm text-text-secondary" data-batch-progress>
         {rows.length ? `${progress.done} of ${progress.total} drawings read${progress.busy ? ` · ${progress.busy} working` : ""}${progress.failed ? ` · ${progress.failed} failed` : ""}` : `${selectedFiles} page(s) selected`}
       </span>
-      <label className="flex items-center gap-1 text-ui-xs text-text-secondary" title="Opt-in. Joins walls using the model's wall, door and window pixels, keeps doors and windows on slanted and curved walls, and closes corners at any angle. Applies to drawings processed after you tick it. Off = the current reconstruction.">
+      <label className="flex items-center gap-1 text-ui-xs text-text-secondary" title="On by default. A CAD PDF is read from its own wall, door and glass lines; a picture or scan is read by the model and its walls are rebuilt so rooms close. Changing it reads the drawings again. Off = the earlier reconstruction.">
         <input type="checkbox" checked={advancedRecon} onChange={(e) => toggleAdvancedRecon(e.target.checked)} data-advanced-reconstruction />
         Advanced reconstruction (beta)
       </label>
@@ -410,7 +440,7 @@ export default function MultiFloorImport({ open = true, plan, workspace = "wifi"
       {at > 0 && <Button onClick={() => setStage(stages[at - 1][0])}>Back</Button>}
       {stage !== "import" ? (
         <Button variant="primary" disabled={stage==="files"&&(!selectedFiles||rows.length!==selectedFiles||files.some(f=>["reading","uploading"].includes(f.status))||destinationErrors.length>0)} onClick={next} data-next-stage>
-          {stage==="files"?"Set dimensions and review":blocked?importRowAction(blocked)==="Processing"?"Processing drawings…":`Complete ${blocked.name}`:"Review import"}
+          {stage==="files"?"Review floor plan":blocked?importRowAction(blocked)==="Processing"?"Reading the drawings…":importRowAction(blocked)==="Check the scale"&&blocked.key!==editingKey?`Check the scale of ${blocked.name}`:`Complete ${blocked.name}`:"Review import"}
         </Button>
       ) : null}
     </>
@@ -449,6 +479,7 @@ export default function MultiFloorImport({ open = true, plan, workspace = "wifi"
           setPages={(key, fn) => patchFile(key, (f) => ({ pages: fn(f.pages) }))}
           removeFile={(key) => {
             const f = files.find((x) => x.key === key);
+            rows.filter((r) => r.fileKey === key).forEach((r) => stopReading(r.key));
             if (f?.upload?.id) {
               removeReconstruction(f.upload.id);
               created.current.delete(f.upload.id);
@@ -458,7 +489,7 @@ export default function MultiFloorImport({ open = true, plan, workspace = "wifi"
           }}
         />
       )}
-      {stage==="files"&&rows.length>0&&<DestinationStage plan={plan} rows={rows} patch={patch} settings={settings} setRotation={setRotation} issues={issues} floorsByRow={floorsByRow}/>}
+      {stage==="files"&&rows.length>0&&<DestinationStage plan={plan} rows={rows} patch={patch} settings={settings} setRotation={setRotation} stopReading={stopReading} issues={issues} floorsByRow={floorsByRow}/>}
       {stage==="review"&&<>
         <ReviewStage simple phase="review" rows={rows} setRows={setRows} patch={patch} current={current} setCurrent={key=>{setCurrent(key);setEditingKey(null);}}
           paused={paused} setPaused={setPaused} queue={queue} cancel={cancel} retry={retry} progress={progress} floorsByRow={floorsByRow}

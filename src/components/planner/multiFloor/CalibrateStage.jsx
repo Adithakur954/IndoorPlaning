@@ -6,7 +6,7 @@
 import React, { useEffect, useRef, useState } from "react";
 import { Button, Checkbox, Input } from "../../ui/Controls.jsx";
 import { applyDrawingCalibration, calibrationFromPoints, copyCalibration, drawingSize, scaleFromSize } from "../../../utils/batchImport.js";
-import { pointsFromPrinted, twoLengthScale } from "../../../utils/scaleCalibration.js";
+import { startingPoints, twoLengthScale } from "../../../utils/scaleCalibration.js";
 import { runReconstruction, uploadFloorplan, waitForReconstruction } from "../../../services/floorplan.js";
 import { formatLength, unitToMetres, useMeasurementUnit } from "../../../utils/measurementUnits.jsx";
 import { CalibrationBadge, StatusBadge, Thumb } from "./MultiFloorImport.jsx";
@@ -71,7 +71,7 @@ function Calibrator({ row, rows, setRows, patch, previewOf, created,embedded=fal
 
   // the model has read the drawing already: the sizes it found printed on it are placed for checking
   useEffect(() => {
-    if (preview && !Object.keys(pts).length && row.printed?.length) placePrinted(row.printed, preview.previewScale);
+    if (preview && !Object.keys(pts).length && (row.printed?.length || row.calibration?.xPxPerM)) placePrinted(row.printed, preview.previewScale, row.calibration);
   }, [preview]); // eslint-disable-line react-hooks/exhaustive-deps
   if (!row.pixelWidth) return <p className="text-ui-sm text-text-secondary">{row.status === "failed" ? row.error : "Reading the drawing…"}</p>;
   const toPreview = (e) => {
@@ -105,15 +105,17 @@ function Calibrator({ row, rows, setRows, patch, previewOf, created,embedded=fal
     onApplied?.();
   };
   // A-B / C-D on sizes printed on the drawing (original pixels, k: preview pixels per original pixel)
-  function placePrinted(lines, k) { // eslint-disable-line no-inner-declarations
-    const found = pointsFromPrinted(lines);
+  function placePrinted(lines, k, calibration = null) { // eslint-disable-line no-inner-declarations
+    const found = startingPoints(lines, calibration, row.pixelWidth, row.pixelHeight);
     if (!found.ab && !found.cd) return false;
     const toPv = (p) => p.map((v) => Math.round(v * k));
     setPts({ ...(found.ab ? { A: toPv(found.ab.a), B: toPv(found.ab.b) } : {}), ...(found.cd ? { C: toPv(found.cd.a), D: toPv(found.cd.b) } : {}) });
     const toUnit = (m) => String(+(m / unitToMetres(1, unit)).toFixed(3));
     setLengths({ ab: found.ab ? toUnit(found.ab.metres) : "", cd: found.cd ? toUnit(found.cd.metres) : "" });
-    if (!found.cd) setNotStretched(true);
-    setNote(`Found on the drawing: ${[found.ab && `${found.ab.text} across`, found.cd && `${found.cd.text} up-down`].filter(Boolean).join(" and ")}. Check that each point sits on the line's end marks, then press "Use as verified scale".`);
+    // one scale both ways: A-B alone sets it; untick to correct a stretched picture with C-D as well
+    if (!found.cd || (calibration?.xPxPerM && Math.abs(calibration.xPxPerM / calibration.yPxPerM - 1) < 0.005)) setNotStretched(true);
+    const printed = [found.ab?.text && `${found.ab.text} across`, found.cd?.text && `${found.cd.text} up-down`].filter(Boolean).join(" and ");
+    setNote(`${printed ? `Found on the drawing: ${printed}.` : "The lines and lengths come from the scale that was found."} Correct a length or drag a point, then press "${embedded ? "Apply dimensions and process" : "Use as verified scale"}".`);
     return true;
   }
   // the printed sizes, read by the worker without a scale: suggestions to check, as in the single import
@@ -128,11 +130,14 @@ function Calibrator({ row, rows, setRows, patch, previewOf, created,embedded=fal
         created.current.add(up.id);
         id = up.id; // the calibration picture itself (already turned): its pixels are the preview's
       }
-      await runReconstruction(id, { scale: null, options: { ocr: true, engine: "model", wall_style: "auto" } });
+      await runReconstruction(id, { scale: null, options: { ocr: true, engine: "model", wall_style: "auto", reconstruction: "rebuild" } });
       const done = await waitForReconstruction(id);
       // the worker's pixels are the preview's when it read the preview itself
       const k = row.fileType === "pdf" || row.workerId ? preview.previewScale : 1;
-      if (!placePrinted(done.scale?.printedLines, k))
+      const own = done.scale?.pxPerM ? { xPxPerM: done.scale.printedPxPerM?.xPxPerM || done.scale.pxPerM, yPxPerM: done.scale.printedPxPerM?.yPxPerM || done.scale.pxPerM } : null;
+      // the lengths are placed in this drawing's pixels; the scale only serves to leave out sizes that do not fit
+      const scale = own && k === preview.previewScale ? own : null;
+      if (!placePrinted((done.scale?.printedLines || []).filter((l) => l.agrees !== false), k, scale))
         setNote("No printed sizes were found: place A-B and C-D on two known lengths, or type the sheet size.");
     } catch (e) {
       setError(e.message);

@@ -355,6 +355,10 @@ def _reconstruct(image_path: str | Path, out_dir: str | Path, *, scale: dict | N
     # and the vertical printed size disagree by 3-30 % the picture is stretched: the aspect is corrected first.
     from . import printed_scale as _ps
 
+    if opts.get("reconstruction") == "rebuild":
+        from . import printed_sizes as _sizes       # the advanced import: all printed sizes together
+    else:
+        _sizes = _ps
     aspect_y = 1.0
     printed_lines: list[dict] = []      # sizes printed on the drawing with their lines, in ORIGINAL picture pixels
     printed_xy: dict = {}
@@ -371,11 +375,12 @@ def _reconstruct(image_path: str | Path, out_dir: str | Path, *, scale: dict | N
 
         raw, _pages = _load(image_path, page=opts["page"], pdf_dpi=opts["pdf_dpi"], rotate=opts["rotate"])
         small, _f = _norm(raw, opts["max_side"])
-        pre = _ps.estimate(small, [t for t in _read(cv2.cvtColor(small, cv2.COLOR_BGR2GRAY)) if t["kind"] != "error"])
+        pre = _sizes.estimate(small, [t for t in _read(cv2.cvtColor(small, cv2.COLOR_BGR2GRAY)) if t["kind"] != "error"])
         for fnd in pre.get("found", []):
             printed_lines.append({"text": fnd["text"], "metres": fnd["metres"], "horizontal": fnd["horizontal"],
                                   "a": [round(fnd["a"][0] / _f, 1), round(fnd["a"][1] / _f, 1)],
-                                  "b": [round(fnd["b"][0] / _f, 1), round(fnd["b"][1] / _f, 1)]})
+                                  "b": [round(fnd["b"][0] / _f, 1), round(fnd["b"][1] / _f, 1)],
+                                  **({"agrees": fnd["agrees"]} if "agrees" in fnd else {})})
         printed_xy = {k: (round(pre[k] / _f, 3) if pre.get(k) else None) for k in ("xPxPerM", "yPxPerM")}
         if pre.get("stretched") and two is None and not (scale or {}).get("notStretched"):
             aspect_y = float(pre["aspect"])
@@ -410,13 +415,21 @@ def _reconstruct(image_path: str | Path, out_dir: str | Path, *, scale: dict | N
         texts = [t for t in texts if t["kind"] != "error"] or []
     meter.mark("ocr")
 
+    # "rebuild" (opt-in): advanced.py takes over once the scale is known; a CAD PDF with usable layers needs no model
+    rebuild_mode = opts.get("reconstruction") == "rebuild"
+    cad, cad_note = None, ""
+    if rebuild_mode:
+        from . import advanced as _advanced
+
+        cad, cad_note = _advanced.read_cad(image_path, opts, prepared, aspect_y)
+
     layers = analyse_colour(colour)
     # learned segmentation (ONNX) when available; the colour / ink heuristics remain as the fallback
     labels = None
     model_meta: dict | None = None
     model_struct: dict | None = None
     model_aux = None      # advanced path + a model with centre-line / boundary maps (run 7): (2, h, w) uint8
-    if opts.get("engine", "auto") != "classical":
+    if opts.get("engine", "auto") != "classical" and cad is None:
         from . import model as net
 
         if net.available():
@@ -470,15 +483,15 @@ def _reconstruct(image_path: str | Path, out_dir: str | Path, *, scale: dict | N
         scale_source = "user (two lengths: across and up-down)"
     printed: dict | None = None
     if px_per_m is None and texts and opts.get("printed_scale", True):
-        from . import printed_scale as _ps
-
-        printed = _ps.estimate(colour, texts)
+        printed = _sizes.estimate(colour, texts)
         if printed.get("pxPerM"):
             px_per_m = float(printed["pxPerM"])
             scale_source = printed.get("source") or (
                 "printed dimensions: " + " and ".join(f"{f['text']}" for f in printed["found"]))
             scale_conf = float(printed["confidence"])
-            if scale_conf < 0.9:
+            if printed.get("odd"):
+                warnings.append(f"printed size(s) that do not fit the others: {', '.join(printed['odd'])}. Check the scale")
+            elif scale_conf < (0.8 if "odd" in printed else 0.9):
                 warnings.append("the scale comes from one printed size only: confirm it against a known length")
             if printed.get("overruled"):
                 warnings.append(f"a single printed size ({', '.join(printed['overruled']['texts'])}) gave a different "
@@ -506,10 +519,35 @@ def _reconstruct(image_path: str | Path, out_dir: str | Path, *, scale: dict | N
         if fb:
             px_per_m, scale_source, scale_conf = fb, "from your Excel (FloorMeta image size)", 0.8
             warnings.append("no printed size was found: the scale comes from the image size in your Excel; check it")
+    scale_json = {"pxPerM": px_per_m, "source": scale_source, "confidence": scale_conf, "printed": printed,
+              "aspectCorrection": round(aspect_y, 4),
+              # the sizes printed on the drawing and their lines (original picture pixels): the import's scale
+              # step places A-B and C-D on them for the user to check
+              "printedLines": printed_lines, "printedPxPerM": printed_xy,
+              "twoLengths": ({"xPxPerM": round(two[0], 4), "yPxPerM": round(two[1], 4), "stretchPct": stretch_pct}
+                             if two else None),
+              # the user checked the scale both ways: two lengths, or one length and "the picture is not
+              # stretched". Only then are the metres trusted for the editor.
+              "dimensionConflicts": dimension_conflicts,
+              "dimensionsVerified": dimensions_verified,
+              "confirmed": (bool(two) or bool(px_per_m and (scale or {}).get("notStretched")
+                                              and scale_source.startswith("user")))
+                           and (not dimension_conflicts or dimensions_verified),
+              "needsInput": px_per_m is None, "auto": auto_scale,
+              "widthM": round(w / px_per_m, 3) if px_per_m else None,
+              "heightM": round(h / px_per_m, 3) if px_per_m else None}
+    if rebuild_mode:
+        if labels is None and cad is None:
+            raise RuntimeError("the advanced reconstruction needs the trained floor-plan model")
+        return _advanced.reconstruct(prepared=prepared, colour=colour, texts=texts, labels=labels, model_meta=model_meta,
+                                     model_struct=model_struct, cad=cad, cad_note=cad_note, px_per_m=px_per_m,
+                                     scale_json=scale_json, opts=opts, out=out, meter=meter, warnings=warnings,
+                                     version=__version__)
     long_px = 2.5 * px_per_m if px_per_m else 0.12 * max(w, h)
     # text, digits and chair circles must not be mistaken for wall strokes
     ink_clean = drop_small_components(ink, max(0.012 * max(w, h), 12))
-    thickness, other_thicknesses = estimate_thickness(ink_clean, long_px)
+    thickness, other_thicknesses = estimate_thickness(ink_clean, long_px,
+                                                      same_limit=opts.get("reconstruction") == "advanced")
     if opts["wall_thickness_px"]:
         thickness = float(opts["wall_thickness_px"])
     working_px_per_m = px_per_m
@@ -1026,23 +1064,7 @@ def _reconstruct(image_path: str | Path, out_dir: str | Path, *, scale: dict | N
                   "originalHeightPx": prepared.original_size[1],
                   "resizeFactor": round(prepared.scale_to_original, 5),
                   "deskewDeg": round(prepared.deskew_deg, 3), "pages": prepared.page_count},
-        "scale": {"pxPerM": px_per_m, "source": scale_source, "confidence": scale_conf, "printed": printed,
-                  "aspectCorrection": round(aspect_y, 4),
-                  # the sizes printed on the drawing and their lines (original picture pixels): the import's scale
-                  # step places A-B and C-D on them for the user to check
-                  "printedLines": printed_lines, "printedPxPerM": printed_xy,
-                  "twoLengths": ({"xPxPerM": round(two[0], 4), "yPxPerM": round(two[1], 4), "stretchPct": stretch_pct}
-                                 if two else None),
-                  # the user checked the scale both ways: two lengths, or one length and "the picture is not
-                  # stretched". Only then are the metres trusted for the editor.
-                  "dimensionConflicts": dimension_conflicts,
-                  "dimensionsVerified": dimensions_verified,
-                  "confirmed": (bool(two) or bool(px_per_m and (scale or {}).get("notStretched")
-                                                  and scale_source.startswith("user")))
-                               and (not dimension_conflicts or dimensions_verified),
-                  "needsInput": px_per_m is None, "auto": auto_scale,
-                  "widthM": round(w / px_per_m, 3) if px_per_m else None,
-                  "heightM": round(h / px_per_m, 3) if px_per_m else None},
+        "scale": scale_json,
         "wallThickness": {"px": round(thickness, 2), "m": round(thickness / px_per_m, 4) if px_per_m else None,
                           "otherCandidatesPx": other_thicknesses, "style": style},
         "walls": wall_json, "openings": opening_json, "rooms": room_json,

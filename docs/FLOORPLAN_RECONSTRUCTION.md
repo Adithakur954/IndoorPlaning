@@ -18,10 +18,10 @@ and what is not done" before relying on it.
 One drawing and multiple drawings use the same flow:
 
 1. **Drawings and destination:** select files/PDF pages and choose an empty floor, add above/below, or confirm replacement of an existing plan.
-2. **Dimensions and review:** set A-B/C-D reference lengths or a checked whole-drawing size, then apply dimensions and process. Review the model geometry on the same screen; edit dimensions, re-run, explicitly exclude drawings or optionally align floors here.
+2. **Dimensions and review:** the drawing has been read by itself; confirm the scale found from its printed sizes, or change a length and apply. Without a printed size, set A-B/C-D reference lengths or a checked whole-drawing size. Review the geometry on the same screen; edit dimensions, re-run, explicitly exclude drawings or optionally align floors here.
 3. **Confirm import:** review destinations, elevations and exclusions, then import in one undoable edit. Adding floors preserves existing planning. Replacement retains equipment and cables for position checks.
 
-Dimensions are set before normal reconstruction, avoiding an unnecessary initial unscaled model pass. The same trained model and metric conversion pipeline remain in use. The lower-level worker still supports pixel-only results for inspection, but those cannot be imported as metric geometry. See the [floor drawing import guide](MULTI_FLOOR_IMAGE_IMPORT.md).
+The model runs before any dimension is asked for; a changed scale re-uses its labels and redoes only the geometry. The same trained model and metric conversion pipeline remain in use. The lower-level worker still supports pixel-only results for inspection, but those cannot be imported as metric geometry. See the [floor drawing import guide](MULTI_FLOOR_IMAGE_IMPORT.md).
 
 Rooms can be marked **receiver grid: excluded** (room properties); they are then
 left out of the prediction map/statistics and of the optimiser's coverage target.

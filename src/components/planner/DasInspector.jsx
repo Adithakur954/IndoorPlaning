@@ -4,7 +4,7 @@ import React from "react";
 import Field from "../ui/Field.jsx";
 import BtsConfigPanel from "./BtsConfigPanel.jsx";
 import { CableEndpoints, PortManager, PortPicker } from "./PortControls.jsx";
-import { CableRoutingControls } from "./CableDrawingControls.jsx";
+import { CableRoutingControls, NearestConnections } from "./CableDrawingControls.jsx";
 import { resetRouteBends, routingMode } from "../../infra/cellular/cableDrawing.js";
 import { formatLength, useMeasurementUnit } from "../../utils/measurementUnits.jsx";
 import { carrierLabel } from "../../infra/cellular/bands.js";
@@ -87,6 +87,16 @@ export function InstallationFloorField({ plan, item, mutate, label = "Installati
 
 const activeCarrier = (plan, cellular) => cellularOf(plan).carriers.find((x) => x.id === cellular?.carrierId) || null;
 
+/** Lock of an antenna, a part or a cable: designs and Fix EIRP leave it as it is. */
+export function LockField({ item, patch }) {
+  return (
+    <label className="check col-span-full" data-lock>
+      <input type="checkbox" checked={Boolean(item.locked)} onChange={(e) => patch({ locked: e.target.checked })} />
+      Lock (Optimise does not change it)
+    </label>
+  );
+}
+
 export function DasPartInspector({ plan, part, mutate, cellular, onConnectPort, onLocate, settingsActive = true }) {
   const c = cellularOf(plan);
   const carrier = activeCarrier(plan, cellular);
@@ -110,6 +120,7 @@ export function DasPartInspector({ plan, part, mutate, cellular, onConnectPort, 
   const model = choices.find((item) => item.id === part.partId);
   return (
     <div className="inspector-fields">
+      {["splitter", "coupler", "combiner"].includes(part.dasType) && <LockField item={part} patch={patch} />}
       <InstallationFloorField plan={plan} item={part} mutate={mutate} label={part.dasType === "source" ? "Installation floor" : "Floor"} />
       <p className="hint">
         <strong>{dasTypeLabel(part)}</strong>
@@ -230,6 +241,7 @@ export function DasCableInspector({ plan, cable, mutate, cellular, onDelete, onL
   const autoLengthM = hasSpecifiedLength ? null : cableLengthM(plan, cable);
   return (
     <div className="inspector-fields">
+      <LockField item={cable} patch={patch} />
       <CableEndpoints plan={plan} cable={cable} mutate={mutate} onLocate={onLocate} />
       {from && to && from.floorId !== to.floorId && (
         <p className="hint">
@@ -395,6 +407,8 @@ export function DasToolBar({
   chooseCableEnd,
   view = "2d",
   cableSuggestion = null,
+  nearConnections = null,
+  onConnectNear,
   startCableAt,
   onCableSettings,
   onPartSettings,
@@ -510,6 +524,9 @@ export function DasToolBar({
                   }: ${routingMode(dasOptions.routeMode) === "direct" ? "click" : `click bends${cablePoints.length ? ` (${cablePoints.length} so far)` : ""}, then`} the other part, antenna or port. Change floor to continue there.`
                 : "Click a part, antenna or port to start. Green ports are free; one free port is used at once."}
           </small>
+          {start && cableStartPort && onConnectNear && nearConnections && (
+            <NearestConnections list={nearConnections} onConnect={onConnectNear} unit={plan.property?.unit || "m"} />
+          )}
           {cableSuggestion && startCableAt && (
             <button
               type="button"

@@ -109,7 +109,7 @@ test("NR equal-spread RSRP is never labelled SS-RSRP", () => {
   assert.equal(signalName({ technology: "LTE" }), "RSRP");
 });
 
-test("3D exports the editor's cumulative receiver counts, strongest band first", async () => {
+test("3D exports the editor's area per band, strongest band first", async () => {
   const plan = readyPlan();
   const cache = createExportMapCache({
     getSimulation: async () => doneJob(),
@@ -128,15 +128,21 @@ test("3D exports the editor's cumulative receiver counts, strongest band first",
     for (const page of item.pages) {
       const heatmap = heatmaps.find((map) => map.key === `c1/${item.metric}` && map.floorId === page.floor.id);
       const values = page.cells.map((cell) => cell.dbm);
-      assert.deepEqual(heatmap.legendStats, { sampleCount: values.length, sum: values.reduce((a, b) => a + b, 0),
-        unit: item.unit, target: item.threshold,cumulative:true,smooth:!item.flat });
+      // the same areas as the legend in the app, not cumulative sample counts
+      const shares = cellularMapStatistics(page.map, page.floor.predictionArea, { metric: item.metric, threshold: item.threshold, ranges: item.ranges }).areaBands;
+      assert.deepEqual(heatmap.legendStats, { evaluatedAreaM2: shares.evaluatedM2, noSignalAreaM2: shares.noSignalM2,
+        sampleCount: values.length, sum: values.reduce((a, b) => a + b, 0),
+        unit: item.unit, target: item.threshold, cumulative: false, smooth: !item.flat });
+      near(heatmap.legend.reduce((total, row) => total + row.areaM2, 0) + shares.noSignalM2, shares.evaluatedM2, 1e-6);
+      // the viewer recounts from the grid after a threshold edit: it must start from the same evaluated area
+      near(heatmap.grid.weights.reduce((total, w) => total + (w / 16) * heatmap.grid.cellSizeM ** 2, 0), shares.evaluatedM2, 1e-6);
       assert.equal(heatmap.carrierId,item.carrier.id);
       assert.equal(heatmap.metric,item.metric);
       assert.equal(heatmap.variant,"current");
       assert.equal(heatmap.grid.values.length,heatmap.grid.weights.length);
       assert.ok(heatmap.ranges.length>=2,"Cellular exports editable colour ranges and original cells");
-      assert.deepEqual(heatmap.legend.map(({ label, countAtOrAbove }) => [label, countAtOrAbove]),
-        item.ranges.toReversed().map(({ label, min }) => [label, Number.isFinite(min) ? values.filter((value) => value >= min).length : null]));
+      assert.deepEqual(heatmap.legend.map(({ color, areaM2 }) => [color, areaM2]),
+        shares.bands.toReversed().map(({ color, areaM2 }) => [color, areaM2]));
     }
   }
 });

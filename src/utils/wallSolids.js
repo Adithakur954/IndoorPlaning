@@ -147,6 +147,8 @@ export function wallFootprints(
     q && Math.hypot(q.x - e.p.x, q.z - e.p.z) <= mitreLimit * Math.max(h, e.s.h)
       ? q
       : null;
+  // a wall nearly along the one it stops at: a corner far from its end stays square (no long spike)
+  const trimmed = (e, l, r, sq, h) => ({ left: limit(e, l, h) || sq.left, right: limit(e, r, h) || sq.right });
   // a spatial index of segments for free ends that stop on another wall
   const segGrid = new Map(),
     sc = 4;
@@ -190,7 +192,7 @@ export function wallFootprints(
         };
         const l = meet(c.left, e.d, fp, host.u),
           r = meet(c.right, e.d, fp, host.u);
-        if (l && r) c = { left: l, right: r };
+        if (l && r) c = trimmed(e, l, r, c, host.h);
       }
       corners.set(`${e.s.id}:${e.end}`, c);
       continue;
@@ -221,7 +223,7 @@ export function wallFootprints(
         const sq = square(e);
         const l = meet(sq.left, e.d, fp, base.d),
           r = meet(sq.right, e.d, fp, base.d);
-        corners.set(`${e.s.id}:${e.end}`, l && r ? { left: l, right: r } : sq);
+        corners.set(`${e.s.id}:${e.end}`, l && r ? trimmed(e, l, r, sq, half) : sq);
       }
       continue;
     }

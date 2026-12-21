@@ -420,9 +420,9 @@ export function useApOptimization({ plan, mutate, setHeatmap, rtActiveOff,
       const best = Object.values(runs).reduce((a, b) => (better(b, a) ? b : a));
       setAltRuns(runs);
       setRecommendedBand(best.settingsUsed.band);
-      // Initially show the user's current band when it participated. The
-      // recommendation is a hint; applying a result is always the user's choice.
-      showRun(runs[settings.band] || runs[bands[0]], runs, best.settingsUsed.band);
+      // Initially show the user's current band when it was part of this run, else the band that was run (not an
+      // earlier result kept for another band). The recommendation is a hint; applying is always the user's choice.
+      showRun(runs[bands.includes(settings.band) ? settings.band : bands[0]], runs, best.settingsUsed.band);
       setRestoreNote(null);
       setFresh(false);
       setShow("after");

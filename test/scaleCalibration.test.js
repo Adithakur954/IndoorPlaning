@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { pointsFromPrinted, twoLengthScale } from "../src/utils/scaleCalibration.js";
+import { pointsFromPrinted, startingPoints, twoLengthScale } from "../src/utils/scaleCalibration.js";
 
 test("two lengths give the scale across and up-down of a stretched picture", () => {
   // a 100 m x 50 m building drawn at 10 px/m across but only 8 px/m up-down
@@ -38,4 +38,15 @@ test("printed sizes become A-B (across) and C-D (up-down)", () => {
   assert.deepEqual(p.ab, { a: [174, 761], b: [1357, 761], metres: 190, text: "190.00 m" });
   assert.equal(p.cd.metres, 80);
   assert.deepEqual(pointsFromPrinted([]), { ab: null, cd: null });
+});
+
+test("the length editor starts from the printed sizes that fit; without one it starts from the scale itself", () => {
+  const lines = [
+    { a: [0, 0], b: [520, 0], metres: 52, horizontal: true, text: "52 M", agrees: true },
+    { a: [900, 0], b: [900, 700], metres: 30, horizontal: false, text: "30 M", agrees: false },
+  ];
+  const p = startingPoints(lines, { xPxPerM: 10, yPxPerM: 10 }, 1000, 800);
+  assert.equal(p.ab.metres, 52);
+  assert.equal(p.cd.text, null);
+  assert.ok(Math.abs(p.cd.metres - 64) < 1e-9, "80 % of the 80 m sheet");
 });

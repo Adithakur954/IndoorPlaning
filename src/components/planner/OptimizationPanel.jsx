@@ -69,7 +69,7 @@ export default function OptimizationPanel({
 
   return (
     <>
-      {opt && <OutputBandSelector o={o} />}
+      {opt && !busy && <OutputBandSelector o={o} />}
 
       <section className="opt-section">
         <h4 className="flex items-center gap-1">AP profile<InfoPopover title="AP optimisation" description="Finds how many APs are needed and where to mount them, using ray-traced coverage on wall and ceiling positions. Existing APs change only when you apply the result." /></h4>
@@ -522,7 +522,8 @@ export default function OptimizationPanel({
       {run?.error && <p className="error">{run.error}</p>}
       <CacheControl />
 
-      {opt && (
+      {/* while a new run is on, the previous result is not shown (it comes back when the run is cancelled) */}
+      {opt && !busy && (
         <OptimizationResults
           plan={plan}
           o={o}
@@ -578,6 +579,21 @@ function CablingCheck({ o }) {
   );
 }
 
+/** One short line for a run's outcome; the engine's full text is under Details. */
+export function outcomeSummary(outcome) {
+  const after = outcome.afterCoveragePct ?? outcome.achievedCoveragePct;
+  const n = outcome.newApCount || 0;
+  const changes = [
+    n ? `${n} new AP${n === 1 ? "" : "s"}` : "",
+    outcome.movedApCount ? `${outcome.movedApCount} moved` : "",
+    outcome.removedApCount ? `${outcome.removedApCount} removed` : "",
+  ].filter(Boolean).join(", ");
+  const target = outcome.targetCoveragePct;
+  const what = changes || (outcome.targetAchieved ? "no change needed" : "no AP added");
+  if (target == null) return `Coverage ${pct(after)}: ${what}.`;
+  return `${outcome.targetAchieved ? "Target met" : "Target not met"}: ${pct(after)} (target ${target}%), ${what}.`;
+}
+
 function OptimizationResults({ plan, o, setSelectedFloor }) {
   const { opt } = o;
   const r = opt.result;
@@ -586,9 +602,14 @@ function OptimizationResults({ plan, o, setSelectedFloor }) {
     <section className="opt-results">
       <h4>Result</h4>
       {Object.keys(o.altRuns).length > 1 && <BandComparison o={o} />}
-      <p className={outcome.targetAchieved ? "ok" : "warn"}>
-        {outcome.message}
-      </p>
+      <p className={`opt-summary ${outcome.targetAchieved ? "ok" : "warn"}`}>{outcomeSummary(outcome)}</p>
+      {outcome.message?.includes("WARNING:") && (
+        <small className="warn">{outcome.message.slice(outcome.message.indexOf("WARNING:") + 8).trim()}</small>
+      )}
+      <details className="opt-message">
+        <summary>Details</summary>
+        <small className="hint">{outcome.message}</small>
+      </details>
       {o.applied && !o.stale && (
         <p className="ok">
           Applied to the plan: these {opt.settingsUsed.band} GHz APs are now in your plan. Undo apply takes them out

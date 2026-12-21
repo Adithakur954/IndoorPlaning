@@ -8,7 +8,7 @@ import { pointsOf } from "../../../utils/geometry.js";
 import { formatArea, formatLength, useMeasurementUnit } from "../../../utils/measurementUnits.jsx";
 import { fileUrl } from "../../../services/floorplan.js";
 import { CalibrationBadge, StatusBadge, Thumb } from "./MultiFloorImport.jsx";
-import {importDestinationText,importRowAction,importRowReady} from "../../../utils/floorImportFlow.js";
+import {importDestinationText,importRowAction,importRowReady,scaleToCheck} from "../../../utils/floorImportFlow.js";
 
 // ---- a drawing and its geometry in metres (SVG) -------------------------------------------------------------------------
 function extentOf(items) {
@@ -113,7 +113,8 @@ export function ReviewStage({ phase = "review", rows, setRows, patch, current, s
   const level = row && floorsByRow?.get(row.key);
   const size = row && drawingSize(row);
   const excludedRow=row&&(["skipped","cancelled"].includes(row.status)||row.review==="rejected");
-  const calibrating=simple&&row&&!excludedRow&&(editingKey===row.key||(!drawingSize(row)&&!BUSY.has(row.status)));
+  const calibrating=simple&&row&&!excludedRow&&(editingKey===row.key||(!drawingSize(row)&&!BUSY.has(row.status)&&!row.queued&&row.status!=="failed"));
+  const checking=simple&&row&&!excludedRow&&!calibrating&&!row.calibrationPending&&!BUSY.has(row.status)&&scaleToCheck(row);
   const approvalReason=!row||row.importMode==="image"?"":row.calibrationPending?"Your scale was saved. The current reading will finish, then reconstruction will run with the new scale.":BUSY.has(row.status)?"Wait for reconstruction to finish before approving.":!row.image||!row.draft?"Apply a valid scale in Calibrate and finish the metric reconstruction before approving.":!engineeringReady(row)&&!row.acceptUnverified?"Verify the scale, or explicitly accept its estimated dimensions.":"";
   return (
     <div className="grid gap-2">
@@ -146,7 +147,7 @@ export function ReviewStage({ phase = "review", rows, setRows, patch, current, s
           extra={simple?null:(r) => <Checkbox checked={r.selected} onChange={(e) => patch(r.key, { selected: e.target.checked })} aria-label={`Select ${r.name}`} />} />}
         {row && (
           <div className="grid content-start gap-2" data-review={row.name}>
-            {!calibrating&&!excludedRow&&approvalReason&&<p className="m-0 text-ui-xs text-warning-strong" role="status" data-approval-reason>{simple?approvalReason.replace("before approving","before continuing").replace("in Calibrate","below"):approvalReason}</p>}
+            {!calibrating&&!checking&&!excludedRow&&approvalReason&&<p className="m-0 text-ui-xs text-warning-strong" role="status" data-approval-reason>{simple?approvalReason.replace("before approving","before continuing").replace("in Calibrate","below"):approvalReason}</p>}
             <div className="flex flex-wrap items-center gap-2">
               <strong className="text-ui-base">{row.name}</strong>
               <StatusBadge status={row.status} />
@@ -160,12 +161,12 @@ export function ReviewStage({ phase = "review", rows, setRows, patch, current, s
             {simple&&<p className="m-0 text-ui-sm font-semibold" data-row-action>{importRowAction(row)}{importRowReady(row)?" — check the drawing, then continue to Confirm import.":""}</p>}
             {calibrating?renderCalibration?.(row):row.image ? (
               <DrawingView label={`Detected geometry on ${row.name}`} layers={[{ image: row.image, geometry: row.draft, colour: "#0d7662", imageOpacity: 0.85 }]} />
-            ) : row.detected && row.workerId ? (
+            ) : row.detected && (row.workerId || row.pageUpload?.id) && !BUSY.has(row.status) && !row.queued ? (
               <figure className="m-0 grid gap-1" data-pixel-result>
-                <img src={fileUrl(row.workerId, "overlay.png")} alt={`What the model found on ${row.name}`} className="max-h-[44vh] w-full rounded-card border border-border-soft bg-white object-contain" />
+                <img src={fileUrl(row.workerId || row.pageUpload.id, "overlay.png")} alt={`What the model found on ${row.name}`} className="max-h-[44vh] w-full rounded-card border border-border-soft bg-white object-contain" />
                 <figcaption className="text-ui-xs text-text-secondary">
                   Found <strong>{row.detected.walls}</strong> walls, <strong>{row.detected.rooms}</strong> rooms, <strong>{row.detected.openings}</strong> doors / windows, in pixels: set the scale to place them in metres.
-                  {row.detected.seconds != null && <span data-model-device={row.detected.device}> Read in {Math.round(row.detected.seconds)} s, model on the {row.detected.device === "gpu" ? `GPU${row.detected.gpuName ? ` (${row.detected.gpuName})` : ""}` : "CPU"}.</span>}
+                  {row.detected.seconds != null && <span data-model-device={row.detected.device}> Read in {Math.round(row.detected.seconds)} s, {row.detected.cadLines ? "from the PDF lines" : `model on the ${row.detected.device === "gpu" ? `GPU${row.detected.gpuName ? ` (${row.detected.gpuName})` : ""}` : "CPU"}`}.</span>}
                   {row.detected.deviceFallback && <span className="text-warning-strong"> GPU not used: {row.detected.deviceFallback}</span>}
                 </figcaption>
               </figure>
@@ -176,6 +177,12 @@ export function ReviewStage({ phase = "review", rows, setRows, patch, current, s
                 {row.status === "failed" ? row.error : row.status === "calibration-required" ? "Needs a scale before it is placed (Calibrate step)." : "Not read yet."}
               </p>
             )}
+            {calibrating && row.detected && !row.draft && (row.workerId || row.pageUpload?.id) && (
+              <details open><summary className="cursor-pointer text-ui-sm">What was found on the drawing: {row.detected.walls} walls, {row.detected.rooms} rooms, {row.detected.openings} doors / windows</summary>
+                <img src={fileUrl(row.workerId || row.pageUpload.id, "overlay.png")} alt={`What was found on ${row.name}`} className="max-h-[34vh] w-full rounded-card border border-border-soft bg-white object-contain" />
+              </details>
+            )}
+            {checking && <ScaleCheck row={row} size={size} unit={unit} onRight={() => patch(row.key, (cur) => ({ calibration: { ...cur.calibration, status: "verified", source: `${cur.calibration.source}, checked by you` } }))} onChange={() => onRecalibrate(row.key)} />}
             {summary && (
               <div className="flex flex-wrap gap-3 text-ui-sm" data-counts>
                 <span><strong>{summary.rooms}</strong> rooms</span>
@@ -187,7 +194,7 @@ export function ReviewStage({ phase = "review", rows, setRows, patch, current, s
                 <span><strong>{summary.furniture}</strong> furniture</span>
                 <span><strong>{summary.toReview}</strong> to review</span>
                 {summary.meanConfidence != null && <span>confidence <strong>{Math.round(summary.meanConfidence * 100)} %</strong></span>}
-                {row.detected?.seconds != null && <span data-model-device={row.detected.device}>read in {Math.round(row.detected.seconds)} s, model on the {row.detected.device === "gpu" ? "GPU" : "CPU"}</span>}
+                {row.detected?.seconds != null && <span data-model-device={row.detected.device}>read in {Math.round(row.detected.seconds)} s, {row.detected.cadLines ? "from the PDF lines" : `model on the ${row.detected.device === "gpu" ? "GPU" : "CPU"}`}</span>}
                 <span>room area {formatArea(summary.areaM2, unit)}</span>
               </div>
             )}
@@ -196,7 +203,7 @@ export function ReviewStage({ phase = "review", rows, setRows, patch, current, s
               {simple&&excludedRow&&<Button size="sm" onClick={()=>patch(row.key,{status:drawingSize(row)?"calibrated":"calibration-required",review:"pending",queued:Boolean(drawingSize(row))})}>Restore drawing</Button>}
               {!simple&&phase === "review" && <Button size="sm" variant="primary" disabled={!approvable(row)} onClick={() => approve([row.key])} data-approve>Approve</Button>}
               {!simple&&phase === "review" && <Button size="sm" onClick={() => patch(row.key, { review: "rejected", status: row.status === "ready" ? "review-required" : row.status })}>Reject</Button>}
-              {!calibrating&&<Button size="sm" onClick={() => onRecalibrate(row.key)}>{simple?"Edit dimensions":row.status === "calibration-required" ? "Set the scale" : "Correct calibration"}</Button>}
+              {!calibrating&&!checking&&<Button size="sm" onClick={() => onRecalibrate(row.key)}>{simple?"Edit dimensions":row.status === "calibration-required" ? "Set the scale" : "Correct calibration"}</Button>}
               <Button size="sm" disabled={BUSY.has(row.status)} onClick={() => retry(row.key)}>{row.status === "failed" ? "Retry" : "Re-run"}</Button>
               {BUSY.has(row.status) || row.queued ? <Button size="sm" variant="danger" onClick={() => cancel(row.key)}>Cancel</Button> : null}
               <Button size="sm" variant="ghost" onClick={() => {if(BUSY.has(row.status)||row.queued)cancel(row.key);patch(row.key, { status: "skipped", review: "pending", queued: false });}}>{simple?"Exclude this drawing":"Skip"}</Button>
@@ -204,7 +211,7 @@ export function ReviewStage({ phase = "review", rows, setRows, patch, current, s
                 onChange={(e) => { patch(row.key, { importMode: e.target.value }); retry(row.key); }}>
                 {IMPORT_MODES.map(([id, label]) => <option key={id} value={id}>{label}</option>)}
               </Select>}
-              {phase === "review" && row.importMode !== "image" && !engineeringReady(row) && drawingSize(row) && (
+              {phase === "review" && !checking && row.importMode !== "image" && !engineeringReady(row) && drawingSize(row) && (
                 <label className="flex items-center gap-1 text-ui-xs text-warning-strong">
                   <Checkbox checked={row.acceptUnverified} onChange={(e) => patch(row.key, { acceptUnverified: e.target.checked })} />
                   Accept with a {CALIBRATION[row.calibration?.status || "uncalibrated"].toLowerCase()} scale (not engineering-ready)
@@ -217,6 +224,28 @@ export function ReviewStage({ phase = "review", rows, setRows, patch, current, s
     </div>
   );
 }
+// The scale found on the drawing, for one yes or no: which printed sizes gave it and which do not fit.
+function ScaleCheck({ row, size, unit, onRight, onChange }) {
+  const printed = row.printed || [];
+  const fit = printed.filter((l) => l.agrees !== false), odd = printed.filter((l) => l.agrees === false);
+  const name = (l) => `${l.text} ${l.horizontal ? "across" : "up-down"}`;
+  const doubt = Boolean(row.calibration.doubt);
+  return (
+    <div className={`grid gap-1 rounded-card border p-2 text-ui-sm ${doubt ? "border-warning bg-warning-soft" : "border-border-soft bg-success-soft"}`} data-scale-check>
+      <strong>{doubt ? "Check the lengths: the sizes printed on the drawing do not settle the scale" : "Is this scale right?"}</strong>
+      <span>
+        The whole sheet is {formatLength(size.widthM, unit)} × {formatLength(size.heightM, unit)}.{" "}
+        {fit.length ? <>Taken from: <strong>{fit.slice(0, 8).map(name).join(", ")}</strong>.</> : <>Taken from: {row.calibration.source}.</>}
+      </span>
+      {odd.length > 0 && <span className="text-warning-strong">Printed but not matching the others: {odd.slice(0, 8).map(name).join(", ")}.</span>}
+      <span className="flex flex-wrap gap-1.5">
+        <Button size="sm" variant={doubt ? undefined : "primary"} onClick={onRight} data-scale-right>Yes, use this scale</Button>
+        <Button size="sm" variant={doubt ? "primary" : undefined} onClick={onChange} data-scale-change>Change a length</Button>
+      </span>
+    </div>
+  );
+}
+
 const STATUS_TEXT = {
   waiting: "Waiting for a free slot",
   uploading: "Sending the drawing to the model",

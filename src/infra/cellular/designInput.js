@@ -52,6 +52,9 @@ const withoutPatternFiles = (catalogue) => ({
   })),
 });
 
+// a lock guides the design of a floor; a prediction (no floor) does not depend on it
+const withoutLock = ({ locked: _locked, ...item }) => item; // eslint-disable-line no-unused-vars
+
 export function dasDesignInput(plan, carrierId, floorId, options = {}) {
   const config = cellularOf(plan);
   const carrier = config.carriers.find((item) => item.id === carrierId);
@@ -74,7 +77,9 @@ export function dasDesignInput(plan, carrierId, floorId, options = {}) {
   const s = config.settings;
   return {
     ...options, floorId, catalogue: withoutPatternFiles(catalogue), gains, carriers: bands, policy: config.optimizationParts,
-    network: { sources: rfNetworkSources(plan), cables: rfCables(plan) },
+    network: floorId
+      ? { sources: rfNetworkSources(plan), cables: rfCables(plan) }
+      : { sources: rfNetworkSources(plan).map(withoutLock), cables: rfCables(plan).map(withoutLock) },
     // a network with radio unit ports or multi-input equipment: the canonical
     // RF contract (contracts/rf-signal-flow) the worker evaluates for antenna
     // powers. Absent for a legacy network, so its request and stamp are unchanged.

@@ -1,0 +1,152 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { autoDesign, defaultStart, designBase, designEquipment, designPreview, panelRoomIds, designRequirements, feedOptions, readRequirements } from "../src/infra/cellular/autoDesign.js";
+import { nearestConnections } from "../src/infra/cellular/nearestConnection.js";
+import { eirpRows } from "../src/infra/cellular/eirpOptimizer.js";
+import { networkIssues, rfReadiness } from "../src/infra/cellular/physicalPorts.js";
+import { cellularOf } from "../src/infra/cellular/model.js";
+import { rfReady } from "../src/infra/cellular/rfEngine.js";
+
+const room = (id, x, width) => ({ id, name: id, floorId: "f", x, z: 0, width, depth: 14, height: 3, material: "drywall" });
+const building = () => ({
+  floors: [{ id: "f", name: "Ground", elevation: 0 }],
+  rooms: [room("r1", 0, 20), room("r2", 20, 20), room("r3", 40, 20)],
+  doors: [], windows: [], interiorWalls: [], boundaries: [], furniture: [],
+  sources: [{ id: "bts", kind: "das", dasType: "source", name: "BTS1", floorId: "f", x: 1, z: 1, heightM: 3, powerDbm: { c: 30 } }],
+  cellular: {
+    carriers: [{ id: "c", technology: "LTE", band: "B3", freqMHz: 1842.5, bandwidthMHz: 20, scsKHz: 15 }],
+    sectors: [{ id: "s1", name: "Sector 1" }], cables: [], settings: {},
+  },
+});
+const values = (plan, patch = {}) => {
+  const { values: v, problem } = readRequirements({ ...designRequirements(plan), rsrpDbm: -80, start: "add", ...patch });
+  assert.equal(problem, undefined);
+  return v;
+};
+
+test("a designed floor meets every typed requirement and is a valid network", async () => {
+  const plan = building();
+  const v = values(plan, { minSpacingM: 8 });
+  const r = await autoDesign(plan, { floorId: "f", values: v });
+  assert.equal(r.status, "ok", r.problem);
+  assert.ok(r.design.coveragePct >= 95);
+  assert.ok(rfReadiness(r.plan).ready);
+  assert.deepEqual(networkIssues(r.plan).filter((i) => i.level === "error"), []);
+  const { rows } = eirpRows(r.plan);
+  assert.equal(rows.length, r.design.antennas.length);
+  for (const row of rows) assert.ok(row.eirpDbm >= v.minEirpDbm - 0.05 && (v.maxEirpDbm == null || row.eirpDbm <= v.maxEirpDbm + 0.05), `${row.name} ${row.eirpDbm}`);
+  const ants = r.plan.sources.filter((s) => s.kind === "cellular");
+  for (const a of ants) for (const b of ants) if (a !== b) assert.ok(Math.hypot(a.x - b.x, a.z - b.z) >= 8 - 1e-6);
+  // the plan given is untouched, and the preview draws every new item
+  assert.equal(plan.sources.length, 1);
+  const preview = designPreview(r, "f");
+  assert.equal(preview.antennas.length + preview.parts.length + 1, r.plan.sources.length);
+  assert.equal(preview.cables.length, cellularOf(r.plan).cables.length);
+});
+
+test("what the user types changes the design", async () => {
+  const plan = building();
+  const run = (patch) => autoDesign(plan, { floorId: "f", values: values(plan, patch) });
+  const base = await run({});
+  const strong = await run({ rsrpDbm: -70 });
+  assert.ok(strong.design.antennas.length > base.design.antennas.length);
+  const limited = await run({ rsrpDbm: -70, maxAntennas: 1 });
+  assert.equal(limited.status, "coverage");
+  assert.equal(limited.design.antennas.length, 1);
+  const high = await run({ minEirpDbm: 18, maxEirpDbm: "" });
+  assert.ok(high.minEirpDbm >= 18 - 0.05);
+});
+
+test("antennas the user placed are cabled where they stand, and a new design replaces them", async () => {
+  const plan = building();
+  const antenna = (id, x) => ({ id, kind: "cellular", name: id, floorId: "f", x, z: 7, heightM: 3, antennaModelId: "builtin-omni-siso", sectorId: "s1" });
+  plan.sources.push(antenna("A1", 10), antenna("A2", 30), antenna("A3", 50));
+  assert.equal(defaultStart(plan, "f"), "placed");
+  const r = await autoDesign(plan, { floorId: "f", values: values(plan, { start: "placed" }) });
+  assert.equal(r.problem, undefined);
+  assert.equal(r.added.antennas.length, 0);
+  assert.ok(r.minEirpDbm >= 10 - 0.05);
+  assert.deepEqual(r.plan.sources.filter((s) => s.kind === "cellular").map((s) => [s.id, s.x]), [["A1", 10], ["A2", 30], ["A3", 50]]);
+  // every output is used now: adding needs a new design, which frees the BTS again
+  const done = r.plan;
+  assert.equal(feedOptions(done, "f").filter((o) => o.portId === r.feeds[0].portId).length, 0);
+  const again = designBase({ ...done, sources: done.sources.map((s) => (s.id === "A2" ? { ...s, locked: true } : s)) }, "f", "new");
+  assert.ok(again.plan.sources.some((s) => s.id === "A2"));
+  assert.ok(!again.plan.sources.some((s) => s.id === "A1"));
+  const free = feedOptions(designBase(done, "f", "new").plan, "f");
+  assert.ok(free.some((o) => o.portId === r.feeds[0].portId));
+});
+
+test("omnis and panels are mixed: panels on the walls of the ticked rooms, facing into them", async () => {
+  const plan = building();
+  plan.rooms.push({ ...room("corridor", 0, 60), z: 14, depth: 3 });
+  const both = { antennaModelIds: ["builtin-omni-siso", "builtin-panel-siso"] };
+  assert.deepEqual(panelRoomIds(plan, "f", both), ["corridor"]); // long and narrow: suggested
+  const r = await autoDesign(plan, { floorId: "f", values: values(plan, both) });
+  assert.equal(r.status, "ok", r.problem);
+  const made = r.plan.sources.filter((s) => s.kind === "cellular");
+  const panels = made.filter((s) => s.antennaModelId === "builtin-panel-siso");
+  assert.ok(panels.length && panels.length < made.length);
+  for (const a of made) assert.equal(a.mount, panels.includes(a) ? "wall" : "ceiling");
+  for (const a of panels) {
+    const az = (a.azimuthDeg * Math.PI) / 180;
+    const [x, z] = [a.x + 2 * Math.cos(az), a.z + 2 * Math.sin(az)];
+    assert.ok(a.z > 14 && a.z < 17 && x > 0 && x < 60 && z > 14 && z < 17, `${a.x},${a.z} faces ${a.azimuthDeg}`);
+  }
+  // none ticked in the corridor: omnis may serve it again
+  assert.deepEqual(panelRoomIds(plan, "f", { ...both, panelRooms: { f: [] } }), []);
+});
+
+test("only ticked equipment is used", async () => {
+  const plan = building();
+  const all = designEquipment(plan);
+  const without = { couplers: all.couplers.map((x) => x.id), cables: all.cables.map((x) => x.id).filter((id) => id !== "7/8") };
+  const r = await autoDesign(plan, { floorId: "f", values: values(plan, { rsrpDbm: -70, without }) });
+  assert.ok(r.design.parts.length && r.design.parts.every((p) => p.type !== "coupler"));
+  assert.ok(r.design.cables.every((c) => c.cableId === "7/8"));
+  assert.match(readRequirements({ ...designRequirements(plan), start: "new", antennaModelIds: [] }).problem, /antenna/);
+  const none = await autoDesign(plan, { floorId: "f", values: values(plan, { without: { cables: all.cables.map((x) => x.id) } }) });
+  assert.match(none.problem, /cable/);
+});
+
+test("locked items stay in a new design, and what is missing is added around them", async () => {
+  const plan = building();
+  const panel = { id: "P1", kind: "cellular", name: "P1", floorId: "f", x: 0.3, z: 7, heightM: 3, antennaModelId: "builtin-panel-siso", mount: "wall", azimuthDeg: 0, sectorId: "s1" };
+  plan.sources.push({ ...panel, locked: true }, { ...panel, id: "A2", name: "A2", x: 30 });
+  const r = await autoDesign(plan, { floorId: "f", values: values(plan, { start: "new", rsrpDbm: -75 }) });
+  assert.equal(r.status, "ok", r.problem);
+  assert.deepEqual(r.plan.sources.find((s) => s.id === "P1"), plan.sources.find((s) => s.id === "P1"));
+  assert.ok(!r.plan.sources.some((s) => s.id === "A2"));
+  assert.ok(cellularOf(r.plan).cables.some((c) => c.to === "P1"));
+  assert.ok(r.added.antennas.length > 0);
+  // a locked cable keeps both its ends and the way back to the BTS
+  const cables = cellularOf(r.plan).cables.map((c) => (c.to === r.added.antennas[0] ? { ...c, locked: true } : c));
+  const kept = designBase({ ...r.plan, cellular: { ...r.plan.cellular, cables } }, "f", "new").plan;
+  let at = r.added.antennas[0];
+  while (at !== "bts") {
+    const c = cellularOf(kept).cables.find((x) => x.to === at);
+    assert.ok(c, `nothing feeds ${at}`);
+    at = c.from;
+  }
+});
+
+test("bad or missing numbers are named, not guessed", () => {
+  const form = { ...designRequirements(building()), start: "add" };
+  assert.match(readRequirements({ ...form, minEirpDbm: "" }).problem, /Minimum EIRP/);
+  assert.match(readRequirements({ ...form, coveragePct: 120 }).problem, /Coverage/);
+  assert.match(readRequirements({ ...form, minEirpDbm: 12, maxEirpDbm: 8 }).problem, /below the minimum/);
+});
+
+test("the Cable tool offers the nearest free connections, those keeping the minimum EIRP first", async () => {
+  await rfReady;
+  const plan = building();
+  const splitter = (id, x) => ({ id, kind: "das", dasType: "splitter", name: id, partId: "s2", floorId: "f", x, z: 7, heightM: 3 });
+  plan.sources.push(splitter("SP1", 14), splitter("SP2", 24),
+    { id: "A1", kind: "cellular", name: "A1", floorId: "f", x: 10, z: 7, heightM: 3, antennaModelId: "builtin-omni-siso", sectorId: "s1" });
+  // SP2 is fed, the nearer SP1 is not: SP1 has no power to judge yet, so distance decides
+  plan.cellular.cables = [{ id: "k", from: "bts", port: "out1", to: "SP2", toPort: "in", cableId: "7/8", connectors: 2, extraM: 0 }];
+  const list = nearestConnections(plan, { id: "A1", port: "ant", dir: "in", radioUnitId: null, floorId: "f" }, { routeMode: "direct" });
+  assert.deepEqual(list.map((n) => n.id), ["SP1", "SP2"]);
+  assert.ok(Math.abs(list[0].lengthM - 4) < 1e-6);
+  assert.ok(Number.isFinite(list[1].eirpDbm) && list[1].meets);
+});

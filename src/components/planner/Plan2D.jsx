@@ -45,7 +45,7 @@ import {
   routingMode,
 } from "../../infra/cellular/cableDrawing.js";
 import { connectorLayout, nearestPort } from "./connectorLayout.js";
-import { CableContextToolbar, CableDraftStatus, CablePortPicker, cableTypeLabel } from "./CableDrawingControls.jsx";
+import { CableContextToolbar, CableDraftStatus, CablePortPicker, NearestConnections, cableTypeLabel } from "./CableDrawingControls.jsx";
 import { tidyCablePoints } from "../../infra/cellular/cableTidy.js";
 
 const AP_FONT = 0.4;
@@ -299,6 +299,9 @@ export default function Plan2D({
   dasCables = [],
   // Fix EIRP: the parts and cables its changes touch ({ sources, cables: Map id -> change key, affected, active })
   eirpMarks = null,
+  designPreview = null, // an automatic DAS design not in the plan yet (autoDesign.js designPreview)
+  onConnectNear = null,
+  nearConnections = null, // Cable tool: the parts the cable could go to, best first
   cableFrom = null,
   // the cable being drawn: { x, z } of its start on this floor and its bends here
   cableDraft = null,
@@ -1517,6 +1520,7 @@ export default function Plan2D({
         hasBends={(selectedCable?.route?.length || 0) > 2}
         unit={unit}
       />
+      {cableToolbarState === "drawing" && cableFrom && <NearestConnections list={nearConnections} onConnect={onConnectNear} unit={unit} onPlan />}
       {wifiCablingMessage && <div className={`map-status${plan.cabling?.racks?.length ? " error" : ""}`} role="status">{wifiCablingMessage}</div>}
       {shown("compass") && <PlanCompass alignment={plan.alignment} />}
       {(poly.length > 0 || wallStart || tool === "rectangle" || splitTarget) && (
@@ -2047,7 +2051,7 @@ export default function Plan2D({
             const eirpKey = eirpMarks?.cables?.get(c.id);
             const eirpOn = Boolean(eirpKey) && eirpMarks.active === eirpKey;
             return (
-              <g key={c.id} data-eirp-change={eirpKey || undefined} onPointerDown={(e) => {
+              <g key={c.id} data-eirp-change={eirpKey || undefined} display={designPreview && !designPreview.keptCables.has(c.id) ? "none" : undefined} onPointerDown={(e) => {
                 e.stopPropagation();
                 if (e.button === 0 && tool === "select" && selected?.id === c.id && cableEditMode === "add" && onCableBend && c.route?.length > 1) {
                   const p = equipmentPoint(point(e, false), e, true);
@@ -2175,6 +2179,39 @@ export default function Plan2D({
               </g>
             );
           })}
+        {/* Cable tool: where this cable can go, the best one with its length (a click on it connects) */}
+        {drawingCable && cableFrom && cableStart?.floorId === floorId && nearConnections?.map((n, i) => (
+          <g key={n.key} pointerEvents="none" data-near-connection={i}>
+            {i === 0 && <line x1={cableStart.x} y1={cableStart.z} x2={n.x} y2={n.z} stroke="#15803d" strokeWidth={apStroke} strokeDasharray={`${apR / 3} ${apR / 3}`} />}
+            <circle cx={n.x} cy={n.z} r={apR * (i === 0 ? 2 : 1.5)} fill="none" stroke="#15803d" strokeWidth={apStroke * (i === 0 ? 1.8 : 0.9)} />
+            <text x={n.x} y={n.z + apR * 2.3 + apFont * 0.8} fontSize={apFont} textAnchor="middle" fill="#14532d" stroke="#fff" strokeWidth={apFont * 0.2} paintOrder="stroke">{formatLength(n.lengthM, unit)}</text>
+          </g>
+        ))}
+        {/* an automatic DAS design before it is added: green, without what it replaces */}
+        {designPreview && (
+          <g pointerEvents="none" data-design-preview>
+            {designPreview.cables.map((c) => (
+              <polyline key={c.id} points={c.points.map((p) => `${p.x},${p.z}`).join(" ")} fill="none" stroke="#15803d" strokeWidth={apStroke * 1.2} strokeLinejoin="round" />
+            ))}
+            {designPreview.parts.map((p) => (
+              <g key={p.id}>
+                <rect x={p.x - apR * 0.6} y={p.z - apR * 0.6} width={apR * 1.2} height={apR * 1.2} fill="#fff" stroke="#15803d" strokeWidth={apStroke} />
+                <text x={p.x} y={p.z - apR * 0.9} fontSize={apFont * 0.8} textAnchor="middle" fill="#14532d" stroke="#fff" strokeWidth={apFont * 0.16} paintOrder="stroke">{p.name}</text>
+              </g>
+            ))}
+            {designPreview.antennas.map((a) => (
+              <g key={a.id}>
+                {a.mount === "wall" && (
+                  // a panel: which way it faces
+                  <line x1={a.x} y1={a.z} x2={a.x + Math.cos((a.azimuthDeg * Math.PI) / 180) * apR * 2.4} y2={a.z + Math.sin((a.azimuthDeg * Math.PI) / 180) * apR * 2.4}
+                    stroke="#15803d" strokeWidth={apStroke * 2.4} strokeLinecap="round" />
+                )}
+                <circle cx={a.x} cy={a.z} r={apR} fill="#15803d" stroke="#fff" strokeWidth={apStroke} />
+                <text x={a.x} y={a.z - apR * 1.4} fontSize={apFont} textAnchor="middle" fill="#14532d" stroke="#fff" strokeWidth={apFont * 0.2} paintOrder="stroke">{a.name}</text>
+              </g>
+            ))}
+          </g>
+        )}
         {drawingCable && cableFrom && (
           // the cable being drawn: from its start connector through the confirmed
           // bends to the pointer (or the port it snaps to), shaped by the routing mode
@@ -2223,11 +2260,19 @@ export default function Plan2D({
             data-source-id={s.id}
             data-optimiser-action={overlay?.replacedSources?.get(s.id) || undefined}
             opacity={overlay?.replacedSources?.has(s.id) ? 0.35 : undefined}
+            display={designPreview?.removed.has(s.id) ? "none" : undefined}
             onPointerDown={(e) => down(e, "source", s.id)}
             onPointerEnter={ports ? () => setHoverId(s.id) : undefined}
             onPointerLeave={ports ? () => setHoverId((h) => (h === s.id ? null : h)) : undefined}
             className={ports ? "das-connectable" : "draggable"}
           >
+            {s.locked && !ports && (
+              // locked: Optimise leaves it as it is
+              <g transform={`translate(${+s.x + apR * 1.25} ${s.z - apR * 1.25}) scale(${apR * 0.5})`} pointerEvents="none" data-locked>
+                <path d="M -0.6 0 V -0.5 A 0.6 0.6 0 0 1 0.6 -0.5 V 0" fill="none" stroke="#92400e" strokeWidth="0.34" />
+                <rect x="-1" y="0" width="2" height="1.5" rx="0.25" fill="#92400e" stroke="#fff" strokeWidth="0.2" />
+              </g>
+            )}
             {s !== source && (
               <line x1={source.x} y1={source.z} x2={s.x} y2={s.z}
                 stroke="#526777" strokeWidth={apStroke * 0.75} pointerEvents="none" />
