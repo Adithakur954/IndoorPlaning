@@ -26,11 +26,11 @@ from pathlib import Path
 import cv2
 import numpy as np
 
-# To go back to the previous model, set this to "floorplan_unet_run5.onnx" (or set FLOORPLAN_MODEL).
+# Run 7 (18 classes: + 16 RF device, 17 equipment) read simple drawings worse and is not used; FLOORPLAN_MODEL overrides.
 MODEL_NAME = "floorplan_unet_run6.onnx"
 MODEL_PATH = Path(os.environ.get("FLOORPLAN_MODEL", Path(__file__).resolve().parents[1] / "models" / MODEL_NAME))
 CLASSES = ["background", "wall", "door", "window", "floor", "column", "ap",
-           "desk", "chair", "table", "sofa", "plant", "pod", "storage", "stairs", "void"]
+           "desk", "chair", "table", "sofa", "plant", "pod", "storage", "stairs", "void", "rf_device", "equipment"]
 WALL, DOOR, WINDOW, FLOOR, COLUMN, AP = 1, 2, 3, 4, 5, 6
 DESK, CHAIR, TABLE, SOFA, PLANT, POD, STORAGE = 7, 8, 9, 10, 11, 12, 13
 STAIRS, VOID = 14, 15
@@ -173,6 +173,11 @@ def _gpu_name() -> str | None:
 
 def _classes_in_model() -> int:
     return int(_get_session().get_outputs()[0].shape[1])
+
+
+def info_classes() -> int:
+    """Number of classes of the model in use: 16 up to run 6, 18 (RF devices, equipment) from run 7."""
+    return _classes_in_model()
 
 
 def info() -> dict:

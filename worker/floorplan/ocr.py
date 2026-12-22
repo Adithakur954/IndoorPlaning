@@ -9,6 +9,7 @@ import copy
 import numpy as np
 
 _ENGINE = None
+_DEVICE = "cpu"
 _TEXT_CACHE = []
 
 _NUMBER = r"\d{1,3}(?:[.,]\d{1,3})?|\d{3,6}"
@@ -16,14 +17,57 @@ _DIM = re.compile(rf"^\s*({_NUMBER})\s*(mm|cm|m)?\s*$", re.IGNORECASE)
 _FEET = re.compile(r"^\s*(\d+)\s*['’]\s*-?\s*(\d+(?:\.\d+)?)?\s*[\"”]?\s*$")
 
 
-def _engine():
-    global _ENGINE
-    if _ENGINE is None:
-        logging.getLogger("RapidOCR").setLevel(logging.ERROR)
-        from rapidocr import RapidOCR
+def _gpu_params() -> dict:
+    """RapidOCR settings for the GPU, by the same rule as the floor-plan model (model.py): the saved device, or the
+    GPU when none is saved and this onnxruntime has one. Empty: the CPU."""
+    import onnxruntime as ort
 
-        _ENGINE = RapidOCR()
+    from . import model
+
+    saved = model.saved_device()
+    if saved.get("device", "gpu") != "gpu":
+        return {}
+    gpu = model._gpu_provider(ort, saved.get("provider"))
+    if gpu == "DmlExecutionProvider":
+        return {"EngineConfig.onnxruntime.use_dml": True}
+    return {"EngineConfig.onnxruntime.use_cuda": True} if gpu else {}
+
+
+def _open(params: dict):
+    global _ENGINE, _DEVICE
+    from rapidocr import RapidOCR
+
+    logging.getLogger("RapidOCR").setLevel(logging.ERROR)
+    _ENGINE = RapidOCR(params=params) if params else RapidOCR()
+    _DEVICE = "gpu" if params else "cpu"
     return _ENGINE
+
+
+def _engine():
+    if _ENGINE is None:
+        try:
+            return _open(_gpu_params())
+        except Exception:                    # the GPU cannot be used: the text is read on the CPU
+            return _open({})
+    return _ENGINE
+
+
+def device() -> str:
+    """Where the text was read in this process: "gpu" or "cpu". onnxruntime can go back to the CPU without an error,
+    so the parts that are open are asked what they run on."""
+    parts = [getattr(getattr(getattr(_ENGINE, n, None), "session", None), "session", None) for n in ("text_det", "text_rec")]
+    used = [p.get_providers()[0] for p in parts if p is not None]
+    return "cpu" if "CPUExecutionProvider" in used else _DEVICE
+
+
+def _recognise(gray: np.ndarray):
+    engine = _engine()
+    try:
+        return engine(gray)
+    except Exception:
+        if _DEVICE != "gpu":
+            raise
+        return _open({})(gray)               # the GPU failed on this drawing: the CPU reads it, and the rest
 
 
 def parse_dimension(text: str) -> tuple[float, str] | None:
@@ -66,7 +110,7 @@ def read_text(gray: np.ndarray, min_score: float = 0.5) -> list[dict]:
 def _read_text(gray: np.ndarray, min_score: float = 0.5) -> list[dict]:
     """Recognised text with positions in pixels of `gray`."""
     try:
-        result = _engine()(gray)
+        result = _recognise(gray)
     except Exception as error:  # OCR is optional: the walls do not depend on it
         return [{"kind": "error", "text": str(error)}]
     if result is None or result.boxes is None:

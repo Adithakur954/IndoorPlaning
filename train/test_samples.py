@@ -73,6 +73,13 @@ def predictor(ckpt):
     import train_seg
     dev = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     ck = torch.load(ckpt, map_location="cpu", weights_only=False)
+    if "n_classes" not in ck:       # last.pt and its copies keep only weights and state: the run's best.pt has the rest
+        here = os.path.dirname(os.path.abspath(ckpt))
+        for meta in (os.path.join(here, "best.pt"), os.path.join(os.path.dirname(here), "best.pt")):
+            if os.path.isfile(meta):
+                info = torch.load(meta, map_location="cpu", weights_only=False)
+                ck = {**{k: v for k, v in info.items() if k not in ("model", "step", "score")}, **ck}
+                break
     n = ck.get("n_classes", len(train_seg.CLASSES))
     extra = (1 if ck.get("centreline") else 0) + (1 if ck.get("junction_head") else 0) + (1 if ck.get("boundary_head") else 0)
     model = train_seg.make_model(ck.get("encoder", "resnet34"), n + extra)

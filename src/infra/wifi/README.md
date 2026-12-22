@@ -40,18 +40,19 @@ Changing the legend, opacity or smoothing changes presentation. It does not reru
 
 `plan.cabling` stores the design inputs and audit information. Confirm ceiling access, pathway heights and wall-crossing permissions before treating estimated routes as installation plans. Imported certifier results are matched to designed links; the software does not perform physical cable certification. Replace illustrative catalogue specifications with the intended equipment values.
 
-The cabling calculation and [connection assistant](connectionAssistant.js) are
-currently the behavior reference running behind the design boundary in a Web
-Worker. They must not be mixed with Cellular RF logic. Their planned Rust port
-must pass the parity process in [`docs/ARCHITECTURE.md`](../../../docs/ARCHITECTURE.md)
-before the frontend switches to a service implementation.
+### What runs in Rust
 
-The Rust service currently exposes Ethernet/PoE, link length, 3D route metrics
-and grid route operations through [engineeringService.js](engineeringService.js).
-The grid request accepts the same flattened cell and edge arrays as
-[`core/routing.js`](../core/routing.js); the current full design still builds
-those arrays and runs its reference route assignment in the Web Worker. Keep
-this distinction visible until complete design parity is established.
+The design request ([designClient.js](designClient.js), [designWorker.js](designWorker.js)) runs in a Web Worker and calls the Rust service through [engineeringService.js](engineeringService.js):
+
+| Rust service calculates                                    | Called from                                      |
+| ---------------------------------------------------------- | ------------------------------------------------ |
+| Floor grids and cable routes, including shared trays       | [rustFloorGrid.js](rustFloorGrid.js), [rustRouteMetrics.js](rustRouteMetrics.js) |
+| Which rack serves each AP                                  | [rustRackAssignment.js](rustRackAssignment.js)   |
+| Link lengths, Ethernet/PoE, switch choice and packing, uplinks, rack checks | [rustRouteMetrics.js](rustRouteMetrics.js) |
+
+[design.js](design.js) still assembles the complete design (cable runs, bill of quantities, violations) in JavaScript. It is also the reference and the fallback: if the service is unavailable, the design is calculated there. The [connection assistant](connectionAssistant.js) uses the same path. Check that both give the same result with `npm.cmd run test:wifi-parity` while the application is running. The migration rules are in [ARCHITECTURE.md](../../../docs/ARCHITECTURE.md). Do not mix this code with Cellular RF logic.
+
+The Wi-Fi design plan is a view of the same APs, racks and risers: [wifiDesignPlanView.js](wifiDesignPlanView.js), [buildingSvg.js](buildingSvg.js) and [WifiDesignPlan.jsx](../../components/planner/WifiDesignPlan.jsx).
 
 ## Checks
 
@@ -61,6 +62,7 @@ From the repository root:
 node --test test/wifiEditor.test.js test/heatmapImage.test.js test/thresholdBands.test.js
 node --test test/infraWifi.test.js test/infraEthernet.test.js test/wifiRoute3d.test.js
 node --test test/infraDeliverables.test.js test/infraExports.test.js
+node --test test/wifiDesignPlan.test.js test/wifiConnectionAssistant.test.js
 ```
 
 These check software behaviour, not measured site accuracy. Broader [cabling details](../../../docs/WIFI_CABLING.md) and [acceptance status](../../../docs/WIFI_CABLING_ACCEPTANCE.md) describe assumptions and outstanding field verification. Use the [client manual](../../../docs/CLIENT_USER_MANUAL.md) for operating steps.

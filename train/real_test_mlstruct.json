@@ -1,0 +1,406 @@
+{
+ "note": "MLSTRUCT-FP pictures set aside for TESTING ONLY: never train on these",
+ "seed": 20261222,
+ "images": [
+  {
+   "name": "01452cbb33642a7d9a4992da11c0784e1bbe2db9",
+   "pxPerM": 171.1
+  },
+  {
+   "name": "0345458929965c54eda8b0d880f5afa7d78ec0d4",
+   "pxPerM": 229.1
+  },
+  {
+   "name": "03da8a2ae05eeb14593eb31f6c62ea6f32b3de82",
+   "pxPerM": 215.4
+  },
+  {
+   "name": "0829dd51e0d5f16a4d8a2e584ac004b3693d6acb",
+   "pxPerM": 180.2
+  },
+  {
+   "name": "084f5fa058df31c90730178621e3ca089c964f3d",
+   "pxPerM": 143.3
+  },
+  {
+   "name": "08ed809c99dfccffaede3294ddf9d942518cecfe",
+   "pxPerM": 135.4
+  },
+  {
+   "name": "0993171518eea5217228d5f68546c2e5616c8bd7",
+   "pxPerM": 143.5
+  },
+  {
+   "name": "0a7cbcde074a66cbccb19436fd2b1fe7f7984b41",
+   "pxPerM": 212.6
+  },
+  {
+   "name": "0aed13b0cceb90bf23d7ac26a32aaa6e10a243a5",
+   "pxPerM": 237.5
+  },
+  {
+   "name": "0b4967ae9298f6ee6ef41bb60994a773c6e0b890",
+   "pxPerM": 151.5
+  },
+  {
+   "name": "11fb015d3a72b82728a2930074a8da822d5d7d9a",
+   "pxPerM": 189.9
+  },
+  {
+   "name": "132a619d693d8a383d41e183548f919a5be843b7",
+   "pxPerM": 118.3
+  },
+  {
+   "name": "152b08c0398cecff2698ba790fbe18efc81ee635",
+   "pxPerM": 197.4
+  },
+  {
+   "name": "17ce6513cb3e82bbd48c8ab3a1af2f3d72913165",
+   "pxPerM": 130.1
+  },
+  {
+   "name": "1803d4e4acee9869e5f95e5fed13fac630446595",
+   "pxPerM": 127.6
+  },
+  {
+   "name": "18e18486b3e60d0deaa94473cc3c1e4c6869779e",
+   "pxPerM": 161.6
+  },
+  {
+   "name": "1952d4317ea9cdc677cc5202428273323b58c38f",
+   "pxPerM": 255.3
+  },
+  {
+   "name": "1a8506a841c90f61ab6750a907f33bc0783567c7",
+   "pxPerM": 177.8
+  },
+  {
+   "name": "1c182066ba3247bb21d51b93eee4dac0276f5ea4",
+   "pxPerM": 138.9
+  },
+  {
+   "name": "1d5f64a241e141a7190dc83235a6aa574423e933",
+   "pxPerM": 242.3
+  },
+  {
+   "name": "1f5d15db425575d46f059f89a69f302fa292d334",
+   "pxPerM": 134.0
+  },
+  {
+   "name": "2095532266b7c4fca3ce8dcc7831e64f3a95f0a0",
+   "pxPerM": 158.2
+  },
+  {
+   "name": "2c446bd39e17abd5784880bd1f0e8c8180667021",
+   "pxPerM": 135.1
+  },
+  {
+   "name": "2cb0cff60c42d1df4f4607b2ccb7570b0464f29e",
+   "pxPerM": 125.7
+  },
+  {
+   "name": "2d66e988054409cb952f0256e916a219931416c8",
+   "pxPerM": 159.1
+  },
+  {
+   "name": "2f46361054fbe0d93033cf7e730c2fd0ccf5974f",
+   "pxPerM": 197.1
+  },
+  {
+   "name": "2f8e4739fbc1c2f04e8c35d33f49728f27a81fdf",
+   "pxPerM": 234.4
+  },
+  {
+   "name": "32706ce7f40111034a91a2f04ecdd473a4b91fcf",
+   "pxPerM": 189.1
+  },
+  {
+   "name": "34fe2aedd7af1960030d1a67183b399c5cb97103",
+   "pxPerM": 231.0
+  },
+  {
+   "name": "356053d208702c2dce260d4dad2f48b454b6221b",
+   "pxPerM": 177.4
+  },
+  {
+   "name": "37f1a18d6aad0c0311dbe595d47c39babf9424e2",
+   "pxPerM": 100.8
+  },
+  {
+   "name": "3cdfca21e7656b6e372732ea9d02a4d96f6f93ab",
+   "pxPerM": 176.4
+  },
+  {
+   "name": "3fab1305a18eb9ef31e0d6f72a590d08d4da9273",
+   "pxPerM": 162.6
+  },
+  {
+   "name": "4005636710578b9fa50b57d94c02cc20eb9725f3",
+   "pxPerM": 145.0
+  },
+  {
+   "name": "4015548395f0f3a9e32af317f205fe1bcd98d7f2",
+   "pxPerM": 196.9
+  },
+  {
+   "name": "4bc5ee76dd866e90743b6e9a19bcfde05caf37bf",
+   "pxPerM": 254.9
+  },
+  {
+   "name": "53fbcbabf49e94b64957de1321a2a0cec0bd93bf",
+   "pxPerM": 129.3
+  },
+  {
+   "name": "5a97779277f89a39a27f2f2096c9d5d94eeb6bcc",
+   "pxPerM": 128.1
+  },
+  {
+   "name": "5ed6977357e6bdffc5093b532a85d626b18fee12",
+   "pxPerM": 135.2
+  },
+  {
+   "name": "6c891bce8477b65b92429a1142cc2ccb1ffaadb4",
+   "pxPerM": 125.6
+  },
+  {
+   "name": "6cf32e0c1cebbeb763f57853cb37d6af157656d9",
+   "pxPerM": 118.1
+  },
+  {
+   "name": "771ff05382966ad4703054ff16ea398413cd33d6",
+   "pxPerM": 164.5
+  },
+  {
+   "name": "78f1f22f31d923add888d6920be33401dfdb9c19",
+   "pxPerM": 249.4
+  },
+  {
+   "name": "79bb071b367f125cd5ca1e177abc5e42d6ee8499",
+   "pxPerM": 254.9
+  },
+  {
+   "name": "845574da3899f36fa3ce60f05711830ddc678e68",
+   "pxPerM": 169.8
+  },
+  {
+   "name": "85d321e22413a8dfc6d12fa7e799dc9b4d42816c",
+   "pxPerM": 187.6
+  },
+  {
+   "name": "865bdcd0c6e8e42e10a46483e213966a34c7e6af",
+   "pxPerM": 135.2
+  },
+  {
+   "name": "87c317c8e083debd22297376953be25b586197d6",
+   "pxPerM": 226.9
+  },
+  {
+   "name": "880bd1ad9cc0811a9d897afb03fe41c0bb7a3c07",
+   "pxPerM": 184.8
+  },
+  {
+   "name": "89603aea5019d459026f13d6d090394b6c78b2aa",
+   "pxPerM": 188.8
+  },
+  {
+   "name": "8f570e99d697f6d9195b3c330fe613a20496191e",
+   "pxPerM": 249.3
+  },
+  {
+   "name": "916dcb8f39219d760effdd54d71bdf07b3f6114c",
+   "pxPerM": 134.2
+  },
+  {
+   "name": "9196f7c574affeb1d00e5090cead77674fe0db50",
+   "pxPerM": 235.1
+  },
+  {
+   "name": "93f18afeccfec7a403815e850632d48e1f900dd7",
+   "pxPerM": 135.2
+  },
+  {
+   "name": "947364d13c227f5233f7315c7ebe324e1fd4ebb9",
+   "pxPerM": 192.5
+  },
+  {
+   "name": "94e428d4dac3f1cd629d581682c48fecc7d15c6e",
+   "pxPerM": 154.4
+  },
+  {
+   "name": "9572ba9edcf2c37ddd4ca83cf2d5a0017c4261d7",
+   "pxPerM": 105.6
+  },
+  {
+   "name": "960fd06e51376ed7cff547bceb2b797061687f42",
+   "pxPerM": 143.0
+  },
+  {
+   "name": "9cb7c74a25efa5f84d94c26fd139405608db27d1",
+   "pxPerM": 181.8
+  },
+  {
+   "name": "9ddc2bba76e909719f4f96176f4477b0658c6342",
+   "pxPerM": 125.5
+  },
+  {
+   "name": "9ee1d962fc6bc917e559624efdfc18679cfe268e",
+   "pxPerM": 66.7
+  },
+  {
+   "name": "9fedc1d4244127684d10d3820a8cbd4a12224c16",
+   "pxPerM": 194.8
+  },
+  {
+   "name": "a042517bf84e5152a6c2b3b3e5e1e04f1ebf984e",
+   "pxPerM": 191.9
+  },
+  {
+   "name": "a05e26b88e187b6d702ad4bc0f81c18431903658",
+   "pxPerM": 121.4
+  },
+  {
+   "name": "ab2c841e5e6f90f2e90abb30c054008c1ba04f84",
+   "pxPerM": 170.5
+  },
+  {
+   "name": "aea8e19734e9cea3ec67ff32191c490cc35f74ce",
+   "pxPerM": 140.5
+  },
+  {
+   "name": "b1ab93f8f92f0a94b2acadb4561d6427b1e7918b",
+   "pxPerM": 170.8
+  },
+  {
+   "name": "b5903e70b6284c4f8627ba20d8a2fd194125cfa3",
+   "pxPerM": 164.9
+  },
+  {
+   "name": "b96d25a3e430ffe2820dd046ef8da1de6c6e5eda",
+   "pxPerM": 138.8
+  },
+  {
+   "name": "b9fe4bd68f046ffd77d3897f20bcdb8ca6b988bf",
+   "pxPerM": 197.1
+  },
+  {
+   "name": "ba0cf633818f3b81598f445414bc1ec55c4da60d",
+   "pxPerM": 191.5
+  },
+  {
+   "name": "bbcbe9061a7d30cb764cab201b09b7fc5f6e954f",
+   "pxPerM": 128.6
+  },
+  {
+   "name": "bbf63f02e31eb634b86198833a626aca90e0dce7",
+   "pxPerM": 214.7
+  },
+  {
+   "name": "bdbd01f20b20bc7b9e3d16f865f277bd2bea407d",
+   "pxPerM": 172.0
+  },
+  {
+   "name": "c09c19bfb3fd501fa8453dfaf2c7a388692edb58",
+   "pxPerM": 136.6
+  },
+  {
+   "name": "c57427f2d95b1034f7aa61eb7f94baf3a2e233c2",
+   "pxPerM": 220.9
+  },
+  {
+   "name": "c7e7f290060da3ed1b26f0be1b3f52aca6ae6552",
+   "pxPerM": 162.2
+  },
+  {
+   "name": "c8a5fb36bbe02f8e22fcf10408b45ed22abd27b6",
+   "pxPerM": 228.8
+  },
+  {
+   "name": "cef9e510c16a14510ee6eed73b84162c7ee5da4a",
+   "pxPerM": 158.8
+  },
+  {
+   "name": "d0e0df1e76f406e6524b332ea43fac10bc77ed56",
+   "pxPerM": 221.0
+  },
+  {
+   "name": "d23ad6c6e932ede00011e36ee2d5bc7fbb34542a",
+   "pxPerM": 233.3
+  },
+  {
+   "name": "d340681b373fc8bc1eb552922920b088282e57c2",
+   "pxPerM": 173.9
+  },
+  {
+   "name": "d463306546ac2a7d8ecbf66560a561bbe502a8a2",
+   "pxPerM": 158.8
+  },
+  {
+   "name": "d5c3ed1a88fb8b7462a7788c45a863dc3b3b106b",
+   "pxPerM": 106.5
+  },
+  {
+   "name": "d7c9eb9953d20649337b21d2749935641321fb78",
+   "pxPerM": 125.8
+  },
+  {
+   "name": "d9aa9291b031b508e7820ed0956eb06af99795ec",
+   "pxPerM": 208.8
+  },
+  {
+   "name": "daf3dbd11825bc56874bec09d6577c7ce60f7c8b",
+   "pxPerM": 112.7
+  },
+  {
+   "name": "dc2cf5e7d8276ccb17bd86621924d11ad4ccceac",
+   "pxPerM": 171.9
+  },
+  {
+   "name": "e2d0fffab5c84d536fd7d79caaea5e7c655ae49b",
+   "pxPerM": 229.4
+  },
+  {
+   "name": "e603d34bf8db8865006be61da99be79fe265e170",
+   "pxPerM": 76.0
+  },
+  {
+   "name": "e690b2e127fe03bb76c67c502870d4e44a09be92",
+   "pxPerM": 97.0
+  },
+  {
+   "name": "ea3c61ed39b5a2533b574b670f48d4a0cdb08d79",
+   "pxPerM": 100.2
+  },
+  {
+   "name": "ec9f8dddf94501081e123241451f09e55cfe05b4",
+   "pxPerM": 106.6
+  },
+  {
+   "name": "ed808ad61c78237157cb7846570cffb266b63050",
+   "pxPerM": 203.2
+  },
+  {
+   "name": "ef3c3804c554887c16711ca7fbf808ca5a411a1a",
+   "pxPerM": 146.8
+  },
+  {
+   "name": "f0b0ad44e0ba00f039d2a06018a5d04bd07e5a17",
+   "pxPerM": 288.1
+  },
+  {
+   "name": "f2735ec3a151932b399fabfa3b70bcae1d1d38f1",
+   "pxPerM": 128.1
+  },
+  {
+   "name": "f381aaf9a9c098fd3c7f45bb4daee94c8b7696da",
+   "pxPerM": 138.1
+  },
+  {
+   "name": "f3f14810591d81a04b54120299218ea1636e87d2",
+   "pxPerM": 156.7
+  },
+  {
+   "name": "f771c527d20bd61a9e904d9dee9e1732b396623c",
+   "pxPerM": 231.1
+  }
+ ]
+}

@@ -392,7 +392,7 @@ export function reconstructionToPlan(result, floorId, options = {}) {
   // advanced reconstruction only (run 7): antennas and RF devices found on the drawing, placed by
   // detectedDevices.js as equipment to check; the current reconstruction gives none
   const detectedDevices = (result.devices || [])
-    .filter((d) => (d.kind === "antenna" || d.kind === "rfDevice") && d.xM != null && d.yM != null)
+    .filter((d) => (d.kind === "ap" || d.kind === "antenna" || d.kind === "rfDevice") && d.xM != null && d.yM != null)
     .map((d) => ({ kind: d.kind, x: round(d.xM), z: round(d.yM) }));
 
   // ---- wall thickness ---------------------------------------------------------

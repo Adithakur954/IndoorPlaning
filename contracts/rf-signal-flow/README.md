@@ -10,11 +10,11 @@ This contract is the canonical input to the port-aware RF signal propagation eng
 | JavaScript (application reference)       | `src/infra/cellular/engine/signalFlow.js` (`evaluateSignalFlow`)      |
 | Python (prediction worker)               | `worker/cellular_worker/signal_flow.py` (`evaluate`, `antenna_feeds`) |
 
-The Fix EIRP search (`rfcore/src/eirp.rs`, op `eirpOptimize`) runs on this contract: each change it may make is a field-level edit of the contract.
+The EIRP Optimisation search, called Fix EIRP in the code (`rfcore/src/eirp.rs`, op `eirpOptimize`), runs on this contract: each change it may make is a field-level edit of the contract.
 
 The application builds the contract from a plan in `src/infra/cellular/rfSignals.js` (`rfSignalContract` and `rfSignalContractFor`). The contract holds only the information the engine needs:
 
-- Every catalogue lookup is already resolved into an explicit loss matrix, so neither engine needs the catalogue or the plan.
+- Every catalogue lookup is already resolved into an explicit loss matrix, so no engine needs the catalogue or the plan.
 - It carries ids only. No project, customer or equipment names are included.
 
 Engine identity: `{ name: "port-rf-signal-flow", version: "1.0.0", contract: 1 }`.
@@ -82,7 +82,7 @@ Each antenna entry carries the ordered loss chain from source to antenna:
 source → cable → connectors → extra → <component type> → …
 ```
 
-## Output (both engines, same keys)
+## Output (all engines, same keys)
 
 ```jsonc
 {

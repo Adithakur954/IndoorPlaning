@@ -16,6 +16,7 @@ for the whole drawing and no largest door.
 from __future__ import annotations
 
 import math
+import re
 
 import cv2
 import numpy as np
@@ -24,6 +25,7 @@ from skimage.morphology import skeletonize
 from .vector import _NB, _STEPS, _trace
 
 WALL, DOOR, WINDOW, COLUMN = 1, 2, 3, 5
+MORE_FLOOR = 1.45            # how much more closed floor the completed lines must give before they are used
 
 
 # ---------------------------------------------------------------- 1. the boundary band
@@ -318,7 +320,24 @@ def read_openings(a, b, half: float, labels: np.ndarray, ppm: float) -> list[dic
 
 
 # ---------------------------------------------------------------- all together
-def rebuild(labels: np.ndarray, ppm: float, *, gray: np.ndarray | None = None, min_room_m2: float = 1.0) -> dict:
+def rebuild(labels: np.ndarray, ppm: float, *, gray: np.ndarray | None = None, min_room_m2: float = 1.0,
+            names: list[tuple[float, float, str]] | None = None) -> dict:
+    """read_plan(), and for a drawing whose halls stay open because the model missed parts of plain wall lines, once more
+    with those lines completed. The second reading is used only when it closes clearly more floor: on a detailed plan
+    most drawn lines are furniture, and there following them would do harm. names: printed texts (x, y, text)."""
+    first = {**read_plan(labels, ppm, gray=gray, min_room_m2=min_room_m2), "sketch": False}
+    if gray is None:
+        return first
+    # floor that is closed; a yard open to the sky is closed by its walls too
+    area = lambda f: sum(r["areaM2"] for r in f["rooms"] if not r["flags"] or "open to sky" in r["flags"][0])
+    second = read_plan(follow_lines(labels, gray, ppm), ppm, gray=gray, min_room_m2=min_room_m2, sketch=True, names=names)
+    if area(second) < MORE_FLOOR * max(area(first), 1.0):
+        return first
+    return {**second, "sketch": True}
+
+
+def read_plan(labels: np.ndarray, ppm: float, *, gray: np.ndarray | None = None, min_room_m2: float = 1.0,
+              sketch: bool = False, names=None) -> dict:
     """Walls, openings, rooms and columns in pixels of `labels`. ppm: pixels per metre (an estimate is enough).
     gray: the drawing itself, same size, dark ink on white; without it beam lines cannot be told from walls."""
     from shapely.geometry import LineString, Polygon
@@ -337,6 +356,8 @@ def rebuild(labels: np.ndarray, ppm: float, *, gray: np.ndarray | None = None, m
     straighten(g)
     tidy(g, dt)
     joined = close_gaps(g, labels, ppm)
+    if sketch:
+        join_drawn(g, gray, ppm)
     walls, openings = [], []
     for chain, edges in wall_chains(g):
         bridge = [frozenset(q) for q in zip(chain, chain[1:]) if frozenset(q) in joined]
@@ -374,9 +395,155 @@ def rebuild(labels: np.ndarray, ppm: float, *, gray: np.ndarray | None = None, m
         if inner < 0.25 * f.area:
             r["flags"].append("mostly wall: a cavity, not a room")
         rooms.append(r)
-    flag_yards(rooms, labels, ppm)
+    if sketch:
+        flag_open(rooms, gray, ppm, names or [])
+        flag_stubs(g, walls, gray, ppm)
+    else:
+        flag_yards(rooms, labels, ppm)
     flag_outside(walls, openings, rooms, ppm)
     return {"walls": walls, "openings": openings, "rooms": rooms, "columns": columns, "beams": beams, "graph": g}
+
+
+def follow_lines(labels: np.ndarray, gray: np.ndarray, ppm: float) -> np.ndarray:
+    """Completes the model's walls along the lines that are really drawn: the model may miss or smear a stretch of a long
+    plain line, and one such gap opens a whole hall. A straight drawn line is a wall when the model saw a good part of it,
+    or when it is as strong as the walls and runs from wall to wall. Wall pixels with nothing drawn near them are dropped."""
+    out = labels.copy()
+    dark = (gray < 185).astype(np.uint8)
+    known = np.isin(out, (WALL, DOOR, WINDOW, COLUMN)).astype(np.uint8)
+    if not known.any() or not dark.any():
+        return out
+    # the border round the sheet: one drawn line that lies all along its own outline, with the plan loose inside it
+    n, lab, st, _ = cv2.connectedComponentsWithStats(dark, connectivity=8)
+    ys, xs = np.nonzero(known)
+    wide, high = np.ptp(xs), np.ptp(ys)
+    for i in range(1, n):
+        x, y, w, h, area = st[i]
+        e = max(4, int(0.01 * max(w, h)))
+        if w < 0.9 * wide or h < 0.9 * high or w <= 4 * e or h <= 4 * e:
+            continue
+        own = lab[y:y + h, x:x + w] == i
+        if own[e:-e, e:-e].sum() > 0.02 * area:
+            continue
+        frame = cv2.dilate((lab == i).astype(np.uint8), np.ones((2 * e + 1, 2 * e + 1), np.uint8)) > 0
+        if (known.astype(bool) & ~frame).sum() < 0.3 * known.sum():
+            continue                                         # nothing else is a wall: this is the building
+        out[frame & np.isin(out, (WALL, DOOR, WINDOW, COLUMN))] = 0
+        dark[lab == i] = 0
+        gray = np.where(lab == i, 255, gray).astype(np.uint8)
+    away = cv2.distanceTransform(1 - dark, cv2.DIST_L2, 3) > max(3.0, 0.2 * ppm)
+    out[(out == WALL) & away] = 4
+    known = np.isin(out, (WALL, DOOR, WINDOW, COLUMN)).astype(np.uint8)
+    lines = []
+    size = max(12, int(round(1.0 * ppm)))
+    # strong ink alone first: with the faint lines, a wall and the stairs drawn against it are one thick band
+    strong = (gray < 130).astype(np.uint8)
+    for ax, ink in ((1, strong), (0, strong), (1, dark), (0, dark)):      # level lines, then upright ones
+        img = ink if ax else ink.T
+        seen = known if ax else known.T
+        wide = cv2.dilate(img, np.ones((3, 1), np.uint8))    # a line may be a little off level
+        run = cv2.morphologyEx(wide, cv2.MORPH_OPEN, np.ones((1, size), np.uint8))
+        n, lab, st, _ = cv2.connectedComponentsWithStats(run, connectivity=8)
+        near = cv2.dilate(seen, np.ones((5, 1), np.uint8))
+        for i in range(1, n):
+            x, y, w, h, _ = st[i]
+            box = (slice(y, y + h), slice(x, x + w))
+            own = (lab[box] == i) & (img[box] > 0)
+            thick = own.sum() / w
+            if thick > 0.6 * ppm or h > max(6, 0.04 * w + thick + 4):
+                continue
+            lines.append({"ax": ax, "box": box, "own": own, "x": x, "w": w, "y": y + h / 2, "thick": thick,
+                          "share": float((own & (near[box] > 0)).any(axis=0).mean()), "ends": (own[:, 0].argmax() + y, own[:, -1].argmax() + y)})
+    walls = [q for q in lines if q["share"] >= 0.6]
+    if not walls:
+        return out
+    usual = float(np.average([q["thick"] for q in walls], weights=[q["w"] for q in walls]))
+    todo = []
+    for q in lines:
+        # stairs, grilles, shelves: many equal lines close together
+        beside = len({round(p["y"]) for p in lines if p is not q and p["ax"] == q["ax"] and abs(p["y"] - q["y"]) <= 0.6 * ppm
+                     and abs(p["y"] - q["y"]) > 2 and min(p["x"] + p["w"], q["x"] + q["w"]) - max(p["x"], q["x"]) >= 0.7 * max(p["w"], q["w"])})
+        if beside < 2 and q["share"] < 0.98:
+            todo.append(q)
+    reach = max(3, int(round(0.15 * ppm)))
+    for _ in range(6):
+        mask = np.isin(out, (WALL, DOOR, WINDOW, COLUMN)).astype(np.uint8)
+        grown = cv2.dilate(mask, np.ones((2 * reach + 1, 2 * reach + 1), np.uint8))
+        left = []
+        for q in todo:
+            g = grown if q["ax"] else grown.T
+            held = [g[int(y), min(max(x, 0), g.shape[1] - 1)] > 0 for x, y in ((q["x"], q["ends"][0]), (q["x"] + q["w"] - 1, q["ends"][1]))]
+            if q["share"] >= 0.35 or (all(held) and q["thick"] >= 0.3 * usual):
+                part = (out if q["ax"] else out.T)[q["box"]]
+                part[q["own"] & ~np.isin(part, (DOOR, WINDOW, COLUMN))] = WALL
+            else:
+                left.append(q)
+        if len(left) == len(todo):
+            break
+        todo = left
+    return out
+
+
+def flag_open(rooms: list[dict], gray: np.ndarray, ppm: float, names) -> None:
+    """On a plain sketch: a space named open to sky / void, or crossed out corner to corner without a name, is no room."""
+    from shapely.geometry import LineString, Point, Polygon
+
+    dark = (gray < 200).astype(np.uint8)
+    for r in rooms:
+        if r["flags"]:
+            continue
+        p = Polygon(r["polygon"], r["holes"]).buffer(0)
+        inside = [t for x, y, t in names if p.contains(Point(x, y))]
+        if r["areaM2"] < 5 and names and not inside:
+            r["flags"].append("a small unnamed space between stairs or arrows")
+        if r["areaM2"] < 20:
+            continue
+        if any(re.search(r"open\s*to|to\s*sky|\bvoid\b|\bcut\s*-?\s*out\b", t, re.I) for t in inside):
+            r["flags"].append("open to sky or a void: not a room")
+            continue
+        if any(re.search(r"[A-Za-z]{3}", t) for t in inside):
+            continue
+        core = p.buffer(-0.5 * ppm)
+        core = max(getattr(core, "geoms", [core]), key=lambda q: q.area, default=core)
+        if core.is_empty:
+            continue
+        x0, y0, x1, y1 = core.bounds
+        if x1 - x0 < 3 * ppm or y1 - y0 < 3 * ppm:
+            continue
+        m = np.zeros(gray.shape, np.uint8)
+        cv2.fillPoly(m, [np.round(np.array(core.exterior.coords)).astype(np.int32)], 1)
+        found = cv2.HoughLinesP(cv2.bitwise_and(dark, m), 1, np.pi / 360, 60, minLineLength=0.4 * math.hypot(x1 - x0, y1 - y0), maxLineGap=0.8 * ppm)
+        lean = [(LineString([q[:2], q[2:]]), math.degrees(math.atan2(q[3] - q[1], q[2] - q[0])))
+                for q in (found.reshape(-1, 4).tolist() if found is not None else [])]
+        if any(15 < t < 75 and -75 < v < -15 and a.crosses(b) for a, t in lean for b, v in lean):
+            r["flags"].append("crossed out: open to sky or a void")
+
+
+def flag_stubs(g: Graph, walls: list[dict], gray: np.ndarray, ppm: float) -> None:
+    """On a plain sketch: a line that bounds no room is a wall only when it is long and solid. The rest are arrows,
+    letters, stairs and dotted lines."""
+    from shapely import STRtree
+    from shapely.geometry import LineString
+    from shapely.ops import polygonize, unary_union
+
+    faces = [f.boundary for f in polygonize(unary_union([LineString([g.xy[e[0]], g.xy[e[1]]]) for e in g.edges if g.length(e) > 0]))]
+    tree = STRtree(faces) if faces else None
+    dark = cv2.dilate((gray < 170).astype(np.uint8), np.ones((3, 3), np.uint8))
+    for w in walls:
+        xy = [g.xy[n] for n in w["nodes"]]
+        bound = 0.0
+        for a, b in zip(xy, xy[1:]):
+            mid = LineString([a, b]).interpolate(0.5, normalized=True).buffer(0.8)
+            if tree is not None and any(faces[j].intersects(mid) for j in tree.query(mid)):
+                bound += math.dist(a, b)
+        ln = math.dist(w["a"], w["b"])
+        if bound >= 0.3 * ln:
+            continue
+        t = np.linspace(0, 1, max(3, int(ln)))
+        x = np.clip(np.rint(w["a"][0] + (w["b"][0] - w["a"][0]) * t).astype(int), 0, gray.shape[1] - 1)
+        y = np.clip(np.rint(w["a"][1] + (w["b"][1] - w["a"][1]) * t).astype(int), 0, gray.shape[0] - 1)
+        if ln < 3 * ppm or dark[y, x].mean() < 0.85:
+            w["flags"].append("a short or broken line that closes no room")
 
 
 def drop_beams(labels: np.ndarray, gray: np.ndarray, ppm: float) -> tuple[np.ndarray, list[dict]]:
@@ -516,6 +683,108 @@ def close_gaps(g: Graph, labels: np.ndarray, ppm: float, longest_m: float = 3.5)
             joined.discard(q)
             g.edges = [e for e in g.edges if frozenset(e[:2]) != q]
     return joined
+
+
+def join_drawn(g: Graph, gray: np.ndarray, ppm: float, longest_m: float = 8.0) -> None:
+    """On a plain sketch, mostly a small or blurred one: a piece the model missed is put back where an unbroken line is
+    drawn, from a loose wall end straight on to the next wall or to a corner nearby, or between two corners in line. One such piece
+    missing would join a hall to the yard beside it."""
+    h, w = gray.shape
+
+    def drawn(p, q) -> bool:
+        p, q = np.array(p, float), np.array(q, float)
+        ln = float(np.hypot(*(q - p)))
+        if ln < 3:
+            return True
+        u, t = (q - p) / ln, np.arange(0, ln + 1)
+
+        def darkest(off, spread):
+            best = np.full(len(t), 255, np.uint8)
+            for o in np.arange(off - spread, off + spread + 1):
+                x = np.clip(np.rint(p[0] + u[0] * t - u[1] * o).astype(int), 0, w - 1)
+                y = np.clip(np.rint(p[1] + u[1] * t + u[0] * o).astype(int), 0, h - 1)
+                best = np.minimum(best, gray[y, x])
+            return best
+
+        line = darkest(0, max(2, round(0.08 * ppm)))
+        if (line < 190).mean() < 0.95:
+            return False
+        # stairs, grilles and filled bands have more lines like it, as dark, close by
+        limit = min(190.0, float(np.median(line)) + 30)
+        beside = sum((darkest(s * o * ppm, 1) < limit).mean() >= 0.9 for s in (-1, 1) for o in (0.25, 0.35, 0.45, 0.55))
+        return beside < 2
+
+    def add(n, m) -> None:
+        if n != m and not any({e[0], e[1]} == {n, m} for e in g.edges):
+            g.edges.append([n, m, 1.0])
+
+    def crossed(p, q, but) -> bool:
+        """A wall lies along or across the way from p to q."""
+        p, q = np.array(p), np.array(q)
+        way = LineString([p + (q - p) * 0.05, p + (q - p) * 0.95])
+        return any(way.distance(LineString([g.xy[e[0]], g.xy[e[1]]])) < 1.5 for i, e in enumerate(g.edges) if i not in but and g.length(e) > 0)
+
+    from shapely.geometry import LineString, Point
+
+    for n in [n for n, es in g.incident().items() if len(es) == 1]:
+        inc = g.incident()
+        if len(inc.get(n, [])) != 1:
+            continue
+        i = inc[n][0]
+        e = g.edges[i]
+        # its direction over about two metres: the last bit of a blurred wall can be short and bent
+        p, at, own = np.array(g.xy[n]), e[1] if e[0] == n else e[0], {i}
+        while math.dist(g.xy[at], p) < 2 * ppm:
+            v = p - np.array(g.xy[at])
+            on = [(float((np.array(g.xy[at]) - np.array(g.xy[o])) @ v) / max(math.dist(g.xy[at], g.xy[o]) * float(np.hypot(*v)), 1e-9), j, o)
+                  for j in inc[at] if j not in own for o in [g.edges[j][1] if g.edges[j][0] == at else g.edges[j][0]]]
+            if not on or max(on)[0] < 0.95:
+                break
+            own.add(max(on)[1])
+            at = max(on)[2]
+        back = np.array(g.xy[at])
+        ln = float(np.hypot(*(p - back)))
+        if ln < 0.8 * ppm:
+            continue
+        u = (p - back) / ln
+        # straight on to the first wall in the way
+        ray, hit = LineString([p + u, p + u * longest_m * ppm]), None
+        for j, q in enumerate(g.edges):
+            if j in own or g.length(q) <= 0:
+                continue
+            x = ray.intersection(LineString([g.xy[q[0]], g.xy[q[1]]]))
+            if not x.is_empty:
+                c = x if x.geom_type == "Point" else x.interpolate(0)
+                d = Point(p).distance(c)
+                if hit is None or d < hit[0]:
+                    hit = (d, j, (c.x, c.y))
+        if hit and drawn(p, hit[2]):
+            q = g.edges[hit[1]]
+            end = min(q[:2], key=lambda k: math.dist(g.xy[k], hit[2]))
+            if math.dist(g.xy[end], hit[2]) <= 0.15 * ppm:
+                add(n, end)
+            else:
+                k = g.node(*hit[2])
+                g.edges[hit[1]:hit[1] + 1] = [[q[0], k, q[2]], [k, q[1], q[2]]]
+                add(n, k)
+            continue
+        # or round the corner to another corner or end nearby
+        for m in sorted((m for m in inc if m != n), key=lambda m: math.dist(g.xy[m], g.xy[n])):
+            if math.dist(g.xy[m], g.xy[n]) > 0.5 * longest_m * ppm:
+                break
+            if not crossed(g.xy[n], g.xy[m], set(inc[n] + inc[m])) and drawn(g.xy[n], g.xy[m]):
+                add(n, m)
+                break
+    inc = g.incident()
+    nodes = [n for n in inc if any(g.length(g.edges[i]) >= 0.8 * ppm for i in inc[n])]
+    for a, n in enumerate(nodes):
+        for m in nodes[a + 1:]:
+            dx, dy = abs(g.xy[n][0] - g.xy[m][0]), abs(g.xy[n][1] - g.xy[m][1])
+            if min(dx, dy) > 0.1 * ppm or not 1.0 * ppm <= max(dx, dy) <= 1.5 * longest_m * ppm:
+                continue
+            inc = g.incident()
+            if not crossed(g.xy[n], g.xy[m], set()) and drawn(g.xy[n], g.xy[m]):
+                add(n, m)
 
 
 def flag_yards(rooms: list[dict], labels: np.ndarray, ppm: float) -> None:

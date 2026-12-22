@@ -1,6 +1,8 @@
 // Advanced reconstruction only: the antennas and RF devices the floor-plan model (run 7) found on a drawing,
 // turned into editor equipment marked "detected" for you to check. Nothing here runs for the current
 // reconstruction: its results carry no `devices`.
+//   "ap" (the import as it is now): Wi-Fi access point symbols, the only equipment the model in use (run 6) was
+//                      taught. Never placed in a cellular project.
 //   Wi-Fi project:     antenna / AP symbols become access points (as the single-drawing import already does).
 //   Cellular project:  antenna symbols become cellular antennas (the project's default antenna model, first
 //                      sector); RF devices become DAS parts placed as splitters whose real type is to be checked
@@ -28,7 +30,7 @@ export function detectedDeviceSources(plan, devices, floorId, workspace, newId) 
       const fields = newAntennaFields(p);
       s = { id: newId(), floorId, ...fields, name: nextEquipmentName(p, { kind: "cellular" }), x: d.x, z: d.z,
             origin: "detected", typeToCheck: true, note: NOTE.antenna };
-    } else if (d.kind === "antenna" && workspace === "wifi") {
+    } else if ((d.kind === "antenna" || d.kind === "ap") && workspace === "wifi") {
       if (!apFields) {
         const profile = getProfiles(p)[0];
         apFields = profile ? sourceFieldsFromProfile(profile, profile.bands["5"] ? "5" : Object.keys(profile.bands)[0]) : {};

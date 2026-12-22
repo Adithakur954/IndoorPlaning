@@ -11,7 +11,7 @@ The repository implements both wireless workspaces. Each project belongs to one 
 | Radio configuration   | AP profiles, bands, channels, power and mounting                                         | LTE/NR carriers, operators, sectors, radio units and antenna patterns                                                                |
 | Infrastructure design | AP-to-rack Ethernet, switches, PoE, pathways and risers                                  | Physical RF ports, feeders, combiners, splitters, couplers, risers and antenna feeds                                                 |
 | RF prediction         | Strongest-AP RSSI and assumed-noise SNR                                                  | Carrier-specific RSRP/SINR; Best path and Total RSRP views when available in the saved map                                           |
-| Design studies        | AP placement optimisation, demand/airtime, Monte Carlo and simulated load testing        | DAS design proposals, link budgets, per-carrier signal-flow checks and manual/proposed coverage comparison                           |
+| Design studies        | AP placement optimisation, demand/airtime, Monte Carlo and simulated load testing        | Automatic DAS Design of a floor, EIRP Optimisation of an existing design, link budgets, per-carrier signal-flow checks and manual/proposed coverage comparison |
 | Deliverables          | Engineering/band-comparison DOCX, prediction/cabling PDFs, BoQ, statistics and 3D review | Design/trunking and coverage PDFs, BoQ/link-budget workbooks, statistics and 3D review; additional outputs depend on supplied inputs |
 
 Start with the [Wi-Fi module guide](src/infra/wifi/README.md) or the [Cellular module guide](src/infra/cellular/README.md). The [project code guide](docs/PROJECT_GUIDE.md) explains their shared application shell and separate computation paths.
@@ -25,6 +25,15 @@ For image-to-floor reconstruction, see [runtime ownership and implementation rul
 Create a project in the intended workspace, import PNG/JPG/PDF drawings or a building workbook, or draw the building manually. Calibrate scale, review reconstructed geometry/materials and align floors. The linked 2D/3D editor and local reconstruction pipeline support both workspaces; a Wi-Fi AP layout and a Cellular RF network are then designed within their respective projects.
 
 Drawing imports use three steps: **Drawings and destination / Dimensions and review / Confirm import**. One or several drawings can be added above/below existing floors or replace a confirmed floor plan. See the [floor drawing import guide](docs/MULTI_FLOOR_IMAGE_IMPORT.md).
+
+How a drawing becomes a floor (**Advanced reconstruction (beta)**, on by default):
+
+- **A CAD PDF whose layers name the walls** is read directly from its own lines: walls, doors, glass and columns. The trained model is not used.
+- **A picture, a scan or any other PDF** is read by the trained local model (currently run 6). The walls, openings and rooms are then rebuilt from its result.
+- **The lengths printed on a picture are the real ones.** The floor takes them and the picture is stretched to lie under it. The user is asked only when printed lengths contradict each other or none is usable.
+- The model and the text reading use the GPU when there is a working one, otherwise the CPU. There is nothing to switch on.
+
+The result is a draft to compare with the drawing. Details: [floor-plan worker](worker/floorplan/README.md).
 
 ## Wi-Fi workflow
 
@@ -47,7 +56,7 @@ See the [Wi-Fi module guide](src/infra/wifi/README.md) for implementation entry 
 4. Connect feeders, combiners, splitters, couplers and risers through physical ports. Review cable lengths, frequency-dependent losses, antenna-port power and the signal path for each carrier.
 5. Resolve connectivity, equipment/passband and power-allocation issues before running prediction for the selected carrier and floors.
 6. Review RSRP/SINR maps, floor/room coverage, receiver assumptions and smooth/banded legends. Where a saved map contains both grids, compare Best path (strongest antenna) and Total (cell-combined) RSRP without a new run.
-7. Review DAS design proposals and their equipment/link-budget changes; compare manual and proposed predictions before choosing a design. These studies are separate from Wi-Fi AP optimisation and capacity testing.
+7. Use the design tools and review what they propose before applying it. **Automatic DAS Design** places the antennas, cables, splitters and couplers of one floor from requirements the user types (signal level, coverage, minimum EIRP, spacing). **EIRP Optimisation** brings the antennas of an existing design into an EIRP range with few equipment changes. Compare manual and proposed predictions before choosing a design. These studies are separate from Wi-Fi AP optimisation and capacity testing.
 8. Export selected design/trunking, coverage and comparison reports, BoQ/link-budget outputs, engineering statistics and the offline 3D review package. Survey/rate-card-dependent outputs require those inputs.
 
 See the [Cellular module guide](src/infra/cellular/README.md) for code ownership and checks, [multi-operator RF engine](docs/MULTI_OPERATOR_RF_ENGINE.md) for carrier/feed rules and [physical port management](docs/PHYSICAL_RF_PORT_MANAGEMENT.md) for connection behaviour.
@@ -58,10 +67,11 @@ See the [Cellular module guide](src/infra/cellular/README.md) for code ownership
 | ---------------------------------------------- | ------------------------------------------------------------------------------------------------- |
 | React / Vite / Three.js interface (`src/`)     | Project library, shared building editor, workspaces, maps and report controls                     |
 | Node / Express API (`server/`)                 | Project persistence, imports, sessions, equipment and licensing; SQLite project storage           |
-| Rust service (`service/`)                      | RF job orchestration, scene uploads, cache, saved maps and worker execution                       |
+| Rust service (`service/`)                      | RF job orchestration, scene uploads, cache, saved maps, worker execution and Wi-Fi cabling calculations |
 | Wi-Fi RF worker (`worker/sionna_worker/`)      | Sionna coverage prediction, adaptive sampling and AP placement optimisation                       |
 | Cellular worker (`worker/cellular_worker/`)    | Carrier-specific propagation, RF signal-flow/link budgets and DAS design jobs                     |
-| Shared floor-plan worker (`worker/floorplan/`) | Local image/PDF reconstruction, scale proposals and geometry review inputs                        |
+| Rust cellular RF engine (`rfcore/`)            | Signal flow, antenna feeds, EIRP Optimisation search, Automatic DAS Design and antenna-pattern reading; WebAssembly in the interface and native in the service |
+| Shared floor-plan worker (`worker/floorplan/`) | Local reading of CAD PDF lines, pictures and scans; text, printed lengths, scale and geometry for review |
 | Rust capacity engine (`capacity/`)             | Wi-Fi demand and load modelling; WebAssembly in the interface and native execution in the service |
 | Tauri desktop launcher (`src-tauri/`)          | Native window, local backend lifecycle and Windows installer                                      |
 
@@ -104,6 +114,10 @@ The development launcher sets the local development licence mode. It does not re
 | `npm.cmd test`                                  | Run the JavaScript test suite                                                            |
 | `npm.cmd run capacity:test`                     | Run the Rust capacity tests                                                              |
 | `npm.cmd run capacity:build`                    | Rebuild the capacity WebAssembly artifact; requires the WASM Rust target                 |
+| `npm.cmd run rf:test`                           | Run the Rust cellular RF engine tests                                                    |
+| `npm.cmd run rf:build`                          | Rebuild the cellular RF WebAssembly artifact; requires the WASM Rust target              |
+| `npm.cmd run test:wifi-parity`                  | Compare JavaScript and Rust Wi-Fi cabling results; the application must be running       |
+| `npm.cmd run sim:service`                       | Build and run the Rust service on its own                                                |
 | `cargo test --manifest-path service/Cargo.toml` | Run Rust service tests                                                                   |
 | `npm.cmd run desktop:dev`                       | Run the Tauri development application                                                    |
 | `npm.cmd run desktop:build`                     | Prepare and package the Windows installer; additional prerequisites apply                |
@@ -111,7 +125,7 @@ The development launcher sets the local development licence mode. It does not re
 
 For production-like local hosting, run the Rust service separately with `npm.cmd run sim:service` and configure the same service port and licensing trust anchor for the Node API. Follow the [service guide](service/README.md); `npm start` alone is not the full RF application.
 
-The [Wi-Fi RF worker](worker/sionna_worker/README.md), [Cellular module](src/infra/cellular/README.md) and [floor-plan](worker/floorplan/README.md) guides include their focused JavaScript/Python checks. `npm test` covers both workspaces; the capacity-specific commands apply to Wi-Fi. Live API/browser smoke scripts require running services and may create temporary projects; consult each script's header before running it.
+The [Wi-Fi RF worker](worker/sionna_worker/README.md), [Cellular module](src/infra/cellular/README.md) and [floor-plan](worker/floorplan/README.md) guides include their focused JavaScript/Python checks. `npm test` covers both workspaces; the capacity commands apply to Wi-Fi and the `rf:` commands to Cellular. Live API/browser smoke scripts require running services and may create temporary projects; consult each script's header before running it.
 
 ## Storage and project transfer
 
@@ -128,6 +142,7 @@ For a consistent manual backup, stop the application and both services, then cop
 | Wi-Fi RF prediction and AP optimisation                           | [Sionna worker](worker/sionna_worker/README.md)  |
 | Drawing reconstruction and calibration                            | [Floor-plan worker](worker/floorplan/README.md)  |
 | Wi-Fi demand, Monte Carlo and load testing                        | [Capacity engine](capacity/README.md)            |
+| Cellular RF calculation, EIRP Optimisation and Automatic DAS Design | [Cellular RF engine](rfcore/README.md)         |
 | Engineering exports and offline review                            | [Reports and export](src/infra/export/README.md) |
 | Node API and SQLite persistence                                   | [Server](server/README.md)                       |
 | Rust job service and cache                                        | [Simulation service](service/README.md)          |

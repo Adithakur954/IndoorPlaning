@@ -39,7 +39,9 @@ if not apsearch.is_file():
     raise RuntimeError("apsearch.exe is missing: run `cargo build --release --bin apsearch` in capacity/")
 (destination / "worker" / "bin").mkdir(parents=True, exist_ok=True)
 shutil.copy2(apsearch, destination / "worker" / "bin" / apsearch.name)
-model = root / "worker" / "models" / "floorplan_unet_run6.onnx"
+# the model the app opens (MODEL_NAME in worker/floorplan/model.py)
+model_name = __import__("re").search(r'^MODEL_NAME = "([^"]+)"', (root / "worker" / "floorplan" / "model.py").read_text(encoding="utf-8"), 8).group(1)
+model = root / "worker" / "models" / model_name
 if not model.is_file():
     raise RuntimeError("Required floor-plan model is missing")
 (destination / "worker" / "models").mkdir(parents=True, exist_ok=True)

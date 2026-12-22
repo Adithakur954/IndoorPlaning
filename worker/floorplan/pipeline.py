@@ -64,11 +64,12 @@ class _Meter:
 
 
 def _device_summary() -> dict:
-    """Where the learned model ran in this job ("cpu" when it was not used); the other stages run on the CPU."""
-    from . import model as _model
+    """Where the learned model ran in this job ("cpu" when it was not used) and where the text was read; the
+    geometry runs on the CPU."""
+    from . import model as _model, ocr as _ocr
 
     d = _model.device_info()
-    out = {"device": d.get("device", "cpu"), "modelProvider": d.get("provider")}
+    out = {"device": d.get("device", "cpu"), "modelProvider": d.get("provider"), "ocrDevice": _ocr.device()}
     if d.get("name"):
         out["gpuName"] = d["name"]
     if d.get("fallback"):

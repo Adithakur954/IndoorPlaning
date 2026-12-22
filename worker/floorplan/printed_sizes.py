@@ -84,7 +84,7 @@ def lines_of(colour: np.ndarray, size: dict) -> list[dict]:
             marks = int(side[:, a:a + e].any()) + int(side[:, max(0, b - e):b + 1].any())
             busy = float(body.mean()) if body.size else 0.0     # a wall has other lines joining it all along
             score = marks + (1.0 if inside else 0.0) - 6 * busy - 0.3 * max(0.0, max(top - pos, pos - bottom)) / letter
-            key = int(round(length / max(4.0, 0.02 * length)))
+            key = int(round(np.log(length) / 0.03))           # lines of about the same length are one line
             if key not in best or score > best[key]["score"]:
                 p, q = (a, pos), (b, pos)
                 best[key] = {"horizontal": horizontal, "a": p if horizontal else p[::-1], "b": q if horizontal else q[::-1],
@@ -105,23 +105,23 @@ def _edge(row: np.ndarray, start: int, step: int, near: int) -> int | None:
     return None
 
 
-def _group(items: list[dict], scale: float) -> list[tuple[int, dict]]:
+def _group(items: list[dict], scale: float, agree: float = AGREE) -> list[tuple[int, dict]]:
     """For every size the line that fits `scale` best, when one fits."""
     out = []
     for i, s in enumerate(items):
-        fit = [m for m in s["lines"] if abs(m["pxPerM"] / scale - 1) <= AGREE]
+        fit = [m for m in s["lines"] if abs(m["pxPerM"] / scale - 1) <= agree]
         if fit:
             out.append((i, max(fit, key=lambda m: (m["score"], -abs(m["pxPerM"] / scale - 1)))))
     return out
 
 
-def _best(items: list[dict]) -> tuple[float, list[tuple[int, dict]]] | None:
+def _best(items: list[dict], agree: float = AGREE) -> tuple[float, list[tuple[int, dict]]] | None:
     top = None
     for s in items:
         for m in s["lines"]:
-            g = _group(items, m["pxPerM"])
+            g = _group(items, m["pxPerM"], agree)
             scale = sum(q["length"] for _, q in g) / sum(items[i]["metres"] for i, _ in g)
-            g = _group(items, scale)
+            g = _group(items, scale, agree)
             if not g:
                 continue
             # printed metres that agree, a clear arrow counting more than a plain line; long sizes measure best
@@ -149,6 +149,12 @@ def estimate(colour: np.ndarray, texts: list[dict]) -> dict:
     if best is None:
         return {**old, "found": [{**f, "agrees": True} for f in old.get("found", [])], "odd": []}
     scale, group = best
+    if len(group) == 1 and len(items) > 1:
+        # no two sizes agree: at least take a line whose scale is near that of another size, not a stray one
+        _, loose = _best(items, 0.2)
+        if len(loose) > 1:
+            i, q = max(loose, key=lambda g: g[1]["score"])
+            scale, group = q["pxPerM"], [(i, q)]
     counted = {i for i, _ in group}
     if len(group) < 3 and not all(items[i]["sure"] for i in counted):
         return {"pxPerM": None, "confidence": 0.0, "votes": 0, "found": _found(items, group), "odd": []}

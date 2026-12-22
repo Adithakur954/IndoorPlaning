@@ -111,7 +111,8 @@ export function ReviewStage({ phase = "review", rows, setRows, patch, current, s
   const waiting = rows.filter((r) => r.status === "calibrated" && !r.queued).map((r) => r.key);
   const summary = row?.draft ? draftSummary(row.draft) : null;
   const level = row && floorsByRow?.get(row.key);
-  const size = row && drawingSize(row);
+  // a placed drawing has the size it was given from the printed lengths, not that of the untouched picture
+  const size = row && (row.draft && row.image ? row.image : drawingSize(row));
   const excludedRow=row&&(["skipped","cancelled"].includes(row.status)||row.review==="rejected");
   const calibrating=simple&&row&&!excludedRow&&(editingKey===row.key||(!drawingSize(row)&&!BUSY.has(row.status)&&!row.queued&&row.status!=="failed"));
   const checking=simple&&row&&!excludedRow&&!calibrating&&!row.calibrationPending&&!BUSY.has(row.status)&&scaleToCheck(row);
@@ -182,7 +183,8 @@ export function ReviewStage({ phase = "review", rows, setRows, patch, current, s
                 <img src={fileUrl(row.workerId || row.pageUpload.id, "overlay.png")} alt={`What was found on ${row.name}`} className="max-h-[34vh] w-full rounded-card border border-border-soft bg-white object-contain" />
               </details>
             )}
-            {checking && <ScaleCheck row={row} size={size} unit={unit} onRight={() => patch(row.key, (cur) => ({ calibration: { ...cur.calibration, status: "verified", source: `${cur.calibration.source}, checked by you` } }))} onChange={() => onRecalibrate(row.key)} />}
+            {checking && <ScaleCheck row={row} size={size} unit={unit} onRight={() => patch(row.key, (cur) => ({ calibration: { ...cur.calibration, status: "verified", source: `${cur.calibration.source}, checked by you` } }))} onChange={() => onRecalibrate(row.key)}
+              onFollow={(key) => { patch(row.key, { printedFit: { use: [key] } }); retry(row.key); }} />}
             {summary && (
               <div className="flex flex-wrap gap-3 text-ui-sm" data-counts>
                 <span><strong>{summary.rooms}</strong> rooms</span>
@@ -225,7 +227,8 @@ export function ReviewStage({ phase = "review", rows, setRows, patch, current, s
   );
 }
 // The scale found on the drawing, for one yes or no: which printed sizes gave it and which do not fit.
-function ScaleCheck({ row, size, unit, onRight, onChange }) {
+function ScaleCheck({ row, size, unit, onRight, onChange, onFollow }) {
+  if (row.fit?.sizes?.length) return <PrintedFit fit={row.fit} chosen={Boolean(row.printedFit?.use?.length)} size={size} unit={unit} onRight={onRight} onChange={onChange} onFollow={onFollow} />;
   const printed = row.printed || [];
   const fit = printed.filter((l) => l.agrees !== false), odd = printed.filter((l) => l.agrees === false);
   const name = (l) => `${l.text} ${l.horizontal ? "across" : "up-down"}`;
@@ -241,6 +244,40 @@ function ScaleCheck({ row, size, unit, onRight, onChange }) {
       <span className="flex flex-wrap gap-1.5">
         <Button size="sm" variant={doubt ? undefined : "primary"} onClick={onRight} data-scale-right>Yes, use this scale</Button>
         <Button size="sm" variant={doubt ? "primary" : undefined} onClick={onChange} data-scale-change>Change a length</Button>
+      </span>
+    </div>
+  );
+}
+
+// The plan was set to the lengths printed on the drawing. Only a printed length that cannot be true with the others is
+// asked about, and only once: after a choice the other length is named, not offered again.
+function PrintedFit({ fit, chosen, size, unit, onRight, onChange, onFollow }) {
+  const name = (s) => `${s.text} ${s.horizontal ? "across" : "up-down"}`;
+  const used = fit.sizes.filter((s) => s.state === "used"), left = fit.sizes.filter((s) => s.state === "conflict"), conflict = chosen ? [] : left, loose = fit.sizes.filter((s) => s.state === "loose");
+  return (
+    <div className={`grid gap-1 rounded-card border p-2 text-ui-sm ${conflict.length ? "border-warning bg-warning-soft" : "border-border-soft bg-success-soft"}`} data-scale-check data-printed-fit>
+      <strong>{conflict.length ? "One printed length does not fit the others" : "The floor has the lengths printed on the drawing"}</strong>
+      <span>
+        {used.length > 0 && <>Set to: <strong>{used.map(name).join(", ")}</strong>. </>}
+        {fit.changed && "The picture was stretched to lie under the floor. "}
+        The whole sheet is {formatLength(size.widthM, unit)} × {formatLength(size.heightM, unit)}.
+      </span>
+      {(fit.rest || []).map((q, i) => (
+        <span key={i} data-size-rest>
+          One part has no printed length: it became {formatLength(q.metres, unit)} {q.horizontal ? "wide" : "high"} (drawn as {formatLength(q.drawnM, unit)}), what the printed lengths leave.
+        </span>
+      ))}
+      {chosen && left.length > 0 && <span>As you chose, not followed: {left.map(name).join(", ")}.</span>}
+      {conflict.map((s) => (
+        <span key={s.key} className="flex flex-wrap items-center gap-1.5 text-warning-strong" data-size-conflict>
+          {name(s)} cannot be true together with these: this part is {formatLength(s.drawnM, unit)} here. Ask the client which is right.
+          <Button size="sm" onClick={() => onFollow(s.key)} data-follow-size>Use {name(s)} instead</Button>
+        </span>
+      ))}
+      {loose.length > 0 && <span className="text-warning-strong">Not used, no wall at both ends of the arrow: {loose.map(name).join(", ")}.</span>}
+      <span className="flex flex-wrap gap-1.5">
+        <Button size="sm" variant="primary" onClick={onRight} data-scale-right>{conflict.length ? "Keep these lengths" : "Yes, use these lengths"}</Button>
+        <Button size="sm" onClick={onChange} data-scale-change>Change a length</Button>
       </span>
     </div>
   );
@@ -275,7 +312,7 @@ function Working({ row }) {
         <span className="text-ui-sm text-text-secondary" data-elapsed>{row.startedAt ? clock : ""}</span>
         <span className="max-w-md text-ui-xs text-text-secondary">
           {row.status === "reconstructing"
-            ? "Large drawings also need CPU work for OCR, walls and rooms. The model device and stage timings appear when the reading finishes. You can change steps while it runs."
+            ? "The model and the text reading use the GPU when there is one; joining walls and rooms is CPU work. The model device and stage timings appear when the reading finishes. You can change steps while it runs."
             : "This drawing starts when one of the two model slots is free."}
         </span>
         </span>

@@ -6,7 +6,16 @@ This directory holds the learned segmentation artifact used by local floor-plan 
 
 ## Current model and selection
 
-The default in [model.py](../floorplan/model.py) is `floorplan_unet_run6.onnx`. `FLOORPLAN_MODEL` can select a different path. The source constant is the authority for the default; older run-4/run-5 files are compatibility alternatives, not additional current defaults.
+The default in [model.py](../floorplan/model.py) is `floorplan_unet_run6.onnx`. `FLOORPLAN_MODEL` can select a different path. The source constant is the authority for the default, and the Windows packager bundles the file it names.
+
+| Model file                   | Classes | Status                                                                                   |
+| ---------------------------- | ------- | ---------------------------------------------------------------------------------------- |
+| `floorplan_unet_run6.onnx`   | 16      | **In use**                                                                               |
+| `floorplan_unet_run7.onnx`   | 18      | Tried, not in use: it was not better than run 6 on the project's real test drawings      |
+| `floorplan_unet_run5.onnx`   | 14      | Older, kept for comparison                                                               |
+| `floorplan_unet_run4.onnx`   | 7       | Older, kept for comparison                                                               |
+
+Run 8 is in training and has no file here. It replaces run 6 only if it is better on the real test drawings; see [training](../../train/README.md#run-8). A CAD PDF whose layers name the walls is read without any model.
 
 The run-6 model is a U-Net with a ResNet-34 encoder trained from scratch. Its 16 classes are:
 
@@ -15,6 +24,8 @@ The run-6 model is a U-Net with a ResNet-34 encoder trained from scratch. Its 16
 | 0-6   | Background, wall, door, window, floor, column, AP marker |
 | 7-13  | Desk, chair, table, sofa, plant, pod/booth, storage      |
 | 14-15 | Stairs, void                                             |
+
+Runs 7 and 8 add 16 (RF device: splitter, coupler, combiner, riser, radio box) and 17 (equipment or fixture). Run 6 knows only the AP symbol, so with run 6 the import proposes access points and does not recognise cellular antennas or RF devices.
 
 The model produces pixel labels. [The reconstruction pipeline](../floorplan/pipeline.py) then extracts wall lines, openings and rooms; the ONNX file alone does not produce a verified building or installed equipment list. See [model.py](../floorplan/model.py) for preprocessing, size handling and provider selection.
 

@@ -12,8 +12,16 @@ Cellular is a separately licensed workspace for LTE/NR carriers, sectors, antenn
 | Radio units and carrier allocation                           | [radioUnits.js](radioUnits.js), [carrierMapping.js](carrierMapping.js)                                         |
 | Physical equipment ports and connections                     | [physicalPorts.js](physicalPorts.js)                                                                           |
 | Canonical signal-flow input, evaluation and prediction feeds | [rfSignals.js](rfSignals.js), [engine/signalFlow.js](engine/signalFlow.js)                                     |
-| Rust RF engine (signal flow, feeds, Fix EIRP search, .msi pattern reading) | [rfEngine.js](rfEngine.js) loader, [rfWorkerClient.js](rfWorkerClient.js), crate [rfcore/](../../../rfcore/README.md) |
+| Rust RF engine (signal flow, feeds, EIRP Optimisation search, Automatic DAS Design, .msi pattern reading) | [rfEngine.js](rfEngine.js) loader, [rfWorkerClient.js](rfWorkerClient.js), crate [rfcore/](../../../rfcore/README.md) |
 | Uploaded antenna patterns (.msi or .zip per antenna model, Uploaded/Default choice asked at Run, saved with each run) | [patternUpload.js](patternUpload.js), [AntennaPatternView.jsx](../../components/planner/AntennaPatternView.jsx) |
+| Automatic DAS Design of a floor                              | [autoDesign.js](autoDesign.js), [AutoDasDesign.jsx](../../components/planner/AutoDasDesign.jsx)                |
+| EIRP Optimisation of an existing design                      | [eirpOptimizer.js](eirpOptimizer.js), [EirpOptimizer.jsx](../../components/planner/EirpOptimizer.jsx)          |
+| Cable drawing: suggestions for the next connection, tidy routes along corridors | [nearestConnection.js](nearestConnection.js), [cableDrawing.js](cableDrawing.js), [cableTidy.js](cableTidy.js) |
+| Design plan (a view of the physical network) and its export  | [designPlanView.js](designPlanView.js), [designPlanExport.js](designPlanExport.js), [insertPart.js](insertPart.js) |
+| Equipment symbols shared by editor, design plan, PDF and images | [editorSymbols.js](editorSymbols.js)                                                                        |
+| Carriers from radio units                                    | [radioUnitCarrierLink.js](radioUnitCarrierLink.js)                                                             |
+| Importing parts and antenna models                           | [partImport.js](partImport.js) (CSV/Excel), [antennaImport.js](antennaImport.js) (from another project)       |
+| Floors covered by a saved run; bands to run again            | [runFloors.js](runFloors.js), [autoPrediction.js](autoPrediction.js)                                           |
 | Antenna patterns and supported bands                         | [antennaPattern.js](antennaPattern.js), [bands.js](bands.js)                                                   |
 | Cellular job handling                                        | [Rust service](../../../service/src/cellular.rs), [Python worker](../../../worker/cellular_worker/__main__.py) |
 | RF map calculation                                           | [predict.py](../../../worker/cellular_worker/predict.py), [kpi.py](../../../worker/cellular_worker/kpi.py)     |
@@ -21,13 +29,23 @@ Cellular is a separately licensed workspace for LTE/NR carriers, sectors, antenn
 
 ## Data and calculation flow
 
-`plan.cellular` holds carriers, sectors, settings and network configuration. Antennas are plan sources with their floor and positions. Radio-unit output, physical port connections and resolved equipment transfer/loss data produce the RF signal-flow contract. The JavaScript engine evaluates design readiness and powers; Python mirrors the signal-flow calculation for worker-side use.
+`plan.cellular` holds carriers, sectors, settings and network configuration. A radio unit that states its operator, technology and band is linked to its carrier automatically; the carrier is created when the project has none. A link the user chose is kept. Operators are never assumed. Antennas are plan sources with their floor and positions. Radio-unit output, physical port connections and resolved equipment transfer/loss data produce the RF signal-flow contract. Three engines evaluate that contract with the same results: Rust ([rfcore/](../../../rfcore/README.md)), JavaScript (the reference in the application) and Python (the prediction worker).
 
 The prediction request takes the evaluated antenna feed powers and patterns into the propagation worker. Preserve the power reference point: conducted output, antenna-port power and EIRP are different quantities. Adding gain or feeder losses twice produces an incorrect link budget. [Prediction adapters](../prediction/adapters.js) handle payload and coordinate conversion; see the [prediction contract](../../../contracts/prediction/README.md).
 
 The signal-flow contract defines handling of disconnected/invalid paths, loops, unsupported recombination, frequency-dependent losses and missing specifications. Do not substitute invented power values for an unevaluated feed. An explicitly unsupported or uncomputed metric stays unavailable rather than being represented by a zero-filled map.
 
 ## Design studies and deliverables
+
+There are three separate design tools. Each shows its proposal for review before the plan changes.
+
+| Tool                     | Starting point                          | What it does                                                                                              |
+| ------------------------ | --------------------------------------- | --------------------------------------------------------------------------------------------------------- |
+| **Automatic DAS Design** | One floor and the requirements typed by the user | Places omni and panel antennas and chooses cable routes, splitters, couplers and cables. Requirements include signal level, coverage, minimum EIRP, spacing and equipment to leave out. It can start new, add to a design or cable antennas already placed. If the power is too small it says what is missing |
+| **EIRP Optimisation**    | An existing design                      | Brings every antenna's EIRP inside a range with few equipment changes. It never moves antennas, changes the BTS power or touches locked parts |
+| **Optimized DAS**        | A floor's existing antennas, or verified mounting points | Previews cable and equipment changes within an EIRP range, using approved parts; the worker job described below |
+
+Automatic DAS Design estimates coverage to choose places. Its powers are confirmed with the plan's own link budget; run the prediction to confirm coverage.
 
 [DasOptimizer](../../components/planner/DasOptimizer.jsx) and [useDasComparison](../../hooks/useDasComparison.js) provide DAS proposal generation and manual/proposed prediction comparison. The worker's [DAS job pipeline](../../../worker/cellular_worker/das_job.py) handles design jobs. Review antenna/equipment placement, component choices, evaluated feeds, EIRP and coverage changes before adopting a proposal; this is separate from Wi-Fi AP search and capacity simulation.
 
@@ -54,13 +72,17 @@ From the repository root:
 ```powershell
 node --test test/rfSignalFlow.test.js test/rfSignalIntegration.test.js test/physicalPorts.test.js
 node --test test/cellularPrediction.test.js test/cellularDas.test.js test/cellularMapStyle.test.js
+node --test test/autoDesign.test.js test/eirpOptimizer.test.js test/cableTidy.test.js test/insertPart.test.js
+npm.cmd run rf:test
 ```
 
 With the Python worker environment installed:
 
 ```powershell
 Push-Location worker
-./.venv/Scripts/python.exe -m unittest tests.test_signal_flow tests.test_cellular tests.test_das_backend
+./.venv/Scripts/python.exe -m unittest tests.test_cellular
+# These are pytest files; unittest finds no tests in them (python -m pip install pytest):
+./.venv/Scripts/python.exe -m pytest tests/test_signal_flow.py tests/test_das_backend.py
 Pop-Location
 ```
 

@@ -2,7 +2,7 @@
 
 [Repository overview](../README.md) · [Installer details](../docs/WINDOWS_INSTALLER.md) · [Licensing](../licensing/README.md)
 
-Tauri provides the native window and manages the application's local backend processes. The NSIS setup bundles the frontend, Node API, Rust service, Python runtime, ONNX model and CPU RF dependencies. The launcher executable alone is not a portable distribution.
+Tauri provides the native window and manages the application's local backend processes. The NSIS setup bundles the frontend, Node API, Rust service, Python runtime, CPU RF dependencies and the ONNX model named by `MODEL_NAME` in [model.py](../worker/floorplan/model.py). The launcher executable alone is not a portable distribution.
 
 ## Entry points
 
@@ -25,7 +25,7 @@ Run from the repository root:
 npm.cmd run desktop:dev
 ```
 
-Development uses the shared local launcher and Vite port 5173. Close another Vite session using that port before starting the native development window. Follow the [developer prerequisites](../README.md#developer-setup) for Node, Rust/MSVC and worker dependencies.
+Development uses the shared local launcher and Vite port 5173. Interface changes appear at once; changes to Node, Rust or Python code need a restart. Close another Vite session using that port before starting the native development window. Follow the [developer prerequisites](../README.md#developer-setup) for Node, Rust/MSVC and worker dependencies.
 
 For a release installer:
 

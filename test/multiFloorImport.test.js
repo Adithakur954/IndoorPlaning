@@ -533,3 +533,11 @@ test("a drawing is read without any length; a scale found on it is confirmed onc
   assert.equal(importRowAction(read), "Check the scale");
   assert.equal(scaleToCheck({ ...read, calibration: { ...read.calibration, status: "verified" } }), false);
 });
+
+test("access point symbols on a drawing are Wi-Fi equipment: a cellular project gets none", () => {
+  const plan = deepFreeze(project());
+  const row = drawing({ key: "ap", fileName: "L1.png", draft: { ...draftRooms(), devices: [{ kind: "ap", x: 4, z: 3 }] }, review: "approved" });
+  const added = (workspace, batchId) => applyBatchImport(plan, [row], { newId, batchId, workspace }).plan.sources.slice(plan.sources.length);
+  assert.deepEqual(added("cellular", "c1"), []);
+  assert.deepEqual(added("wifi", "w1").map((s) => s.kind), ["wifi"]);
+});

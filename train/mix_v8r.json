@@ -1,0 +1,67 @@
+{
+ "name": "v8 real mix: 75 % the v8 mix (v4 14.7 %, v6 22 %, v7 15.8 %, v8 22.5 %) + 25 % real MLSTRUCT-FP plans",
+ "classes": [
+  "background",
+  "wall",
+  "door",
+  "window",
+  "floor",
+  "column",
+  "ap",
+  "desk",
+  "chair",
+  "table",
+  "sofa",
+  "plant",
+  "pod",
+  "storage",
+  "stairs",
+  "void",
+  "rf_device",
+  "equipment"
+ ],
+ "sources": [
+  {
+   "root": "dataset_v4",
+   "share": 0.147,
+   "extra_damage": 0.6,
+   "lines": "from_mask",
+   "note": "read in place, never changed (the old base: clean offices)"
+  },
+  {
+   "root": "dataset_v6",
+   "share": 0.2205,
+   "extra_damage": 0.0,
+   "lines": "file",
+   "note": "run 6 hard cases (RF exports, voids, low resolution), read in place"
+  },
+  {
+   "root": "dataset_v7",
+   "share": 0.1575,
+   "extra_damage": 0.0,
+   "lines": "file",
+   "note": "run 7 complex drawings (make_dataset_v7.py): 75 % render_complex.py (free-form, curved and faceted buildings, courtyards, terminals, process plants, hospitals, campuses, malls, housing, grids, title blocks, 2-5 building presentation sheets) + 25 % render_v7.py factory / RF hard cases"
+  },
+  {
+   "root": "dataset_v8",
+   "share": 0.225,
+   "extra_damage": 0.0,
+   "lines": "file",
+   "note": "the mistakes run 6 / run 7 made on real client sheets (render_v8.py): dashed beams, parking bays, vehicle ramps, plot walls, louvre facades, dimension lines, arrows, dotted Open-To-SKY crosses, stairs, coloured RF-tool walls, call-outs, simple sketches; 18-130 px per metre"
+  },
+  {
+   "root": "dataset_mlstruct",
+   "share": 0.25,
+   "extra_damage": 0.3,
+   "lines": "from_mask",
+   "note": "REAL plans (MLSTRUCT-FP, Pizarro et al., 'any purpose'): 774 train / 60 val; only main walls marked, unmarked drawing = ignore. The 100 plans of real_test_mlstruct.json are never in here. Each plan: whole sheet at 2400 px + 2 detail pieces at the 8000 px reading"
+  }
+ ],
+ "eval": {
+  "val": "key IoU on all sources (with ignore); structure score on 60 generated pictures (v6 / v7 / v8)",
+  "test": "the real judge: train/real_test_mlstruct.py on the 100 held-out real plans"
+ },
+ "status": "run 8 continued on real plans: starts from the best run 8 copy on the real test (user's go-ahead 2026-12-22)",
+ "random_crop": 0.5,
+ "topo_balance": true
+}

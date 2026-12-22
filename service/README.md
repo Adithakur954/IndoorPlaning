@@ -2,7 +2,7 @@
 
 [Repository overview](../README.md) · [Node API](../server/README.md) · [RF worker](../worker/sionna_worker/README.md)
 
-This Axum service owns scene uploads, RF/optimisation jobs, worker processes, result files, cache and maintenance endpoints. It also exposes the shared Rust capacity crate natively. Project editing/persistence remains in the Node API.
+This Axum service owns scene uploads, RF/optimisation jobs, worker processes, result files, cache and maintenance endpoints. It also exposes the shared Rust capacity and cellular RF crates natively and calculates the Wi-Fi cabling steps. Project editing/persistence remains in the Node API.
 
 ## Entry points and job flow
 
@@ -12,8 +12,13 @@ This Axum service owns scene uploads, RF/optimisation jobs, worker processes, re
 | [src/api.rs](src/api.rs)                 | HTTP routes, request checks and licence/feature guards |
 | [src/jobs.rs](src/jobs.rs)               | Job state, queue, execution and worker lifecycle       |
 | [src/optimize.rs](src/optimize.rs)       | Optimisation submission                                |
+| [src/cellular.rs](src/cellular.rs)       | Checks of Cellular prediction and design requests      |
+| [src/wifi.rs](src/wifi.rs)               | Wi-Fi grids, routes, rack assignment, switches and PoE |
+| [src/licensing.rs](src/licensing.rs)     | Licence and feature checks                             |
+| [src/scene.rs](src/scene.rs), [src/settings.rs](src/settings.rs) | Checks of uploaded scenes and simulation settings |
+| [src/bin/floorplan-geometry.rs](src/bin/floorplan-geometry.rs) | Geometry helper of the floor-plan worker |
 | [src/maintenance.rs](src/maintenance.rs) | Saved-reference lookup and result/cache maintenance    |
-| [Cargo.toml](Cargo.toml)                 | Service dependencies, including the capacity crate     |
+| [Cargo.toml](Cargo.toml)                 | Service dependencies, including the capacity and RF crates |
 
 The interface uploads a scene, submits a prediction or optimisation, polls its job ID and fetches per-floor maps when complete. The service invokes the appropriate Python worker with its job configuration. Cancellation and failure remain explicit job states; do not represent them as successful empty maps.
 
@@ -28,7 +33,9 @@ The interface uploads a scene, submits a prediction or optimisation, polls its j
 | `/api/model-version`, `/api/capabilities`                               | Worker/model identity and supported features              |
 | `/api/cache`, `/api/cache/clear`, `/api/maintenance/cleanup`            | Cache and retained-result maintenance                     |
 | `/api/capacity`                                                         | Native execution of capacity operations                   |
-| `/api/cellular/*`                                                       | Separately licensed Cellular prediction/design operations |
+| `/api/cellular/predictions`, `/designs`, `/budget`                      | Cellular prediction jobs, DAS design jobs and link budget; needs the Cellular licence |
+| `/api/cellular/rf`                                                      | One request to the [cellular RF engine](../rfcore/README.md); needs the Cellular licence |
+| `/api/wifi/*`                                                           | Wi-Fi cabling steps: grids, routes, lengths, PoE, rack assignment and checks, switches, uplinks |
 
 The [prediction contract](../contracts/prediction/README.md) describes the application-facing schemas. [Frontend adapters](../src/infra/prediction/adapters.js) currently translate to/from worker-specific payloads.
 

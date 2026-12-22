@@ -1,4 +1,5 @@
 """Rooms from one continuous band of wall, door and glass (floorplan/rebuild.py; a test, not used by the import)."""
+import cv2
 import numpy as np
 
 from floorplan.rebuild import rebuild
@@ -82,3 +83,86 @@ def test_planting_at_the_edge_is_flagged_and_a_shaft_inside_is_not():
     r = rebuild(m, PPM)
     assert [q for q in r["rooms"] if any("outer edge" in f for f in q["flags"])]
     assert len([q for q in r["rooms"] if not q["flags"]]) == 2
+
+
+def _sketch(seen_bottom=False, furniture=False):
+    """Two halls drawn with plain lines, 20 px/m; the model misses most of the long bottom wall."""
+    gray = np.full((700, 1300), 255, np.uint8)
+    for a, b in (((100, 100), (1100, 100)), ((100, 600), (1100, 600)), ((100, 100), (100, 600)), ((1100, 100), (1100, 600)), ((600, 100), (600, 600))):
+        cv2.line(gray, a, b, 0, 4)
+    labels = np.where(cv2.dilate((gray < 100).astype(np.uint8), np.ones((3, 3), np.uint8)) > 0, 1, 0).astype(np.uint8)
+    labels[(labels == 0) & (cv2.rectangle(np.zeros_like(gray), (100, 100), (1100, 600), 1, -1) > 0)] = 4
+    if not seen_bottom:
+        labels[590:612, 250:560] = 0
+        labels[590:612, 700:1090] = 0
+    if furniture:
+        cv2.line(gray, (100, 350), (600, 350), 0, 4)
+    return labels, gray
+
+
+def test_a_wall_the_model_saw_only_in_part_is_completed_along_its_drawn_line():
+    from floorplan.rebuild import rebuild
+    labels, gray = _sketch()
+    r = rebuild(labels, 20.0, gray=gray)
+    rooms = [q for q in r["rooms"] if not q["flags"]]
+    assert r["sketch"] and len(rooms) == 2 and all(abs(q["areaM2"] - 625) < 15 for q in rooms)
+    assert not any(w["flags"] for w in r["walls"])
+
+
+def test_lines_are_not_followed_when_the_walls_already_close():
+    from floorplan.rebuild import rebuild
+    labels, gray = _sketch(seen_bottom=True, furniture=True)
+    r = rebuild(labels, 20.0, gray=gray)
+    assert not r["sketch"] and len(r["rooms"]) == 2
+
+
+def test_a_space_marked_open_to_sky_is_no_room_on_a_sketch():
+    from floorplan.rebuild import rebuild
+    labels, gray = _sketch()
+    r = rebuild(labels, 20.0, gray=gray, names=[(850, 350, "Open To SKY"), (350, 350, "Hall")])
+    assert [bool(q["flags"]) for q in sorted(r["rooms"], key=lambda q: q["polygon"][0][0])].count(True) == 1
+
+
+def test_the_border_round_the_sheet_is_not_a_wall():
+    from floorplan.rebuild import rebuild
+    labels, gray = _sketch()
+    big_l, big_g = np.zeros((900, 1500), np.uint8), np.full((900, 1500), 255, np.uint8)
+    big_l[100:800, 100:1400], big_g[100:800, 100:1400] = labels, gray
+    cv2.rectangle(big_g, (20, 20), (1480, 880), 0, 3)
+    big_l[18:23, 20:1480] = 1                                # the model took most of the border for a wall
+    big_l[20:880, 1478:1483] = 1
+    r = rebuild(big_l, 20.0, gray=big_g)
+    assert r["sketch"] and max(q["areaM2"] for q in r["rooms"] if not q["flags"]) < 700
+
+
+def test_join_drawn_closes_a_gap_only_along_a_drawn_line():
+    from floorplan.rebuild import Graph, join_drawn
+
+    def plan(line):
+        gray = np.full((420, 420), 255, np.uint8)
+        if line == "solid":
+            gray[250:401, 199:202] = 40
+        elif line == "dotted":
+            for y in range(250, 401, 12):
+                gray[y:y + 5, 199:202] = 40
+        g = Graph()
+        a, b, c, d = (g.node(x, 400) for x in (20, 190, 210, 400))
+        top, loose = g.node(200, 20), g.node(200, 250)
+        g.edges += [[a, b, 2.0], [b, c, 2.0], [c, d, 2.0], [top, loose, 2.0]]
+        join_drawn(g, gray, 25.0)
+        return len(g.edges)
+
+    assert plan("solid") > 4 and plan("dotted") == 4 and plan("none") == 4
+
+
+def test_a_page_border_beside_a_size_does_not_hide_its_arrow():
+    from floorplan import printed_sizes
+
+    img = np.full((1000, 400, 3), 255, np.uint8)
+    img[10:990, 40:43] = 0                                    # the border runs through the text box
+    img[400:900, 90:94] = (0, 0, 255)
+    img[402:408, 82:102] = img[892:898, 82:102] = (0, 0, 255)
+    img[625:675, 30:150] = (0, 255, 255)
+    size = {"text": "30 M", "metres": 30.0, "box": np.array([[32, 627], [148, 627], [148, 673], [32, 673]], float)}
+    found = [q["length"] for q in printed_sizes.lines_of(img, size) if not q["horizontal"]]
+    assert any(abs(v - 499) < 10 for v in found)

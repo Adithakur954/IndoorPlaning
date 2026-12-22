@@ -208,7 +208,7 @@ export default function MultiFloorImport({ open = true, plan, workspace = "wifi"
   // ---- rotation: the drawing's pixels change, so its scale is asked for again ---------------------------------------
   const setRotation = async (r, rotate) => {
     stopReading(r.key); // it is read again the new way up
-    const reset = { rotate, workerId:null,queued:false,detected:null,printed:null,calibration: { status: "uncalibrated", source: null, xPxPerM: null, yPxPerM: null }, calibrationDraft:null,calibrationPending:false,draft: null, image: null, review: "pending" };
+    const reset = { rotate, workerId:null,queued:false,detected:null,printed:null,fit:null,printedFit:null,calibration: { status: "uncalibrated", source: null, xPxPerM: null, yPxPerM: null }, calibrationDraft:null,calibrationPending:false,draft: null, image: null, review: "pending" };
     previews.current.delete(r.key);
     if (r.fileType === "pdf") {
       patch(r.key, { ...reset, status: "reading" });
@@ -291,7 +291,7 @@ export default function MultiFloorImport({ open = true, plan, workspace = "wifi"
         await stops.current.get(r.key);
         stopIfCancelled();
         // without a scale the model still reads the drawing: it finds the scale when sizes are printed on it
-        await runReconstruction(id, { scale: submittedScale, options: { ocr: true, engine: "model", wall_style: "auto", reconstruction: advancedReconRef.current ? "rebuild" : "current" } });
+        await runReconstruction(id, { scale: submittedScale, options: { ocr: true, engine: "model", wall_style: "auto", reconstruction: advancedReconRef.current ? "rebuild" : "current", ...(r.printedFit ? { printed_fit: r.printedFit } : {}) } });
         const result = await waitForReconstruction(id, { signal: ac.signal });
         stopIfCancelled();
         if(!live())return;
@@ -328,7 +328,7 @@ export default function MultiFloorImport({ open = true, plan, workspace = "wifi"
           devices: converted.detectedDevices || [],
         };
         notes = [...(converted.warnings || [])];
-        if(live())patch(r.key, { printed });
+        if(live())patch(r.key, { printed, fit: result.scale.fit || null });
       }
       if(live())patch(r.key, (cur) => finishDrawingReading(cur,submittedScale,{
         status: cur.importMode === "image" ? "ready" : "review-required",
@@ -775,7 +775,7 @@ export function ConfigureStage({ plan, rows, setRows, patch, settings, setSettin
           </tbody>
         </table>
       </div>
-      {workspace === "cellular" && <p className="m-0 text-ui-xs text-text-secondary">No antennas, radio units or cables are made from drawings: place DAS equipment on the new floors afterwards. (With the beta reconstruction switch at the bottom of this window on, antennas and RF devices found on a drawing are added as detected equipment to check.)</p>}
+      {workspace === "cellular" && <p className="m-0 text-ui-xs text-text-secondary">No antennas, radio units or cables are made from drawings: place DAS equipment on the new floors afterwards.</p>}
     </div>
   );
 }

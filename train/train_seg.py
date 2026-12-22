@@ -134,8 +134,11 @@ class PlanData(Dataset):
             img, mask = img[:, ::-1], mask[:, ::-1]
             if lines is not None:
                 lines = lines[:, ::-1]
+        # run 8: a share of crops taken anywhere, so open halls, ramps and empty page are seen as often as they occur
+        share = (self.manifest or {}).get("random_crop", 0.0)
         img, mask, lines = self.crop_pair(np.ascontiguousarray(img), np.ascontiguousarray(mask), rng,
-                                          None if lines is None else np.ascontiguousarray(lines))
+                                          None if lines is None else np.ascontiguousarray(lines),
+                                          1 if share and rng.random() < share else 3)
         img = img.astype(np.float32)
         if rng.random() < 0.8:
             img = img * rng.uniform(0.75, 1.25) + rng.uniform(-25, 25)
@@ -153,7 +156,7 @@ class PlanData(Dataset):
         mask = _LUT[cv2.imread(item[1], cv2.IMREAD_GRAYSCALE)]
         return img, mask
 
-    def crop_pair(self, img, mask, rng, lines=None):
+    def crop_pair(self, img, mask, rng, lines=None, tries=3):
         c = self.crop
         h, w = mask.shape
         ph, pw = max(0, c - h), max(0, c - w)
@@ -164,7 +167,7 @@ class PlanData(Dataset):
                 lines = cv2.copyMakeBorder(lines, 0, ph, 0, pw, cv2.BORDER_CONSTANT, value=0)
             h, w = mask.shape
         best, best_n = None, -1
-        for _ in range(3):  # of 3 random crops keep the one with most door/window/column pixels
+        for _ in range(tries):  # of 3 random crops keep the one with most door/window/column pixels
             y, x = rng.randint(0, h - c), rng.randint(0, w - c)
             m = mask[y:y + c, x:x + c]
             n = int(np.isin(m, (2, 3, 5)).sum())
@@ -214,15 +217,23 @@ def evaluate_topo(model, items, device, limit=40, n_classes=len(CLASSES_V6)):
     import mix_v6
     model.eval()
     torch.backends.cudnn.benchmark = False
-    agg = M.Aggregate()
+    agg, per = M.Aggregate(), {}
     for it in items[:limit]:
         img, mask, lines = mix_v6.load(it)
         meta = json.load(open(it[2]))
-        agg.add(M.plan_metrics(predict(model, img, device, n_classes), _LUT[mask], lines, meta.get("px_per_m")))
+        found = M.plan_metrics(predict(model, img, device, n_classes), _LUT[mask], lines, meta.get("px_per_m"))
+        agg.add(found)
+        per.setdefault(os.path.basename(it[0].split(os.sep + "val" + os.sep)[0]), M.Aggregate()).add(found)
     model.train()
     torch.backends.cudnn.benchmark = True
     r = agg.result()
     r["topo_score"] = M.topo_score(r)
+    if len(per) > 1:
+        r["by_source"] = {}
+        for k, a in per.items():
+            q = a.result()
+            r["by_source"][k] = dict(topo=round(M.topo_score(q), 4), false_walls=q["false_wall_rate"], wall_iou=q["wall_iou"],
+                                     rooms=q["room_closure_bridged"], door_r=q["door_r"])
     return r
 
 
@@ -504,6 +515,11 @@ def main():
         val_items = [it[:3] for it in val_all]
         topo_items = [it for it in val_all if it[3] is not None]     # v6 images (they have centre-line files)
         random.Random(1).shuffle(topo_items)
+        if manifest.get("topo_balance"):     # run 8: the same number of pictures from every source
+            by = {}
+            for it in topo_items:
+                by.setdefault(it[4], []).append(it)
+            topo_items = [it for row in zip(*by.values()) for it in row]
         per = {}
         for it in train_items:
             per[manifest["sources"][it[4]]["root"]] = per.get(manifest["sources"][it[4]]["root"], 0) + 1
@@ -573,6 +589,10 @@ def main():
     log = open(os.path.join(args.out, "log.jsonl"), "a")
     bar = tqdm(total=args.max_steps, initial=state["step"], unit="step", dynamic_ncols=True,
                bar_format="{l_bar}{bar}| {n_fmt}/{total_fmt} [{elapsed}<{remaining}, {rate_fmt}] {postfix}")
+    if args.init and state["step"] == 0 and topo_items:   # what the starting weights score on this run's pictures
+        tr = evaluate_topo(model, topo_items, device, args.topo_images, n_cls)
+        log.write(json.dumps(dict(step=0, init=args.init, score=tr["topo_score"], topo=tr)) + "\n"); log.flush()
+        tqdm.write(f"[start] topo {tr['topo_score']:.3f}  false-walls {tr['false_wall_rate']}  {tr.get('by_source')}")
     t0, run_loss, n_loss, step0 = time.time(), 0.0, 0, state["step"]
     model.train()
     stop = None
@@ -632,6 +652,8 @@ def main():
                        + "  ".join(f"{c[:4]} {v:.3f}" for c, v in zip(classes, sc["iou"]))
                        + (f"  || topo {tr['topo_score']:.3f} rooms {tr['room_closure_bridged']} lines {tr['centreline_recall']}"
                           f" false-walls {tr['false_wall_rate']}" if tr else "")
+                       + ("  " + "  ".join(f"{k}: {v['topo']} fw {v['false_walls']}" for k, v in tr["by_source"].items())
+                          if tr and "by_source" in tr else "")
                        + f"  | no-gain {state['since_gain']}/{args.patience}  lr {state['lr']:.1e}"
                        + (f"  || REAL coworking: wall-lines {rc['line_mean']}%  AP {rc['ap_found']}/{rc['ap_expected']}  plan2 {rc.get('plan2_found')}" if rc else ""))
             run_loss, n_loss = 0.0, 0
