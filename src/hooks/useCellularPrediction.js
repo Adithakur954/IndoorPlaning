@@ -39,6 +39,11 @@ import { explainEirpChanges } from "../infra/cellular/eirpOptimizer.js";
 // What a carrier's result depends on: the building and the cellular job inputs.
 export { cellularStamp } from "../utils/savedResults.js";
 
+function withVolumeCoverage(request, volumeCoverage) {
+  if (!volumeCoverage) return request;
+  return { ...request, profile: { ...request.profile, settings: { ...request.profile.settings, volumeCoverage } } };
+}
+
 export function useCellularPrediction({ plan, mutate, showOnMap, floorId, metric = "rsrp", setMetric }) {
   const [licensed, setLicensed] = useState(null); // null until known
   const [carrierId, setCarrierId] = useState(null);
@@ -173,7 +178,7 @@ export function useCellularPrediction({ plan, mutate, showOnMap, floorId, metric
     let disposed = false;
     const recoveredRequest = dasDesignInput(plan, pending.carrierId, null);
     const recoveredBuild = buildCellularRequest(plan, pending.carrierId);
-    const recoveredKey = recoveredBuild.request
+    const baseKey = recoveredBuild.request
       ? predictionCacheKey(cellularContractRequest(plan, recoveredBuild.request), plan, null)
       : null;
     (async () => {
@@ -184,6 +189,7 @@ export function useCellularPrediction({ plan, mutate, showOnMap, floorId, metric
           onStatus: (phase, progress) => !disposed && setRun({ phase: progress?.stage || phase, jobId: pending.jobId }),
         });
         if (disposed || !guard.current.isCurrent(token)) return;
+        if (pending.volume && !status.result.volumeCoverage) throw Error("The connected worker did not return 3D coverage. Update the cellular worker and run again.");
         if (cellularStamp(latestPlan.current, dasDesignInput(latestPlan.current, pending.carrierId, null)) !== pending.stamp) {
           forgetRunningJob("cellular");
           return;
@@ -196,13 +202,15 @@ export function useCellularPrediction({ plan, mutate, showOnMap, floorId, metric
           return;
         }
         const finishedAt = new Date().toISOString();
+        const volumeCoverage = status.result.volumeCoverage === true;
+        const recoveredKey = baseKey && (volumeCoverage ? `${baseKey}-volume` : baseKey);
         const entry = historyEntry({ id: pending.jobId, network: "cellular", jobId: pending.jobId, carrierId: pending.carrierId,
-          result: status.result, inputKey: recoveredKey, finishedAt, settings: { request: recoveredRequest } });
+          result: status.result, inputKey: recoveredKey, finishedAt, settings: { request: withVolumeCoverage(recoveredRequest, volumeCoverage) } });
         mutate((p) => {
           const old = p.savedResults?.cellular || {};
           return { ...withHistoryEntry(p, entry), savedResults: { ...(p.savedResults || {}), cellular: {
             ...old, carrierId: pending.carrierId, jobId: pending.jobId,
-            runs: { ...(old.runs || {}), [pending.carrierId]: { jobId: pending.jobId, finishedAt, stamp: pending.stamp, inputKey: recoveredKey, modelVersion: status.result.model?.modelVersion } },
+            runs: { ...(old.runs || {}), [pending.carrierId]: { jobId: pending.jobId, finishedAt, stamp: pending.stamp, inputKey: recoveredKey, modelVersion: status.result.model?.modelVersion, ...(volumeCoverage && { volumeCoverage }) } },
           } } };
         });
         setLoaded((value) => ({ ...value, [pending.carrierId]: { jobId: pending.jobId, result: status.result, maps } }));
@@ -221,14 +229,15 @@ export function useCellularPrediction({ plan, mutate, showOnMap, floorId, metric
   // shown is kept); step: "Band 1 of 2 · " before the progress.
   // Returns { ok } | { error } | { cancelled }.
   // floorIds: predict these floors (the export's missing floors) instead of "Floors to predict".
-  const runPrediction = async ({ auto = false, background = false, step = "", carrierId: target = activeId, floorIds = null } = {}) => {
+  const runPrediction = async ({ auto = false, background = false, step = "", carrierId: target = activeId, floorIds = null, volume = false } = {}) => {
     if (busy || active.current || !target) return { error: "A prediction is already running." };
     const planShown = latestPlan.current;
+    const volumeCoverage = volume || (auto && planShown.savedResults?.cellular?.runs?.[target]?.volumeCoverage === true);
     const planNow = floorIds?.length
       ? { ...planShown, cellular: { ...planShown.cellular, settings: { ...(planShown.cellular?.settings || {}), predictionFloorIds: floorIds } } }
       : planShown;
     if (!auto && !background) {
-      showOnMap?.();
+      showOnMap?.({ volume });
       comparison.setView(null);
       setHistorySnapshot(null);
     }
@@ -239,7 +248,8 @@ export function useCellularPrediction({ plan, mutate, showOnMap, floorId, metric
     }
     const request = dasDesignInput(planNow, target, null);
     const built = buildCellularRequest(planNow, target);
-    const cacheKey = built.request ? predictionCacheKey(cellularContractRequest(planNow, built.request), planNow, null) : null;
+    const baseKey = built.request ? predictionCacheKey(cellularContractRequest(planNow, built.request), planNow, null) : null;
+    const cacheKey = baseKey && (volumeCoverage ? `${baseKey}-volume` : baseKey);
     const notes = auto ? ["Updated automatically after the design changed."] : [];
     const stampAtStart = cellularStamp(planNow, request);
     const patternsAtStart = runPatterns(planNow, request.profile?.patterns);
@@ -249,18 +259,19 @@ export function useCellularPrediction({ plan, mutate, showOnMap, floorId, metric
     active.current = { jobId: null, abort };
     try {
       setRun({ phase: `${step}Building scene`, notes });
-      const { blob, warnings } = await buildSceneZip(planNow, { sources: "none" });
+      const { blob, warnings } = await buildSceneZip(planNow, { sources: "none", volumeCoverage });
       if (!guard.current.isCurrent(token)) return { cancelled: true };
       setRun({ phase: `${step}Uploading scene`, notes, warnings });
       const { sceneId } = await uploadScene(blob);
       if (!guard.current.isCurrent(token)) return { cancelled: true };
-      const job = await submitDasDesign("predict", request, sceneId, auto ? false : fresh);
+      const design = withVolumeCoverage(request, volumeCoverage);
+      const job = await submitDasDesign("predict", design, sceneId, auto ? false : fresh);
       if (!guard.current.isCurrent(token)) {
         await cancelJob(job.id, { statusUrl: (id) => `/api/simulations/${id}` });
         return { cancelled: true };
       }
       active.current = { jobId: job.id, abort };
-      rememberRunningJob("cellular", { jobId: job.id, carrierId: carrierAtStart, stamp: stampAtStart, startedAt: new Date().toISOString() });
+      rememberRunningJob("cellular", { jobId: job.id, carrierId: carrierAtStart, stamp: stampAtStart, volume: volumeCoverage, startedAt: new Date().toISOString() });
       const status = await waitForSimulation(job.id, {
         signal: abort.signal,
         onStatus: (phase, progress) => guard.current.isCurrent(token) && setRun({
@@ -273,6 +284,7 @@ export function useCellularPrediction({ plan, mutate, showOnMap, floorId, metric
       });
       forgetRunningJob("cellular");
       if (!guard.current.isCurrent(token)) return { cancelled: true };
+      if (volumeCoverage && !status.result.volumeCoverage) throw Error("The connected worker did not return 3D coverage. Update the cellular worker and run again.");
       // the floors this run did not predict keep the earlier run's maps (same design only)
       const previousRun = latestPlan.current.savedResults?.cellular?.runs?.[carrierAtStart];
       let previousFloors = runFloorMaps(previousRun);
@@ -300,7 +312,7 @@ export function useCellularPrediction({ plan, mutate, showOnMap, floorId, metric
         const runs = {
           ...(old.runs || {}),
           // the antenna pattern of each model this run used (uploaded file or datasheet), kept with the run
-          [carrierAtStart]: { jobId: job.id, finishedAt, stamp: stampAtStart, modelVersion, inputKey: cacheKey, patterns: patternsAtStart, floors },
+          [carrierAtStart]: { jobId: job.id, finishedAt, stamp: stampAtStart, modelVersion, inputKey: cacheKey, patterns: patternsAtStart, floors, ...(volumeCoverage && { volumeCoverage }) },
         };
         const previousRun = old.runs?.[carrierAtStart];
         const previousEntry = previousRun?.jobId && previousRun.jobId !== job.id ? {
@@ -308,7 +320,7 @@ export function useCellularPrediction({ plan, mutate, showOnMap, floorId, metric
           inputKey: previousRun.inputKey || null, modelVersion: previousRun.modelVersion || null,
           contractMajor: "1", finishedAt: previousRun.finishedAt || null, floors: [],
         } : null;
-        const entry = historyEntry({ id: job.id, network: "cellular", jobId: job.id, carrierId: carrierAtStart, result: status.result, inputKey: cacheKey, finishedAt, settings: { request }, warnings });
+        const entry = historyEntry({ id: job.id, network: "cellular", jobId: job.id, carrierId: carrierAtStart, result: status.result, inputKey: cacheKey, finishedAt, settings: { request: design }, warnings });
         const withPrevious = previousEntry ? withHistoryEntry(p, previousEntry) : p;
         const next = withHistoryEntry(withPrevious, entry);
         const before = p.predictionHistory || [];
@@ -400,7 +412,7 @@ export function useCellularPrediction({ plan, mutate, showOnMap, floorId, metric
     const kind = queuedRun;
     setQueuedRun(null);
     if (kind === "all") runAllPredictions();
-    else runPrediction();
+    else runPrediction({ volume: kind === "volume" });
   }, [queuedRun, pendingPatterns, busy]); // eslint-disable-line react-hooks/exhaustive-deps
   const setPatternChoice = (modelId, choice) => mutate((p) => withPatternChoices(p, { [modelId]: choice }));
 
@@ -709,6 +721,7 @@ export function useCellularPrediction({ plan, mutate, showOnMap, floorId, metric
     rsrpView,
     setRsrpView,
     cellsFor,
+    volumeFor: (id) => diff || comparisonMap || showingProposal ? null : mapFor(id)?.volume ?? null,
     statsFor,
     runPrediction,
     runAllPredictions,

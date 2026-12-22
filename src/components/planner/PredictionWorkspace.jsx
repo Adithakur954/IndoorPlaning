@@ -160,7 +160,8 @@ export default function PredictionWorkspace({
         </div>
         {!receiverHeightKey && <small className="hint">The Wi-Fi run uses the receiver plane height of the scene export (1.5 m above each floor).</small>}
         <small className="hint">
-          {worker?.multipleReceiverHeights ? "Several receiver heights are supported." : "Several receiver heights, vertical sections and volumetric grids are not supported by the connected worker."}
+          {worker?.volumetric ? "Run 3D prediction to calculate coverage from floor to ceiling. These receiver settings still define the 2D map."
+            : worker?.multipleReceiverHeights ? "Several receiver heights are supported." : "Several receiver heights, vertical sections and volumetric grids are not supported by the connected worker."}
         </small>
       </details>
 

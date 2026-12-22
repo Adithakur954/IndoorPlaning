@@ -7,6 +7,8 @@ import { Box, ChevronDown, Settings2 } from "lucide-react";
 import { LAYERS } from "../../config/layers.js";
 import { LegendMenu } from "./EditorMenu.jsx";
 import ApProfileEditor from "./ApProfileEditor.jsx";
+import ProjectImportDialog from "./ProjectImportDialog.jsx";
+import { AppIcon } from "../ui/AppIcon.jsx";
 import { Dialog, Button } from "../ui/Controls.jsx";
 import { buildSceneGlb, buildSceneZip, downloadBlob } from "../../utils/sceneExport.js";
 import { ZOOM_PREVIEW_EVENT } from "./viewport/viewportConstants.js";
@@ -187,6 +189,7 @@ export default function Ribbon(props) {
     onProjects,
     onPageChange,
     availablePages = [],
+    importActions,
     showTools = true,
     workspace = "wifi",
     tool,
@@ -203,6 +206,9 @@ export default function Ribbon(props) {
     // copy / paste / duplicate / group (PlannerPage)
     editActions = null,
     onDelete,
+    onJoinWalls,
+    canJoinWalls,
+    canConnectWallEnds,
     panelMode,
     openPanel,
     isStatic,
@@ -276,6 +282,7 @@ export default function Ribbon(props) {
   useEffect(() => {
     if (!threeDEnabled) setThreeDMenuOpen(false);
   }, [threeDEnabled]);
+  const [importOpen, setImportOpen] = useState(false);
   const [apProfileOpen, setApProfileOpen] = useState(false);
   const [sceneExportOpen, setSceneExportOpen] = useState(false);
   const [sceneExportState, setSceneExportState] = useState(null);
@@ -380,6 +387,15 @@ export default function Ribbon(props) {
         <div className={`ribbon-panel${tab === "settings" ? " settings-ribbon-panel" : ""}`} role="tabpanel">
           {tab === "home" && (
             <>
+              {importActions && (
+                <Group label="Import">
+                  <button type="button" className="ribbon-big" aria-haspopup="dialog" onClick={() => setImportOpen(true)}>
+                    <AppIcon name="import" size={22} />
+                    <span>Import</span>
+                  </button>
+                  {importOpen && <ProjectImportDialog {...importActions} onClose={() => setImportOpen(false)} />}
+                </Group>
+              )}
               <Group label="History">
                 <Big icon="undo" label="Undo" disabled={!canUndo} title="Undo (Ctrl+Z)" onClick={onUndo} />
                 <Big icon="redo" label="Redo" disabled={!canRedo} title="Redo (Ctrl+Y)" onClick={onRedo} />
@@ -478,7 +494,7 @@ export default function Ribbon(props) {
               </Group>
               <Group label="Building">
                 {toolBtn("boundary", "boundary", "Boundary", "Draw the building outline")}
-                {toolBtn("wall", "wall", "Wall", "Draw connected walls: click corner after corner (Esc ends). Closed walls become rooms automatically.")}
+                {toolBtn("wall", "wall", "Wall", "Click corners to draw connected walls. Double-click the last point or press Esc to finish. Closed walls become rooms automatically.")}
                 {toolBtn("arcwall", "arcwall", "Curved wall", "Curved wall: click its start, its end, then a point it passes through")}
               </Group>
               <Group label="Modify">
@@ -491,6 +507,19 @@ export default function Ribbon(props) {
                 {toolBtn("measureangle", "angle", "Angle", "Click a point, the corner, then a point on the other side: the angle stays on the plan")}
                 {toolBtn("measurearea", "area", "Area", "Click corner after corner, then the first corner again: the area and perimeter stay on the plan")}
               </Group>
+              {onJoinWalls && (
+                <Group label="Join walls" stack>
+                  <Small icon="wall" label="Join straight" disabled={!canJoinWalls}
+                    title="Shift-click the wall pieces, then join them into one straight wall"
+                    onClick={() => onJoinWalls("straight")} />
+                  <Small icon="arcwall" label="Join as curve" disabled={!canJoinWalls}
+                    title="Shift-click the wall pieces that follow a curve, then join them into one curved wall"
+                    onClick={() => onJoinWalls("curve")} />
+                  <Small icon="extend" label="Connect ends" disabled={!canConnectWallEnds}
+                    title="Shift-click a straight wall and a curved wall, then connect their closest ends"
+                    onClick={() => onJoinWalls("connect")} />
+                </Group>
+              )}
               <Group label="Openings">
                 {toolBtn("door", "door", "Door", "Click on a wall to add a door")}
                 {toolBtn("window", "window", "Window", "Click on a wall to add a window")}

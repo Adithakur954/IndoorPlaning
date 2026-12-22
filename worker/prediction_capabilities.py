@@ -65,7 +65,7 @@ def _cellular_worker(model_version: str | None) -> dict:
         "calibration": False,
         "multipleReceiverHeights": False,
         "verticalSections": False,
-        "volumetric": False,
+        "volumetric": True,
         "cancellation": "process-kill",
         "progress": "stage",
     }

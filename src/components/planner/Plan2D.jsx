@@ -16,6 +16,7 @@ import { dimensionPoints, dimensionValue } from "../../utils/measure.js";
 import { snapPoint, snapSettings, snapTargets, typedPoint } from "../../utils/cadSnap.js";
 import { addWalls } from "../../utils/geometryTopology.js";
 import { arcPoints, radiusFromSagitta, wallChainVertices } from "../../utils/cadTools.js";
+import { curvedWallRuns, wallArcPath } from "../../utils/wallCurves.js";
 import { materialColors } from "../../config/materialColors.js";
 import PlanCompass from "./PlanCompass.jsx";
 import PredictionTooltip from "./PredictionTooltip.jsx";
@@ -149,6 +150,38 @@ export function WallDrawPreview({ start, cursor, typed, preview, unit, mPerPx })
             {typed}
           </text>
         </g>
+      )}
+    </g>
+  );
+}
+
+function MeasureDrawPreview({ start, cursor, unit, mPerPx }) {
+  const colour = "#1d4ed8";
+  const stroke = 1.5 * mPerPx;
+  const length = cursor ? Math.hypot(cursor.x - start.x, cursor.z - start.z) : 0;
+  return (
+    <g className="measure-draw-preview" pointerEvents="none">
+      <circle cx={start.x} cy={start.z} r={4 * mPerPx} fill={colour} />
+      {length > 0 && (
+        <>
+          <line x1={start.x} y1={start.z} x2={cursor.x} y2={cursor.z} stroke={colour} strokeWidth={stroke}
+            strokeDasharray={`${5 * mPerPx} ${3 * mPerPx}`} />
+          <circle cx={cursor.x} cy={cursor.z} r={4 * mPerPx} fill="#fff" stroke={colour} strokeWidth={stroke} />
+          <text
+            x={(start.x + cursor.x) / 2}
+            y={(start.z + cursor.z) / 2 - 9 * mPerPx}
+            textAnchor="middle"
+            fontSize={12 * mPerPx}
+            fontWeight="600"
+            fill={colour}
+            stroke="#fff"
+            strokeWidth={3 * mPerPx}
+            strokeLinejoin="round"
+            paintOrder="stroke"
+          >
+            {formatLength(length, unit)}
+          </text>
+        </>
       )}
     </g>
   );
@@ -355,6 +388,7 @@ export default function Plan2D({
   const shown = (id) => !hiddenLayers.includes(id);
   const svg = useRef(),
     drag = useRef(null),
+    wallClickPoint = useRef(null),
     pendingRoom = useRef(null),
     rfBoxDraft = useRef(null),
     rfMarquee = useRef(null),
@@ -362,6 +396,8 @@ export default function Plan2D({
     // continuous wall drawing: where the chain began, the snapped pointer, typed dimensions
     [chainStart, setChainStart] = useState(null),
     [wallCursor, setWallCursor] = useState(null),
+    [measureCursor, setMeasureCursor] = useState(null),
+    [arcCursor, setArcCursor] = useState(null),
     [typed, setTyped] = useState(""),
     [poly, setPoly] = useState([]),
     [polyCursor, setPolyCursor] = useState(null),
@@ -413,10 +449,14 @@ export default function Plan2D({
       setTyped("");
     }
     if (tool !== "rectangle") setRectDraft(null);
+    if (tool !== "measure") setMeasureCursor(null);
+    if (tool !== "arcwall") setArcCursor(null);
     if (tool !== "dascable") setCableCursor(null);
   }, [tool]);
   useEffect(() => {
     cancelMarquee();
+    setMeasureCursor(null);
+    setArcCursor(null);
   }, [floorId]);
   // the shared tool switch (footer Cursor, V, the ribbon) drops what is unfinished,
   // even when the tool itself does not change
@@ -425,6 +465,8 @@ export default function Plan2D({
     setWallStart(null);
     setChainStart(null);
     setWallCursor(null);
+    setMeasureCursor(null);
+    setArcCursor(null);
     setTyped("");
     setPoly([]);
     setPolyCursor(null);
@@ -707,6 +749,9 @@ export default function Plan2D({
       ortho: e.shiftKey,
       disabled: e.altKey,
     });
+  const lastCadPoint = cadPick?.points?.at(-1) ?? null;
+  const measureStart = tool === "measure" && cadPick?.tool === tool ? lastCadPoint : null;
+  const arcPick = tool === "arcwall" && cadPick?.tool === tool ? cadPick.points : null;
   // the Cable tool's pointer: pulled onto a compatible port within a few screen
   // pixels first (ports beat the grid); otherwise snapped like a bend (walls,
   // equipment, grid); Shift draws straight from the last point; Alt: no snapping
@@ -765,6 +810,7 @@ export default function Plan2D({
     }
   }, [usedPreviewKey, plan, floorId]); // eslint-disable-line react-hooks/exhaustive-deps
   const endChain = () => {
+    wallClickPoint.current = null;
     setWallStart(null);
     setChainStart(null);
     setTyped("");
@@ -777,6 +823,20 @@ export default function Plan2D({
     setTyped("");
     if (chainStart && Math.hypot(end.x - chainStart.x, end.z - chainStart.z) < 1e-6) endChain();
     else setWallStart({ x: end.x, z: end.z });
+  };
+  const wallClick = (e) => {
+    const p = wallClickPoint.current;
+    wallClickPoint.current = null;
+    if (tool !== "wall" || !p) return;
+    if (e.detail > 1) {
+      endChain();
+      return;
+    }
+    if (wallStart) placeWallTo(p);
+    else {
+      setWallStart(p);
+      setChainStart(p);
+    }
   };
   // keys while drawing walls: type a length ("4.5"), length and angle ("4.5<30")
   // or an offset ("@3,2") and Enter; Backspace edits it; Esc ends the chain
@@ -951,6 +1011,14 @@ export default function Plan2D({
       return;
     }
     if (viewport.movePan(e)) return;
+    if (measureStart) {
+      const { x, z } = cadPoint(e, measureStart);
+      setMeasureCursor((old) => (old?.x === x && old?.z === z ? old : { x, z }));
+    }
+    if (arcPick?.length) {
+      const { x, z } = cadPoint(e, lastCadPoint);
+      setArcCursor((old) => (old?.x === x && old?.z === z ? old : { x, z }));
+    }
     const candidate = pendingRoom.current;
     if (candidate && candidate.pointerId === e.pointerId) {
       if (Math.hypot(e.clientX - candidate.startClient.x, e.clientY - candidate.startClient.y) < 5) return;
@@ -978,7 +1046,7 @@ export default function Plan2D({
     if (!drag.current) {
       svg.current.style.cursor = e.ctrlKey
         ? "grab"
-        : POLY_TOOLS.includes(tool)
+        : tool === "measure" || POLY_TOOLS.includes(tool)
           ? "crosshair"
           : "auto";
       return;
@@ -1042,10 +1110,14 @@ export default function Plan2D({
   };
   const startPan = (e) => {
     if (!viewport.beginPan(e)) return;
+    if (measureStart) setMeasureCursor(null);
+    if (arcPick) setArcCursor(null);
     svg.current.style.cursor = "grabbing";
     svg.current.setPointerCapture(e.pointerId);
   };
   const up = (e) => {
+    if (e?.type === "pointercancel") wallClickPoint.current = null;
+    if (measureStart && e?.type === "pointercancel") setMeasureCursor(null);
     const candidate = pendingRoom.current;
     if (candidate && (!e || candidate.pointerId === e.pointerId)) {
       pendingRoom.current = null;
@@ -1126,18 +1198,6 @@ export default function Plan2D({
       else onPlace("dascable", { x: c.x, z: c.z });
       return;
     }
-    if (tool === "wall") {
-      // walls are drawn as a connected chain: each click ends one wall and
-      // starts the next; Esc, right-click or closing the loop ends the chain
-      const c = cadPoint(e, wallStart);
-      const p = { x: c.x, z: c.z };
-      if (wallStart) placeWallTo(p);
-      else {
-        setWallStart(p);
-        setChainStart(p);
-      }
-      return;
-    }
     const p = point(e);
     if (POLY_TOOLS.includes(tool)) {
       setPoly([...poly, p]);
@@ -1168,7 +1228,12 @@ export default function Plan2D({
     }
     // CAD tools take fully snapped points (ends, crossings, on-wall ...)
     if (CAD_PICK_TOOLS.includes(tool)) {
-      const c = cadPoint(e, cadPick?.points?.length ? cadPick.points[cadPick.points.length - 1] : null);
+      if (tool === "measure") {
+        if (e.button !== 0) return;
+        setMeasureCursor(null);
+      }
+      if (tool === "arcwall") setArcCursor(null);
+      const c = cadPoint(e, lastCadPoint);
       onPlace(tool, { x: c.x, z: c.z });
       return;
     }
@@ -1237,6 +1302,12 @@ export default function Plan2D({
     [wallModel, plan.interiorWalls, plan.wallThickness, plan.materialOverrides, floorId],
   );
   const wallIndex = useMemo(() => new Map(wallModel.map((w, i) => [w, i])), [wallModel]);
+  const wallArcs = useMemo(
+    () => curvedWallRuns(plan, floorId),
+    [plan.interiorWalls, plan.wallThickness, plan.materialOverrides, floorId], // eslint-disable-line react-hooks/exhaustive-deps
+  );
+  const drawnArcWalls = new Set(wallArcs.flatMap((run) => run.ids));
+  const arcDraft = arcPick?.length === 2 && arcCursor ? arcPoints(arcPick[0], arcPick[1], arcCursor) : null;
   const shapePoints = (key) =>
     wallShapes.get(key)?.polygon.map((p) => `${p.x},${p.z}`).join(" ");
   // a wall thinner than a few pixels on screen is drawn as a line instead
@@ -1551,7 +1622,7 @@ export default function Plan2D({
           )}
           {wallStart && (
             <span>
-              Click the next corner · type a length (4.5), length&lt;angle (4.5&lt;30) or @dx,dz then Enter · Shift straight · Alt no snap · Esc / right-click ends
+              Click the next corner · double-click, Esc or right-click to finish · type a length (4.5), length&lt;angle (4.5&lt;30) or @dx,dz then Enter · Shift straight · Alt no snap
             </span>
           )}
           {wallStart && <button onClick={endChain}>End walls</button>}
@@ -1562,6 +1633,7 @@ export default function Plan2D({
         className="plan-svg"
         viewBox={currentViewBox}
         onPointerDownCapture={(e) => {
+          wallClickPoint.current = null;
           if (splitTarget && !e.ctrlKey && e.button === 0) {
             // the click says where the wall splits; nothing else is picked
             e.preventDefault();
@@ -1571,7 +1643,16 @@ export default function Plan2D({
             return;
           }
           startPan(e);
+          if (tool === "wall") {
+            e.stopPropagation();
+            if (e.button !== 0 || e.ctrlKey) return;
+            const { x, z } = cadPoint(e, wallStart);
+            wallClickPoint.current = { x, z };
+            // Keep both clicks on the SVG when the first one adds a wall under the pointer.
+            e.currentTarget.setPointerCapture(e.pointerId);
+          }
         }}
+        onClick={wallClick}
         onWheel={viewport.handleWheel}
         onPointerMove={move}
         onPointerUp={up}
@@ -1579,6 +1660,8 @@ export default function Plan2D({
         onLostPointerCapture={(event) => { if (pendingRoom.current || drag.current?.preview || rfBoxDraft.current || viewport.isPanning()) up({ type: "pointercancel", pointerId: event.pointerId }); }}
         onPointerLeave={() => {
           if (tool === "wall") setWallCursor(null);
+          if (measureStart) setMeasureCursor(null);
+          if (arcPick) setArcCursor(null);
           if (drawingCable) setCableCursor(null);
         }}
         onContextMenu={(e) => {
@@ -1732,7 +1815,7 @@ export default function Plan2D({
             {selectedShape && selectedShape.type !== "wall" && edgeHits(selectedShape)}
           </g>
         )}
-        {(shown("walls") ? walls : []).map((w) => {
+        {(shown("walls") ? walls : []).filter((w) => !drawnArcWalls.has(w.id)).map((w) => {
           const isSelected = selected?.type === "wall" && selected.id === w.id;
           if (wallShapes.has(w.id) && !thinOnScreen(w.id, 4))
             return (
@@ -1771,10 +1854,21 @@ export default function Plan2D({
           </g>
           );
         })}
+        {shown("walls") && wallArcs.map((run) => {
+          const isSelected = selectedCurve?.id === run.curveId || multi.some((item) => item.type === "wall" && run.ids.includes(item.id));
+          const width = onScreen(run.thickness, 2.4);
+          return (
+            <g key={run.ids[0]} className="draggable curved-wall" onPointerDown={(e) => down(e, "wall", run.ids[0])}>
+              <path d={run.path} fill="none" stroke={isSelected ? "#f59e0b" : "#435b60"} strokeWidth={width + onScreen(0.025, isSelected ? 3 : 1.6)} />
+              <path d={run.path} fill="none" stroke={materialColors[run.material] || materialColors.drywall} strokeWidth={width} />
+            </g>
+          );
+        })}
         {multi.length > 0 && (
           <g pointerEvents="none" className="multi-selection">
             {multi.map((m) => {
               if (m.type === "wall") {
+                if (drawnArcWalls.has(m.id)) return null;
                 const pts = shapePoints(m.id);
                 const w = walls.find((x) => x.id === m.id);
                 if (pts)
@@ -1918,11 +2012,13 @@ export default function Plan2D({
               fill={excluded ? "rgba(192,57,43,.08)" : "rgba(31,138,76,.06)"} stroke={excluded ? "#c0392b" : "#1f8a4c"}
               strokeWidth={onScreen(0.03, 1.5)} strokeDasharray={`${6 * mPerPx} ${4 * mPerPx}`} />
           ))}
-        {cadPick?.points?.length > 0 && (
+        {tool !== "measure" && cadPick?.points?.length > 0 && (
           <g pointerEvents="none" className="cad-pick">
-            {cadPick.points.length > 1 && (
+            {arcDraft ? (
+              <path d={wallArcPath(arcPick[0], arcPick[1], arcDraft.radius, arcDraft.sweep)} fill="none" stroke="#2563eb" strokeWidth={onScreen(0.04, 2)} />
+            ) : (cadPick.points.length > 1 || arcPick?.length === 1 && arcCursor) && (
               <polyline
-                points={cadPick.points.map((q) => `${q.x},${q.z}`).join(" ")}
+                points={(arcPick?.length === 1 && arcCursor ? [...arcPick, arcCursor] : cadPick.points).map((q) => `${q.x},${q.z}`).join(" ")}
                 fill="none"
                 stroke="#2563eb"
                 strokeWidth={onScreen(0.03, 1.5)}
@@ -2648,6 +2744,7 @@ export default function Plan2D({
             mPerPx={mPerPx}
           />
         )}
+        {measureStart && <MeasureDrawPreview start={measureStart} cursor={measureCursor} unit={unit} mPerPx={mPerPx} />}
         {rectDraft && (() => {
           const x = Math.min(rectDraft.start.x, rectDraft.end.x),
             z = Math.min(rectDraft.start.z, rectDraft.end.z),

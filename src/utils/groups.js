@@ -37,8 +37,15 @@ export function pruneGroups(plan) {
 /** A selection with every group it touches expanded to all its members. */
 export function expandSelection(plan, items) {
   const out = [];
-  const add = (m) => {
+  const include = (m) => {
     if (!out.some((x) => same(x, m)) && exists(plan, m)) out.push(m);
+  };
+  const add = (m) => {
+    const wall = m.type === "wall" && plan.interiorWalls.find((item) => item.id === m.id);
+    if (!wall?.curve?.id) { include(m); return; }
+    for (const peer of plan.interiorWalls) {
+      if (peer.floorId === wall.floorId && peer.curve?.id === wall.curve.id) include({ type: "wall", id: peer.id });
+    }
   };
   for (const it of items || []) {
     if (it.type === "group") {

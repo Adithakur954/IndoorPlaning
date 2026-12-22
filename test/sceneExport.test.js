@@ -109,6 +109,16 @@ test("scene export builds meshes, xml, config and a stable hash", async () => {
   assert.ok(none.warnings.some((w) => /No access points/.test(w)));
 });
 
+test("a 3D prediction export adds clear heights without moving either receiver plane", async () => {
+  const p = plan();
+  p.rooms[1].height = 4;
+  const flat = await buildSceneFiles(p, { sources: "none" });
+  const volume = await buildSceneFiles(p, { sources: "none", volumeCoverage: true });
+  assert.deepEqual(volume.config.floors.map((f) => f.clearHeightM), [3, 4]);
+  assert.deepEqual(volume.config.floors.map(({ clearHeightM, ...floor }) => floor), flat.config.floors);
+  assert.equal(volume.files["scene.xml"], flat.files["scene.xml"]);
+});
+
 test("scene export rejects invalid geometry and reports overlaps", async () => {
   await assert.rejects(
     buildSceneFiles({ ...plan(), rooms: [room({ width: 0 })] }),

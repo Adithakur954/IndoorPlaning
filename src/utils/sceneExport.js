@@ -15,6 +15,7 @@ import { buildWalls } from "./wallGraph.js";
 import { looseWallPieces } from "./wallPieces.js";
 import { sanitizeOverrides } from "./materialModel.js";
 import { ownThickness } from "./wallSolids.js";
+import { floorStack } from "./buildingCoords.js";
 
 // Plan space is Y-up with the floor on the X/Z plane (as in Plan3D).
 // Sionna RT / Mitsuba is Z-up. (x, y, z) -> (x, -z, y) is a pure rotation, so
@@ -221,6 +222,7 @@ export async function buildSceneFiles(plan, options = {}) {
     floorIds,
     includeFurniture = false,
     receiverHeightM = 1.5,
+    volumeCoverage = false,
     slabThicknessM = 0.2,
     // which transmitters the scene carries: "wifi" (the Wi-Fi prediction and
     // optimiser), "cellular" (cellular antennas only) or "none" (the building
@@ -448,12 +450,15 @@ export async function buildSceneFiles(plan, options = {}) {
       maxZ = Math.max(...b.map((v) => v.maxZ));
     return { minX, maxX, minZ, maxZ };
   };
+  const volumeHeights = volumeCoverage ? new Map(floorStack(plan).map((floor) => [floor.id,
+    floor.floorToFloorM > 0 ? Math.min(floor.clearHeightM, floor.floorToFloorM) : floor.clearHeightM])) : null;
   const floorEntries = floors.map((f) => {
     const b = bounds(f);
     return {
       id: f.id,
       name: f.name,
       elevationM: f.elevation,
+      ...(volumeHeights && { clearHeightM: volumeHeights.get(f.id) }),
       radioMapPlane: b && {
         heightM: f.elevation + receiverHeightM,
         center: toScene(
