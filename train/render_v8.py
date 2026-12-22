@@ -21,7 +21,7 @@ import math
 import cv2
 import numpy as np
 from shapely import affinity
-from shapely.geometry import LineString, Polygon, box
+from shapely.geometry import LineString, Point, Polygon, box
 from shapely.ops import substring, unary_union
 
 from PIL import Image, ImageDraw
@@ -154,6 +154,12 @@ def bays(cv, plan, rng, st):
     xs, _ys, _s = plan.grid
     lay, G = layer(cv), cv.g
     style = rng.choice(["tri", "tri", "tri", "box", "number", "x", "car"])
+    if V8.get("cars"):        # parking drawings: most bays hold a detailed car, the rest are marked the usual ways
+        style = rng.choice(["detail"] * 8 + ["tri", "box", "number", "x", "car"])
+        full = rng.uniform(.6, 1.0)
+    else:
+        full = 0.0                             # no random draw here: other kinds stay exactly as before
+    plan.v8_cars = []                          # footprints of the vehicles drawn, so none is drawn over another
     n = 0
     for poly in zone:
         fr = poly.buffer(-(plan.t_int / 2 + rng.uniform(0.02, 0.6)))
@@ -185,9 +191,123 @@ def bays(cv, plan, rng, st):
                             rh.text(cv, q[0], q[1], f"P-{n:02d}", max(7, 0.6 * cv.ppm), st["ink"])
                         elif style == "car":
                             line(lay, G(box(cx - 0.85, yy + 0.4, cx + 0.85, yy + bd - 0.4).buffer(-0.4).buffer(0.4)).exterior.coords)
+                        elif style == "detail" and rng.random() < full:
+                            plan.v8_cars.append(draw_vehicle(
+                                cv, lay, (cx + rng.uniform(-.12, .12), yy + bd / 2 + rng.uniform(-.25, .25)),
+                                90 + (0 if (r % 2 == 0) == (rng.random() < .85) else 180) + rng.uniform(-4, 4),
+                                rng, rng.choice(["car", "car", "car", "suv", "suv", "van"])))
             y += 2 * bd + rng.uniform(5.5, 7.5)
     col = st["ink"] if rng.random() < 0.6 else pen(rng, st)
     put(cv, lay, col, ~np.isin(cv.mask, (WALL, COLUMN, DOOR)))
+
+
+# ------------------------------------------------------------------ vehicles (parking drawings): never wall
+def _vehicle_lines(rng, model):
+    """Top view of one vehicle in metres, x along its length (front +x), y across: a list of (points, closed)."""
+    out = []
+    if model == "bike":
+        L, W = rng.uniform(1.9, 2.2), rng.uniform(.6, .8)
+        out.append(([(-L / 2, 0), (-L / 2 + .25, -W / 3), (L / 2 - .3, -W / 3), (L / 2, 0), (L / 2 - .3, W / 3),
+                     (-L / 2 + .25, W / 3)], True))
+        out.append(([(L / 2 - .45, -W / 2 - .1), (L / 2 - .45, W / 2 + .1)], False))       # handlebar
+        out.append(([(-.35, -W / 4), (.25, -W / 4), (.25, W / 4), (-.35, W / 4)], True))  # seat
+        return out, L, W
+    L, W = {"car": (rng.uniform(4.1, 4.9), rng.uniform(1.7, 1.85)), "suv": (rng.uniform(4.5, 5.1), rng.uniform(1.85, 2.0)),
+            "van": (rng.uniform(4.9, 5.6), rng.uniform(1.9, 2.05)), "truck": (rng.uniform(6.0, 8.5), rng.uniform(2.2, 2.5))}[model]
+    if model == "truck":                                       # cab and load box
+        cab = rng.uniform(1.6, 2.1)
+        out.append(([(L / 2 - cab, -W / 2), (L / 2 - .25, -W / 2), (L / 2, -W / 2 + .3), (L / 2, W / 2 - .3), (L / 2 - .25, W / 2),
+                     (L / 2 - cab, W / 2)], True))
+        out.append(([(-L / 2, -W / 2), (L / 2 - cab - .1, -W / 2), (L / 2 - cab - .1, W / 2), (-L / 2, W / 2)], True))
+        out.append(([(L / 2 - .7, -W / 2 + .2), (L / 2 - .7, W / 2 - .2)], False))
+        return out, L, W
+    # body: rounded front and back, a little narrower at the ends
+    n, pts = 8, []
+    fr, bk = rng.uniform(.35, .7), rng.uniform(.25, .55)
+    for i in range(n + 1):                                     # front, right to left
+        a = -math.pi / 2 + math.pi * i / n
+        pts.append((L / 2 - fr + fr * math.cos(a), W / 2 * math.sin(a) * (1 if abs(a) > 1.2 else .97)))
+    for i in range(n + 1):                                     # back, left to right
+        a = math.pi / 2 + math.pi * i / n
+        pts.append((-L / 2 + bk + bk * math.cos(a), W / 2 * math.sin(a)))
+    out.append((pts, True))
+    detail = rng.choice([1, 2, 2, 3, 3])
+    ws, rs = rng.uniform(.12, .25) * L, rng.uniform(-.28, -.12) * L    # windscreen and rear window positions
+    if model == "van":
+        ws, rs = L / 2 - rng.uniform(.9, 1.2), -L / 2 + .25
+    out.append(([(ws, -W / 2 + .18), (ws + .35, -W / 2 + .3), (ws + .35, W / 2 - .3), (ws, W / 2 - .18)], True))
+    if detail >= 2:
+        out.append(([(rs, -W / 2 + .2), (rs - .25, -W / 2 + .32), (rs - .25, W / 2 - .32), (rs, W / 2 - .2)], True))
+        out.append(([(rs, -W / 2 + .2), (ws, -W / 2 + .18)], False))           # roof edges
+        out.append(([(rs, W / 2 - .2), (ws, W / 2 - .18)], False))
+    if detail >= 3:
+        for s in (-1, 1):                                                       # mirrors and wheels
+            out.append(([(ws + .1, s * W / 2), (ws + .02, s * (W / 2 + .18)), (ws + .28, s * (W / 2 + .14))], True))
+            for x in (L / 2 - fr - .35, -L / 2 + bk + .35):
+                out.append(([(x - .32, s * (W / 2 - .02)), (x + .32, s * (W / 2 - .02)), (x + .32, s * (W / 2 - .2)),
+                             (x - .32, s * (W / 2 - .2))], True))
+    return out, L, W
+
+
+def _car_foot(at, deg, L, W):
+    c, s_ = math.cos(math.radians(deg)), math.sin(math.radians(deg))
+    return Polygon([(at[0] + x * c - y * s_, at[1] + x * s_ + y * c) for x, y in
+                    ((-L / 2, -W / 2), (L / 2, -W / 2), (L / 2, W / 2), (-L / 2, W / 2))])
+
+
+def draw_vehicle(cv, lay, at, deg, rng, model="car", lw=None, parts=None):
+    """One vehicle drawn on `lay` (metres in, pixels out), centred at `at`, front towards `deg`; returns its footprint."""
+    parts, L, W = parts or _vehicle_lines(rng, model)
+    c, s_ = math.cos(math.radians(deg)), math.sin(math.radians(deg))
+    lw = lw or (1 if cv.ppm < 30 or rng.random() < .6 else rng.choice([1, 2, 2, 3]))
+    for pts, closed in parts:
+        line(lay, [cv.p(at[0] + x * c - y * s_, at[1] + x * s_ + y * c) for x, y in pts], lw=lw, closed=closed)
+    return _car_foot(at, deg, L, W)
+
+
+def _place(cv, lay, plan, area, at, deg, rng, model):
+    """A vehicle only where it is free: inside the parking area and over no other vehicle."""
+    parts = _vehicle_lines(rng, model)
+    foot = _car_foot(at, deg, parts[1], parts[2])
+    if not area.contains(foot) or any(foot.buffer(.15).intersects(f) for f in plan.v8_cars):
+        return False
+    plan.v8_cars.append(draw_vehicle(cv, lay, at, deg, rng, parts=parts))
+    return True
+
+
+def vehicles(cv, plan, rng, st):
+    """Parking drawings: cars in angled rows and loose cars, vans, trucks and bikes in the aisles (any angle),
+    some close to walls. Drawn over floor only: they never change a label (a vehicle is floor)."""
+    zone = getattr(plan, "v8_bays", None)
+    if not zone:
+        return
+    lay, area = layer(cv), unary_union(zone).buffer(-.3)
+    plan.v8_cars = getattr(plan, "v8_cars", [])
+    x0, y0, x1, y1 = area.bounds
+    for _ in range(rng.randint(1, 10)):                        # loose vehicles in the aisles, any angle
+        for _try in range(30):
+            if _place(cv, lay, plan, area, (rng.uniform(x0, x1), rng.uniform(y0, y1)), rng.uniform(0, 360), rng,
+                      rng.choice(["car", "car", "suv", "van", "truck", "bike"])):
+                break
+    if rng.random() < .5:                                      # an angled row (45 or 60 degrees) along one edge
+        poly = rng.choice(zone)
+        x0, y0, x1, y1 = poly.bounds
+        ang, step = rng.choice([45, 60, 135, 120]), rng.uniform(2.6, 3.4)
+        y = rng.choice([y0 + 3.0, y1 - 3.0])
+        x = x0 + 2.5
+        while x < x1 - 2.5:
+            if rng.random() < .9:
+                _place(cv, lay, plan, area, (x, y), ang, rng, rng.choice(["car", "car", "suv"]))
+            x += step
+    if rng.random() < .4:                                      # a row of bikes along a wall
+        poly = rng.choice(zone)
+        x0, y0, x1, y1 = poly.bounds
+        y, x = rng.choice([y0 + 1.3, y1 - 1.3]), x0 + 1.0
+        while x < min(x1 - 1.0, x0 + rng.uniform(6, 20)):
+            _place(cv, lay, plan, area, (x, y), 90 + rng.uniform(-8, 8), rng, "bike")
+            x += rng.uniform(.8, 1.1)
+    col = st["ink"] if rng.random() < .5 else pen(rng, st, faint=.3)
+    put(cv, lay, col, ~np.isin(cv.mask, (WALL, COLUMN, DOOR, WINDOW)))
 
 
 def arrow_open(lay, a, b, h, lw=1):
@@ -679,6 +799,8 @@ def _sheet(cv, plan, rng, st, diff):
                         (.3, arrows)):
         if rng.random() < share:
             draw(cv, plan, rng, st)
+    if V8.get("cars"):
+        vehicles(cv, plan, rng, st)
     if k == "rf" and rng.random() < .3:
         plan.v7["das_antennas"] = rc.draw_das(cv, plan, rng, st)
 
@@ -758,7 +880,7 @@ def _plan_complex(rng, typ, diff):
         if zone:
             z = unary_union(zone)
             plan.items = [i for i in plan.items if i[0] in ("column", "stairs", "lift", "spiral") or not i[1].intersects(z)]
-            plan.v8_bays = zone if rng.random() < .7 else zone[:1]     # the rest: only columns and beams
+            plan.v8_bays = zone if rng.random() < .7 or (V8 or {}).get("cars") else zone[:1]     # the rest: only columns and beams
     return plan
 
 
@@ -923,15 +1045,20 @@ def crop(img, mask, lines, meta, gt, rng):
 
 # ------------------------------------------------------------------ one picture
 KINDS = {"podium": 26, "zoom": 32, "rf": 18, "sketch": 24}
+EXTRA = ("parking",)   # chosen only by name (dataset v8c): podium or zoom sheets of car parks full of drawn vehicles
 TYPES8 = {"c_parking": 46, "c_office": 17, "c_mall": 12, "c_hospital": 10, "c_campus": 6, "c_residential": 9}
 
 
 def render(rng, np_rng, theme=None):
     """(image, mask, centre-lines, meta, vector truth) of one run 8 drawing."""
     global V8
-    kind = theme if theme in KINDS else rng.choices(list(KINDS), list(KINDS.values()))[0]
+    kind = theme if theme in KINDS or theme in EXTRA else rng.choices(list(KINDS), list(KINDS.values()))[0]
     diff = rng.choices([3, 4, 5], [40, 40, 20])[0]
-    V8 = dict(kind=kind)
+    name = kind
+    if kind == "parking":
+        kind = rng.choice(["podium", "zoom"])
+        name = "parking_" + kind
+    V8 = dict(kind=kind, cars=name.startswith("parking"))
     try:
         if kind == "sketch":
             V8.update(doors=rng.choice([1.0, .7, .4, .15]), gaps=rng.uniform(.4, 1))
@@ -944,7 +1071,7 @@ def render(rng, np_rng, theme=None):
             plan.t_int = plan.t_ext = rng.uniform(.12, .5)
             out = page(*_draw(rng, np_rng, typ, plan, diff), rng, kind)
         else:
-            typ = rng.choices(list(TYPES8), list(TYPES8.values()))[0]
+            typ = "c_parking" if V8["cars"] else rng.choices(list(TYPES8), list(TYPES8.values()))[0]
             V8["scale"] = rng.uniform(.65, 1.1) if kind == "podium" else rng.uniform(.4, .85)
             plan = _plan_complex(rng, typ, diff)
             if kind == "podium":
@@ -956,5 +1083,5 @@ def render(rng, np_rng, theme=None):
                 out = crop(*_draw(rng, np_rng, typ, plan, diff, ppm), rng)
     finally:
         V8 = None
-    out[3]["kind"] = "v8_" + kind
+    out[3]["kind"] = "v8_" + name
     return out

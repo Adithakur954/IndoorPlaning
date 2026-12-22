@@ -8,9 +8,18 @@ marked, so a model that calls them wall is not counted wrong. What is judged:
   wall on other ink  share of the model's wall pixels on drawn lines that are not main walls (partitions, furniture,
                      text): NOT judged, only shown
 
+With the full labels (`labels`, the same rules as make_dataset_mlstruct.py; unknown places such as possible
+partitions are left out of every number):
+  on not-wall lines  share of the lines that cannot be walls (furniture, fixtures, short / curved / dashed lines, door
+                     swings) that the model calls wall or column: lower is better
+  on empty floor     share of the empty floor (white paper inside the plan, 2 px away from the main walls) called wall
+  outside            share of the paper outside the plan (title block, notes, surroundings) called wall
+  right walls        of the wall pixels the model draws on judged places, the share on a main wall: higher is better
+
 Each picture is read like the importer reads it: shrunk to 8,000 px on the long side, tiles of 1,536 px.
 
     train/.venv/Scripts/python.exe train/real_test_mlstruct.py make                 # once: pick 100, draw the truth
+    train/.venv/Scripts/python.exe train/real_test_mlstruct.py labels               # once: the full labels
     train/.venv/Scripts/python.exe train/real_test_mlstruct.py score --ckpt train/runs/run6/best.pt --name run6
     train/.venv/Scripts/python.exe train/real_test_mlstruct.py score --ckpt ... --name run6z --zooms   # + two-zoom reading
     train/.venv/Scripts/python.exe train/real_test_mlstruct.py table                # all scored models side by side
@@ -34,7 +43,7 @@ RAW = os.path.join(HERE, "raw", "mlstruct_fp")
 OUT = os.path.join(HERE, "raw", "mlstruct_test")
 LIST = os.path.join(HERE, "real_test_mlstruct.json")
 RESULTS = os.path.join(HERE, "runs", "real_test_mlstruct")
-MAX_SIDE, COUNT, SEED, TOL = 8000, 100, 20261222, 2
+MAX_SIDE, COUNT, SEED, TOL, SHOW = 8000, 100, 20261222, 2, 6
 
 
 def _draw(job):
@@ -84,7 +93,44 @@ def make(workers):
           f"{min(r[1] for r in rows)}-{max(r[1] for r in rows)}")
 
 
-def judge(img, lab, truth):
+def _full_label(job):
+    image, rects, slabs, ppm = job
+    sys.path.insert(0, HERE)
+    import make_dataset_mlstruct as M
+    name = os.path.splitext(image)[0]
+    img = cv2.imread(os.path.join(OUT, name + ".png"))
+    cv2.imwrite(os.path.join(OUT, name + "_labels.png"), M.labels(img, rects, slabs, ppm))
+    return name
+
+
+def labels(workers):
+    """The full labels of the test pictures (at their test size), for the not-wall / empty-floor / outside numbers."""
+    d = json.load(open(os.path.join(RAW, "fp.json")))
+    rects, slabs, images = {}, {}, {}
+    for r in d["rect"].values():
+        rects.setdefault(r["floorID"], []).append((r["x"], r["y"]))
+    for sl in d["slab"].values():
+        slabs.setdefault(sl["floorID"], []).append((sl["x"], sl["y"]))
+    for fid, f in d["floor"].items():
+        images.setdefault(f["image"], []).append((int(fid), f["scale"]))
+    jobs = []
+    for it in json.load(open(LIST))["images"]:
+        image = it["name"] + ".png"
+        h, w = cv2.imread(os.path.join(RAW, image), cv2.IMREAD_UNCHANGED).shape[:2]
+        ppm = images[image][0][1] * min(1.0, MAX_SIDE / max(h, w))          # the scale after the test shrink
+        jobs.append((image, [r for fid, _ in images[image] for r in rects.get(fid, [])],
+                     [sl for fid, _ in images[image] for sl in slabs.get(fid, [])], ppm))
+    t = time.time()
+    with ProcessPoolExecutor(workers) as ex:
+        for i, _ in enumerate(ex.map(_full_label, jobs), 1):
+            print(f"\r{i}/{len(jobs)}  {time.time() - t:.0f} s", end="", flush=True)
+    print()
+
+
+KEYS = ("found", "blank", "other", "notwall", "floor", "outside", "right")
+
+
+def judge(img, lab, truth, full=None):
     gray = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY)
     colour = img.max(2).astype(np.int16) - img.min(2) > 40                            # pale yellow / cyan CAD lines
     ink = cv2.dilate(((gray < 235) | colour).astype(np.uint8), np.ones((5, 5), np.uint8))   # anything drawn, 2 px around
@@ -92,9 +138,36 @@ def judge(img, lab, truth):
     near_pred = cv2.dilate(pred, np.ones((2 * TOL + 1,) * 2, np.uint8))
     near_truth = cv2.dilate(truth, np.ones((2 * TOL + 1,) * 2, np.uint8))
     p = max(int(pred.sum()), 1)
-    return {"found": float((truth & near_pred).sum() / max(int(truth.sum()), 1)),
-            "blank": float((pred & (1 - ink) & (1 - near_truth)).sum() / p),
-            "other": float((pred & ink & (1 - near_truth)).sum() / p)}
+    out = {"found": float((truth & near_pred).sum() / max(int(truth.sum()), 1)),
+           "blank": float((pred & (1 - ink) & (1 - near_truth)).sum() / p),
+           "other": float((pred & ink & (1 - near_truth)).sum() / p)}
+    if full is not None:
+        away = near_truth == 0
+        nw, fl, bg = (full == 254) & away, (full == 4) & away, (full == 0) & away
+        on = pred.astype(bool)
+        good, bad = int((pred & near_truth).sum()), int((on & (nw | fl | bg)).sum())
+        out.update(notwall=float((on & nw).sum() / max(int(nw.sum()), 1)),
+                   floor=float((on & fl).sum() / max(int(fl.sum()), 1)),
+                   outside=float((on & bg).sum() / max(int(bg.sum()), 1)),
+                   right=float(good / max(good + bad, 1)))
+    return out
+
+
+def _full(name):
+    f = os.path.join(OUT, name + "_labels.png")
+    return cv2.imread(f, 0) if os.path.exists(f) else None
+
+
+def _mean(rows):
+    return {k: round(100 * float(np.mean([r[k] for r in rows])), 1) for k in KEYS if all(k in r for r in rows)}
+
+
+def _say(m):
+    s = f"main walls found {m['found']} % | wall on blank paper {m['blank']} % | on other lines {m['other']} %"
+    if "notwall" in m:
+        s += (f" | on not-wall lines {m['notwall']} % | on empty floor {m['floor']} % | outside {m['outside']} %"
+              f" | right walls {m['right']} %")
+    return s
 
 
 def score(ckpt, name, limit, zooms=False):
@@ -112,14 +185,15 @@ def score(ckpt, name, limit, zooms=False):
         for i, it in enumerate(items):
             img = cv2.imread(os.path.join(OUT, it["name"] + ".png"))
             truth = (cv2.imread(os.path.join(OUT, it["name"] + "_walls.png"), 0) > 127).astype(np.uint8)
+            full = _full(it["name"])
             f = zoom.global_factor(img.shape)
             detail = run(img)
             small = run(cv2.resize(img, (round(img.shape[1] * f), round(img.shape[0] * f)), interpolation=cv2.INTER_AREA))
             labs = {"detail": detail, "zoomed": cv2.resize(small, detail.shape[::-1], interpolation=cv2.INTER_NEAREST),
                     "near": zoom.fuse(detail, small, f, "near"), "inside": zoom.fuse(detail, small, f, "inside")}
             for m in modes:
-                per[m].append({"name": it["name"], **judge(img, labs[m], truth)})
-            if i < 3:
+                per[m].append({"name": it["name"], **judge(img, labs[m], truth, full)})
+            if i < SHOW:
                 os.makedirs(os.path.join(RESULTS, name), exist_ok=True)
                 for m in ("detail", "near"):
                     show = img.copy()
@@ -130,11 +204,10 @@ def score(ckpt, name, limit, zooms=False):
             print(f"\r{i + 1}/{len(items)}  {time.time() - t:.0f} s", end="", flush=True)
         print()
         for m in modes:
-            mean = {k: round(100 * float(np.mean([r[k] for r in per[m]])), 1) for k in ("found", "blank", "other")}
+            mean = _mean(per[m])
             json.dump({"ckpt": ckpt, "step": step, "pictures": len(per[m]), "mean": mean, "rows": per[m]},
                       open(os.path.join(RESULTS, f"{name}_{m}.json"), "w"), indent=1)
-            print(f"{name}_{m}: main walls found {mean['found']} % | wall on blank paper {mean['blank']} % | "
-                  f"on other lines {mean['other']} %")
+            print(f"{name}_{m}: {_say(mean)}")
         return
     rows, t = [], time.time()
     items = json.load(open(LIST))["images"][:limit or None]
@@ -142,20 +215,19 @@ def score(ckpt, name, limit, zooms=False):
         img = cv2.imread(os.path.join(OUT, it["name"] + ".png"))
         truth = (cv2.imread(os.path.join(OUT, it["name"] + "_walls.png"), 0) > 127).astype(np.uint8)
         lab = run(img)
-        rows.append({"name": it["name"], **judge(img, lab, truth)})
-        if i < 3:
+        rows.append({"name": it["name"], **judge(img, lab, truth, _full(it["name"]))})
+        if i < SHOW:
             os.makedirs(os.path.join(RESULTS, name), exist_ok=True)
             show = img.copy()
             show[truth > 0] = (0.5 * show[truth > 0] + (0, 110, 0)).astype(np.uint8)      # main walls: green
             show[np.isin(lab, (1, 5))] = (0.4 * show[np.isin(lab, (1, 5))] + (0, 0, 150)).astype(np.uint8)  # model: red
             cv2.imwrite(os.path.join(RESULTS, name, it["name"] + ".jpg"), cv2.resize(show, None, fx=0.4, fy=0.4))
         print(f"\r{i + 1}/{len(items)}  {time.time() - t:.0f} s", end="", flush=True)
-    mean = {k: round(100 * float(np.mean([r[k] for r in rows])), 1) for k in ("found", "blank", "other")}
+    mean = _mean(rows)
     os.makedirs(RESULTS, exist_ok=True)
     json.dump({"ckpt": ckpt, "step": step, "pictures": len(rows), "mean": mean, "rows": rows},
               open(os.path.join(RESULTS, name + ".json"), "w"), indent=1)
-    print(f"\n{name} (step {step}, {len(rows)} pictures): main walls found {mean['found']} % | wall on blank paper "
-          f"{mean['blank']} % | on other lines (not judged) {mean['other']} %")
+    print(f"\n{name} (step {step}, {len(rows)} pictures): {_say(mean)}")
 
 
 def table():
@@ -163,17 +235,23 @@ def table():
         if f.endswith(".json"):
             r = json.load(open(os.path.join(RESULTS, f)))
             m = r["mean"]
-            print(f"{f[:-5]:<14} step {str(r['step']):>7}  pictures {r['pictures']:>3}  main walls found {m['found']:5.1f} %"
-                  f"  wall on blank paper {m['blank']:5.1f} %  on other lines {m['other']:5.1f} %")
+            print(f"{f[:-5]:<20} step {str(r['step']):>7}  pictures {r['pictures']:>3}  {_say(m)}")
 
 
 if __name__ == "__main__":
     ap = argparse.ArgumentParser()
-    ap.add_argument("what", choices=["make", "score", "table"])
+    ap.add_argument("what", choices=["make", "labels", "score", "table"])
     ap.add_argument("--ckpt")
     ap.add_argument("--name")
     ap.add_argument("--limit", type=int, default=0)
     ap.add_argument("--workers", type=int, default=8)
     ap.add_argument("--zooms", action="store_true", help="also the zoomed-out reading and the two ways of joining them")
     a = ap.parse_args()
-    make(a.workers) if a.what == "make" else score(a.ckpt, a.name, a.limit, a.zooms) if a.what == "score" else table()
+    if a.what == "make":
+        make(a.workers)
+    elif a.what == "labels":
+        labels(a.workers)
+    elif a.what == "score":
+        score(a.ckpt, a.name, a.limit, a.zooms)
+    else:
+        table()

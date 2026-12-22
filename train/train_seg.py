@@ -44,6 +44,8 @@ CLASSES_V6 = CLASSES + ["stairs", "void"]
 STRUCT = [1, 2, 3, 5]  # wall, door, window, column: what a wall centre-line must lie on
 KEY = [1, 2, 3, 5, 7, 8, 11]  # thin structure + desks/tables, chairs and plants decide the score
 IGNORE = 255
+NOT_WALL = 254   # partial label (real plans, make_dataset_mlstruct.py): any class but wall / column is right
+NOT_WALL_BAN = (1, 5)
 # Look-alike classes are merged when a mask is loaded (the files on disk stay as generated): a long bench is "desk"
 # whether the generator called it desk or table, and the sofa symbol looks like a plain desk, so it is not judged.
 _LUT = np.arange(256, dtype=np.uint8)
@@ -207,7 +209,7 @@ def predict(model, img, device, n_classes=None):
 
 def confusion(pred, mask, n=len(CLASSES)):
     pred = np.minimum(pred, n - 1)
-    ok = mask != IGNORE            # pixels the generator does not label (home furniture)
+    ok = mask < n                  # 255: not labelled (home furniture); 254: "not a wall" (no single class to judge)
     return np.bincount(mask[ok].astype(np.int64) * n + pred[ok], minlength=n * n).reshape(n, n)
 
 
@@ -395,7 +397,7 @@ def boundary_target(y):
     'ignore' are not judged. Returns (target, valid)."""
     yf = y.float()[:, None]
     b = (F.max_pool2d(yf, 3, 1, 1) != -F.max_pool2d(-yf, 3, 1, 1))[:, 0]
-    near_ign = F.max_pool2d((y == IGNORE).float()[:, None], 3, 1, 1)[:, 0] > 0
+    near_ign = F.max_pool2d(((y == IGNORE) | (y == NOT_WALL)).float()[:, None], 3, 1, 1)[:, 0] > 0
     return (b & ~near_ign).float(), (~near_ign).float()
 
 
@@ -419,20 +421,35 @@ def loss_fn(logits, target, weight, n=len(CLASSES), lines=None, skel_w=0.0, line
     """Cross entropy + Dice over the classes (as in run 1-5); optionally + Skeleton Recall Loss and the
     centre-line head. Returns (total, parts)."""
     cls = logits[:, :n]
-    ce = F.cross_entropy(cls, target, weight=weight, ignore_index=IGNORE)
-    valid = (target != IGNORE)
+    nw = target == NOT_WALL
+    one = target.masked_fill(nw, IGNORE)            # pixels with one known class
+    ce = F.cross_entropy(cls, one, weight=weight, ignore_index=IGNORE)
+    valid = (one != IGNORE)
     p = cls.float().softmax(1)
-    t = F.one_hot(target.clamp(max=n - 1), n).permute(0, 3, 1, 2).float()
+    t = F.one_hot(one.clamp(max=n - 1), n).permute(0, 3, 1, 2).float()
     v = valid[:, None].float()
     inter, den = (p * t * v).sum((0, 2, 3)), ((p + t) * v).sum((0, 2, 3))
+    total, parts = ce, {"ce": float(ce)}
+    if bool(nw.any()):
+        # "not a wall": -log of the probability of all allowed classes (partial-label cross entropy), and wall /
+        # column predicted there count against wall / column Dice
+        keep = [c for c in range(n) if c not in NOT_WALL_BAN]
+        lp = F.log_softmax(cls.float(), 1)
+        nwl = -(torch.logsumexp(lp[:, keep], 1) * nw).sum() / nw.sum()
+        total = total + nwl
+        parts["notwall"] = float(nwl)
+        extra = torch.zeros_like(den)
+        extra[list(NOT_WALL_BAN)] = (p[:, list(NOT_WALL_BAN)] * nw[:, None]).sum((0, 2, 3))
+        den = den + extra
     dice = 1 - ((2 * inter + 1) / (den + 1))[1:].mean()  # background left to CE
-    total, parts = ce + dice, {"ce": float(ce), "dice": float(dice)}
+    total = total + dice
+    parts["dice"] = float(dice)
     if lines is not None and skel_w > 0:
         sk = skeleton_recall_loss(p, lines, valid.float())
         total = total + skel_w * sk
         parts["skel"] = float(sk)
     if lines is not None and line_w > 0 and logits.shape[1] > n:
-        cl = centreline_loss(logits[:, n].float(), lines, valid.float())
+        cl = centreline_loss(logits[:, n].float(), lines, (target != IGNORE).float())   # "not a wall": no centre-line
         total = total + line_w * cl
         parts["line"] = float(cl)
     return total, parts

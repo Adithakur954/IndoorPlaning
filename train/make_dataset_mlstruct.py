@@ -46,8 +46,57 @@ def _disk(r):
     return cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * r + 1, 2 * r + 1))
 
 
+NOT_WALL = 254   # "anything but wall or column": train_seg.py scores it as a partial label
+
+
+def _line(length, deg):
+    """A straight structuring element `length` px long at any angle (degrees)."""
+    n = max(3, int(round(length)))
+    k = np.zeros((n, n), np.uint8)
+    c, r = (n - 1) / 2, (n - 1) / 2
+    dx, dy = r * np.cos(np.radians(deg)), r * np.sin(np.radians(deg))
+    cv2.line(k, (int(round(c - dx)), int(round(c - dy))), (int(round(c + dx)), int(round(c + dy))), 1, 1)
+    return k
+
+
+ANGLES = range(0, 180, 15)      # walls at any angle (a 15 degree step leaves no direction more than 7.5 degrees off)
+WORK_PPM = 60.0                 # the shape tests run at 60 px per metre (lines 1.7 cm, partitions 6+ px): fast
+
+
+def _maybe_wall(gray, colour, ppm):
+    """Where an unmarked wall may be, at the picture's size: double lines or a band at least 7 cm wide running
+    0.7 m or more, a single straight line running on unbroken for 2 m or more, solid dark fills (columns)."""
+    h, w = gray.shape
+    k = min(1.0, WORK_PPM / ppm)
+    size = (max(1, round(w * k)), max(1, round(h * k)))
+    g = cv2.resize(gray, size, interpolation=cv2.INTER_AREA)
+    col = cv2.resize(colour.astype(np.uint8) * 255, size, interpolation=cv2.INTER_AREA) > 40
+    q = ppm * k
+    raw = ((g < 245) | col).astype(np.uint8)
+    band = cv2.morphologyEx(raw, cv2.MORPH_CLOSE, _disk(0.1 * q))
+    band = cv2.morphologyEx(band, cv2.MORPH_OPEN, _disk(0.035 * q))
+    thin = cv2.dilate(raw, _disk(1))
+    out = cv2.morphologyEx((g < 140).astype(np.uint8), cv2.MORPH_OPEN, _disk(0.04 * q))
+    for deg in ANGLES:
+        out |= cv2.morphologyEx(band, cv2.MORPH_OPEN, _line(0.7 * q, deg))
+        out |= cv2.morphologyEx(thin, cv2.MORPH_OPEN, _line(2.0 * q, deg))
+    out = cv2.dilate(out, _disk(0.06 * q))
+    return cv2.resize(out, (w, h), interpolation=cv2.INTER_NEAREST)
+
+
 def labels(img, rects, slabs, ppm):
-    """Mask at the picture's own size (see the module text)."""
+    """Mask at the picture's own size (see the module text).
+
+    (all at any angle)
+    1   the marked main walls
+    4   floor: inside the floor outline, white paper
+    0   background: outside the floor outline
+    254 NOT WALL: drawn lines inside the floor that cannot be a wall: single thin lines (furniture, fixtures, text,
+        stair treads, dashed lines, short and curved lines, door swings). Any class but wall / column is right.
+    255 IGNORE (unknown): what may be an unmarked wall: double lines or a solid band at least 7 cm wide running
+        0.7 m or more (partitions), a single straight line running on unbroken for 2 m or more (a wall drawn as one
+        line, or a dimension / grid line: not told apart, so not judged), solid dark fills (columns), openings in the marked walls and 0.9 m around them
+        (doors, windows), a thin ring along the marked walls and a band along the floor outline."""
     h, w = img.shape[:2]
     wall, floor = np.zeros((h, w), np.uint8), np.zeros((h, w), np.uint8)
     for xs, ys in rects:
@@ -55,23 +104,35 @@ def labels(img, rects, slabs, ppm):
     for xs, ys in slabs:
         cv2.fillPoly(floor, [_poly(xs, ys, ppm)], 1)
     gray = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY)
-    ink = ((gray < 235) | (img.max(2).astype(np.int16) - img.min(2) > 40)).astype(np.uint8)
-    ink = cv2.dilate(ink, _disk(0.08 * ppm))                      # a partition drawn as two lines: its inside too
+    colour = img.max(2).astype(np.int16) - img.min(2) > 40
+    ink = cv2.dilate(((gray < 235) | colour).astype(np.uint8), _disk(0.04 * ppm))   # the line and its soft edge
+    maybe = _maybe_wall(gray, colour, ppm)
     gaps = np.zeros_like(wall)
     for k in (np.ones((1, int(1.6 * ppm)), np.uint8), np.ones((int(1.6 * ppm), 1), np.uint8)):
         gaps |= cv2.morphologyEx(wall, cv2.MORPH_CLOSE, k) & (1 - wall)   # openings between two wall ends in line
-    edge = cv2.dilate(floor, _disk(0.3 * ppm)) & (1 - cv2.erode(floor, _disk(0.3 * ppm)))
+    near_gap = cv2.dilate(gaps, _disk(0.9 * ppm))
+    ring = cv2.dilate(wall, _disk(0.05 * ppm)) & (1 - wall)
+    grown = cv2.dilate(floor, _disk(0.3 * ppm))
+    edge = grown & (1 - cv2.erode(floor, _disk(0.3 * ppm)))
     mask = np.where(floor > 0, 4, 0).astype(np.uint8)
-    mask[(ink > 0) & (cv2.dilate(floor, _disk(0.3 * ppm)) > 0)] = 255
-    mask[edge > 0] = 255
-    mask[gaps > 0] = 255
+    drawn = (ink > 0) & (grown > 0)
+    mask[drawn] = NOT_WALL
+    mask[drawn & ((maybe > 0) | (near_gap > 0))] = 255
+    mask[(edge > 0) | (gaps > 0) | (ring > 0)] = 255
     mask[wall > 0] = 1
     return mask
 
 
 def _shrink(img, mask, k):
+    """Label-aware: a thin wall or line keeps its label when shrunk (its share of the new pixel decides), in the order
+    wall > unknown > not-wall > floor / background, so no unknown pixel becomes a negative."""
     size = (max(1, round(img.shape[1] * k)), max(1, round(img.shape[0] * k)))
-    return cv2.resize(img, size, interpolation=cv2.INTER_AREA), cv2.resize(mask, size, interpolation=cv2.INTER_NEAREST)
+    if k >= 1:
+        return img, mask
+    out = np.where(cv2.resize((mask == 4).astype(np.float32), size, interpolation=cv2.INTER_AREA) >= .5, 4, 0).astype(np.uint8)
+    for c, t in ((NOT_WALL, .15), (255, .15), (1, .35)):
+        out[cv2.resize((mask == c).astype(np.float32), size, interpolation=cv2.INTER_AREA) >= t] = c
+    return cv2.resize(img, size, interpolation=cv2.INTER_AREA), out
 
 
 def _save(split, name, img, mask, meta):
@@ -81,7 +142,8 @@ def _save(split, name, img, mask, meta):
     cv2.imwrite(os.path.join(OUT, split, "masks", name + ".png"), mask)
     counts = np.bincount(mask.ravel(), minlength=256)
     meta.update(name=name, split=split, size=[img.shape[1], img.shape[0]],
-                class_pixels={**{c: int(counts[i]) for i, c in enumerate(CLASSES)}, "ignore": int(counts[255])})
+                class_pixels={**{c: int(counts[i]) for i, c in enumerate(CLASSES)}, "not_wall": int(counts[NOT_WALL]),
+                              "ignore": int(counts[255])})
     json.dump(meta, open(os.path.join(OUT, split, "meta", name + ".json"), "w"))
 
 

@@ -55,7 +55,7 @@ def _make(seed, small_ratio, theme):
     np_rng = np.random.default_rng(seed)
     img, mask, lines, meta, gt = render_v8.render(rng, np_rng, theme=theme)
     # small pictures: screenshots of big buildings, walls 1.3-5 px
-    if rng.random() < {"v8_zoom": 0.12, "v8_rf": 0.7}.get(meta["kind"], small_ratio):
+    if rng.random() < {"v8_zoom": 0.12, "v8_rf": 0.7}.get(meta["kind"].replace("parking_", ""), small_ratio):
         wall = max(float(meta["wall_px"]), 1.0)
         f = min(0.85, max(math.exp(rng.uniform(math.log(1.3), math.log(5.0))) / wall, 520.0 / max(mask.shape)))
         if f < 0.97:

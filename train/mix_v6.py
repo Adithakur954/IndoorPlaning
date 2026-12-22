@@ -84,12 +84,39 @@ def lines_from_mask(mask):
     return skel * 255
 
 
+def recolour(img, rng, p):
+    """Real drawings are not always black on white: with chance p redraw the sheet as dark paper with light lines,
+    tinted paper, coloured lines or faded lines. Only the look changes; the labels stay as they are."""
+    if p <= 0 or rng.random() >= p:
+        return img
+    f = img.astype(np.float32) / 255.0
+    ink = np.clip(1.0 - f.min(axis=2, keepdims=True) * 0.5 - f.mean(axis=2, keepdims=True) * 0.5, 0, 1)
+    kind = rng.choice(["dark", "dark", "paper", "tint", "fade"])
+    if kind == "dark":            # CAD screen look: near-black paper, light or coloured lines
+        paper = np.array([rng.uniform(0, .18)] * 3, np.float32) + np.float32(rng.uniform(-.03, .03))
+        line = np.array(rng.choice([(1, 1, 1), (.8, .8, .8), (0, 1, 1), (1, 1, 0), (0, 1, 0), (.6, .6, 1)]), np.float32)
+        keep = rng.uniform(0, .6)                      # how much of the original line colour survives
+        line = line[None, None, :] * (1 - keep) + (1 - f) * keep
+        out = paper + (line - paper) * ink
+    elif kind == "paper":         # grey, cream or blue-ish paper
+        paper = np.array([rng.uniform(.55, .95) for _ in range(3)], np.float32)
+        paper = paper * .4 + paper.mean() * .6
+        out = f * paper
+    elif kind == "tint":          # all lines in one colour
+        col = np.array([rng.uniform(0, .8) for _ in range(3)], np.float32)
+        out = 1 + (col - 1) * ink
+    else:                         # faded print
+        out = 1 - (1 - f) * rng.uniform(.3, .7)
+    return np.clip(out * 255 + 0.5, 0, 255).astype(np.uint8)
+
+
 def load(item, rng=None, np_rng=None, manifest=None):
     img = cv2.imread(item[0], cv2.IMREAD_COLOR)
     mask = cv2.imread(item[1], cv2.IMREAD_GRAYSCALE)
     lines = cv2.imread(item[3], cv2.IMREAD_GRAYSCALE) if item[3] else lines_from_mask(mask)
     if manifest is not None and rng is not None:
         m = read_manifest(manifest) if isinstance(manifest, str) else manifest
+        img = recolour(img, rng, m["sources"][item[4]].get("recolour", 0.0))
         strength = m["sources"][item[4]].get("extra_damage", 0.0)
         if strength > 0:
             img, (mask, lines), _ = damage_v6.damage(img, [mask, lines], rng, np_rng or np.random.default_rng(), strength)
