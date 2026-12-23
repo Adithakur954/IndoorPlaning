@@ -1052,7 +1052,9 @@ export default function DasSchematic({ plan, mutate, uid, carrier, budget, onOpe
                 ? "Antenna"
                 : rus
                   ? `${rus} radio unit${rus === 1 ? "" : "s"}`
-                  : partChoices(s.dasType)?.[s.partId]?.name || DAS_TYPES[s.dasType]?.label;
+                  : s.dasType === "riser"
+                    ? (s.shaftName ? `${s.shaftName} · ${s.floorId}` : partChoices(s.dasType)?.[s.partId]?.name || "Unassigned shaft")
+                    : partChoices(s.dasType)?.[s.partId]?.name || DAS_TYPES[s.dasType]?.label;
               const on = (selected?.type === "part" && selected.id === s.id) || first?.componentId === s.id || pick?.componentId === s.id;
               const pw = powerAt(s);
               const lines = nodeLines(s);
@@ -1074,7 +1076,9 @@ export default function DasSchematic({ plan, mutate, uid, carrier, budget, onOpe
                   }}
                   onDoubleClick={() => onOpenFloor?.(s.floorId, s.id)}
                 >
-                  <title>{s.dasType === "source" ? s.name : `${s.name} · ${feedName(fedBy)}`}</title>
+                  <title>{s.dasType === "source" ? s.name : s.dasType === "riser"
+                    ? `${s.name} · ${s.shaftName || "Unassigned physical shaft"} · ${feedName(fedBy)}`
+                    : `${s.name} · ${feedName(fedBy)}`}</title>
                   {s.dasType === "riser" && feed && (
                     <text x={0} y={-5} className="das-shaft-feed" fill={feed.color}>{feed.label}</text>
                   )}
