@@ -25,6 +25,7 @@ import {
 import { componentPorts, withPartModel } from "../../infra/cellular/physicalPorts.js";
 import { placementStatus, reassignFloor } from "../../infra/cellular/floorReassignment.js";
 import { assignShaft, cellularShaftGroups } from "../../infra/core/shaftIdentity.js";
+import { needsShaft, routeThroughShaft, shaftChoices } from "../../infra/cellular/shaftRouting.js";
 
 export function ShaftIdentityField({plan,part,mutate}) {
   const {groups}=cellularShaftGroups(plan);
@@ -248,6 +249,7 @@ export function DasCableInspector({ plan, cable, mutate, cellular, onDelete, onL
           {floorName(from.floorId)} → {floorName(to.floorId)}
         </p>
       )}
+      <ShaftRouteField key={cable.id} plan={plan} cable={cable} mutate={mutate} />
       {!hasSpecifiedLength &&
         routeIssues.map((text) => (
           <p className="hint warn" key={text}>
@@ -295,6 +297,45 @@ export function DasCableInspector({ plan, cable, mutate, cellular, onDelete, onL
         Delete cable
       </button>
     </div>
+  );
+}
+
+// A cable that changes floor without a shaft: its vertical run is a guess
+// (drawn as a slanted line). One click routes it through a shaft: start part →
+// shaft → shaft on the other floor → end part, entries stacked, every change listed.
+export function ShaftRouteField({ plan, cable, mutate }) {
+  const choices = shaftChoices(plan, cable);
+  const [pick, setPick] = React.useState("");
+  const [result, setResult] = React.useState(null);
+  const chosen = choices.some((c) => c.id === pick) || pick === "new" ? pick : choices[0]?.id || "new";
+  if (result) {
+    return (
+      <div className="col-span-full rounded-control border border-border-soft p-2 text-ui-sm" role="status">
+        {result.problem
+          ? <p className="warn m-0">{result.problem}</p>
+          : <>
+              <strong>Routed through the shaft. Changes:</strong>
+              <ul className="m-0 pl-4">{result.changes.map((t) => <li key={t}>{t}</li>)}</ul>
+            </>}
+      </div>
+    );
+  }
+  if (!needsShaft(plan, cable)) return null;
+  const run = () => {
+    const r = routeThroughShaft(plan, cable.id, { riserId: chosen });
+    setResult(r);
+    if (!r.problem) mutate((p) => routeThroughShaft(p, cable.id, { riserId: chosen }).plan || p);
+  };
+  return (
+    <section className="col-span-full grid gap-1.5 rounded-control border border-warning bg-warning-soft p-2" aria-label="Shaft">
+      <span className="text-ui-sm text-warning-strong">
+        Changes floor without a shaft: the vertical run is guessed (slanted line) and its length is estimated.
+      </span>
+      <Field label="Go through shaft" value={chosen} options={[...choices.map((c) => c.id), "new"]}
+        optionLabels={{ ...Object.fromEntries(choices.map((c) => [c.id, c.label])), new: "New shaft beside the start part" }}
+        onChange={setPick} />
+      <button type="button" onClick={run}>Route through shaft</button>
+    </section>
   );
 }
 

@@ -66,6 +66,7 @@ import EquipmentSymbol from "./EquipmentSymbol.jsx";
 import { symbolPart } from "../../infra/cellular/editorSymbols.js";
 import { exportDesignPlan } from "../../infra/cellular/designPlanExport.js";
 import { BUILDING_EQUIPMENT_NAMES } from "../../infra/cellular/equipmentNames.js";
+import { ShaftRouteField } from "./DasInspector.jsx";
 import {
   SHAFT_LANE_START,
   schematicFeeds,
@@ -1254,6 +1255,7 @@ export default function DasSchematic({ plan, mutate, uid, carrier, budget, onOpe
                 <h4>Cable</h4>
                 <CableEndpoints plan={plan} cable={cable} mutate={mutate} onLocate={(id) => setSelected({ type: "part", id })} />
                 <p className="das-inspector-note">Feed · {feedName(cableFeeds.get(cable.id))}</p>
+                <ShaftRouteField key={cable.id} plan={plan} cable={cable} mutate={mutate} />
                 <label>
                   Cable
                   <select value={cable.cableId} onChange={(e) => updateCable(cable.id, { cableId: e.target.value })}>

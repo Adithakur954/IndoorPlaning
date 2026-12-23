@@ -22,6 +22,7 @@ Each picture is read like the importer reads it: shrunk to 8,000 px on the long 
     train/.venv/Scripts/python.exe train/real_test_mlstruct.py labels               # once: the full labels
     train/.venv/Scripts/python.exe train/real_test_mlstruct.py score --ckpt train/runs/run6/best.pt --name run6
     train/.venv/Scripts/python.exe train/real_test_mlstruct.py score --ckpt ... --name run6z --zooms   # + two-zoom reading
+    train/.venv/Scripts/python.exe train/real_test_mlstruct.py score --ckpt ... --name x --quick       # 30 plans, ~4 min
     train/.venv/Scripts/python.exe train/real_test_mlstruct.py table                # all scored models side by side
 
 The list of test pictures is real_test_mlstruct.json (kept in Git, so the same 100 are always used and can be left out
@@ -170,7 +171,7 @@ def _say(m):
     return s
 
 
-def score(ckpt, name, limit, zooms=False):
+def score(ckpt, name, limit, zooms=False, quick=False):
     sys.path.insert(0, HERE)
     sys.path.insert(0, os.path.join(HERE, "..", "worker"))
     from test_samples import predictor
@@ -178,7 +179,7 @@ def score(ckpt, name, limit, zooms=False):
 
     run, step = predictor(ckpt)
     if zooms:                                 # one pass over the pictures, four ways of reading them
-        modes = ("detail", "zoomed", "near", "inside")
+        modes = ("detail", "near") if quick else ("detail", "zoomed", "near", "inside")
         per = {m: [] for m in modes}
         t = time.time()
         items = json.load(open(LIST))["images"][:limit or None]
@@ -189,8 +190,10 @@ def score(ckpt, name, limit, zooms=False):
             f = zoom.global_factor(img.shape)
             detail = run(img)
             small = run(cv2.resize(img, (round(img.shape[1] * f), round(img.shape[0] * f)), interpolation=cv2.INTER_AREA))
-            labs = {"detail": detail, "zoomed": cv2.resize(small, detail.shape[::-1], interpolation=cv2.INTER_NEAREST),
-                    "near": zoom.fuse(detail, small, f, "near"), "inside": zoom.fuse(detail, small, f, "inside")}
+            labs = {"detail": detail, "near": zoom.fuse(detail, small, f, "near")}
+            if not quick:
+                labs.update(zoomed=cv2.resize(small, detail.shape[::-1], interpolation=cv2.INTER_NEAREST),
+                            inside=zoom.fuse(detail, small, f, "inside"))
             for m in modes:
                 per[m].append({"name": it["name"], **judge(img, labs[m], truth, full)})
             if i < SHOW:
@@ -246,12 +249,14 @@ if __name__ == "__main__":
     ap.add_argument("--limit", type=int, default=0)
     ap.add_argument("--workers", type=int, default=8)
     ap.add_argument("--zooms", action="store_true", help="also the zoomed-out reading and the two ways of joining them")
+    ap.add_argument("--quick", action="store_true", help="for trials and copies during training: the first 30 plans, "
+                                                         "full detail and two-zoom only (~4 min); the 100 decide the final model")
     a = ap.parse_args()
     if a.what == "make":
         make(a.workers)
     elif a.what == "labels":
         labels(a.workers)
     elif a.what == "score":
-        score(a.ckpt, a.name, a.limit, a.zooms)
+        score(a.ckpt, a.name, 30 if a.quick and not a.limit else a.limit, a.zooms or a.quick, a.quick)
     else:
         table()

@@ -29,6 +29,7 @@ import { antennaModels, cellularAntennas, cellularCoverageThreshold, cellularOf,
 import { allowedDasPart, dasPassiveIssue, dasPassivePool } from "./optimizerParts.js";
 import { dasObstructedRoom } from "./optimizerRoutes.js";
 import { buildConnection, componentPorts, withCable } from "./physicalPorts.js";
+import { needsShaft, routeThroughShaft, shaftChoices } from "./shaftRouting.js";
 import { bandsFromBts } from "./radioUnitCarrierLink.js";
 import { orientationDeg } from "./request.js";
 
@@ -50,8 +51,11 @@ const newId = () => globalThis.crypto?.randomUUID?.() || `auto-${Date.now().toSt
 export const DESIGN_STARTS = {
   add: "Keep what is there, add what is missing",
   placed: "Cable the antennas already placed",
+  rebuild: "Fix the cabling (keep antennas, new splitters and cables)",
   new: "New design (replaces this floor's DAS)",
 };
+/** Starts that keep the antennas where they stand and only design their cabling. */
+export const cablesOnly = (start) => start === "placed" || start === "rebuild";
 
 /** How a floor's design starts unless the user chooses: its antennas without cables, else added to, else new. */
 export function defaultStart(plan, floorId) {
@@ -101,7 +105,7 @@ export function readRequirements(form) {
   const values = { start: DESIGN_STARTS[form.start] ? form.start : "add", antennaModelIds: form.antennaModelIds || [], without: form.without || {} };
   values.panelUse = form.panelUse || null;
   values.panelRooms = form.panelRooms || {};
-  if (values.start !== "placed" && !values.antennaModelIds.length) return { problem: "Tick at least one antenna." };
+  if (!cablesOnly(values.start) && !values.antennaModelIds.length) return { problem: "Tick at least one antenna." };
   for (const [key, [label, low, high, optional]] of Object.entries(LIMITS)) {
     if (blank(form[key])) {
       if (!optional) return { problem: `Enter: ${label}.` };
@@ -179,10 +183,12 @@ export function panelRoomIds(plan, floorId, form) {
  * also feeds another floor (with all that is before it).
  */
 export function designBase(plan, floorId, start) {
-  if (start !== "new") return { plan, removed: [] };
+  if (start !== "new" && start !== "rebuild") return { plan, removed: [] };
+  // "rebuild" keeps this floor's antennas where they stand (only their cabling is new)
+  const keepAntenna = (s) => start === "rebuild" && s.kind === "cellular";
   const cables = cellularOf(plan).cables;
   const byId = new Map(plan.sources.map((s) => [s.id, s]));
-  const keep = new Set(plan.sources.filter((s) => s.floorId !== floorId || s.locked || !["cellular", "das"].includes(s.kind) ||
+  const keep = new Set(plan.sources.filter((s) => s.floorId !== floorId || s.locked || keepAntenna(s) || !["cellular", "das"].includes(s.kind) ||
     (s.kind === "das" && !["splitter", "coupler"].includes(s.dasType) && s.role !== "attenuator")).map((s) => s.id));
   for (const c of cables) if (c.locked) { keep.add(c.from); keep.add(c.to); }
   const lockedFrom = new Set(cables.filter((c) => c.locked).map((c) => c.from));
@@ -363,7 +369,7 @@ export function designRequest(plan, floorId, values, feedKeys = null, marginDb =
   const fedIds = new Set(cellularOf(base).cables.map((c) => c.to));
   // antennas without a cable are fed where they stand; with the other starts new ones fill the gaps
   const placed = here.filter((a) => !fedIds.has(a.id));
-  if (values.start === "placed" && !placed.length) return { problem: "Every antenna on this floor already has a cable. Place the antennas first, or choose another start." };
+  if (cablesOnly(values.start) && !placed.length) return { problem: values.start === "rebuild" ? "This floor has no antennas to cable. Place the antennas first, or choose another start." : "Every antenna on this floor already has a cable. Place the antennas first, or choose another start." };
   const modelIds = [];
   const modelRows = [];
   const modelIndex = (id) => {
@@ -381,8 +387,8 @@ export function designRequest(plan, floorId, values, feedKeys = null, marginDb =
     const [yaw, tiltDeg] = orientationDeg(a, models[a.antennaModelId]);
     return { model: modelIndex(a.antennaModelId), azimuthDeg: -yaw, tiltDeg };
   };
-  const usable = values.start === "placed" ? [] : values.antennaModelIds.filter((id) => models[id] && allowedDasPart(policy, "antennas", id));
-  if (values.start !== "placed" && !usable.length) return { problem: "Tick at least one antenna." };
+  const usable = cablesOnly(values.start) ? [] : values.antennaModelIds.filter((id) => models[id] && allowedDasPart(policy, "antennas", id));
+  if (!cablesOnly(values.start) && !usable.length) return { problem: "Tick at least one antenna." };
   try {
     usable.forEach(modelIndex);
   } catch (e) {
@@ -474,7 +480,7 @@ export function designRequest(plan, floorId, values, feedKeys = null, marginDb =
     } catch { /* no data for a band: not used */ }
   }
   if (!offered) return { problem: "Tick at least one cable." };
-  if (!splitters.length && !couplers.length && (values.start === "placed" ? placed.length : values.maxAntennas) !== 1) return { problem: "Tick at least one splitter or coupler that has data for every band." };
+  if (!splitters.length && !couplers.length && (cablesOnly(values.start) ? placed.length : values.maxAntennas) !== 1) return { problem: "Tick at least one splitter or coupler that has data for every band." };
   if (!cables.length) return { problem: `No cable type has loss values for every band (${carriers.map(carrierLabel).join(", ")}).` };
 
   const level = (id) => Number(base.floors.find((f) => f.id === id)?.elevation) || 0;
@@ -505,7 +511,7 @@ export function designRequest(plan, floorId, values, feedKeys = null, marginDb =
   return {
     base, removed, carriers, feeds, values, modelIds, omnis,
     request: {
-      op: "dasAutoDesign", fill: values.start !== "placed",
+      op: "dasAutoDesign", fill: !cablesOnly(values.start),
       bands: carriers.map((c) => ({
         freqMHz: Number(c.freqMHz),
         offsetDb: rsrpOffsetDb(c) - (Number(settings.ueAntennaGainDbi) || 0) + (Number(settings.ueBodyLossDb) || 0),
@@ -575,6 +581,30 @@ export function designedPlan(job, design, floorId, makeId = newId) {
   return { plan, added };
 }
 
+/**
+ * A designed cable that comes from another floor goes through a shaft when
+ * the building has one on those floors (the nearest), as a designer would
+ * run it; with no shaft it stays and the network check says so.
+ */
+export function throughShafts({ plan, added }) {
+  let made = plan;
+  const cables = [...added.cables];
+  const shafts = [];
+  for (const id of added.cables) {
+    const cable = cellularOf(made).cables.find((c) => c.id === id);
+    if (!cable || !needsShaft(made, cable)) continue;
+    const choice = shaftChoices(made, cable)[0];
+    if (!choice) continue;
+    const before = new Set(cellularOf(made).cables.map((c) => c.id));
+    const r = routeThroughShaft(made, id, { riserId: choice.id, newId });
+    if (r.problem) continue;
+    made = r.plan;
+    cables.push(...cellularOf(made).cables.filter((c) => !before.has(c.id)).map((c) => c.id));
+    shafts.push(...r.changes);
+  }
+  return { plan: made, added: { ...added, cables }, shafts };
+}
+
 // its own worker: an EIRP Optimisation that is running goes on undisturbed
 let running = null;
 export function cancelAutoDesign() {
@@ -629,7 +659,44 @@ export function predictedResult(plan, floorId, map, values) {
  *   alternative (a lower minimum EIRP the power does reach), carriers, feeds, floorId, minEirpDbm, maxEirpDbm, weak, cableM, engine }.
  *   status  "ok" | "covered" (nothing to add) | "coverage" | "power" | "route" | "length"
  */
-export async function autoDesign(plan, { floorId, values, feedKeys = null, marginDb = 0, onProgress } = {}) {
+export async function autoDesign(plan, options = {}) {
+  const { values } = options;
+  if (!cablesOnly(values?.start)) return designOnce(plan, options);
+  // Cabling antennas that stay: coverage depends only on the power each one
+  // gets, and the engine alone picks the least cable that just meets the
+  // minimum EIRP. So a splitter tree, a coupler chain and the mix are each
+  // designed and the best kept: every requirement met first, then the higher
+  // coverage, then the stronger weakest antenna, then less cable.
+  const equipment = designEquipment(plan);
+  const off = (group) => equipment[group].map((x) => x.id);
+  const free = (group) => equipment[group].some((x) => !x.problem && !(values.without?.[group] || []).includes(x.id));
+  const variants = [["Splitters and couplers", {}]];
+  if (free("splitters") && free("couplers"))
+    variants.push(["Splitters only", { couplers: off("couplers") }], ["Couplers only", { splitters: off("splitters") }]);
+  const results = [];
+  for (const [label, without] of variants) {
+    const r = await designOnce(plan, { ...options, values: { ...values, without: { ...values.without, ...Object.fromEntries(Object.entries(without).map(([g, ids]) => [g, [...new Set([...(values.without?.[g] || []), ...ids])]])) } } });
+    results.push([label, r]);
+  }
+  const score = (r) => (r.problem || !r.design ? [9, 0, -999, 0] : [r.status === "ok" ? 0 : 1, -r.design.coveragePct, -r.minEirpDbm, r.design.cableM]);
+  const better = (x, y) => {
+    const [a, b] = [score(x), score(y)];
+    // coverage within 0.1 % and EIRP within 0.1 dB count as equal
+    const tol = [0, 0.1, 0.1, 0];
+    for (let i = 0; i < a.length; i++) if (Math.abs(a[i] - b[i]) > tol[i]) return a[i] < b[i];
+    return false;
+  };
+  let best = results[0];
+  for (const item of results.slice(1)) if (better(item[1], best[1])) best = item;
+  const [label, result] = best;
+  if (result.problem) return result;
+  return {
+    ...result, values, chosen: label,
+    compared: results.filter(([, r]) => r.design).map(([name, r]) => ({ name, status: r.status, coveragePct: r.design.coveragePct, minEirpDbm: r.minEirpDbm, cableM: r.design.cableM, parts: r.design.parts.length })),
+  };
+}
+
+async function designOnce(plan, { floorId, values, feedKeys = null, marginDb = 0, onProgress } = {}) {
   const job = designRequest(plan, floorId, values, feedKeys, marginDb);
   if (job.problem) return job;
   let request = job.request;
@@ -638,7 +705,7 @@ export async function autoDesign(plan, { floorId, values, feedKeys = null, margi
     if (answer.error) return { problem: answer.error };
     const head = { ...answer, modelIds: job.modelIds, floorId, removed: job.removed, carriers: job.carriers, feeds: job.feeds, values, marginDb, carrier: hardestCarrier(job.carriers, answer.design) };
     if (!answer.design) return head;
-    const { plan: made, added } = designedPlan(job, answer.design, floorId);
+    const { plan: made, added, shafts } = throughShafts(designedPlan(job, answer.design, floorId));
     // the plan's own link budget decides: the engine's EIRP must come out the same
     const ids = new Set([...answer.design.antennas.map((a) => a.placedId).filter(Boolean), ...added.antennas]);
     const check = eirpRows(made, { carriers: job.carriers, floorIds: [floorId] });
@@ -659,7 +726,7 @@ export async function autoDesign(plan, { floorId, values, feedKeys = null, margi
       continue;
     }
     return {
-      ...head, plan: made, added, rows, minEirpDbm: min, maxEirpDbm: Math.max(...rows.map((r) => r.eirpDbm)),
+      ...head, plan: made, added, shafts, rows, minEirpDbm: min, maxEirpDbm: Math.max(...rows.map((r) => r.eirpDbm)),
       weak: new Set(rows.filter((r) => r.eirpDbm < values.minEirpDbm - ROUTE_DB).map((r) => r.antennaId)).size,
     };
   }

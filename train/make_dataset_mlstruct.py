@@ -59,6 +59,7 @@ def _line(length, deg):
     return k
 
 
+SMALL_M2 = 1.5                  # white areas closed in by lines smaller than this are not surely floor
 ANGLES = range(0, 180, 15)      # walls at any angle (a 15 degree step leaves no direction more than 7.5 degrees off)
 WORK_PPM = 60.0                 # the shape tests run at 60 px per metre (lines 1.7 cm, partitions 6+ px): fast
 
@@ -89,14 +90,15 @@ def labels(img, rects, slabs, ppm):
 
     (all at any angle)
     1   the marked main walls
-    4   floor: inside the floor outline, white paper
+    4   floor: inside the floor outline, white paper in an area of 1.5 m2 or more (smaller closed-in white areas,
+        such as the inside of furniture, door swings, shafts and voids, are unknown)
     0   background: outside the floor outline
     254 NOT WALL: drawn lines inside the floor that cannot be a wall: single thin lines (furniture, fixtures, text,
         stair treads, dashed lines, short and curved lines, door swings). Any class but wall / column is right.
     255 IGNORE (unknown): what may be an unmarked wall: double lines or a solid band at least 7 cm wide running
         0.7 m or more (partitions), a single straight line running on unbroken for 2 m or more (a wall drawn as one
         line, or a dimension / grid line: not told apart, so not judged), solid dark fills (columns), openings in the marked walls and 0.9 m around them
-        (doors, windows), a thin ring along the marked walls and a band along the floor outline."""
+        (doors, windows), the 1 px soft edge of the marked walls and a band along the floor outline."""
     h, w = img.shape[:2]
     wall, floor = np.zeros((h, w), np.uint8), np.zeros((h, w), np.uint8)
     for xs, ys in rects:
@@ -104,22 +106,37 @@ def labels(img, rects, slabs, ppm):
     for xs, ys in slabs:
         cv2.fillPoly(floor, [_poly(xs, ys, ppm)], 1)
     gray = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY)
-    colour = img.max(2).astype(np.int16) - img.min(2) > 40
+    ch = cv2.split(img)
+    colour = cv2.subtract(cv2.max(cv2.max(ch[0], ch[1]), ch[2]), cv2.min(cv2.min(ch[0], ch[1]), ch[2])) > 40
     ink = cv2.dilate(((gray < 235) | colour).astype(np.uint8), _disk(0.04 * ppm))   # the line and its soft edge
     maybe = _maybe_wall(gray, colour, ppm)
-    gaps = np.zeros_like(wall)
-    for k in (np.ones((1, int(1.6 * ppm)), np.uint8), np.ones((int(1.6 * ppm), 1), np.uint8)):
-        gaps |= cv2.morphologyEx(wall, cv2.MORPH_CLOSE, k) & (1 - wall)   # openings between two wall ends in line
-    near_gap = cv2.dilate(gaps, _disk(0.9 * ppm))
-    ring = cv2.dilate(wall, _disk(0.05 * ppm)) & (1 - wall)
-    grown = cv2.dilate(floor, _disk(0.3 * ppm))
-    edge = grown & (1 - cv2.erode(floor, _disk(0.3 * ppm)))
+    # the wide rules (openings, 0.9 m around them, 0.3 m along the outline) at the small working size: same result,
+    # many times faster than with metre-wide shapes on a 9,000 px sheet
+    k = min(1.0, WORK_PPM / ppm)
+    size, q = (max(1, round(w * k)), max(1, round(h * k))), ppm * k
+    wall_s = (cv2.resize(wall.astype(np.float32), size, interpolation=cv2.INTER_AREA) > 0).astype(np.uint8)
+    floor_s = (cv2.resize(floor.astype(np.float32), size, interpolation=cv2.INTER_AREA) >= .5).astype(np.uint8)
+    gaps = np.zeros_like(wall_s)
+    for kk in (np.ones((1, int(1.6 * q)), np.uint8), np.ones((int(1.6 * q), 1), np.uint8)):
+        gaps |= cv2.morphologyEx(wall_s, cv2.MORPH_CLOSE, kk) & (1 - wall_s)   # openings between two wall ends in line
+    near_gap = cv2.dilate(gaps, _disk(0.9 * q))
+    grown = cv2.dilate(floor_s, _disk(0.3 * q))
+    edge = grown & (1 - cv2.erode(floor_s, _disk(0.3 * q)))
+    up = lambda m: cv2.resize(m, (w, h), interpolation=cv2.INTER_NEAREST)
+    gaps, near_gap, grown, edge = up(cv2.dilate(gaps, _disk(1))), up(near_gap), up(grown), up(edge)
+    ring = cv2.dilate(wall, _disk(1)) & (1 - wall)              # 1 px soft edge only: a too-thick wall is wrong
     mask = np.where(floor > 0, 4, 0).astype(np.uint8)
     drawn = (ink > 0) & (grown > 0)
     mask[drawn] = NOT_WALL
     mask[drawn & ((maybe > 0) | (near_gap > 0))] = 255
     mask[(edge > 0) | (gaps > 0) | (ring > 0)] = 255
     mask[wall > 0] = 1
+    # white paper closed in by lines on a small area is not surely floor: the inside of a desk, bed or cupboard, a door
+    # swing, a shaft or void, a small store. The generated data calls those desk / door / void ..., so here: unknown
+    n, cc, st, _ = cv2.connectedComponentsWithStats((mask == 4).astype(np.uint8), connectivity=4)
+    small = np.zeros(n, bool)
+    small[1:] = st[1:, cv2.CC_STAT_AREA] < SMALL_M2 * ppm * ppm
+    mask[small[cc]] = 255
     return mask
 
 
@@ -150,11 +167,19 @@ def _save(split, name, img, mask, meta):
 def build(job):
     i, image, rects, slabs, scale, split = job
     rgba = cv2.imread(os.path.join(RAW, image), cv2.IMREAD_UNCHANGED)
-    if rgba.ndim == 3 and rgba.shape[2] == 4:
-        a = rgba[:, :, 3:4].astype(np.float32) / 255
-        img = (rgba[:, :, :3] * a + 255 * (1 - a)).astype(np.uint8)
+    if rgba.ndim == 3 and rgba.shape[2] == 4:          # transparent paper -> white paper: 255 - (255 - c) * alpha
+        alpha = rgba[:, :, 3]
+        img = np.ascontiguousarray(rgba[:, :, :3])
+        img[alpha == 0] = 255
+        part = (alpha > 0) & (alpha < 255)             # only the soft line edges need the blend
+        a = alpha[part].astype(np.float32)[:, None] / 255
+        img[part] = (255 - (255 - img[part].astype(np.float32)) * a + 0.5).astype(np.uint8)
     else:
         img = rgba if rgba.ndim == 3 else cv2.cvtColor(rgba, cv2.COLOR_GRAY2BGR)
+    k = min(1.0, DETAIL / max(img.shape[:2]))          # everything is made at the 8,000 px reading (the detail size)
+    if k < 1:
+        img = cv2.resize(img, (round(img.shape[1] * k), round(img.shape[0] * k)), interpolation=cv2.INTER_AREA)
+        scale = scale * k
     mask = labels(img, rects, slabs, scale)
     base = {"kind": "", "source": "MLSTRUCT-FP", "image": image}
     longest, out = max(img.shape[:2]), []

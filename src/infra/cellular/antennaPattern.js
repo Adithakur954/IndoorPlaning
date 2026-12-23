@@ -176,6 +176,8 @@ export function patternFileFor(antenna, freqMHz) {
   // within ±15 % of it
   let best = null;
   for (const p of antenna?.patternFiles || []) {
+    // an older file kept beside a newer one at the same frequency is not used
+    if (p.inactive) continue;
     const ranged = Number(p.fromMHz) > 0 && Number(p.toMHz) > Number(p.fromMHz);
     if (ranged && !(f >= p.fromMHz && f <= p.toMHz)) continue;
     const d = Math.abs(p.freqMHz - f) / f;

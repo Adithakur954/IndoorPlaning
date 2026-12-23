@@ -1,5 +1,5 @@
 {
- "name": "v8 real mix: 72 % the v8 mix (v4 14.1 %, v6 21.2 %, v7 15.1 %, v8 21.6 %) + 20 % real MLSTRUCT-FP plans (half recoloured) + 8 % parking with vehicles (v8c)",
+ "name": "v8 real mix: 80 % the v8 mix (v4 15.7 %, v6 23.5 %, v7 16.8 %, v8 24 %) + 12 % real MLSTRUCT-FP plans (half recoloured) + 8 % parking with vehicles (v8c)",
  "classes": [
   "background",
   "wall",
@@ -23,39 +23,40 @@
  "sources": [
   {
    "root": "dataset_v4",
-   "share": 0.1411,
+   "share": 0.1568,
    "extra_damage": 0.6,
    "lines": "from_mask",
    "note": "read in place, never changed (the old base: clean offices)"
   },
   {
    "root": "dataset_v6",
-   "share": 0.2117,
+   "share": 0.2352,
    "extra_damage": 0.0,
    "lines": "file",
    "note": "run 6 hard cases (RF exports, voids, low resolution), read in place"
   },
   {
    "root": "dataset_v7",
-   "share": 0.1512,
+   "share": 0.168,
    "extra_damage": 0.0,
    "lines": "file",
    "note": "run 7 complex drawings (make_dataset_v7.py): 75 % render_complex.py (free-form, curved and faceted buildings, courtyards, terminals, process plants, hospitals, campuses, malls, housing, grids, title blocks, 2-5 building presentation sheets) + 25 % render_v7.py factory / RF hard cases"
   },
   {
    "root": "dataset_v8",
-   "share": 0.216,
+   "share": 0.24,
    "extra_damage": 0.0,
    "lines": "file",
    "note": "the mistakes run 6 / run 7 made on real client sheets (render_v8.py): dashed beams, parking bays, vehicle ramps, plot walls, louvre facades, dimension lines, arrows, dotted Open-To-SKY crosses, stairs, coloured RF-tool walls, call-outs, simple sketches; 18-130 px per metre"
   },
   {
    "root": "dataset_mlstruct",
-   "share": 0.2,
+   "share": 0.12,
    "extra_damage": 0.3,
    "lines": "from_mask",
    "note": "REAL plans (MLSTRUCT-FP, Pizarro et al., 'any purpose'): 774 train / 60 val; the 100 plans of real_test_mlstruct.json are never in here. Labels (make_dataset_mlstruct.py): marked main walls = wall; empty paper = floor / background; lines that cannot be walls (thin, short, curved, dashed: furniture, fixtures, door swings, dimension ticks) = 254 'not a wall' (partial label: any class but wall / column, train_seg.py); possible unmarked walls (double lines / bands, long single lines, solid fills, openings) = ignore. Each plan: whole sheet at 2400 px + 2 detail pieces at the 8000 px reading; recolour 0.5 (dark CAD screen / tinted paper / coloured or faded lines, labels unchanged)",
-   "recolour": 0.5
+   "recolour": 0.5,
+   "keep_close": false
   },
   {
    "root": "dataset_v8c",
@@ -70,7 +71,7 @@
   "test": "the real judge: train/real_test_mlstruct.py on the 100 held-out real plans",
   "gate": "a copy is only kept if, on the 100 real test plans (detail and two-zoom), main walls found, walls on not-wall lines, on empty floor, outside and right walls are all as good as run 8 step 28000, AND on the generated test pictures the structure score, wrong walls and rooms closed are no worse than at the start"
  },
- "status": "run 8 continued on real plans: starts from the best run 8 copy on the real test (user's go-ahead 2026-12-22)",
+ "status": "run 8 continued on real plans from runs/run8/snaps/step_28000.pt (user's go-ahead 2026-12-22); two 3,000-step trials (runs/run8r_pilot1, run8r_pilot): real plans much better, generated slightly worse at 20 % real, so 12 %",
  "random_crop": 0.5,
  "topo_balance": true
 }

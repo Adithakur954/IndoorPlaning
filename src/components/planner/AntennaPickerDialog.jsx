@@ -8,10 +8,12 @@
 // It opens from the Antenna tool (mode "place": OK is the model new antennas
 // get) and from a selected antenna or the antenna lists (mode "view": Done).
 // The pattern and its choice belong to the model: every antenna of it uses them.
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import { antennaModels } from "../../infra/cellular/model.js";
 import { AntennaPatternPanel } from "./AntennaPatternView.jsx";
 import { AntennaImportFromProject, AntennaUseModel } from "./AntennaImport.jsx";
+import { withLibraryAntennas } from "../../infra/cellular/antennaLibrary.js";
+import { api } from "../../services/api.js";
 
 const makerOf = (m) => m.manufacturer || m.vendor || "Other";
 
@@ -23,6 +25,21 @@ export default function AntennaPickerDialog({ plan, mutate, value, title, mode =
   const [query, setQuery] = useState("");
   // the right side shows "copy models from another project" instead of a model
   const [importing, setImporting] = useState(false);
+  // antennas and pattern files saved in the app-wide library are brought into
+  // this project when the window opens (added only, nothing removed)
+  const [libraryNote, setLibraryNote] = useState("");
+  useEffect(() => {
+    if (locked) return undefined;
+    let live = true;
+    api("/equipment").then((items) => {
+      if (!live) return;
+      const { added } = withLibraryAntennas(plan, items);
+      if (!added.length) return;
+      mutate((p) => withLibraryAntennas(p, items).plan);
+      setLibraryNote(`Added from your antenna library: ${added.join("; ")}.`);
+    }).catch(() => {});
+    return () => { live = false; };
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
   const placed = (id) => (plan.sources || []).some((s) => s.kind === "cellular" && s.antennaModelId === id);
   // the model asked for, else the first one on the plan, else the first one
   const [chosen, setChosen] = useState(models.some((m) => m.id === value) ? value : (models.find((m) => placed(m.id)) || models[0])?.id);
@@ -77,6 +94,7 @@ export default function AntennaPickerDialog({ plan, mutate, value, title, mode =
             </button>
           </section>
           <section className="part-picker-right" aria-label="Properties">
+            {libraryNote && <p className="hint" role="status">{libraryNote}</p>}
             {importing ? (
               <>
                 <div className="pp-title"><strong>Import from another project</strong></div>

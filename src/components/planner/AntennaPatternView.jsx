@@ -5,8 +5,10 @@
 // engine in Rust); nothing is calculated here.
 import React, { useRef, useState } from "react";
 import {
-  PATTERN_FILE_TYPES, displayCuts, patternChoiceOf, patternUse, uploadPatternFile, withAntennaEntry, withPatternChoices, withoutPattern,
+  PATTERN_FILE_TYPES, displayCuts, patternChoiceOf, patternUse, uploadPatternFile, withActivePattern, withAntennaEntry, withPatternChoices, withoutPattern,
 } from "../../infra/cellular/patternUpload.js";
+import { saveAntennaToLibrary } from "../../infra/cellular/antennaLibrary.js";
+import { api } from "../../services/api.js";
 import { antennaModels, cellularOf } from "../../infra/cellular/model.js";
 import Field from "../ui/Field.jsx";
 
@@ -50,7 +52,7 @@ function PatternPolar({ title, values, labels }) {
 
 const fmt = (v) => (Number.isFinite(v) ? String(Math.round(v * 10) / 10) : "–");
 
-export function AntennaPatternView({ model, bandFreqs = [], onRemoveFile, disabled }) {
+export function AntennaPatternView({ model, bandFreqs = [], onRemoveFile, onUseFile, disabled }) {
   const files = model.patternFiles || [];
   const freqs = [...new Set([...bandFreqs.map(Number), ...files.map((f) => f.freqMHz)])].filter((f) => f > 0).sort((a, b) => a - b);
   const [freq, setFreq] = useState(files[0]?.freqMHz ?? freqs[0] ?? null);
@@ -110,6 +112,12 @@ export function AntennaPatternView({ model, bandFreqs = [], onRemoveFile, disabl
             <li key={f.file}>
               {f.file} · {f.fromMHz && f.toMHz ? `${f.fromMHz}-${f.toMHz} MHz` : `${f.freqMHz} MHz`} · {fmt(f.gainDbi)} dBi
               {!f.cuts && " (stored before the RF engine read patterns: upload it again)"}
+              {f.inactive && " · kept, not used"}
+              {f.inactive && onUseFile && (
+                <button type="button" className="link-button" disabled={disabled} onClick={() => onUseFile(f.file)} aria-label={`Use ${f.file}`}>
+                  Use this one
+                </button>
+              )}
               {onRemoveFile && (
                 <button type="button" className="link-button" disabled={disabled} onClick={() => onRemoveFile(f.file)} aria-label={`Remove ${f.file}`}>
                   Remove
@@ -158,12 +166,28 @@ export function AntennaPatternPanel({ plan, mutate, modelId, locked = false }) {
   const files = model.patternFiles || [];
   const choice = patternChoiceOf(plan, modelId);
   const bandFreqs = cellularOf(plan).carriers.map((x) => Number(x.freqMHz));
+  // every change of the model's files is saved to the app-wide library too,
+  // so the files are there in every project (each project keeps its copy)
+  const toLibrary = async (entry, removed = []) => {
+    try {
+      await saveAntennaToLibrary(api, { ...entry, id: modelId }, { removed });
+      return " Saved to your antenna library: it is available in every project.";
+    } catch (e) {
+      return ` Not saved to your antenna library (${e.message}); it stays in this project.`;
+    }
+  };
+  const change = async (fn, removed = []) => {
+    const entry = fn(antennaModels(plan)[modelId]);
+    mutate((p) => withAntennaEntry(p, modelId, fn(antennaModels(p)[modelId])));
+    const saved = await toLibrary(entry, removed);
+    if (/^ Not saved/.test(saved)) setNote({ error: saved.trim() });
+  };
   const upload = async (file) => {
     setBusy(true);
     try {
       const { entry, message } = await uploadPatternFile(model, file);
       mutate((p) => withAntennaEntry(p, modelId, entry));
-      setNote({ ok: `${message} The next prediction asks whether to use them or the datasheet.` });
+      setNote({ ok: `${message} The next prediction asks whether to use them or the datasheet.${await toLibrary(entry)}` });
     } catch (e) {
       setNote({ error: e.message });
     } finally {
@@ -192,7 +216,8 @@ export function AntennaPatternPanel({ plan, mutate, modelId, locked = false }) {
           onChange={(v) => v && mutate((p) => withPatternChoices(p, { [modelId]: v }))} />
       ))}
       <AntennaPatternView model={model} bandFreqs={bandFreqs} disabled={locked}
-        onRemoveFile={(fileName) => mutate((p) => withAntennaEntry(p, modelId, withoutPattern(antennaModels(p)[modelId], fileName)))} />
+        onRemoveFile={(fileName) => change((m) => withoutPattern(m, fileName), [fileName])}
+        onUseFile={(fileName) => change((m) => withActivePattern(m, fileName))} />
     </div>
   );
 }

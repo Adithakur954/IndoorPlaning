@@ -4,12 +4,13 @@
 // Separate from Fix EIRP (EirpOptimizer.jsx), which tunes an existing design.
 import React, { useMemo, useState } from "react";
 import Field from "../ui/Field.jsx";
-import { DESIGN_STARTS, autoDesign, cancelAutoDesign, chosenFeeds, defaultStart, designBase, designEquipment, designRequirements, feedOptions, panelRoomChoices, panelRoomIds, predictedResult, readRequirements } from "../../infra/cellular/autoDesign.js";
+import { DESIGN_STARTS, autoDesign, cablesOnly, cancelAutoDesign, chosenFeeds, defaultStart, designBase, designEquipment, designRequirements, feedOptions, panelRoomChoices, panelRoomIds, predictedResult, readRequirements } from "../../infra/cellular/autoDesign.js";
 import { withRsrpView } from "../../infra/cellular/mapCells.js";
 import { antennaModels, cellularOf } from "../../infra/cellular/model.js";
 import { carrierLabel } from "../../infra/cellular/bands.js";
 import { isOmni } from "../../infra/cellular/antennaPattern.js";
 import { dasCatalogue } from "../../infra/cellular/das.js";
+import { diagnoseFloor, feedWeakness } from "../../infra/cellular/dasDiagnosis.js";
 
 const one = (v) => (Number.isFinite(v) ? v.toFixed(1) : "–");
 const count = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
@@ -21,7 +22,8 @@ function headline(r) {
   if (r.status === "route") return ["error", "No way for a cable from the chosen output to the antennas."];
   if (r.status === "length") return ["error", `No antenna can be reached with ${v.maxRunM} m of cable.`];
   if (r.status === "power" && !Number.isFinite(r.shortDb)) return ["warn", `The ticked equipment cannot feed ${count(r.wantedAntennas, "antenna")} with ${v.minEirpDbm} dBm.${d ? " This is the best it can do:" : " Tick more splitters, couplers or cables."}`];
-  if (r.status === "power") return ["warn", `Not enough power for ${v.minEirpDbm} dBm on ${count(r.wantedAntennas, "antenna")}${Number.isFinite(r.shortDb) ? `: ${one(Math.max(0.1, r.shortDb))} dB short` : ""}.${d ? " This is the best it can do:" : ""}`];
+  if (r.status === "power") return ["warn", `Not enough power for ${v.minEirpDbm} dBm on ${count(r.wantedAntennas, "antenna")}${Number.isFinite(r.shortDb) ? `: ${one(Math.max(0.1, r.shortDb))} dB short` : ""}.${r.feedCause ? ` The output it starts from (${r.feeds?.[0]?.label}) is weak: ${r.feedCause}.` : ""}${d ? " This is the best it can do:" : ""}`];
+  if (r.status === "coverage" && cablesOnly(v.start)) return ["warn", d ? `Every antenna is fed, but the antennas where they stand do not reach ${v.coveragePct} % coverage. To reach it, add antennas afterwards (start “Keep what is there, add what is missing”).` : "No antenna can be cabled with these limits."];
   if (r.status === "coverage") return ["warn", d ? `${v.coveragePct} % coverage is not reached with these limits. Best found:` : "No antenna can be placed with these limits."];
   if (v.maxEirpDbm != null && r.maxEirpDbm > v.maxEirpDbm + 0.05) return ["warn", `Some antennas are above ${v.maxEirpDbm} dBm. Tick more couplers or attenuators.`];
   return ["hint", "Every requirement is met."];
@@ -82,7 +84,7 @@ export default function AutoDasDesign({ plan, mutate, floorId, cellular }) {
   };
   // marginDb: signal added to the target after a real prediction came out too low
   const run = async (patch = {}, marginDb = 0) => {
-    const typed = { ...form, ...patch, start, antennaModelIds: antennas };
+    const typed = { ...form, ...patch, start: patch.start || start, antennaModelIds: antennas };
     delete typed.antennaModelId; // one model only: how it was kept before
     const { values, problem } = readRequirements(typed);
     if (problem) return setState({ floorId, error: problem });
@@ -93,10 +95,16 @@ export default function AutoDasDesign({ plan, mutate, floorId, cellular }) {
     cellular.clearProposal();
     setState({ floorId, busy: true });
     try {
-      const result = await autoDesign(plan, {
-        floorId, values, marginDb, feedKeys: ticked ? used : null,
-        onProgress: (n) => setState((s) => (s?.busy ? { ...s, progress: n } : s)),
-      });
+      const onProgress = (n) => setState((s) => (s?.busy ? { ...s, progress: n } : s));
+      const result = await autoDesign(plan, { floorId, values, marginDb, feedKeys: ticked || patch.start ? (patch.start ? null : used) : null, onProgress });
+      // not enough power from the existing network: say why, and try fixing its cabling (antennas kept)
+      if (!result.problem && result.status === "power" && !["rebuild", "new"].includes(values.start)) {
+        result.feedCause = feedWeakness(plan, result.feeds?.[0]?.componentId);
+        if (plan.sources.some((s) => s.kind === "cellular" && s.floorId === floorId)) {
+          const better = await autoDesign(plan, { floorId, values: { ...values, start: "rebuild" }, onProgress }).catch(() => null);
+          if (better?.design && !better.problem && (!result.design || better.minEirpDbm > (result.minEirpDbm ?? -Infinity) + 0.05)) result.better = better;
+        }
+      }
       setState(result.problem ? { floorId, error: result.problem } : { floorId, result, sources: plan.sources, cables: plan.cellular?.cables });
     } catch (error) {
       if (error.name !== "AbortError") setState({ floorId, error: error.message });
@@ -121,8 +129,22 @@ export default function AutoDasDesign({ plan, mutate, floorId, cellular }) {
     setState(null);
   };
 
+  const check = useMemo(() => {
+    try {
+      return diagnoseFloor(plan, floorId, { minEirpDbm: Number(form.minEirpDbm) });
+    } catch {
+      return null;
+    }
+  }, [plan, floorId, form.minEirpDbm]);
+  const fixCabling = () => {
+    setStarts((s) => ({ ...s, [floorId]: "rebuild" }));
+    setTicked(null);
+    run({ start: "rebuild" });
+  };
+
   return (
     <div className="auto-das" data-auto-das>
+      <NetworkCheck check={check} floorName={floorName} busy={state?.busy} onFix={fixCabling} />
       <div className="inspector-fields">
         <Field label={`Start (${floorName})`} value={start} options={Object.keys(DESIGN_STARTS)} optionLabels={DESIGN_STARTS}
           onChange={(v) => { setStarts((s) => ({ ...s, [floorId]: v })); setTicked(null); }} />
@@ -142,12 +164,12 @@ export default function AutoDasDesign({ plan, mutate, floorId, cellular }) {
         <Field label="Maximum EIRP (dBm)" type="number" value={form.maxEirpDbm} allowEmpty placeholder="No limit" onChange={(v) => setForm((f) => ({ ...f, maxEirpDbm: v, maxEirpTyped: true }))} />
         <Field label="Coverage (%)" type="number" min={1} value={form.coveragePct} onChange={set("coveragePct")} />
         <Field label="Signal level (dBm)" type="number" value={form.rsrpDbm} onChange={set("rsrpDbm")} description="RSRP that counts as covered, for every band." />
-        {start !== "placed" && (
+        {!cablesOnly(start) && (
           <Field label="Minimum distance between antennas (m)" type="number" min={0} value={form.minSpacingM} onChange={set("minSpacingM")} />
         )}
       </div>
       <h4 className="auto-das-head">Equipment to use</h4>
-      {start !== "placed" && (
+      {!cablesOnly(start) && (
         <>
           <TickList label="Antennas" items={equipment.antennas} ticked={antennas} onChange={set("antennaModelIds")} open />
           {mixed && (
@@ -170,7 +192,7 @@ export default function AutoDasDesign({ plan, mutate, floorId, cellular }) {
       <details>
         <summary>More limits</summary>
         <div className="inspector-fields">
-          {start !== "placed" && (
+          {!cablesOnly(start) && (
             <>
               <Field label="Distance from walls (m)" type="number" min={0} value={form.wallClearanceM} onChange={set("wallClearanceM")} />
               <Field label="Most antennas" type="number" min={1} value={form.maxAntennas} allowEmpty placeholder="No limit" onChange={set("maxAntennas")} />
@@ -197,6 +219,7 @@ export default function AutoDasDesign({ plan, mutate, floorId, cellular }) {
         <AutoDasResult plan={plan} floorId={floorId} result={result} same={same} cellular={cellular} onApply={apply} view={state.view || "new"} onView={showView}
           onDiscard={() => { cellular.clearProposal(); setState(null); }}
           onAlternative={(minEirpDbm) => run({ minEirpDbm })}
+          onBetter={() => { setStarts((s) => ({ ...s, [floorId]: "rebuild" })); setState((st) => ({ ...st, result: result.better, view: "new" })); }}
           onImprove={(db) => run({}, result.marginDb + db)} />
       )}
     </div>
@@ -204,7 +227,59 @@ export default function AutoDasDesign({ plan, mutate, floorId, cellular }) {
 }
 
 /** What the design reaches against what was asked, and what it needs. */
-export function AutoDasResult({ plan, floorId, result: r, same, cellular, view = "new", onView = () => {}, onApply, onDiscard, onAlternative, onImprove }) {
+/** What is wrong with this floor's network now: the causes, worst first, each with what fixes it. */
+export function NetworkCheck({ check, floorName, busy, onFix }) {
+  if (!check || (!check.causes.length && !check.antennas.length)) return null;
+  const fixable = check.causes.some((c) => c.fix === "rebuild");
+  return (
+    <section className="auto-das-check" data-auto-check aria-label="Network check">
+      <h4 className="auto-das-head">Network check · {floorName}</h4>
+      {check.causes.length ? (
+        <ul className="m-0 pl-4">
+          {check.causes.map((c) => <li key={c.text} className={c.level === "error" ? "error" : "warn"}>{c.text}</li>)}
+        </ul>
+      ) : <p className="hint">No problem found: every antenna is fed and meets the minimum EIRP.</p>}
+      {fixable && (
+        <div className="button-row">
+          <button type="button" className="primary" disabled={busy} onClick={onFix} data-auto-fix
+            title="Keeps every antenna where it is; removes this floor's splitters, couplers and cables and designs new ones from the strongest output (through the shaft when there is one)">
+            Fix the cabling (keep antennas)
+          </button>
+        </div>
+      )}
+    </section>
+  );
+}
+
+// each antenna's EIRP now and with the design (the weakest band)
+function BeforeAfter({ plan, result }) {
+  const rows = useMemo(() => {
+    try {
+      const now = new Map(diagnoseFloor(plan, result.floorId).antennas.map((a) => [a.id, a.eirpDbm]));
+      return diagnoseFloor(result.plan, result.floorId).antennas.filter((a) => now.has(a.id)).map((a) => ({ ...a, now: now.get(a.id) }));
+    } catch {
+      return [];
+    }
+  }, [plan, result]);
+  if (!rows.length) return null;
+  const min = result.values.minEirpDbm;
+  return (
+    <table className="mini-table" aria-label="EIRP per antenna, now and with the design">
+      <thead><tr><th>Antenna</th><th>Now</th><th>With design</th></tr></thead>
+      <tbody>
+        {rows.map((a) => (
+          <tr key={a.id}>
+            <th>{a.name}</th>
+            <td className={a.now < min - 0.05 ? "bad" : "good"}>{one(a.now)} dBm</td>
+            <td className={a.eirpDbm < min - 0.05 ? "bad" : "good"}>{one(a.eirpDbm)} dBm</td>
+          </tr>
+        ))}
+      </tbody>
+    </table>
+  );
+}
+
+export function AutoDasResult({ plan, floorId, result: r, same, cellular, view = "new", onView = () => {}, onApply, onDiscard, onAlternative, onImprove, onBetter = () => {} }) {
   const { design: d, values: v } = r;
   const [tone, text] = headline(r);
   const catalogue = dasCatalogue(plan);
@@ -234,6 +309,12 @@ export function AutoDasResult({ plan, floorId, result: r, same, cellular, view =
   return (
     <section className="auto-das-result" role="status" data-auto-result={r.status}>
       <p className={tone}><strong>{text}</strong></p>
+      {r.better && (
+        <p className="hint" data-auto-better>
+          Fixing this floor's cabling instead (antennas kept, new splitters/couplers and cables from {r.better.feeds?.[0]?.label}) gives every antenna at least {one(r.better.minEirpDbm)} dBm.{" "}
+          <button type="button" className="primary" onClick={onBetter}>Use the fixed cabling</button>
+        </p>
+      )}
       {r.alternative && (
         <p className="hint">
           With a minimum of {one(r.alternative.minEirpDbm)} dBm the whole floor works with {count(r.alternative.antennas, "antenna")}.{" "}
@@ -260,7 +341,29 @@ export function AutoDasResult({ plan, floorId, result: r, same, cellular, view =
               {Object.entries(cables).map(([name, m]) => <li key={name}>{one(m)} m {name}</li>)}
             </ul>
           </details>
-          {r.removed.length > 0 && <p className="warn">Replaces {count(r.removed.length, "antenna and part").replace("antenna and parts", "antennas and parts")} now on this floor.</p>}
+          {cablesOnly(v.start) && <BeforeAfter plan={plan} result={r} />}
+          {r.compared?.length > 1 && (
+            <details data-auto-compared>
+              <summary>Chosen: {r.chosen} (of {r.compared.length} designs compared)</summary>
+              <table className="mini-table">
+                <thead><tr><th>Design</th><th>Coverage</th><th>Lowest EIRP</th><th>Cable</th></tr></thead>
+                <tbody>
+                  {r.compared.map((x) => (
+                    <tr key={x.name} className={x.name === r.chosen ? "selected" : undefined}>
+                      <th>{x.name}{x.name === r.chosen ? " ✓" : ""}</th>
+                      <td className={x.coveragePct < v.coveragePct - 0.05 ? "bad" : "good"}>{one(x.coveragePct)} %</td>
+                      <td>{one(x.minEirpDbm)} dBm</td>
+                      <td>{one(x.cableM)} m</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+              <small className="hint">Every requirement met first, then higher coverage, then the stronger weakest antenna, then less cable.</small>
+            </details>
+          )}
+          {r.shafts?.length > 0 && <ul className="hint">{r.shafts.map((t) => <li key={t}>{t}</li>)}</ul>}
+          {r.removed.length > 0 && v.start === "rebuild" && <p className="warn">Removes this floor's {count(r.removed.length, "splitter/coupler")} and their cables; the antennas stay where they are.</p>}
+          {r.removed.length > 0 && v.start !== "rebuild" && <p className="warn">Replaces {count(r.removed.length, "antenna and part").replace("antenna and parts", "antennas and parts")} now on this floor.</p>}
           <div className="segmented" aria-label="Plan shows" data-auto-view>
             {[["old", "Now"], ["new", "New design"]].map(([id, label]) => (
               <button type="button" key={id} className={view === id ? "active" : undefined} aria-pressed={view === id} disabled={!same}

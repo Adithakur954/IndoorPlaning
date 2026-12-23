@@ -107,8 +107,9 @@ class PlanData(Dataset):
             import mix_v6
             if self.sampler is None:
                 self.sampler = mix_v6.MixSampler(self.items, self.manifest)
-            img, mask, lines = mix_v6.load(self.sampler(rng), rng, np.random.default_rng(rng.randrange(1 << 30)),
-                                           self.manifest)
+            item = self.sampler(rng)
+            real = float(self.manifest["sources"][item[4]].get("keep_close", True) is False)
+            img, mask, lines = mix_v6.load(item, rng, np.random.default_rng(rng.randrange(1 << 30)), self.manifest)
             mask = _LUT[mask]
             lines = np.where(mask == 1, lines, 0).astype(np.uint8)
         else:
@@ -150,7 +151,7 @@ class PlanData(Dataset):
         y = torch.from_numpy(mask.astype(np.int64))
         if self.manifest is None:
             return x, y
-        return x, y, torch.from_numpy((lines > 0).astype(np.float32))
+        return x, y, torch.from_numpy((lines > 0).astype(np.float32)), torch.tensor(real)
 
     @staticmethod
     def load(item):
@@ -483,6 +484,10 @@ def main():
                                                             "step) so the machine stays usable; 1.0 = full speed")
     ap.add_argument("--duty-file", help="optional JSON file containing duty (0.05 to 1); reloaded during training and evaluation")
     ap.add_argument("--init", help="start from the weights of this checkpoint (fine-tuning), with a fresh optimiser")
+    ap.add_argument("--keep-close", help="a checkpoint (normally the --init one): on pictures of sources without "
+                                         "\"keep_close\": false the class scores are kept close to its own (distillation, "
+                                         "learning without forgetting), so adding new data cannot undo what it knew")
+    ap.add_argument("--keep-close-weight", type=float, default=1.0)
     ap.add_argument("--smoke", action="store_true", help="short speed/sanity run, nothing kept")
     # ---- run 6
     ap.add_argument("--mix", help="mix manifest (train/mix_v6.json): old + new data by share, 16 classes, centre-lines")
@@ -559,6 +564,12 @@ def main():
     if args.init:
         model.load_state_dict(torch.load(args.init, map_location=device)["model"])
         print(f"initialised from {args.init}")
+    teacher = None
+    if args.keep_close:
+        teacher = make_model(args.encoder, n_cls + (1 if args.line_head else 0) + n_extra).to(device).to(memory_format=torch.channels_last)
+        teacher.load_state_dict(torch.load(args.keep_close, map_location=device)["model"])
+        teacher.eval().requires_grad_(False)
+        print(f"keep close to {args.keep_close} (weight {args.keep_close_weight})")
     opt = torch.optim.AdamW(model.parameters(), lr=args.lr, weight_decay=1e-4)
     state = dict(step=0, best=-1.0, flat=0, since_gain=0, lr=args.lr)
     ck = os.path.join(args.out, "last.pt")
@@ -630,6 +641,14 @@ def main():
         if n_extra:
             al, _ = aux_losses(logits, y, lines, n_cls, args.line_head, args.junction_weight, args.boundary_weight)
             loss = loss + al
+        if teacher is not None:
+            keep = (1.0 - batch[3].to(device).float()) if len(batch) > 3 else torch.ones(x.shape[0], device=device)
+            if keep.sum() > 0:
+                with torch.no_grad(), torch.autocast("cuda", dtype=torch.bfloat16):
+                    tl = teacher(x)[:, :n_cls].float()
+                pix = (y != IGNORE).float() * keep[:, None, None]
+                kl = (F.softmax(tl, 1) * (F.log_softmax(tl, 1) - F.log_softmax(logits[:, :n_cls].float(), 1))).sum(1)
+                loss = loss + args.keep_close_weight * (kl * pix).sum() / (pix.sum() + 1.0)
         opt.zero_grad(set_to_none=True)
         loss.backward()
         torch.nn.utils.clip_grad_norm_(model.parameters(), 2.0)

@@ -40,23 +40,52 @@ export async function parsePatternFiles(files) {
   return rfPatternParseRust(files);
 }
 
+const sameFreq = (a, b) => Math.abs(a.freqMHz - b.freqMHz) <= 0.5;
+
 /**
- * The antenna entry with the parsed patterns stored; a file at the frequency
- * (±0.5 MHz) of one already there replaces it. Returns { entry, replaced }.
+ * The antenna entry with the parsed patterns stored. A file is never dropped by
+ * an upload: a new file at the frequency (±0.5 MHz) of one already there
+ * becomes the one used and the older one is kept, not used (inactive), until
+ * the user removes it. Only the same file name uploaded again replaces itself.
+ * Returns { entry, replaced, keptOlder }.
  */
 export function withPatterns(entry, patterns, uploadedAt = new Date().toISOString()) {
   let kept = [...(entry.patternFiles || [])];
   const replaced = [];
+  const keptOlder = [];
   for (const { warnings: _w, ...p } of patterns) { // eslint-disable-line no-unused-vars
-    const same = kept.filter((q) => Math.abs(q.freqMHz - p.freqMHz) <= 0.5);
-    replaced.push(...same.map((q) => q.file));
-    kept = [...kept.filter((q) => Math.abs(q.freqMHz - p.freqMHz) > 0.5), { ...p, uploadedAt }];
+    replaced.push(...kept.filter((q) => q.file === p.file).map((q) => q.file));
+    kept = kept.filter((q) => q.file !== p.file).map((q) => {
+      if (!sameFreq(q, p) || q.inactive) return q;
+      keptOlder.push(q.file);
+      return { ...q, inactive: true };
+    });
+    kept.push({ ...p, uploadedAt });
   }
-  return { entry: { ...entry, patternFiles: kept.sort((a, b) => a.freqMHz - b.freqMHz) }, replaced };
+  return { entry: { ...entry, patternFiles: kept.sort((a, b) => a.freqMHz - b.freqMHz) }, replaced, keptOlder };
 }
 
+/** The entry with `file` used at its frequency and the other files there kept, not used. */
+export function withActivePattern(entry, file) {
+  const chosen = (entry.patternFiles || []).find((p) => p.file === file);
+  if (!chosen) return entry;
+  return {
+    ...entry,
+    patternFiles: entry.patternFiles.map((p) => {
+      if (p.file === file) { const { inactive: _i, ...rest } = p; return rest; } // eslint-disable-line no-unused-vars
+      return sameFreq(p, chosen) ? { ...p, inactive: true } : p;
+    }),
+  };
+}
+
+/** The entry without `file`; when it was the one used, the newest other file at that frequency takes over. */
 export const withoutPattern = (entry, file) => {
-  const patternFiles = (entry.patternFiles || []).filter((p) => p.file !== file);
+  const gone = (entry.patternFiles || []).find((p) => p.file === file);
+  let patternFiles = (entry.patternFiles || []).filter((p) => p.file !== file);
+  if (gone && !gone.inactive) {
+    const next = patternFiles.filter((p) => sameFreq(p, gone)).sort((a, b) => String(b.uploadedAt || "").localeCompare(String(a.uploadedAt || "")))[0];
+    if (next) patternFiles = withActivePattern({ patternFiles }, next.file).patternFiles;
+  }
   const { patternFiles: _old, ...rest } = entry; // eslint-disable-line no-unused-vars
   return patternFiles.length ? { ...rest, patternFiles } : rest;
 };
@@ -172,12 +201,14 @@ export async function uploadPatternFile(model, file) {
   ];
   if (!patterns.length) throw new Error(`No pattern was read from ${file.name}. ${notes.join(" ")}`.trim());
   const { patternChoice: _c, ...clean } = model; // eslint-disable-line no-unused-vars
-  const { entry, replaced } = withPatterns(clean, patterns);
+  const { entry, replaced, keptOlder } = withPatterns(clean, patterns);
   const bands = patterns.map((p) => (p.fromMHz && p.toMHz ? `${p.fromMHz}-${p.toMHz}` : `${p.freqMHz}`) + " MHz").join(", ");
   return {
     entry,
     message: `${patterns.length} pattern file${patterns.length === 1 ? "" : "s"} (${bands}) attached to ${entry.name || entry.id}` +
-      `${replaced.length ? `, replacing ${replaced.join(", ")}` : ""}.` + (notes.length ? ` ${notes.join(" ")}` : ""),
+      `${replaced.length ? `, updating ${replaced.join(", ")}` : ""}.` +
+      (keptOlder.length ? ` Older file${keptOlder.length === 1 ? "" : "s"} ${keptOlder.join(", ")} kept (not used; choose "Use this one" to switch back).` : "") +
+      (notes.length ? ` ${notes.join(" ")}` : ""),
   };
 }
 
