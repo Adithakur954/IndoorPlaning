@@ -25,6 +25,7 @@ import { antennaModels, cellularAntennas, cellularOf, predictionProblems } from 
 import { componentPorts, endpointOk, portIndex, rfReadiness, rfTopologyProblems } from "./physicalPorts.js";
 import { normalizeRadioUnit, radioUnitsOf, radioUnitLabel } from "./radioUnits.js";
 import { cableLengthEstimated, cableLengthM, DEFAULT_SOURCE_POWER_DBM } from "./das.js";
+import { isRiser, rfComponentId } from "./physicalShafts.js";
 
 const TYPE = { source: "bts", splitter: "splitter", coupler: "coupler", combiner: "combiner", riser: "riser" };
 const finite = (v) => typeof v === "number" && Number.isFinite(v);
@@ -45,7 +46,9 @@ export function usesPortAwareRf(plan) {
   let aware = false;
   for (const c of index.cables) {
     const from = index.ends.get(c.id)?.from;
-    if (c.fromUnitId || from?.port?.radioUnitId) aware = true;
+    const to = index.ends.get(c.id)?.to;
+    if (c.fromUnitId || from?.port?.radioUnitId || c.continuousFeederId ||
+        [from, to].some((end) => end?.port?.channelId && (!end.port.primaryChannel || index.components.get(end.componentId)?.logicalRiser))) aware = true;
     incoming.set(c.to, (incoming.get(c.to) || 0) + 1);
   }
   if (!aware) for (const n of incoming.values()) if (n > 1) aware = true;
@@ -136,7 +139,23 @@ function buildContract(plan, index) {
       assumptions.push({ componentId: item.id, text: `${item.name}: the model has one generic insertion loss, applied to every connected output (legacy behaviour). Verify against the datasheet.` });
     if (transfer.kind === "matrix" && transfer.paths.some((p) => p.basis === "user-defined"))
       assumptions.push({ componentId: item.id, text: `${item.name}: uses a user-defined engineering transfer model, not manufacturer data.` });
-    components.push({ id: item.id, type, ...(finite(model?.maxPowerW) && { maxPowerW: model.maxPowerW }), ports, transfer });
+    if (isRiser(item)) {
+      const channelNodes = new Map();
+      physical.forEach((port, i) => {
+        const id = rfComponentId(item.id, port);
+        const node = channelNodes.get(id) || {
+          id, type, ports: [], transfer: transfer.kind === "matrix" ? { ...transfer, multiInput: false, paths: [] } : transfer,
+          ...(port.primaryChannel && !item.logicalRiser && finite(model?.maxPowerW) && { maxPowerW: model.maxPowerW }),
+        };
+        node.ports.push(ports[i]);
+        channelNodes.set(id, node);
+      });
+      for (const node of channelNodes.values()) {
+        if (transfer.kind === "matrix")
+          node.transfer.paths = transfer.paths.filter((path) => node.ports.some((port) => path.input === port.id));
+        components.push(node);
+      }
+    } else components.push({ id: item.id, type, ...(finite(model?.maxPowerW) && { maxPowerW: model.maxPowerW }), ports, transfer });
   }
 
   // radio unit signals
@@ -203,8 +222,8 @@ function buildContract(plan, index) {
     const model = catalogue.cables[c.cableId || "1/2"];
     cables.push({
       id: c.id,
-      from: { componentId: c.from, portId: from.port.id },
-      to: { componentId: c.to, portId: to.port.id },
+      from: { componentId: rfComponentId(c.from, from.port), portId: from.port.id },
+      to: { componentId: rfComponentId(c.to, to.port), portId: to.port.id },
       lengthM: cableLengthM(plan, c),
       estimated: cableLengthEstimated(plan, c),
       lossDbPer100m: model?.lossDbPer100m ?? null,
@@ -258,6 +277,8 @@ export function rfNames(plan) {
   const names = new Map();
   for (const s of plan.sources || []) {
     if (s.name) names.set(s.id, s.name);
+    if (isRiser(s)) for (const port of componentPorts(plan, s))
+      if (!port.primaryChannel && port.direction === "in") names.set(rfComponentId(s.id, port), `${s.name} / ${port.name}`);
     for (const u of radioUnitsOf(s)) {
       const unit = normalizeRadioUnit(u);
       names.set(unit.id, unit.name || "radio unit");

@@ -376,6 +376,8 @@ export default function Plan2D({
   snapGrid = 0.5,
   // several selected items ({ type, id }), Shift+click toggles, Shift+drag a box
   multi = [],
+  selectionMode = "default",
+  onSelectionModeChange,
   onToggleMulti,
   onBoxSelect,
   onWallBoxSelect,
@@ -432,9 +434,11 @@ export default function Plan2D({
     sources = plan.sources.filter((s) => s.floorId === floorId),
     furniture = plan.furniture.filter((f) => f.floorId === floorId);
   const apLabels = wifiApLabels(plan.sources);
-  const sourceLabels = new Map(sources.map((source) => [
-    source.id, source.kind === "wifi" ? apLabels.get(source.id) : source.name,
-  ]));
+  const sourceLabels = new Map(sources.map((source) => {
+    const count = source.dasType === "riser" ? dasPorts?.[source.id]?.total : 0;
+    return [source.id, source.kind === "wifi" ? apLabels.get(source.id) :
+      count > 1 ? `${source.name} · ${count} ch` : source.name];
+  }));
   const equipment = useMemo(() => dasCatalogue(plan), [plan]);
   const cableLabelText = (c) => [`${c.isTap ? "tap " : ""}${formatLength(c.lengthM, unit)}`, c.floorLink].filter(Boolean).join(" · ");
   useEffect(() => {
@@ -720,6 +724,15 @@ export default function Plan2D({
     el.setAttribute("height", String(Math.abs(end.z - start.z)));
     el.style.display = "block";
   };
+  const beginSelectionMarquee = (e, { general = false, wallsOnly = false, modeOverride = false } = {}) => {
+    const raw = point(e, false);
+    rfBoxDraft.current = {
+      start: raw, end: raw, general, wallsOnly, modeOverride,
+      startClient: { x: e.clientX, y: e.clientY }, target: svg.current, pointerId: e.pointerId,
+    };
+    updateRfMarquee(raw, raw);
+    svg.current.setPointerCapture(e.pointerId);
+  };
   // ---- CAD snapping (walls, polygon rooms, boundary) -----------------------------
   const targets = useMemo(
     () => snapTargets(plan, floorId),
@@ -889,11 +902,12 @@ export default function Plan2D({
     // Room-body gestures wait for a 5 CSS-pixel move before becoming a
     // marquee. Static locks room movement only; they do not block selection.
     if (tool === "select" && type === "room" && e.button !== 0) return;
+    if (tool === "select" && e.button === 0 && selectionMode !== "default") {
+      beginSelectionMarquee(e, { general: true, wallsOnly: selectionMode === "walls", modeOverride: true });
+      return;
+    }
     if (tool === "select" && e.button === 0 && e.shiftKey && e.altKey && onWallBoxSelect) {
-      const raw = point(e, false);
-      rfBoxDraft.current = { start: raw, end: raw, general: true, wallsOnly: true, startClient: { x: e.clientX, y: e.clientY }, target: svg.current, pointerId: e.pointerId };
-      updateRfMarquee(raw, raw);
-      svg.current.setPointerCapture(e.pointerId);
+      beginSelectionMarquee(e, { general: true, wallsOnly: true });
       return;
     }
     const moveSelectedRoom = type === "room" && !isStatic && e.altKey && selected?.type === "room" && selected.id === id;
@@ -1172,6 +1186,7 @@ export default function Plan2D({
         else if (draft.general) onBoxSelect?.(box);
         else onRfBoxSelect?.(box);
       } else if (!cancelled && !draft.general) onRfBoxSelect?.(null);
+      if (draft.modeOverride) onSelectionModeChange?.("default");
       return;
     }
     if (rectDraft) {
@@ -1220,6 +1235,10 @@ export default function Plan2D({
       return;
     }
     // Selection starts from empty space, floor images and non-interactive overlays.
+    if (tool === "select" && selectionMode !== "default") {
+      beginSelectionMarquee(e, { general: true, wallsOnly: selectionMode === "walls", modeOverride: true });
+      return;
+    }
     if (tool === "select" && e.shiftKey && onBoxSelect) {
       const raw = point(e, false);
       rfBoxDraft.current = { start: raw, end: raw, general: true, startClient: { x: e.clientX, y: e.clientY }, target: svg.current, pointerId: e.pointerId };

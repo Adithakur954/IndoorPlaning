@@ -13,6 +13,7 @@ import { Dialog, Button } from "../ui/Controls.jsx";
 import { buildSceneGlb, buildSceneZip, downloadBlob } from "../../utils/sceneExport.js";
 import { ZOOM_PREVIEW_EVENT } from "./viewport/viewportConstants.js";
 import { CableRibbonControls } from "./CableDrawingControls.jsx";
+import { physicalShafts } from "../../infra/cellular/physicalShafts.js";
 
 const ICON_PATHS = {
   undo: "M9 14 4 9l5-5M4 9h10a6 6 0 0 1 0 12h-3",
@@ -194,6 +195,8 @@ export default function Ribbon(props) {
     workspace = "wifi",
     tool,
     setTool,
+    selectionMode = "default",
+    setSelectionMode,
     snap,
     setSnap,
     snapGrid = 0.5,
@@ -401,7 +404,9 @@ export default function Ribbon(props) {
                 <Big icon="redo" label="Redo" disabled={!canRedo} title="Redo (Ctrl+Y)" onClick={onRedo} />
               </Group>
               <Group label="Selection">
-                {toolBtn("select", "select", "Select", "Click or drag to select RF equipment; Shift+drag selects plan items; Shift+Alt+drag selects walls only. Press V to exit drawing mode.")}
+                {toolBtn("select", "select", "Select", "Select / Cursor — exit drawing mode (V). Click or drag to select RF equipment; Shift+drag selects plan items; Shift+Alt+drag selects walls only.")}
+                <Big icon="wall" label="Select walls" active={selectionMode === "walls"} title="Then drag a box to select complete walls (Shift+Alt+drag also works)" onClick={() => { setTool?.("select"); setSelectionMode?.("walls"); }} />
+                <Big icon="area" label="Select area" active={selectionMode === "area"} title="Then drag a box to select plan items inside it (Shift+drag also works)" onClick={() => { setTool?.("select"); setSelectionMode?.("area"); }} />
                 <Big icon="trash" label="Delete" disabled={!hasSelection} title="Delete the selected item (Delete key)" onClick={onDelete} />
                 <Big
                   icon="props"
@@ -547,7 +552,19 @@ export default function Ribbon(props) {
                     {toolBtn("splitter", "splitter", "Splitter")}
                     {toolBtn("coupler", "coupler", "Coupler")}
                     {toolBtn("combiner", "combiner", "Combiner")}
-                    {toolBtn("riser", "riser", "Shaft", "Shaft (riser): takes the feeder from the BTS or a part and carries it to another floor")}
+                    <div className="flex items-center">
+                      {toolBtn("riser", "riser", "Riser", "Place the selected riser variant")}
+                      <select className="max-w-28 rounded-control border border-border-soft bg-surface text-ui-sm"
+                        aria-label="Riser variant and shaft settings" value="" onChange={(event) => {
+                          if (event.target.value) props.onRiserAction?.(event.target.value);
+                        }}>
+                        <option value="">Riser options</option>
+                        <option value="standard">Standard Riser</option>
+                        <option value="multi">Multi-Port Riser</option>
+                        <option value="create">Create Building Shaft</option>
+                        {physicalShafts(plan).map((shaft) => <option key={shaft.id} value={`shaft:${shaft.id}`}>{shaft.name} settings</option>)}
+                      </select>
+                    </div>
                   </Group>
                   <Group label="Cables">
                     <CableRibbonControls

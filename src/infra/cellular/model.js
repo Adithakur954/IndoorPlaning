@@ -182,6 +182,7 @@ export function cellularOf(plan) {
     sectors: Array.isArray(c.sectors) && c.sectors.length ? c.sectors : [{ id: "sector-1", name: "Sector 1" }],
     // DAS cables between parts (plan sources of kind "das") and antennas, see das.js
     cables: Array.isArray(c.cables) ? c.cables : [],
+    ...(Array.isArray(c.physicalShafts) && { physicalShafts: c.physicalShafts }),
     ...(approval && { optimizationParts: {
       mode: approval.mode === "approved" ? "approved" : "catalogue",
       ...Object.fromEntries(["antennas", "splitters", "couplers", "cables"].map((group) =>

@@ -23,7 +23,7 @@ import {
   newDasPart,
   withoutLooseCables,
 } from "../../infra/cellular/das.js";
-import { buildConnection, componentPorts, withCable, withPartModel } from "../../infra/cellular/physicalPorts.js";
+import { buildConnection, componentPorts, patchDasCable, withCable, withPartModel, withoutCables } from "../../infra/cellular/physicalPorts.js";
 import { CableEndpoints, PortManager, PortPicker } from "./PortControls.jsx";
 import { cellularOf } from "../../infra/cellular/model.js";
 import { radioUnitsOf } from "../../infra/cellular/radioUnits.js";
@@ -60,13 +60,14 @@ export { designPlanIds, designPlanCableIds };
 import BtsConfigPanel from "./BtsConfigPanel.jsx";
 import { RfCableSignals, RfComponentSignals, RfFilterBar } from "./RfSignalInspector.jsx";
 import { rfSignalFlow } from "../../infra/cellular/rfSignals.js";
-import { RF_FILTER_ALL, cableLabelText, cableSignalRows, rfFilterOptions, rfHighlight } from "../../infra/cellular/rfInspection.js";
+import { RF_FILTER_ALL, cableLabelText, cableSignalRows, feederTrace, rfFilterOptions, rfHighlight } from "../../infra/cellular/rfInspection.js";
 import Field from "../ui/Field.jsx";
 import EquipmentSymbol from "./EquipmentSymbol.jsx";
 import { symbolPart } from "../../infra/cellular/editorSymbols.js";
 import { exportDesignPlan } from "../../infra/cellular/designPlanExport.js";
 import { BUILDING_EQUIPMENT_NAMES } from "../../infra/cellular/equipmentNames.js";
-import { ShaftRouteField } from "./DasInspector.jsx";
+import { ShaftIdentityField, ShaftRouteField } from "./DasInspector.jsx";
+import { channelConnections, isRiser, riserChannels } from "../../infra/cellular/physicalShafts.js";
 import {
   SHAFT_LANE_START,
   schematicFeeds,
@@ -386,6 +387,7 @@ export default function DasSchematic({ plan, mutate, uid, carrier, budget, onOpe
   const [pick, setPick] = useState(null); // { componentId, direction }
   const [selected, setSelected] = useState(null); // { type: "part" | "cable", id }
   const [focusedFeedId, setFocusedFeedId] = useState(null);
+  const [selectedFeeder, setSelectedFeeder] = useState(null);
   // RF inspection: highlight the signals of one operator / carrier / BTS / radio unit
   const [rfMode, setRfMode] = useState(false);
   const [rfChoice, setRfFilter] = useState(RF_FILTER_ALL);
@@ -430,7 +432,7 @@ export default function DasSchematic({ plan, mutate, uid, carrier, budget, onOpe
   }, [plan, shown, shownCables, filter, signalFlow, branchOf]);
   const filtered = visible.ids.size < shown.size;
   const { items, pos, bands, edges, height } = useMemo(() => designPlanLayout(plan, visible.ids, visible.cables), [plan, visible]);
-  const { feeds, nodeFeeds, cableFeeds } = useMemo(() => schematicFeeds(plan.sources, cellularOf(plan).cables), [plan.sources, plan.cellular]);
+  const { feeds, nodeFeeds, cableFeeds } = useMemo(() => schematicFeeds(plan.sources, cellularOf(plan).cables, plan), [plan]);
   const signalOptions = useMemo(() => rfFilterOptions(plan, signalFlow), [signalFlow, plan]);
   const [importOpen, setImportOpen] = useState(false);
   const [exportBusy, setExportBusy] = useState(false);
@@ -699,21 +701,17 @@ export default function DasSchematic({ plan, mutate, uid, carrier, budget, onOpe
     }
     mutate((p) => withPartModel(p, id, modelId).plan || p);
   };
-  const updateCable = (id, patch) =>
-    mutate((p) => {
-      const cur = cellularOf(p);
-      return { ...p, cellular: { ...(p.cellular || {}), ...cur, cables: cur.cables.map((c) => (c.id === id ? { ...c, ...patch } : c)) } };
-    });
+  const updateCable = (id, patch) => mutate((p) => patchDasCable(p, id, patch));
   // deletes from the project (both views, the network and the calculations), after confirmation
   const removeSelected = () => {
     if (!selected) return;
     if (selected.type === "cable") {
       const c = cellularOf(plan).cables.find((x) => x.id === selected.id);
-      if (!c || !window.confirm(`Delete the cable ${nameOf(c.from)} → ${nameOf(c.to)} from the project? It is removed from the floor plan too.`)) return;
-      mutate((p) => {
-        const cur = cellularOf(p);
-        return cleanDesignPlan({ ...p, cellular: { ...(p.cellular || {}), ...cur, cables: cur.cables.filter((x) => x.id !== selected.id) } });
-      });
+      if (!c || !window.confirm(c.continuousFeederId ? "Disconnect the entire continuous feeder?" :
+        `Delete the cable ${nameOf(c.from)} → ${nameOf(c.to)} from the project? It is removed from the floor plan too.`)) return;
+      const next = withoutCables(plan, [selected.id]);
+      if (next === plan) return;
+      mutate(cleanDesignPlan(next));
     } else {
       const n = cellularOf(plan).cables.filter((c) => c.from === selected.id || c.to === selected.id).length;
       if (!window.confirm(`Delete ${nameOf(selected.id)} from the project? It is removed from ${floorName(plan.sources.find((s) => s.id === selected.id)?.floorId)}${n ? ` with its ${n} cable${n === 1 ? "" : "s"}` : ""}. Use "Hide from Design Plan" to keep it.`)) return;
@@ -754,7 +752,15 @@ export default function DasSchematic({ plan, mutate, uid, carrier, budget, onOpe
   const singleFeed = (ids) => ids?.size === 1 ? feedsById.get(ids.values().next().value) : null;
   const feedName = (ids) => singleFeed(ids)?.label || (ids?.size > 1 ? "Multiple feeds" : "Unfed");
   const activeFeed = !connect && !rf && feedsById.has(focusedFeedId) ? focusedFeedId : null;
-  const trace = !connect && !rf && !activeFeed && (part || cable) ? schematicTrace(edges, selected) : null;
+  const channels = isRiser(part) ? riserChannels(plan, part) : [];
+  const selectedChannel = selectedFeeder && selectedFeeder.entryId === part?.id
+    ? channels.find((channel) => channel.id === selectedFeeder.channelId) : null;
+  const selectedChannelCables = selectedChannel ? channelConnections(plan, [part], selectedChannel) : [];
+  const physicalTrace = !connect && !rf && !activeFeed
+    ? selectedChannel ? feederTrace(signalFlow, selectedChannelCables.map((c) => c.id))
+      : cable?.continuousFeederId ? feederTrace(signalFlow, [cable.id]) : null
+    : null;
+  const trace = physicalTrace || (!selectedChannel && !connect && !rf && !activeFeed && (part || cable) ? schematicTrace(edges, selected) : null);
   const focusFeed = (id) => {
     setSelected(null);
     setFocusedFeedId(id);
@@ -1048,12 +1054,14 @@ export default function DasSchematic({ plan, mutate, uid, carrier, budget, onOpe
               const feed = singleFeed(fedBy);
               const dim = rf ? !rf.componentIds.has(s.id) : activeFeed ? !fedBy?.has(activeFeed) : trace && !trace.nodeIds.has(s.id);
               const rus = s.dasType === "source" ? radioUnitsOf(s).length : 0;
+              const feederCount = isRiser(s) ? riserChannels(plan, s).length : 0;
               const sub = s.kind === "cellular"
                 ? "Antenna"
                 : rus
                   ? `${rus} radio unit${rus === 1 ? "" : "s"}`
                   : s.dasType === "riser"
-                    ? (s.shaftName ? `${s.shaftName} · ${floorName(s.floorId)}` : partChoices(s.dasType)?.[s.partId]?.name || "Unassigned shaft")
+                    ? (feederCount > 1 ? `${s.shaftName || "Riser"} · ${feederCount} ch` :
+                      s.shaftName ? `${s.shaftName} · ${floorName(s.floorId)}` : partChoices(s.dasType)?.[s.partId]?.name || "Unassigned shaft")
                     : partChoices(s.dasType)?.[s.partId]?.name || DAS_TYPES[s.dasType]?.label;
               const on = (selected?.type === "part" && selected.id === s.id) || first?.componentId === s.id || pick?.componentId === s.id;
               const pw = powerAt(s);
@@ -1207,6 +1215,22 @@ export default function DasSchematic({ plan, mutate, uid, carrier, budget, onOpe
                 )}
                 {powerAt(part) != null && <p className="das-inspector-note">{part.kind === "cellular" ? "Port power" : "Input"}: {fmt(powerAt(part))}</p>}
                 {flow && <RfComponentSignals plan={plan} flow={flow} componentId={part.id} filter={rfFilter} />}
+                {isRiser(part) && <ShaftIdentityField plan={plan} part={part} mutate={mutate}
+                  onLocate={(id) => onOpenFloor?.(plan.sources.find((item) => item.id === id)?.floorId, id)} />}
+                {channels.length > 1 && <details className="grid gap-1">
+                  <summary>{channels.length} feeder channels</summary>
+                  {channels.map((channel) => {
+                    const connected = channelConnections(plan, [part], channel);
+                    const active = connected.some((c) => Object.keys(signalFlow.cables[c.id]?.signals || {}).length);
+                    return <div className="flex items-center justify-between gap-2 py-1" key={channel.id}>
+                      <span>{channel.name} · In ↔ Out</span>
+                      <button type="button" disabled={!active} aria-pressed={selectedChannel?.id === channel.id}
+                        onClick={() => setSelectedFeeder(selectedChannel?.id === channel.id ? null : { entryId: part.id, channelId: channel.id })}>
+                        {active ? "Trace" : connected.length ? "No RF signal" : channel.enabled === false ? "Disabled" : "Unused"}
+                      </button>
+                    </div>;
+                  })}
+                </details>}
                 <PortManager
                   plan={plan}
                   componentId={part.id}
@@ -1261,9 +1285,9 @@ export default function DasSchematic({ plan, mutate, uid, carrier, budget, onOpe
                 <p className="das-inspector-note">Feed · {feedName(cableFeeds.get(cable.id))}</p>
                 <ShaftRouteField key={cable.id} plan={plan} cable={cable} mutate={mutate} />
                 <label>
-                  Cable
+                  {cable.continuousFeederId ? "Physical feeder cable type" : "Cable"}
                   <select value={cable.cableId} onChange={(e) => updateCable(cable.id, { cableId: e.target.value })}>
-                    {Object.values(catalogue.cables).map((c) => (
+                    {Object.values(catalogue.cables).filter((c) => !cable.continuousFeederId || !c.fixedLengthM).map((c) => (
                       <option key={c.id} value={c.id}>
                         {c.name}
                       </option>
@@ -1293,7 +1317,8 @@ export default function DasSchematic({ plan, mutate, uid, carrier, budget, onOpe
                 })()}
                 <label>
                   Connectors
-                  <input type="number" min={0} value={cable.connectors ?? 2} onChange={(e) => updateCable(cable.id, { connectors: Number(e.target.value) || 0 })} />
+                  <input type="number" min={0} disabled={Boolean(cable.continuousFeederId && cable.feederSegment > 1 && cable.feederSegment < cable.feederSegmentCount)}
+                    value={cable.connectors ?? 2} onChange={(e) => updateCable(cable.id, { connectors: Math.max(0, Math.round(Number(e.target.value) || 0)) })} />
                 </label>
                 <p className="das-inspector-note" data-cable-length>
                   Length {cableMetres(budget?.cables[cable.id])}

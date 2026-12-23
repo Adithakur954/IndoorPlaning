@@ -27,6 +27,7 @@ import { normalizeRadioUnit, radioUnitPower, radioUnitsOf } from "./radioUnits.j
 import { bandInfo } from "./bands.js";
 import { wattsToDbm } from "./engine/rf.js";
 import { supportsMultiInput } from "./equipmentTransfer.js";
+import { floorsByElevation, isRiser, physicalFeederGroups, physicalShafts, rfComponentId, riserChannels, riserPortId } from "./physicalShafts.js";
 
 export const PORT_DIRECTIONS = ["in", "out", "bidirectional"];
 export const OK_STATUSES = ["explicit", "resolved", "legacy"];
@@ -135,7 +136,7 @@ function radioUnitPorts(item) {
 export const usesRadioUnitPorts = (item) => item?.kind === "das" && item.dasType === "source" && radioUnitsOf(item).length > 0;
 
 // The defined ports of one component (without occupancy).
-function definePorts(item, catalogue, cables) {
+function definePorts(plan, item, catalogue, cables) {
   const issues = [];
   let ports = [];
   if (item.kind === "cellular") {
@@ -210,11 +211,27 @@ function definePorts(item, catalogue, cables) {
       }
       case "riser": {
         const model = catalogue.risers[item.partId];
-        const band = { maxPowerW: num(model?.maxPowerW), connector: conn };
-        ports = [
-          base(item, "in", { direction: "in", role: "riser-in" }, { ...band, name: "In (from floor)" }),
-          base(item, "out", { direction: "out", role: "riser-out" }, { ...band, name: "Out (to floor)" }),
-        ];
+        const channels = riserChannels(plan, item);
+        if (new Set(channels.map((channel) => channel.id)).size !== channels.length ||
+            new Set(channels.map((channel) => channel.sequence)).size !== channels.length ||
+            channels.filter((channel) => channel.primary).length !== 1)
+          issues.push({ level: "error", code: "shaft-channel-identity", text: `${item.name}: duplicate or invalid riser channel identities.` });
+        ports = channels.flatMap((channel) => ["in", "out"].map((direction) => {
+          const physical = channel.primary && !item.logicalRiser;
+          const name = direction === "in" ? "In" : "Out";
+          const portId = riserPortId(channel, direction);
+          return base(item, portId, {
+            direction, role: `riser-${direction}`, channelId: channel.id,
+            primaryChannel: channel.primary === true,
+            ...(!physical && { virtual: true, connector: null }),
+            pairedPortId: riserPortId(channel, direction === "in" ? "out" : "in"),
+            enabled: channel.enabled !== false && item.portSettings?.[portId]?.enabled !== false,
+            maxCables: 1,
+          }, {
+            name: channels.length > 1 ? `${channel.name} · ${name}` : direction === "in" ? "In (from floor)" : "Out (to floor)",
+            ...(physical && { maxPowerW: num(model?.maxPowerW), connector: conn }),
+          });
+        }));
         break;
       }
       default:
@@ -222,7 +239,7 @@ function definePorts(item, catalogue, cables) {
     }
   }
   // future equipment: an explicit list of port definitions on the record
-  if (Array.isArray(item.physicalPorts))
+  if (!isRiser(item) && Array.isArray(item.physicalPorts))
     ports = item.physicalPorts
       .filter((p) => text(p?.id) && PORT_DIRECTIONS.includes(p.direction))
       .map((p) => base(item, text(p.id), { direction: p.direction, role: text(p.role) || "port" }, {
@@ -239,11 +256,11 @@ const cache = new WeakMap();
 export function portIndex(plan) {
   const cables = cellularOf(plan).cables;
   const hit = cache.get(plan);
-  if (hit && hit.sources === plan.sources && hit.rawCables === plan.cellular?.cables && hit.count === cables.length && hit.sourceCount === (plan.sources || []).length)
+  if (hit && hit.sources === plan.sources && hit.rawCables === plan.cellular?.cables && hit.shafts === plan.cellular?.physicalShafts && hit.count === cables.length && hit.sourceCount === (plan.sources || []).length)
     return hit.index;
   const index = buildIndex(plan, cables);
   if (plan && typeof plan === "object")
-    cache.set(plan, { sources: plan.sources, rawCables: plan.cellular?.cables, count: cables.length, sourceCount: (plan.sources || []).length, index });
+    cache.set(plan, { sources: plan.sources, rawCables: plan.cellular?.cables, shafts: plan.cellular?.physicalShafts, count: cables.length, sourceCount: (plan.sources || []).length, index });
   return index;
 }
 
@@ -253,10 +270,11 @@ function buildIndex(plan, cables) {
   const ports = new Map();
   const definitionIssues = [];
   for (const item of components.values()) {
-    const d = definePorts(item, catalogue, cables);
+    const d = definePorts(plan, item, catalogue, cables);
     ports.set(item.id, d.ports);
     definitionIssues.push(...d.issues.map((i) => ({ ...i, componentId: item.id })));
   }
+  const shaftById = new Map(physicalShafts(plan).map((shaft) => [shaft.id, shaft]));
   const ends = new Map(cables.map((c) => [c.id, { from: null, to: null }]));
   const name = (id) => components.get(id)?.name || "?";
 
@@ -305,14 +323,16 @@ function buildIndex(plan, cables) {
         continue;
       }
       const p = end.portId && outs.find((x) => x.id === end.portId && !x.radioUnitId);
-      if (p && !taken.has(p.id)) {
+      if (p && (isRiser(item) || !taken.has(p.id))) {
         Object.assign(end, { status: p.legacy ? "legacy" : "explicit", port: p });
         taken.add(p.id);
+      } else if (isRiser(item) && end.portId && (item.logicalRiser || outs.length > 1 || end.portId.startsWith("out:")) && end.portId !== "out1") {
+        Object.assign(end, { status: "missing-port", text: `port ${end.portId} no longer exists on ${name(componentId)}` });
       } else pending.push(end);
     }
     // cables saved before ports existed take the free ports in drawing order
     for (const end of pending) {
-      const free = outs.find((x) => !x.radioUnitId && !taken.has(x.id));
+      const free = outs.find((x) => !x.radioUnitId && !taken.has(x.id) && (!isRiser(item) || x.primaryChannel));
       if (free) {
         Object.assign(end, { status: free.legacy ? "legacy" : "resolved", port: free, portId: free.id });
         taken.add(free.id);
@@ -344,7 +364,10 @@ function buildIndex(plan, cables) {
         Object.assign(end, { status: "invalid-direction", text: `port ${defaultPortName(end.portId)} of ${name(c.to)} is an output` });
       else Object.assign(end, { status: "missing-port", text: `port ${end.portId} no longer exists on ${name(c.to)}` });
     } else if (!ins.length) Object.assign(end, { status: "invalid-direction", text: `${name(c.to)} has no input port` });
-    else if (ins.length === 1) Object.assign(end, { status: "resolved", port: ins[0], portId: ins[0].id });
+    else if (ins.length === 1 || isRiser(item)) {
+      const port = isRiser(item) ? ins.find((p) => p.primaryChannel) : ins[0];
+      Object.assign(end, { status: "resolved", port, portId: port.id });
+    }
     else Object.assign(end, { status: "ambiguous", text: `${name(c.to)} has ${ins.length} inputs and this older cable does not say which one it uses` });
   }
 
@@ -358,7 +381,7 @@ function buildIndex(plan, cables) {
         (occupancy.get(k) || occupancy.set(k, []).get(k)).push(c.id);
       }
     }
-  return { catalogue, components, ports, ends, occupancy, cables, cableById: new Map(cables.map((c) => [c.id, c])), definitionIssues };
+  return { catalogue, components, ports, ends, occupancy, cables, cableById: new Map(cables.map((c) => [c.id, c])), definitionIssues, shaftById };
 }
 
 // ---------------------------------------------------------------- reading
@@ -376,7 +399,7 @@ export function componentPorts(plan, itemOrId) {
   const item = componentOf(plan, itemOrId);
   if (!item) return [];
   const index = portIndex(plan);
-  const defined = index.ports.get(item.id) || definePorts(item, index.catalogue, index.cables).ports;
+  const defined = index.ports.get(item.id) || definePorts(plan, item, index.catalogue, index.cables).ports;
   return defined.map((p) => {
     const cableIds = index.occupancy.get(key(item.id, p.id)) || [];
     const cable = cableIds[0] ? index.cableById.get(cableIds[0]) : null;
@@ -460,6 +483,31 @@ function reachableFrom(cables, start, ignoreCableId) {
   return seen;
 }
 
+function graphCables(index) {
+  return index.cables.map((c) => {
+    const ends = index.ends.get(c.id);
+    return { id: c.id, from: rfComponentId(c.from, ends.from?.port), to: rfComponentId(c.to, ends.to?.port) };
+  });
+}
+
+function shaftTransitionProblem(plan, a, b, from, to, cable) {
+  if (!isRiser(a) || !isRiser(b) || a.floorId === b.floorId) return null;
+  if (a.shaftId && b.shaftId && a.shaftId !== b.shaftId)
+    return "A cross-floor cable must use entries of the same physical shaft. Join different shafts on a shared floor.";
+  const managed = a.logicalRiser || b.logicalRiser || physicalShafts(plan).some((s) => s.channels && (s.id === a.shaftId || s.id === b.shaftId));
+  if (!managed) return null;
+  if (!a.shaftId || a.shaftId !== b.shaftId) return "Assign both risers to the same physical shaft first.";
+  if (from?.channelId !== to?.channelId) return "Choose matching feeder channels at both shaft entries.";
+  const floors = floorsByElevation(plan);
+  const i = floors.findIndex((floor) => floor.id === a.floorId);
+  const j = floors.findIndex((floor) => floor.id === b.floorId);
+  if (i < 0 || j < 0 || Math.abs(i - j) !== 1)
+    return cable?.continuousFeederId
+      ? "This feeder is missing an intermediate shaft entry."
+      : "Use Route through shaft to include each intermediate shaft entry.";
+  return null;
+}
+
 const overlap = (a, b) => a.fromMHz <= b.toMHz && b.fromMHz <= a.toMHz;
 const known = (p) => p.fromMHz != null && p.toMHz != null;
 
@@ -541,7 +589,9 @@ export function connectionCheck(plan, from, to, { ignoreCableId = null, cableId:
       errors.push(`${describe(p, item)} is already used${other ? ` (${other.componentName}${other.portName ? ` ${other.portName}` : ""})` : ""}.`);
     }
   }
-  if (reachableFrom(index.cables, b.id, ignoreCableId).has(a.id)) errors.push("That cable would close a loop.");
+  const transition = shaftTransitionProblem(plan, a, b, pa, pb);
+  if (transition) errors.push(transition);
+  if (reachableFrom(graphCables(index), rfComponentId(b.id, pb), ignoreCableId).has(rfComponentId(a.id, pa))) errors.push("That cable would close a loop.");
   const warnings = [];
   if (index.cables.some((c) => c.id !== ignoreCableId && c.from === a.id && c.to === b.id))
     warnings.push(`${nameA} and ${nameB} are already joined by another cable.`);
@@ -587,14 +637,65 @@ export function networkIssues(plan) {
       add(end.status === "ambiguous" ? "warning" : "error", `${label}: ${end.text}.`, { cableId: c.id, code: end.status });
     }
     if (c.from === c.to) add("error", `${label}: a cable joins a part to itself.`, { cableId: c.id, code: "self" });
+    const transition = shaftTransitionProblem(plan, index.components.get(c.from), index.components.get(c.to), from?.port, to?.port, c);
+    if (transition) add(c.continuousFeederId ||
+      [from, to].some((end) => index.components.get(end?.componentId)?.logicalRiser ||
+        end?.port?.channelId && !end.port.primaryChannel) ? "error" : "warning",
+      transition, { cableId: c.id, code: "shaft-transition" });
+    if (c.specifiedLengthM != null && (!Number.isFinite(c.specifiedLengthM) || c.specifiedLengthM < 0))
+      add("error", `${label}: invalid specified cable length.`, { cableId: c.id, code: "cable-length" });
     for (const end of [from, to])
       if (end?.port && !end.port.enabled)
-        add("warning", `${label}: connected to a disabled port (${end.port.unitEnabled === false ? "radio unit switched off" : "port disabled"}).`, { cableId: c.id, code: "disabled" });
+        add(end.port.virtual || index.shaftById.get(index.components.get(end.componentId)?.shaftId)?.channels ? "error" : "warning", `${label}: connected to a disabled port (${end.port.unitEnabled === false ? "radio unit switched off" : "port disabled"}).`, { cableId: c.id, code: "disabled" });
     if (from?.port && to?.port) {
       const compat = compatibility(plan, from.port, to.port, index.catalogue.cables[c.cableId], c);
       compat.warnings.forEach((w) => add("warning", `${label}: ${w}`, { cableId: c.id, code: "compatibility" }));
       compat.unknowns.forEach((w) => add("unknown", `${label}: ${w}`, { cableId: c.id, code: "unknown" }));
     }
+  }
+  const shaftFeeds = new Map();
+  for (const [id, segments] of physicalFeederGroups(index.cables)) {
+    const first = segments[0];
+    if (first.continuousFeederId) for (let i = 0; i < segments.length; i++) {
+      const c = segments[i];
+      const prior = segments[i - 1];
+      const sameChannel = !prior || index.ends.get(prior.id)?.to?.port?.pairedPortId === index.ends.get(c.id)?.from?.port?.id;
+      if (c.continuousFeederId !== id || c.feederSegment !== i + 1 || c.feederSegmentCount !== segments.length ||
+          c.cableId !== first.cableId || (prior && (prior.to !== c.from || !sameChannel)))
+        add("error", "The continuous feeder is missing a segment or has mismatched channels or cable types.", { cableId: c.id, code: "feeder-continuity" });
+      if (i > 0 && i < segments.length - 1 && Number(c.connectors ?? 2) !== 0)
+        add("error", "A continuous feeder has a connector at an intermediate shaft entry.", { cableId: c.id, code: "feeder-connectors" });
+    }
+    for (const c of segments) {
+      const a = index.components.get(c.from);
+      const b = index.components.get(c.to);
+      if (!isRiser(a) || !isRiser(b) || a.floorId === b.floorId) continue;
+      const shaft = index.shaftById.get(a.shaftId);
+      if (!shaft || a.shaftId !== b.shaftId) {
+        if (c.continuousFeederId || a.logicalRiser || b.logicalRiser)
+          add("warning", "Assign a physical shaft to the crossing.", { cableId: c.id, code: "shaft-missing" });
+        continue;
+      }
+      const feeders = shaftFeeds.get(shaft.id) || new Map();
+      if (!feeders.has(id)) feeders.set(id, c);
+      shaftFeeds.set(shaft.id, feeders);
+      if (shaft.status === "unavailable" || shaft.status !== "verified" || [a, b].some((entry) => entry.positionStatus !== "verified"))
+        add("warning", `${shaft.name}: verify the shaft and both entry positions before installation.`, { cableId: c.id, code: "shaft-unverified" });
+      if (shaft.permittedCableTypes?.filter(Boolean).length && !shaft.permittedCableTypes.includes(c.cableId))
+        add("error", `${shaft.name} does not permit cable type ${c.cableId}.`, { cableId: c.id, code: "shaft-cable-type" });
+      if (!c.continuousFeederId && Number(c.connectors ?? 2) > 0)
+        add("info", `${shaft.name}: review modeled connectors if this crossing is a continuous coaxial feeder.`, { cableId: c.id, code: "shaft-connector-review" });
+    }
+  }
+  for (const [id, feeders] of shaftFeeds) {
+    const shaft = index.shaftById.get(id);
+    const cableId = feeders.values().next().value.id;
+    if (shaft.maxFeeders != null && feeders.size > shaft.maxFeeders)
+      add("error", `${shaft.name} exceeds its configured feeder capacity.`, { cableId, code: "shaft-capacity" });
+    const diameters = [...feeders.values()].map((c) => index.catalogue.cables[c.cableId]?.dimensions?.diameterMm);
+    if (shaft.usableAreaM2 > 0 && diameters.every((d) => Number.isFinite(d) && d > 0) &&
+        diameters.reduce((sum, d) => sum + Math.PI * (d / 2000) ** 2, 0) > shaft.usableAreaM2)
+      add("error", `${shaft.name} exceeds its configured usable cable area.`, { cableId, code: "shaft-cable-fill" });
   }
   for (const [k, ids] of index.occupancy) {
     const [componentId, portId] = k.split("\u0000");
@@ -602,8 +703,11 @@ export function networkIssues(plan) {
     if (port && ids.length > port.maxCables)
       add("error", `${name(componentId)} ${port.name} is used by ${ids.length} cables (one physical cable per port).`, { componentId, code: "occupied" });
   }
-  const cycle = findCycles(index.cables);
-  if (cycle.size) add("error", `The cables form a loop through ${[...cycle].map(name).join(", ")}.`, { code: "loop" });
+  const cycle = findCycles(graphCables(index));
+  if (cycle.size) {
+    const labels = new Map([...index.ports].flatMap(([id, ports]) => ports.map((p) => [rfComponentId(id, p), name(id)])));
+    add("error", `The cables form a loop through ${[...new Set([...cycle].map((id) => labels.get(id) || name(id)))].join(", ")}.`, { code: "loop" });
+  }
   issueCache.set(index, out);
   return out;
 }
@@ -749,6 +853,7 @@ export function reconnectCable(plan, cableId, side, endpoint) {
   const cur = cellularOf(plan);
   const cable = cur.cables.find((c) => c.id === cableId);
   if (!cable) return { problem: "That cable no longer exists." };
+  if (cable.locked || cable.continuousFeederId) return { problem: "Unlock the cable or disconnect the complete continuous feeder before changing its endpoints." };
   const ends = cableEndpoints(plan, cable);
   const keep = (end) => ({ componentId: end.componentId, radioUnitId: end.port?.radioUnitId || end.radioUnitId, portId: end.port?.id || end.portId });
   const from = side === "from" ? endpoint : keep(ends.from);
@@ -769,8 +874,27 @@ export function reconnectCable(plan, cableId, side, endpoint) {
 export function withoutCables(plan, cableIds) {
   const gone = new Set(cableIds);
   const cur = cellularOf(plan);
+  const feeders = new Set(cur.cables.filter((c) => gone.has(c.id) && c.continuousFeederId).map((c) => c.continuousFeederId));
+  for (const cable of cur.cables) if (feeders.has(cable.continuousFeederId)) gone.add(cable.id);
+  if (cur.cables.some((c) => feeders.has(c.continuousFeederId) && c.locked)) return plan;
   if (!cur.cables.some((c) => gone.has(c.id))) return plan;
   return { ...plan, cellular: { ...(plan.cellular || {}), ...cur, cables: cur.cables.filter((c) => !gone.has(c.id)) } };
+}
+
+export function patchDasCable(plan, id, fields) {
+  const cables = plan.cellular?.cables || [];
+  const cable = cables.find((item) => item.id === id);
+  if (!cable) return plan;
+  const feeder = cable.continuousFeederId;
+  if (feeder && cable.locked && !Object.hasOwn(fields, "locked")) return plan;
+  const type = fields.cableId;
+  if (feeder && type && (dasCatalogue(plan).cables[type]?.fixedLengthM ||
+      cables.some((item) => item.continuousFeederId === feeder && item.locked))) return plan;
+  if (feeder && cable.feederSegment > 1 && cable.feederSegment < cable.feederSegmentCount &&
+      Number(fields.connectors) > 0) return plan;
+  return { ...plan, cellular: { ...plan.cellular, cables: cables.map((item) => item.id === id
+    ? { ...item, ...fields }
+    : feeder && type && item.continuousFeederId === feeder ? { ...item, cableId: type } : item) } };
 }
 
 /** Cables that use any of the given ports of a component (by port id). */

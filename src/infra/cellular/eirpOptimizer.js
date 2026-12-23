@@ -328,7 +328,7 @@ function variants(plan, { parts, cables }, allow, policy, bands) {
   if (allow.cable)
     for (const id of cables) {
       const c = allCables.find((x) => x.id === id);
-      if (!c || c.locked || catalogue.cables[c.cableId]?.fixedLengthM) continue;
+      if (!c || c.locked || c.continuousFeederId || catalogue.cables[c.cableId]?.fixedLengthM) continue;
       for (const p of Object.values(catalogue.cables)) {
         if (p.id === c.cableId || p.fixedLengthM || !allowedDasPart(policy, "cables", p.id)) continue;
         out.push({

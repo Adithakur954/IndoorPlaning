@@ -12,8 +12,9 @@ export function reportSectorStyles(nodes, cables, sectors) {
   const known = new Set(legend.map(({ id }) => id));
   const incoming = new Map();
   for (const cable of cables) {
-    if (!incoming.has(cable.to)) incoming.set(cable.to, []);
-    incoming.get(cable.to).push(cable);
+    const to = cable.rfTo || cable.to;
+    if (!incoming.has(to)) incoming.set(to, []);
+    incoming.get(to).push(cable);
   }
   const edgeSectors = new Map();
   const antennaSectors = new Map();
@@ -32,9 +33,10 @@ export function reportSectorStyles(nodes, cables, sectors) {
       for (const edge of incoming.get(queue[i]) || []) {
         if (!edgeSectors.has(edge.id)) edgeSectors.set(edge.id, new Set());
         edgeSectors.get(edge.id).add(sector);
-        if (!visited.has(edge.from)) {
-          visited.add(edge.from);
-          queue.push(edge.from);
+        const from = edge.rfFrom || edge.from;
+        if (!visited.has(from)) {
+          visited.add(from);
+          queue.push(from);
         }
       }
     }
@@ -55,17 +57,17 @@ export function reportSectorStyles(nodes, cables, sectors) {
 // equipment. A second downstream branch gets its own lane on the diagram.
 export function trunkBranches(cables) {
   const linked = cables.filter(({ fromNode, toNode }) => fromNode && toNode);
-  const incoming = new Map(linked.map((cable) => [cable.to, cable]));
+  const incoming = new Map(linked.map((cable) => [cable.rfTo || cable.to, cable]));
   const crossing = linked.filter(({ fromNode, toNode }) => fromNode.floorId !== toNode.floorId);
   const crossingIds = new Set(crossing.map(({ id }) => id));
   const children = new Map();
   const roots = [];
   for (const cable of crossing) {
     const seen = new Set([cable.id]);
-    let upstream = incoming.get(cable.from);
+    let upstream = incoming.get(cable.rfFrom || cable.from);
     while (upstream && !seen.has(upstream.id) && !crossingIds.has(upstream.id)) {
       seen.add(upstream.id);
-      upstream = incoming.get(upstream.from);
+      upstream = incoming.get(upstream.rfFrom || upstream.from);
     }
     if (!upstream || seen.has(upstream.id)) {
       roots.push(cable);

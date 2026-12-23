@@ -206,7 +206,7 @@ export function buildCustomerModel(plan, { name = "Building", snapshotKey = null
   const included = new Set(floors.map((floor) => floor.id));
   const verticalRoutes = [];
   const connected = new Set((plan.cellular?.cables || []).map((cable) => cable.to));
-  const feeds = schematicFeeds((plan.sources || []).filter((node) => node.kind === "das" || node.kind === "cellular"), plan.cellular?.cables || []);
+  const feeds = schematicFeeds((plan.sources || []).filter((node) => node.kind === "das" || node.kind === "cellular"), plan.cellular?.cables || [], plan);
   const feedPalette = ["#1d4ed8", "#b45309", "#047857", "#7e22ce", "#be123c", "#0e7490"];
   const connectedEquipment = new Map();
   const cableReportRefs = new Map((plan.cellular?.cables || []).map((cable, i) => [cable.id, `RF-C${String(i + 1).padStart(3, "0")}`]));
@@ -416,6 +416,9 @@ export function buildCustomerModel(plan, { name = "Building", snapshotKey = null
       kind: "cable",
       id: cable.id,
       reportCableId: cableReportRefs.get(cable.id),
+      ...(cable.continuousFeederId && { continuousFeederId: cable.continuousFeederId, feederSegment: cable.feederSegment }),
+      ...(from?.shaftId && { fromShaftId: from.shaftId }),
+      ...(to?.shaftId && { toShaftId: to.shaftId }),
       name: line.name,
       cable: engineering ? catalogue.cables?.[cable.cableId]?.name || cable.cableId || null : null,
       routeLengthM: Math.round(length * 100) / 100,

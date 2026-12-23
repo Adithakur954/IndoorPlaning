@@ -64,7 +64,7 @@ function TickList({ label, items, ticked, onChange, hint = null, open = false })
 }
 
 // cellular: the prediction hook (heat map of the design; keeps this panel's state while it is closed)
-export default function AutoDasDesign({ plan, mutate, floorId, cellular }) {
+export default function AutoDasDesign({ plan, mutate, floorId, cellular, onShowItem }) {
   const [form, setForm] = useState(() => designRequirements(plan));
   const [starts, setStarts] = useState({}); // floorId -> start, when the user chose one
   const start = starts[floorId] || defaultStart(plan, floorId);
@@ -212,7 +212,8 @@ export default function AutoDasDesign({ plan, mutate, floorId, cellular }) {
           )}
         </div>
       )}
-      <NetworkCheck check={check} floorName={floorName} busy={state?.busy} onFix={fixCabling} onRepair={repair} />
+      <NetworkCheck check={check} floorName={floorName} busy={state?.busy} onFix={fixCabling} onRepair={repair}
+        onLocate={onShowItem && ((item) => onShowItem(floorId, item))} />
       {building && (
         <BuildingResult plan={plan} b={building} same={buildingSame}
           onApply={() => {
@@ -327,7 +328,7 @@ export default function AutoDasDesign({ plan, mutate, floorId, cellular }) {
 /** What is wrong with this floor's network now: the causes, worst first, each with what fixes it. */
 const SCOPES = { floor: "This floor", chosen: "Ticked floors", all: "Whole building" };
 
-export function NetworkCheck({ check, floorName, busy, onFix, onRepair, scope = { kind: "floor", floorIds: [] }, onScope = () => {}, floors = [], floorId }) {
+export function NetworkCheck({ check, floorName, busy, onFix, onRepair, onLocate, scope = { kind: "floor", floorIds: [] }, onScope = () => {}, floors = [], floorId }) {
   if (!check || (!check.causes.length && !check.antennas.length)) return null;
   const fixable = check.causes.some((c) => c.fix === "rebuild" || c.level === "error" || c.level === "warn");
   return (
@@ -335,7 +336,9 @@ export function NetworkCheck({ check, floorName, busy, onFix, onRepair, scope = 
       <h4 className="auto-das-head">Network check · {floorName}</h4>
       {check.causes.length ? (
         <ul className="m-0 pl-4">
-          {check.causes.map((c) => <li key={c.text} className={c.level === "error" ? "error" : "warn"}>{c.text}</li>)}
+          {check.causes.map((c) => <li key={c.text} className={c.level === "info" ? "hint" : c.level === "error" ? "error" : "warn"}>
+            {c.text}{onLocate && c.locate && <button type="button" onClick={() => onLocate(c.locate)}>Locate</button>}
+          </li>)}
         </ul>
       ) : <p className="hint">No problem found: every antenna is fed and meets the minimum EIRP.</p>}
       {fixable && (

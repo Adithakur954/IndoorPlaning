@@ -11,6 +11,7 @@
 import { addWalls, interiorPoint, isWallBound } from "./geometryTopology.js";
 import { inside, pointsOf } from "./geometry.js";
 import { remapCopiedCable, withFreshRadioUnitIds } from "../infra/cellular/radioUnits.js";
+import { copyRiser, isRiser, physicalShafts } from "../infra/cellular/physicalShafts.js";
 
 const num = (v) => Number(v) || 0;
 const clone = (x) => JSON.parse(JSON.stringify(x));
@@ -54,9 +55,12 @@ export function copySelection(plan, items) {
   const hosted = (list) =>
     (list || []).filter((o) => (o.wallId && wallIds.has(o.wallId)) || (!o.wallId && roomIds.has(o.roomId))).map(clone);
   const furniture = (plan.furniture || []).filter((f) => has("furniture", f.id)).map(clone);
-  const sources = (plan.sources || []).filter((s) => has("source", s.id)).map(clone);
+  const sources = (plan.sources || []).filter((s) => has("source", s.id)).map((item) => {
+    const channels = isRiser(item) && physicalShafts(plan).find((shaft) => shaft.id === item.shaftId)?.channels;
+    return clone(channels ? { ...item, riserChannels: channels } : item);
+  });
   const sourceIds = new Set(sources.map((s) => s.id));
-  const cables = (plan.cellular?.cables || []).filter((c) => sourceIds.has(c.from) && sourceIds.has(c.to)).map(clone);
+  const cables = (plan.cellular?.cables || []).filter((c) => !c.continuousFeederId && sourceIds.has(c.from) && sourceIds.has(c.to)).map(clone);
   const wallTypes = Object.fromEntries(
     Object.entries(plan.wallTypes || {}).filter(([k]) => roomIds.has(k.split(":")[0])),
   );
@@ -143,14 +147,19 @@ export function pasteClipboard(plan, clip, { floorId, dx = 0, dz = 0, makeId }) 
   // a copied BTS gets new radio unit and port ids; its copied cables follow them
   const unitIds = new Map();
   const portIds = new Map();
+  const riserPorts = new Map();
   const sources = clip.sources.map((s) => {
     const fresh_ = withFreshRadioUnitIds({ ...clone(s), id: fresh(s.id), floorId, x: num(s.x) + dx, z: num(s.z) + dz }, makeId);
     fresh_.unitIds.forEach((v, k) => unitIds.set(k, v));
     fresh_.portIds.forEach((v, k) => portIds.set(k, v));
-    return fresh_.part;
+    const riser = copyRiser(fresh_.part, s.riserChannels, makeId);
+    riserPorts.set(s.id, riser.ports);
+    return riser.part;
   });
   const cables = clip.cables.map((c) => ({
     ...remapCopiedCable(clone(c), ids, unitIds, portIds),
+    ...(riserPorts.get(c.from)?.has(c.port) && { port: riserPorts.get(c.from).get(c.port) }),
+    ...(riserPorts.get(c.to)?.has(c.toPort) && { toPort: riserPorts.get(c.to).get(c.toPort) }),
     id: fresh(c.id),
     ...(c.points ? { points: c.points.map((p) => ({ ...at(p), floorId: p.floorId === clip.floorId ? floorId : p.floorId })) } : {}),
   }));

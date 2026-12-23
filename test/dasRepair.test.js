@@ -43,6 +43,15 @@ test("the repair changes are offered: take out a one-output splitter, splitter â
   assert.ok(worst(out) > worst(plan) + 2);
 });
 
+test("repair keeps the cable and equipment at a continuous feeder endpoint", () => {
+  const plan = chainPlan();
+  Object.assign(plan.cellular.cables[0], { continuousFeederId: "cw", feederSegment: 1, feederSegmentCount: 1 });
+  const candidates = topologyChanges(plan, "f", { bands: [{ freqMHz: 1842.5 }] });
+  assert.ok(candidates.length);
+  assert.ok(candidates.every((candidate) => candidate.patches.every((patch) =>
+    patch.id !== "cw" && !(patch.target === "remove-source" && patch.id === "w"))));
+});
+
 test("a repair meets the minimum with few changes and keeps every antenna and most parts", async () => {
   await rfReady;
   const plan = chainPlan();

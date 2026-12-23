@@ -126,7 +126,9 @@ export async function exportPortableProject(projectId, { mode = "complete", incl
     try {
       const resultBytes = await fs.readFile(path.join(folder, "out", "result.json"));
       const result = JSON.parse(resultBytes.toString("utf8"));
-      if (result.status !== "ok" || !Array.isArray(result.maps) || !result.maps.length) continue;
+      const hasMaps = Array.isArray(result.maps) && result.maps.length ||
+        result.network === "cellular" && Array.isArray(result.floors) && result.floors.some((floor) => floor.file);
+      if (result.status !== "ok" || !hasMaps) continue;
       const before = entries.length;
       await addDirectory(zip, path.join(folder, "out"), `predictions/jobs/${id}/out`, entries, budget);
       const provenance = jobProvenance(plan, id);

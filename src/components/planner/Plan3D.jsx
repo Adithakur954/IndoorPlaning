@@ -4,6 +4,7 @@ import { snapPoint, snapSettings, snapTargets } from "../../utils/cadSnap.js";
 import { floorDrawOffset, floorStack } from "../../utils/buildingCoords.js";
 import { isValidAlignment } from "../../utils/geographicAlignment.js";
 import { cableRoute3D, DEFAULT_ROUTE_HEIGHT_M, dasCatalogue } from "../../infra/cellular/das.js";
+import { physicalShafts, shaftEntries } from "../../infra/cellular/physicalShafts.js";
 import { wifiApLabels } from "../../utils/wifiApNames.js";
 import { wifiFloorCableTransitions, wifiRiserCableCount, wifiRiserServedFloors } from "../../infra/wifi/floorPlanOverlay.js";
 import React, { useEffect, useMemo, useRef, useState } from "react";
@@ -307,10 +308,11 @@ function equipmentLabel(plan, source, mode) {
   return [id, detail].filter(Boolean).join(" | ");
 }
 
-function Das3D({ plan, floorId, mode, onSelect, onPlace, snapAt, tool, showNames, labelMode, labelScale = 1, dasPorts, cablePick, cableStartPort }) {
+function Das3D({ plan, floorId, mode, selected, onSelect, onPlace, snapAt, tool, showNames, labelMode, labelScale = 1, dasPorts, cablePick, cableStartPort }) {
   const parts = plan.sources.filter((s) => s.floorId === floorId && s.kind === "das");
   const heightOf = mountHeight;
   const offset = (fid) => (fid === floorId ? 0 : mode === "floor" ? null : floorDrawOffset(plan, fid, floorId, mode));
+  const selectedCable = selected?.type === "dascable" ? plan.cellular?.cables?.find((c) => c.id === selected.id) : null;
   const cables = (plan.cellular?.cables || [])
     .map((c) => {
       const route = cableRoute3D(plan, c);
@@ -318,7 +320,9 @@ function Das3D({ plan, floorId, mode, onSelect, onPlace, snapAt, tool, showNames
       const pts = route.points
         .filter((p) => offset(p.floorId) != null)
         .map((p) => [p.x, offset(p.floorId) + p.heightAboveFloorM, p.z]);
-      return pts.length > 1 ? { id: c.id, pts, estimated: route.estimated } : null;
+      const active = selectedCable && (selectedCable.id === c.id || selectedCable.continuousFeederId &&
+        selectedCable.continuousFeederId === c.continuousFeederId);
+      return pts.length > 1 ? { id: c.id, pts, estimated: route.estimated, active } : null;
     })
     .filter(Boolean);
   const colour = { source: "#0f766e", splitter: "#7c3aed", coupler: "#2563eb", combiner: "#b45309", riser: "#475569" };
@@ -332,6 +336,14 @@ function Das3D({ plan, floorId, mode, onSelect, onPlace, snapAt, tool, showNames
   const none = () => null;
   return (
     <group>
+      {mode !== "floor" && physicalShafts(plan).map((shaft) => {
+        const entries = shaftEntries(plan, shaft.id);
+        const pts = entries.map((item) => [item.x, offset(item.floorId) + heightOf(item), item.z]);
+        return pts.length > 1 && <Line key={shaft.id} points={pts}
+          color="#64748b" transparent opacity={0.35} lineWidth={5}
+          dashed={shaft.status !== "verified" || entries.some((item) => item.positionStatus !== "verified")}
+          dashSize={0.5} gapSize={0.2} raycast={none} />;
+      })}
       {others.map((s) => (
         <mesh
           key={`o-${s.id}`}
@@ -374,20 +386,24 @@ function Das3D({ plan, floorId, mode, onSelect, onPlace, snapAt, tool, showNames
               </mesh>
             );
             return <group>
-              {ports.input && pick(ports.input.id, "in", ports.input.used, -0.28, 0)}
+              {ports.inputs?.length > 1 ? ports.inputs.map((port, i) =>
+                pick(port.id, "in", port.used, -0.28, (i - (ports.inputs.length - 1) / 2) * 0.16))
+                : ports.input && pick(ports.input.id, "in", ports.input.used, -0.28, 0)}
               {(ports.ports || []).map((p, i) => pick(p.id, "out", Boolean(p.cableId), 0.28, (i - ((ports.ports.length - 1) / 2)) * 0.16))}
             </group>;
           })()}
           {showNames && labelMode !== "off" && (
             <Html position={[0, (s.dasType === "riser" ? heightOf(s) : 0.1) + 0.18, 0]} center style={{ whiteSpace: "nowrap", fontSize: 10 * labelScale, color: "#183e3a", pointerEvents: "none" }}>
-              {equipmentLabel(plan, s, labelMode)}{hasMountHeight(s) ? "" : " · height estimated"}
+              {equipmentLabel(plan, s, labelMode)}{s.dasType === "riser" && dasPorts?.[s.id]?.total > 1 ? ` · ${dasPorts[s.id].total} ch` : ""}
+              {hasMountHeight(s) ? "" : " · height estimated"}
             </Html>
           )}
         </group>
       ))}
       {cables.map((c) => (
-        <Line key={c.id} points={c.pts} color="#7c3aed" lineWidth={2}
-          dashed={c.estimated} dashSize={0.3} gapSize={0.15} />
+        <Line key={c.id} points={c.pts} color={c.active ? "#ea580c" : "#7c3aed"} lineWidth={c.active ? 4 : 2}
+          dashed={c.estimated} dashSize={0.3} gapSize={0.15}
+          onPointerDown={tool === "select" ? (event) => { event.stopPropagation(); onSelect({ type: "dascable", id: c.id }); } : undefined} />
       ))}
     </group>
   );
@@ -1356,7 +1372,7 @@ function Scene({
       )}
       {stackMode !== "floor" && <OtherFloors plan={plan} floorId={floorId} mode={stackMode} />}
       {shown("sources") && (
-        <Das3D plan={plan} floorId={floorId} mode={stackMode} onSelect={onSelect} onPlace={onPlace} snapAt={snapAt} tool={tool} showNames={showDasNames} labelMode={labelMode} labelScale={labelScale} dasPorts={dasPorts} cablePick={cablePick} cableStartPort={cableStartPort} />
+        <Das3D plan={plan} floorId={floorId} mode={stackMode} selected={selected} onSelect={onSelect} onPlace={onPlace} snapAt={snapAt} tool={tool} showNames={showDasNames} labelMode={labelMode} labelScale={labelScale} dasPorts={dasPorts} cablePick={cablePick} cableStartPort={cableStartPort} />
       )}
       {wifiCablingVisible && <WifiRiserShafts plan={plan} floorId={floorId} mode={stackMode} risers={risers} cables={cables} visible={wifiCablingVisible} selected={selected} onSelect={onSelect} tool={tool} labelScale={labelScale} />}
       {showMeasurements && (

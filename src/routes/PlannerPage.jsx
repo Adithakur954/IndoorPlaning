@@ -90,6 +90,9 @@ import {
   topologyIssues,
 } from "../utils/geometryTopology.js";
 import { migratePlan } from "../utils/planSchema.js";
+import ShaftConfigDialog from "../components/planner/ShaftConfigDialog.jsx";
+import { Button, Dialog } from "../components/ui/Controls.jsx";
+import { isRiser, MAX_RISER_CHANNELS, physicalShafts, primaryChannel, resizeChannels, shaftEntryLocked } from "../infra/cellular/physicalShafts.js";
 import { linkRadioUnitCarriers } from "../infra/cellular/radioUnitCarrierLink.js";
 import { cleanDesignPlan } from "../infra/cellular/designPlanView.js";
 import { cleanWifiDesignPlan } from "../infra/wifi/wifiDesignPlanView.js";
@@ -162,7 +165,7 @@ import {
   portsOf,
   withoutLooseCables,
 } from "../infra/cellular/das.js";
-import { buildConnection, componentPorts, findPort, withCable } from "../infra/cellular/physicalPorts.js";
+import { buildConnection, componentPorts, findPort, withCable, withoutCables } from "../infra/cellular/physicalPorts.js";
 import {
   EMPTY_DRAFT,
   ROUTING_MODE_IDS,
@@ -294,6 +297,8 @@ export default function PlannerPage() {
       const routeMode = localStorage.getItem("cellular.cableRouteMode");
       if (ROUTING_MODE_IDS.includes(routeMode)) options.routeMode = routeMode;
       if (localStorage.getItem("cellular.cableRouteFirst") === "vertical") options.routeFirst = "vertical";
+      const count = Number(localStorage.getItem("cellular.riserChannels"));
+      if (Number.isInteger(count) && count >= 2 && count <= MAX_RISER_CHANNELS) options.riserChannels = count;
     } catch { /* browser storage can be disabled */ }
     return options;
   });
@@ -302,8 +307,11 @@ export default function PlannerPage() {
       localStorage.setItem("cellular.cableType", chosenDasOptions.cable);
       localStorage.setItem("cellular.cableRouteMode", chosenDasOptions.routeMode);
       localStorage.setItem("cellular.cableRouteFirst", chosenDasOptions.routeFirst);
+      localStorage.setItem("cellular.riserChannels", String(chosenDasOptions.riserChannels || 1));
     } catch { /* optional preferences */ }
-  }, [chosenDasOptions.cable, chosenDasOptions.routeMode, chosenDasOptions.routeFirst]);
+  }, [chosenDasOptions.cable, chosenDasOptions.routeMode, chosenDasOptions.routeFirst, chosenDasOptions.riserChannels]);
+  const [shaftDialog, setShaftDialog] = useState(null);
+  const [placementCount, setPlacementCount] = useState(4);
   const dasOptions = useMemo(() => ({
     ...chosenDasOptions,
     cable: Object.hasOwn(dasCatalogue(plan).cables, chosenDasOptions.cable) ? chosenDasOptions.cable : "auto",
@@ -313,6 +321,7 @@ export default function PlannerPage() {
   }), [plan, chosenDasOptions]);
   const [view, setViewState] = useState("2d"),
     [tool, setTool] = useState("select"),
+    [selectionMode, setSelectionMode] = useState("default"),
     [selected, setSelected] = useState(null),
     [panelMode, setPanelMode] = useState("selection"),
     [planView, setPlanView] = useState(false),
@@ -924,6 +933,7 @@ export default function PlannerPage() {
   // a room size just typed: it may mean that the whole floor has the wrong size
   const [roomResize, setRoomResize] = useState(null); // { room: as it was before }
   const patchObj = (key, value, growthDirection = 1) => {
+    if (selected?.type === "source" && ["x", "z", "heightM"].includes(key) && shaftEntryLocked(plan, obj)) return;
     if (!selected) return;
     if (selected.type === "wall" && ["name", "height", "material", "thickness"].includes(key)) {
       const wall = planRef.current.interiorWalls.find((item) => item.id === selected.id);
@@ -1472,6 +1482,7 @@ export default function PlannerPage() {
   // drawing, the selection, zoom, floor and camera stay.
   const [drawingReset, setDrawingReset] = useState(0);
   const switchTool = useCallback((next) => {
+    if (next !== "select") setSelectionMode("default");
     setTool(next);
     draftCable({ type: "cancel" });
     setCadPick(null);
@@ -1485,7 +1496,11 @@ export default function PlannerPage() {
     if (!selected) return;
     const id = selected.id;
     if (selected.type === "dascable") {
-      mutate((p) => ({ ...p, cellular: { ...p.cellular, cables: (p.cellular?.cables || []).filter((c) => c.id !== id) } }));
+      const cable = plan.cellular?.cables?.find((item) => item.id === id);
+      if (cable?.continuousFeederId && !window.confirm("Disconnect the entire continuous feeder?")) return;
+      const next = withoutCables(plan, [id]);
+      if (next === plan) return;
+      mutate(next);
       setSelected(null);
       return;
     }
@@ -1924,6 +1939,11 @@ export default function PlannerPage() {
     const dasType = { dassource: "source", splitter: "splitter", coupler: "coupler", combiner: "combiner", riser: "riser" }[kind];
     if (dasType && DAS_TYPES[dasType]) {
       const s = newDasPart(plan, dasType, floorId, p, uid(), { partId: dasOptions[dasType] });
+      if (dasType === "riser" && dasOptions.riserChannels > 1) {
+        s.riserChannels = resizeChannels([primaryChannel(s.id)], dasOptions.riserChannels);
+        s.logicalRiser = true;
+        s.positionStatus = "proposed";
+      }
       mutate((old) => ({ ...old, sources: [...old.sources, s] }));
       // the tool stays on (place more until Cursor is chosen); the new part is selected to change its type
       selectEntity({ type: "source", id: s.id });
@@ -2272,12 +2292,17 @@ export default function PlannerPage() {
   };
   const move = (type, id, dx, dz) => {
     const key = listKey[type];
+    if (type === "source" && shaftEntryLocked(plan, plan.sources.find((item) => item.id === id))) return;
     // dragging one of several selected items (or a group member) moves them all:
     // walls through moveWalls, committed at the end of the drag like a wall drag
     if (multi.length > 1 && multi.some((x) => x.type === type && x.id === id)) {
       const continuing = Boolean(dragStart.current);
       noteDragStart();
-      mutate((p) => moveItems(p, multi, dx, dz), { merge: continuing });
+      mutate((p) => {
+        const moved = multi.filter((entry) => entry.type !== "source" ||
+          !shaftEntryLocked(p, p.sources.find((s) => s.id === entry.id)));
+        return moveItems(p, moved, dx, dz);
+      }, { merge: continuing });
       return;
     }
     if (type === "dimension") {
@@ -2386,7 +2411,7 @@ export default function PlannerPage() {
                           z: point.z + dz,
                         })),
                       }
-                    : { ...x, x: +x.x + dx, z: +x.z + dz }
+                    : { ...x, x: +x.x + dx, z: +x.z + dz, ...(isRiser(x) && x.positionStatus && { positionStatus: "proposed" }) }
             : x,
         ),
       };
@@ -3270,6 +3295,9 @@ export default function PlannerPage() {
             s.id,
             {
               ...outs,
+              ...(s.dasType === "riser" && { inputs: componentPorts(plan, s)
+                .filter((p) => p.direction === "in")
+                .map((p) => ({ id: p.id, used: !p.enabled || Boolean(p.cableIds.length) })) }),
               // the input square on the plan: the first free input (a part with
               // several inputs lists them all in the port picker below the ribbon)
               input: (() => {
@@ -3350,6 +3378,8 @@ export default function PlannerPage() {
     drawingReset,
     tool,
     setTool: switchTool,
+    selectionMode,
+    setSelectionMode,
     view,
     setView,
     plan,
@@ -3586,6 +3616,31 @@ export default function PlannerPage() {
     );
   return (
     <MeasurementUnitProvider unit={measurementUnit}>
+    {shaftDialog?.action === "multi" ? (
+      <Dialog open title="Place Multi-Port Riser" onClose={() => setShaftDialog(null)}>
+        <form className="grid gap-3" onSubmit={(event) => {
+          event.preventDefault();
+          setDasOptions((options) => ({ ...options, riserChannels: Number(placementCount) }));
+          setShaftDialog(null);
+          switchTool("riser");
+        }}>
+          <label className="grid gap-1">Feeder channels
+            <input type="number" min={2} max={MAX_RISER_CHANNELS} step={1} required value={placementCount}
+              onChange={(event) => setPlacementCount(event.target.value)}
+              className="rounded-control border border-border-soft bg-surface p-2" />
+          </label>
+          <div className="flex justify-end gap-2">
+            <Button onClick={() => setShaftDialog(null)}>Cancel</Button>
+            <Button type="submit" variant="primary">Place on floor</Button>
+          </div>
+        </form>
+      </Dialog>
+    ) : shaftDialog && (
+      <ShaftConfigDialog plan={plan} floorId={floorId}
+        shaft={physicalShafts(plan).find((shaft) => `shaft:${shaft.id}` === shaftDialog.action)}
+        onClose={() => setShaftDialog(null)} onLocate={locateEquipment}
+        onSave={(next) => { mutate(next); setShaftDialog(null); }} />
+    )}
     {antennaSetup && workspace === "cellular" && (
       <AntennaPickerDialog
         key={`${antennaSetup.modelId || ""}-${antennaSetup.tab}`}
@@ -3629,9 +3684,20 @@ export default function PlannerPage() {
               workspace={workspace}
               dasOptions={dasOptions}
               setDasOptions={setDasOptions}
+              onRiserAction={(action) => {
+                if (action === "standard") {
+                  setDasOptions((options) => ({ ...options, riserChannels: 1 }));
+                  switchTool("riser");
+                } else if (action === "multi") {
+                  setPlacementCount(dasOptions.riserChannels > 1 ? dasOptions.riserChannels : 4);
+                  setShaftDialog({ action });
+                } else setShaftDialog({ action });
+              }}
               onOpenCableCatalogue={() => setCableCatalogueOpen(true)}
               tool={tool}
               setTool={switchTool}
+              selectionMode={selectionMode}
+              setSelectionMode={setSelectionMode}
               snap={snap}
               snapGrid={snapGrid}
               setSnapGrid={setSnapGrid}

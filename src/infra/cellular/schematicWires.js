@@ -1,3 +1,6 @@
+import { cableEndpoints } from "./physicalPorts.js";
+import { physicalComponentId, rfComponentId } from "./physicalShafts.js";
+
 const FEED_COLORS = ["#1d4ed8", "#b45309", "#047857", "#7e22ce", "#be123c", "#0e7490"];
 
 function indexWires(cables, endpoint) {
@@ -11,9 +14,13 @@ function indexWires(cables, endpoint) {
 }
 
 // Use the whole network, so a shaft keeps its feed even if the BTS is hidden.
-export function schematicFeeds(sources, cables) {
+export function schematicFeeds(sources, cables, plan) {
   const sourcesById = new Map(sources.map((source) => [source.id, source]));
-  const outgoing = indexWires(cables, "from");
+  const wireGraph = !plan ? cables : cables.map((cable) => {
+    const ends = cableEndpoints(plan, cable);
+    return { ...cable, from: rfComponentId(cable.from, ends?.from?.port), to: rfComponentId(cable.to, ends?.to?.port) };
+  });
+  const outgoing = indexWires(wireGraph, "from");
   const feeds = sources.filter((source) => source.dasType === "source").map((source, index) => ({
     id: source.id,
     name: source.name || "BTS",
@@ -32,9 +39,9 @@ export function schematicFeeds(sources, cables) {
       const id = stack.pop();
       if (visited.has(id)) continue;
       visited.add(id);
-      add(nodeFeeds, id, feed.id);
+      add(nodeFeeds, physicalComponentId(id), feed.id);
       for (const cable of outgoing.get(id) || []) {
-        const target = sourcesById.get(cable.to);
+        const target = sourcesById.get(physicalComponentId(cable.to));
         if (!target || target.dasType === "source") continue;
         add(cableFeeds, cable.id, feed.id);
         stack.push(cable.to);

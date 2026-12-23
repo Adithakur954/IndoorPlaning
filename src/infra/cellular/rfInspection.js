@@ -6,6 +6,8 @@
 
 import { cellularOf } from "./model.js";
 import { describe, rfNames, signalLabel } from "./rfSignals.js";
+import { componentPorts } from "./physicalPorts.js";
+import { physicalComponentId } from "./physicalShafts.js";
 
 const finite = (v) => typeof v === "number" && Number.isFinite(v);
 export const RF_FILTER_ALL = "all";
@@ -50,10 +52,31 @@ export function rfHighlight(flow, filter) {
   for (const [id, cable] of Object.entries(flow?.cables || {}))
     if (Object.keys(cable.signals || {}).some((sid) => signalIds.has(sid))) cableIds.add(id);
   for (const port of Object.values(flow?.ports || {}))
-    if (port.signals.some((x) => signalIds.has(x.signalId))) componentIds.add(port.componentId);
+    if (port.signals.some((x) => signalIds.has(x.signalId))) componentIds.add(physicalComponentId(port.componentId));
   for (const [id, antenna] of Object.entries(flow?.antennas || {}))
     if (Object.values(antenna.ports || {}).some((list) => list.some((e) => signalIds.has(e.signalId)))) componentIds.add(id);
   return { signalIds, cableIds, componentIds };
+}
+
+export function feederTrace(flow, seedCableIds) {
+  const seeds = new Set(seedCableIds.filter((id) => Object.keys(flow?.cables?.[id]?.signals || {}).length));
+  if (!seeds.size) return null;
+  const wireIds = new Set(seeds);
+  for (const antenna of Object.values(flow.antennas)) {
+    for (const rows of Object.values(antenna.ports)) for (const row of rows) {
+      const ids = (row.chain || []).filter((step) => step.kind === "cable").map((step) => step.cableId);
+      if (ids.some((id) => seeds.has(id))) for (const id of ids) wireIds.add(id);
+    }
+  }
+  const nodeIds = new Set();
+  for (const id of wireIds) {
+    const cable = flow.cables[id];
+    if (cable) {
+      nodeIds.add(physicalComponentId(cable.from.componentId));
+      nodeIds.add(physicalComponentId(cable.to.componentId));
+    }
+  }
+  return { nodeIds, wireIds };
 }
 
 const shortCarrier = (plan, signal) => {
@@ -104,12 +127,13 @@ export function componentSignalRows(plan, flow, componentId, filter) {
     };
   }
   const result = flow?.components?.[componentId];
+  const physicalPorts = new Map(componentPorts(plan, componentId).map((port) => [port.id, port]));
   const ports = Object.values(flow?.ports || {})
-    .filter((p) => p.componentId === componentId)
+    .filter((p) => physicalComponentId(p.componentId) === componentId)
     .sort((a, b) => (a.portId < b.portId ? -1 : 1))
     .map((p) => ({
       portId: p.portId,
-      name: names.get(p.portId) || p.portId,
+      name: names.get(p.portId) || physicalPorts.get(p.portId)?.name || p.portId,
       direction: p.direction,
       compositeDbm: p.compositeDbm,
       rows: p.signals.filter((x) => bySignal.get(x.signalId) && match(bySignal.get(x.signalId))).map((x) => ({

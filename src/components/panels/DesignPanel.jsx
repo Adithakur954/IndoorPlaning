@@ -49,6 +49,8 @@ export default function DesignPanel({
   onZoomCommit,
   tool,
   setTool,
+  selectionMode = "default",
+  setSelectionMode,
   view,
   plan,
   floorId,
@@ -190,11 +192,12 @@ export default function DesignPanel({
   // a fault of the checks shown on its floor: selected on the plan, the prediction panel stays open
   const showItem = (onFloor, item) => {
     if (onFloor && onFloor !== floorId) setSelectedFloor(onFloor);
-    const list = { room: plan.rooms, door: plan.doors, window: plan.windows, wall: plan.interiorWalls }[item?.type];
+    const list = { room: plan.rooms, door: plan.doors, window: plan.windows, wall: plan.interiorWalls,
+      source: plan.sources, dascable: plan.cellular?.cables }[item?.type];
     const found = list?.find((x) => x.id === item.id);
     if (!found) return;
     setSelected(item);
-    setPanelMode(panelMode);
+    setPanelMode(item.type === "source" || item.type === "dascable" ? "selection" : panelMode);
   };
   const wifiHoverMetric = workspace === "wifi" && ["rssi", "snr"].includes(metric)
     ? mapMode === "optimise" && optimization?.view === "coverage" && optimization?.show !== "off" ? "rssi" : metric
@@ -480,6 +483,8 @@ export default function DesignPanel({
                 plan,
                 floorId,
                 tool,
+                selectionMode,
+                onSelectionModeChange: setSelectionMode,
                 snap,
                 snapGrid,
                 onDragEnd: endDrag,

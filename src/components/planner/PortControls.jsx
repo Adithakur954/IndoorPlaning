@@ -30,7 +30,8 @@ const portTitle = (p) =>
   [
     `${p.unitName ? `${p.unitName} ` : ""}${p.name} (${DIR_LABEL[p.direction]})`,
     p.connected ? `Cable to ${p.connected.componentName}${p.connected.portName ? ` ${p.connected.portName}` : ""}` : p.enabled ? "Free" : "Disabled",
-    `Connector: ${p.connector || "not recorded"}`,
+    p.virtual ? "Logical feeder port" : `Connector: ${p.connector || "not recorded"}`,
+    p.pairedPortId ? `Paired with ${p.direction === "in" ? "OUT" : "IN"} on the same feeder channel` : null,
     p.fromMHz != null ? `Frequency: ${p.fromMHz}–${p.toMHz} MHz` : "Frequency range: not specified",
     p.maxPowerW != null ? `Rated ${p.maxPowerW} W` : null,
     p.unitEnabled === false ? "Radio unit switched off" : null,
@@ -138,7 +139,7 @@ function PortEditor({ plan, item, port, mutate }) {
         </label>
         <label className={fieldLabel}>
           Connector
-          <Input list={listId} value={value("connector")} placeholder={port.connector || "Not recorded"} onChange={(e) => set({ connector: e.target.value })} />
+          <Input list={listId} disabled={port.virtual} value={value("connector")} placeholder={port.virtual ? "Logical port" : port.connector || "Not recorded"} onChange={(e) => set({ connector: e.target.value })} />
           <datalist id={listId}>
             {RU_CONNECTORS.map((c) => (
               <option key={c} value={c} />
@@ -165,7 +166,7 @@ function PortEditor({ plan, item, port, mutate }) {
         <Input value={value("description")} onChange={(e) => set({ description: e.target.value })} />
       </label>
       <label className="flex items-center gap-2 text-ui-sm text-text">
-        <Checkbox checked={stored.enabled !== false} onChange={(e) => set({ enabled: e.target.checked })} />
+        <Checkbox disabled={Boolean(port.channelId && port.cableIds.length)} checked={stored.enabled !== false} onChange={(e) => set({ enabled: e.target.checked })} />
         Port enabled
         {port.connected && stored.enabled === false && <span className="text-warning-strong">(its cable is kept, but not used for RF)</span>}
       </label>

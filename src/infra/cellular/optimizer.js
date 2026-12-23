@@ -99,7 +99,7 @@ export function dasFloorBoq(plan, floorId, options) {
     if ((floorId != null && item.floorId !== floorId) || !["cellular", "das"].includes(item.kind)) continue;
     const group = item.kind === "cellular" ? "antennas" : SUPPORTED_PART[item.dasType] ??
       { combiner: "inline", riser: "risers", source: "sources" }[item.dasType];
-    if (!group) continue;
+    if (!group || item.logicalRiser) continue;
     const partId = item.antennaModelId ?? item.partId ?? item.id;
     const part = catalogue[group]?.[partId];
     boq.add({ group, partId, name: part?.name ?? item.name, qty: 1, basis: item.name, source: part?.source });
@@ -215,7 +215,7 @@ export function optimizeDasFloor(plan, { floorId, carrierId, target, reuseManual
   const confirmedRoutes = new Map();
   const options = [];
   for (const cable of floorCables) {
-    if (cable.locked) continue;
+    if (cable.locked || cable.continuousFeederId) continue;
     const points = routes.route(items.get(cable.from), items.get(cable.to));
     if (points) confirmedRoutes.set(cable.id, points);
     if (!points && !reuseManualRoutes) continue;

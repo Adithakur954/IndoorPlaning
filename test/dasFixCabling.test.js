@@ -57,10 +57,13 @@ test("a designed cable from another floor goes through the building's shaft", ()
     floors: [{ id: "g", name: "G", elevation: 0 }, { id: "f", name: "F1", elevation: 3.5 }],
     sources: [
       { id: "cb", kind: "das", dasType: "combiner", partId: "cm21", name: "CB1", floorId: "g", x: 0, z: 0, heightM: 3 },
-      { id: "rg", kind: "das", dasType: "riser", name: "R1", floorId: "g", x: 2, z: 0, heightM: 3 },
+      { id: "rg", kind: "das", dasType: "riser", name: "R1", floorId: "g", x: 2, z: 0, heightM: 3, shaftId: "shaft", positionStatus: "verified", logicalRiser: true },
+      { id: "rf", kind: "das", dasType: "riser", name: "R2", floorId: "f", x: 2.5, z: 0, heightM: 3, shaftId: "shaft", positionStatus: "verified", logicalRiser: true },
       { id: "sp", kind: "das", dasType: "splitter", partId: "s2", name: "SP1", floorId: "f", x: 10, z: 10, heightM: 3 },
     ],
-    cellular: { cables: [{ id: "new", from: "cb", to: "sp", cableId: "7/8", connectors: 2 }] },
+    cellular: { physicalShafts: [{ id: "shaft", name: "Shaft", status: "verified",
+      startFloorId: "g", endFloorId: "f", channels: [{ id: "primary", sequence: 1, name: "Feeder 1", primary: true }] }],
+    cables: [{ id: "new", from: "cb", to: "sp", cableId: "7/8", connectors: 2 }] },
   };
   const r = throughShafts({ plan, added: { antennas: [], parts: [], cables: ["new"] } });
   const names = r.plan.cellular.cables.map((c) => `${c.from}>${c.to}`).sort();
@@ -68,4 +71,9 @@ test("a designed cable from another floor goes through the building's shaft", ()
   assert.ok(names.includes("cb>rg"));
   assert.equal(r.added.cables.length, 3);
   assert.ok(r.shafts.length > 0);
+  assert.equal(r.plan.cellular.cables.reduce((sum, cable) => sum + cable.connectors, 0), 2);
+  assert.ok(r.plan.cellular.cables.every((cable) => cable.continuousFeederId === "new"));
+  const unverified = { ...plan, cellular: { ...plan.cellular, physicalShafts:
+    plan.cellular.physicalShafts.map((shaft) => ({ ...shaft, status: "proposed" })) } };
+  assert.equal(throughShafts({ plan: unverified, added: { cables: ["new"] } }).plan, unverified);
 });

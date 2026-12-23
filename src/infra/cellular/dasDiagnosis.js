@@ -12,6 +12,7 @@ import { cableLossDb } from "./engine/passive.js";
 import { cellularAntennas, cellularOf } from "./model.js";
 import { bandsFromBts } from "./radioUnitCarrierLink.js";
 import { needsShaft } from "./shaftRouting.js";
+import { networkIssues } from "./physicalPorts.js";
 
 const SERIES_SPLITTERS = 4; // this many splitters/couplers before one antenna is a daisy chain
 const SPREAD_DB = 10; // EIRP spread on one floor that means an unbalanced network
@@ -50,8 +51,8 @@ export function diagnoseFloor(plan, floorId, { minEirpDbm = null } = {}) {
   const here = cellularAntennas(plan, floorId);
   const hereIds = new Set(here.map((a) => a.id));
   const causes = [];
-  const add = (level, text, fix = null, ids = []) => {
-    if (!causes.some((x) => x.text === text)) causes.push({ level, text, fix, ids });
+  const add = (level, text, fix = null, ids = [], locate = null) => {
+    if (!causes.some((x) => x.text === text)) causes.push({ level, text, fix, ids, ...(locate && { locate }) });
   };
   const catalogue = dasCatalogue(plan);
   const thick = Object.values(catalogue.cables).find((x) => /7\/8/.test(`${x.id} ${x.name}`) && !x.fixedLengthM);
@@ -134,6 +135,15 @@ export function diagnoseFloor(plan, floorId, { minEirpDbm = null } = {}) {
     if (!a || !b || (a.floorId !== floorId && b.floorId !== floorId)) continue;
     if (needsShaft(plan, x))
       add("warn", `Cable ${a.name} → ${b.name} changes floor without a shaft: its length is a guess. Select the cable and press "Route through shaft".`, "shaft", [x.id]);
+  }
+  const cableById = new Map(c.cables.map((cable) => [cable.id, cable]));
+  for (const issue of networkIssues(plan)) {
+    if (!/^(shaft-|feeder-|cable-length)/.test(issue.code || "")) continue;
+    const cable = cableById.get(issue.cableId);
+    if (cable ? [cable.from, cable.to].some((id) => byId.get(id)?.floorId === floorId)
+      : byId.get(issue.componentId)?.floorId === floorId)
+      add(issue.level === "warning" ? "warn" : issue.level, issue.text, null, [],
+        cable ? { type: "dascable", id: cable.id } : { type: "source", id: issue.componentId });
   }
   for (const a of here) if (!worst.has(a.id) && fed.has(a.id) && hereIds.has(a.id))
     add("warn", `${a.name} has a cable but no signal reaches it: check that its chain goes back to the BTS.`, null, [a.id]);

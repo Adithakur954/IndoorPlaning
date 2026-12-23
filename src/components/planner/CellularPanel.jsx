@@ -660,7 +660,7 @@ export default function CellularPanel({ plan, mutate, cellular, floorId, selecte
           />
         </div>
         {optimise === "eirp" && <EirpOptimizer plan={plan} mutate={mutate} floorId={floorId} cellular={cellular} onFocusItem={onFocusItem} />}
-        {optimise === "auto" && <AutoDasDesign plan={plan} mutate={mutate} floorId={floorId} cellular={cellular} />}
+        {optimise === "auto" && <AutoDasDesign plan={plan} mutate={mutate} floorId={floorId} cellular={cellular} onShowItem={onShowItem} />}
         {optimise === "area" && (usesPortAwareRf(plan)
           ? <p className="hint">Designing an area is not available yet for a BTS fed from radio unit ports. Use Fix EIRP to tune the existing design.</p>
           : <DasOptimizer plan={plan} floorId={floorId} cellular={cellular} setCellular={setCellular} />)}

@@ -30,6 +30,9 @@ export function insertBefore(plan, targetId, { dasType, partId } = {}, ids = {})
   const input = ins.find((p) => p.cableIds.length) || ins[0];
   if (!input) return { problem: `${target.name} has no input port.` };
   const feedId = input.cableIds[0] || null;
+  const feed = cellularOf(plan).cables.find((cable) => cable.id === feedId);
+  if (feed?.locked || (feed?.continuousFeederId && feed.feederSegment < feed.feederSegmentCount))
+    return { problem: "Choose an unlocked equipment endpoint outside the continuous feeder's shaft entries." };
 
   const part = newDasPart(plan, dasType, target.floorId, { x: Number(target.x) - 1, z: Number(target.z) }, ids.part || `part-${Date.now().toString(36)}`, { partId });
   let next = { ...plan, sources: [...plan.sources, part] };

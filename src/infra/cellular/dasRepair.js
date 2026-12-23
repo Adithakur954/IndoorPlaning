@@ -98,7 +98,7 @@ export function topologyChanges(plan, floors, { policy, bands = [] } = {}) {
   const cables = cellularOf(plan).cables;
   const outs = (id) => cables.filter((c) => c.from === id);
   const ins = (id) => cables.filter((c) => c.to === id);
-  const free = (c) => !c.locked;
+  const free = (c) => !c.locked && !c.continuousFeederId;
   const passive = (s) => s && s.kind === "das" && !s.locked && ["splitter", "coupler", "combiner"].includes(s.dasType) && s.role !== "attenuator";
   const parts = plan.sources.filter((s) => scope.has(s.floorId) && passive(s));
   const below = (id) => {

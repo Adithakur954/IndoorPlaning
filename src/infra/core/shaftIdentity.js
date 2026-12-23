@@ -1,5 +1,7 @@
 // Physical shaft identity is independent of feeder geometry and floor-entry IDs.
 // Legacy suggestions are deliberately unconfirmed; no cable route is changed.
+import { migratePhysicalShafts } from "../cellular/physicalShafts.js";
+
 export function shaftGroups(entries) {
   const valid = entries.filter(
     (e) =>
@@ -116,8 +118,13 @@ export function cellularShaftGroups(plan) {
 
 export function assignShaft(plan, entryIds, id, name) {
   const ids = new Set(entryIds);
-  return {
+  const shafts = plan.cellular?.physicalShafts;
+  return migratePhysicalShafts({
     ...plan,
+    ...(id && shafts?.some((shaft) => shaft.id === id) && {
+      cellular: { ...plan.cellular, physicalShafts: shafts.map((shaft) =>
+        shaft.id === id ? { ...shaft, name: String(name || id).trim() } : shaft) },
+    }),
     sources: plan.sources.map((s) =>
       ids.has(s.id)
         ? {
@@ -130,5 +137,5 @@ export function assignShaft(plan, entryIds, id, name) {
           ? { ...s, shaftName: String(name || id).trim() }
           : s,
     ),
-  };
+  });
 }

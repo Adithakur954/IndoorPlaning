@@ -1,4 +1,5 @@
 import { remapCopiedCable, withFreshRadioUnitIds } from "../infra/cellular/radioUnits.js";
+import { copyRiser, isRiser, physicalShafts } from "../infra/cellular/physicalShafts.js";
 import { cleanWifiDesignPlan, duplicateWifiDesignPlan } from "../infra/wifi/wifiDesignPlanView.js";
 
 // A new floor copied from an existing one: its rooms, walls, doors, windows,
@@ -36,15 +37,20 @@ export function duplicateFloor(plan, sourceFloorId, { id, name, elevation, build
   // a copied BTS gets new radio unit and port ids; the copied cables follow them
   const unitIds = new Map();
   const portIds = new Map();
+  const riserPorts = new Map();
   if (components) {
     const sources = copyList("sources");
     const copied = new Set(ids.values());
+    const originalByCopy = new Map([...ids].map(([original, copy]) => [copy, original]));
     next.sources = sources.map((s) => {
       if (!copied.has(s.id) || s.floorId !== id) return s;
       const fresh_ = withFreshRadioUnitIds(s, newId);
       fresh_.unitIds.forEach((v, k) => unitIds.set(k, v));
       fresh_.portIds.forEach((v, k) => portIds.set(k, v));
-      return fresh_.part;
+      const channels = isRiser(s) && (physicalShafts(plan).find((shaft) => shaft.id === s.shaftId)?.channels ?? s.riserChannels);
+      const riser = copyRiser(fresh_.part, channels, newId);
+      riserPorts.set(originalByCopy.get(s.id), riser.ports);
+      return riser.part;
     });
   }
 
@@ -77,9 +83,11 @@ export function duplicateFloor(plan, sourceFloorId, { id, name, elevation, build
   if (components) {
     const cables = Array.isArray(plan.cellular?.cables) ? plan.cellular.cables : [];
     const copies = cables
-      .filter((c) => ids.has(c.from) && ids.has(c.to))
+      .filter((c) => !c.continuousFeederId && ids.has(c.from) && ids.has(c.to))
       .map((c) => ({
         ...remapCopiedCable(c, ids, unitIds, portIds),
+        ...(riserPorts.get(c.from)?.has(c.port) && { port: riserPorts.get(c.from).get(c.port) }),
+        ...(riserPorts.get(c.to)?.has(c.toPort) && { toPort: riserPorts.get(c.to).get(c.toPort) }),
         id: newId(),
         ...(c.points ? { points: c.points.map((p) => (p.floorId === sourceFloorId ? { ...p, floorId: id } : p)) } : {}),
       }));

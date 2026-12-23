@@ -1,5 +1,6 @@
 ﻿import { carrierHeading } from "./reportData.js";
 import { clientLinkBudgetSheets } from "./reportLinkBudgetSheet.js";
+import { channelConnections, physicalFeederGroups, physicalShafts, riserChannels, shaftEntries } from "./physicalShafts.js";
 
 const num = "0.00";
 const whole = "0";
@@ -124,17 +125,48 @@ export function linkEngineeringSheets(book, data) {
 }
 
 export function cableEngineeringSheets(book, data) {
+  const scoped = data.scopeCables || data.cables;
+  const feederGroups = physicalFeederGroups(data.cables);
+  const scopedIds = new Set(scoped.map((cable) => cable.continuousFeederId || cable.id));
+  const shafts = data.plan ? physicalShafts(data.plan) : [];
+  if (shafts.length) engineeringSheet(book, data, "Physical shafts", [
+    ["Shaft", [["Shaft ID", 23], ["Name", 25], ["Status", 15], ["Location", 28], ["Start floor", 17], ["End floor", 17]]],
+    ["Floor entry", [["Floor", 18], ["Entry", 26], ["Entry ID", 23], ["Position status", 18], ["X (m)", 12, num],
+      ["Z (m)", 12, num], ["Height (m)", 13, num], ["Channels", 12, whole], ["Occupied", 12, whole]]],
+  ], shafts.flatMap((shaft) => shaftEntries(data.plan, shaft.id).filter((entry) =>
+    !data.scope?.floorIds || data.scope.floorIds.includes(entry.floorId)).map((entry) => {
+    const channels = riserChannels(data.plan, entry);
+    return [shaft.id, shaft.name, shaft.status, shaft.location, floorName(data, shaft.startFloorId),
+      floorName(data, shaft.endFloorId), floorName(data, entry.floorId), entry.name, entry.entryId || entry.id,
+      entry.positionStatus || "proposed", entry.x, entry.z, entry.heightM, channels.length,
+      channels.filter((channel) => channelConnections(data.plan, [entry], channel).length).length];
+  })));
+  if (scoped.some((cable) => cable.continuousFeederId)) engineeringSheet(book, data, "Physical feeders", [
+    ["Cable", [["Feeder ID", 25], ["Catalogue ID", 18], ["Shafts", 28], ["Segments", 12, whole], ["Crossed floors", 40],
+      ["Total length (m)", 17, num], ["Physical connectors", 19, whole], ["Status", 18]]],
+    ["Endpoints", [["Source", 25], ["Source RU ID", 22], ["Source port", 18], ["Destination", 25], ["Destination port", 18]]],
+  ], [...feederGroups].filter(([id]) => scopedIds.has(id)).map(([id, runs]) => {
+    const first = runs[0], last = runs.at(-1);
+    return [id, first.cableId, [...new Set(runs.flatMap((cable) =>
+      [cable.fromNode?.shaftName, cable.toNode?.shaftName]).filter(Boolean))].join(", "), runs.length,
+    [...new Set(runs.flatMap((cable) => [cable.fromNode?.floorId, cable.toNode?.floorId]))]
+      .map((floor) => floorName(data, floor)).join(" → "),
+    runs.reduce((sum, run) => sum + run.length, 0), runs.reduce((sum, run) => sum + Number(run.connectors ?? 2), 0),
+    runs.some((run) => run.estimated) ? "Estimated" : "Measured route", first.fromNode?.name || first.from,
+    first.fromUnitId, first.port, last.toNode?.name || last.to, last.toPort];
+  }));
   engineeringSheet(book, data, "RF cable schedule", [
     ["Physical cable", [["Cable ID", 22], ["Catalogue ID", 19], ["Model", 24], ["Manufacturer", 21], ["Part number", 19], ["Type", 15]]],
     ["Route endpoints", [["Start", 23], ["Start port", 14], ["Start floor", 16], ["Destination", 23], ["Dest. port", 14], ["Fed floor", 16]]],
     ["Route lengths and procurement", [["Horizontal (m)", 16, num], ["Vertical (m)", 15, num], ["Riser (m)", 14, num], ["End drops (m)", 15, num],
       ["Centreline (m)", 15, num], ["Extra (m)", 14, num], ["Specified (m)", 15, num], ["BOQ length basis (m)", 17, num],
-      ["Length basis", 22], ["Connector quantity", 14, whole], ["Bend radius", 20], ["Route warnings", 65]]],
-  ], (data.scopeCables || data.cables).map((c) => [c.id, c.cableId, c.part?.model || c.label, c.part?.manufacturer || c.part?.vendor,
+      ["Length basis", 22], ["Connector quantity", 14, whole], ["Bend radius", 20], ["Route warnings", 65],
+      ["Physical feeder ID", 23], ["Logical segment", 15, whole]]],
+  ], scoped.map((c) => [c.id, c.cableId, c.part?.model || c.label, c.part?.manufacturer || c.part?.vendor,
     c.part?.partNumber || c.part?.mpn, c.part?.fixedLengthM ? "Jumper" : "Feeder", c.fromNode?.name || c.from, c.port,
-    floorName(data, c.fromNode?.floorId), c.toNode?.name || c.to, c.toNode?.kind === "cellular" ? "ant" : "in", floorName(data, c.toNode?.floorId),
+    floorName(data, c.fromNode?.floorId), c.toNode?.name || c.to, c.toPort || (c.toNode?.kind === "cellular" ? "ant" : "in"), floorName(data, c.toNode?.floorId),
     c.geometry?.horizontal, c.geometry?.vertical, c.geometry?.riser, c.geometry?.drops, c.geometry?.centreline, c.extraM, c.specifiedLengthM,
-    c.length, c.lengthBasis, c.connectors ?? 2, "Not checked", c.routeWarnings?.join("; ")]));
+    c.length, c.lengthBasis, c.connectors ?? 2, "Not checked", c.routeWarnings?.join("; "), c.continuousFeederId, c.feederSegment]));
   if (!data.budgets.length) return;
   engineeringSheet(book, data, "Cable loss by carrier", [["Cable and carrier", [["Cable ID", 22], ["Fed floor", 16], ["Carrier", 42], ["Frequency (MHz)", 15, num]]],
     ["Worker cable loss", [["Length (m)", 14, num], ["Effective dB/100 m", 16, num], ["Cable (dB)", 14, num], ["Connectors (dB)", 15, num],

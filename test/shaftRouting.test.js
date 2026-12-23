@@ -12,7 +12,7 @@ const base = (sources, cables) => ({ floors, sources, cellular: { cables } });
 const ids = () => { let n = 0; return () => `n${++n}`; };
 const names = (plan) => (plan.cellular.cables || []).map((c) => `${c.from}>${c.to}`).sort();
 
-test("a floor-changing cable goes start → shaft → shaft → end, entries stacked and grouped", () => {
+test("a floor-changing cable uses the selected shaft and leaves unrelated entries unassigned", () => {
   const plan = base(
     [part("BTS", "source", "f0", 0, 0), part("SP", "splitter", "f1", 20, 10, { partId: "s2" }), part("R1", "riser", "f0", 5, 5), part("R2", "riser", "f1", 30, 30)],
     [{ id: "c", from: "BTS", to: "SP", cableId: "7/8", connectors: 2, specifiedLengthM: 40 }],
@@ -21,13 +21,15 @@ test("a floor-changing cable goes start → shaft → shaft → end, entries sta
   assert.deepEqual(shaftChoices(plan, plan.cellular.cables[0]).map((c) => c.id), ["R1", "R2"]);
   const r = routeThroughShaft(plan, "c", { riserId: "R1", newId: ids() });
   assert.equal(r.problem, undefined);
-  assert.deepEqual(names(r.plan), ["BTS>R1", "R1>R2", "R2>SP"]);
+  assert.deepEqual(names(r.plan), ["BTS>R1", "R1>n1", "n1>SP"]);
   const r2 = r.plan.sources.find((s) => s.id === "R2");
   assert.deepEqual([r2.x, r2.z], [30, 30]); // the entry placed on the other floor stays where it was placed
   const r1 = r.plan.sources.find((s) => s.id === "R1");
-  assert.ok(r1.shaftId && r1.shaftId === r2.shaftId);
+  assert.ok(r1.shaftId);
+  assert.equal(r2.shaftId, undefined);
   assert.ok(r.plan.cellular.cables.every((c) => !needsShaft(r.plan, c) && c.cableId === "7/8" && !("specifiedLengthM" in c)));
-  assert.ok(r.changes.some((t) => /Linked R2/.test(t)) && r.changes.some((t) => /specified length/.test(t)));
+  assert.ok(r.changes.some((t) => /Proposed entry/.test(t)) && r.changes.some((t) => /specified length/.test(t)));
+  assert.equal(r.plan.cellular.cables.reduce((total, cable) => total + cable.connectors, 0), 2);
 });
 
 test("no shaft on either floor: one shared shaft entry is created on every crossed floor", () => {

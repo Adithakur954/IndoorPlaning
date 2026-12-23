@@ -55,10 +55,11 @@ export function resolveTransfer(item, catalogue, ports) {
   if (type === "riser") {
     const model = catalogue.risers?.[item.partId];
     const loss = model?.lossDb ?? 0;
-    if (!lossValue(loss)) return unsupported("the riser model has an invalid loss");
+    if (ports.some((p) => p.primaryChannel && !item.logicalRiser) && !lossValue(loss)) return unsupported("the riser model has an invalid loss");
     // a geometric floor transition adds no loss; only a real part's own loss counts
-    return { kind: "matrix", multiInput: false, fromMHz: null, toMHz: null, provenance: model?.source || "floor transition",
-      paths: ins.flatMap((input) => outs.map((output) => ({ input, output, loss, basis: "riser" }))) };
+    return { kind: "matrix", multiInput: ins.length > 1, fromMHz: null, toMHz: null, provenance: model?.source || "floor transition",
+      paths: ports.filter((p) => p.direction === "in" && outs.includes(p.pairedPortId))
+        .map((p) => ({ input: p.id, output: p.pairedPortId, loss: p.primaryChannel && !item.logicalRiser ? loss : 0, basis: "riser" })) };
   }
   const model = partModel(item, catalogue);
   if (!model) return unsupported(item?.partId ? `model "${item.partId}" is not in the equipment catalogue` : "no equipment model is chosen");

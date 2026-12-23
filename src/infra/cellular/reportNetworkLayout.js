@@ -2,12 +2,29 @@
 // drawings. This deliberately consumes the same node/cable records used by
 // das.js and never infers additional RF stages.
 const portName = (node, cable) => {
+  if (cable.fromFeederPort) return cable.fromFeederPort;
   if (node?.dasType === "coupler") return cable.port === "tap" ? "Tap" : "Through";
   if (cable.port) return cable.port.replace(/^out(\d+)$/, "Out $1").replace(/^\w/, (x) => x.toUpperCase());
   return "Out";
 };
 
 export function sourceNetworkLayouts(nodes, cables) {
+  const declared = new Set(nodes.map((node) => node.id));
+  const usedPhysical = new Set();
+  const logical = new Map();
+  for (const edge of cables) for (const [id, physicalId, label, node] of [
+    [edge.rfFrom, edge.from, edge.fromFeederPort, edge.fromNode],
+    [edge.rfTo, edge.to, edge.toFeederPort, edge.toNode],
+  ]) {
+    if (id && id !== physicalId && node && declared.has(physicalId))
+      logical.set(id, { ...node, id, name: `${node.name} · ${label.replace(/ · (In|Out)$/, "")}` });
+    else usedPhysical.add(physicalId);
+  }
+  if (logical.size) {
+    const mapped = new Set([...logical.values()].map((node) => JSON.parse(node.id)[1]));
+    nodes = [...nodes.filter((node) => !mapped.has(node.id) || usedPhysical.has(node.id)), ...logical.values()];
+    cables = cables.map((edge) => ({ ...edge, from: edge.rfFrom || edge.from, to: edge.rfTo || edge.to }));
+  }
   const byId = new Map(nodes.map((node) => [node.id, node]));
   const validEdges = cables.filter((edge) => byId.has(edge.from) && byId.has(edge.to));
   const outgoing = new Map(), incoming = new Map();
@@ -50,7 +67,7 @@ export function sourceNetworkLayouts(nodes, cables) {
     return {
       source, nodes: [...reachable].map((id) => byId.get(id)),
       edges: validEdges.filter((edge) => edges.has(edge.id)).map((edge) => ({ ...edge, fromNode: byId.get(edge.from), toNode: byId.get(edge.to),
-        outputLabel: portName(byId.get(edge.from), edge), inputLabel: "In" })),
+        outputLabel: portName(byId.get(edge.from), edge), inputLabel: edge.toFeederPort || "In" })),
       columns, terminals, cyclic, multiInput: [...reachable].filter((id) => (incoming.get(id) || []).filter((e) => reachable.has(e.from)).length > 1),
     };
   });

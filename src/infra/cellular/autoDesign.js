@@ -202,8 +202,8 @@ export function designBase(plan, floorId, start) {
   const byId = new Map(plan.sources.map((s) => [s.id, s]));
   const keep = new Set(plan.sources.filter((s) => s.floorId !== floorId || s.locked || keepAntenna(s) || !["cellular", "das"].includes(s.kind) ||
     (s.kind === "das" && !["splitter", "coupler"].includes(s.dasType) && s.role !== "attenuator")).map((s) => s.id));
-  for (const c of cables) if (c.locked) { keep.add(c.from); keep.add(c.to); }
-  const lockedFrom = new Set(cables.filter((c) => c.locked).map((c) => c.from));
+  for (const c of cables) if (c.locked || c.continuousFeederId) { keep.add(c.from); keep.add(c.to); }
+  const lockedFrom = new Set(cables.filter((c) => c.locked || c.continuousFeederId).map((c) => c.from));
   // a riser or combiner that feeds nothing keeps nothing before it alive
   const feedsOn = new Set([...keep].filter((id) => {
     const s = byId.get(id);
@@ -611,10 +611,13 @@ export function throughShafts({ plan, added }) {
   for (const id of added.cables) {
     const cable = cellularOf(made).cables.find((c) => c.id === id);
     if (!cable || !needsShaft(made, cable)) continue;
-    const choice = shaftChoices(made, cable)[0];
-    if (!choice) continue;
+    const choice = shaftChoices(made, cable, { verifiedOnly: true })[0];
+    if (!choice) {
+      shafts.push("No verified shaft with a free continuous channel spans the proposed cable.");
+      continue;
+    }
     const before = new Set(cellularOf(made).cables.map((c) => c.id));
-    const r = routeThroughShaft(made, id, { riserId: choice.id, newId });
+    const r = routeThroughShaft(made, id, { riserId: choice.id, channelId: choice.channelId, newId });
     if (r.problem) continue;
     made = r.plan;
     cables.push(...cellularOf(made).cables.filter((c) => !before.has(c.id)).map((c) => c.id));

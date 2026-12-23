@@ -237,7 +237,7 @@ function sectorLine(page, start, end, styles, thickness = 1.3) {
 }
 
 function designFeedStyles(data) {
-  const { feeds, nodeFeeds, cableFeeds } = schematicFeeds([...data.nodes.values()], data.cables);
+  const { feeds, nodeFeeds, cableFeeds } = schematicFeeds([...data.nodes.values()], data.cables, data.plan);
   if (!feeds.length) return reportSectorStyles(data.nodes, data.cables, data.sectors || []);
   const saved = data.plan.designPlan?.feedColors || {};
   const legend = feeds.map((feed) => ({
@@ -255,13 +255,13 @@ function designFeedStyles(data) {
   };
 }
 
-const portCaption = (cable) => cable.port?.replace(/^out(\d+)$/, "Out $1").replace(/^\w/, (first) => first.toUpperCase());
+const portCaption = (cable) => cable.fromFeederPort || cable.port?.replace(/^out(\d+)$/, "Out $1").replace(/^\w/, (first) => first.toUpperCase());
 const lengthCaption = (cable, catalogue = null) => {
   if (!Number.isFinite(cable.length)) return "";
   const jumper = catalogue?.cables?.[cable.cableId]?.fixedLengthM;
   return `${cable.estimated ? "~" : ""}${cable.length.toFixed(2)} m${Number.isFinite(jumper) ? ` [${jumper.toFixed(2)} m]` : ""}`;
 };
-const shaftCaption = (node) => (node.name || node.id).replace(/^\S+\s+S\d+\s+(?=Shaft)/i, "");
+const shaftCaption = (node) => (node.shaftName || node.name || node.id).replace(/^\S+\s+S\d+\s+(?=Shaft)/i, "");
 const reportNodeLabel = (node, allNodes) => {
   const uuid = /^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/i;
   if (node.name && !uuid.test(node.name)) return node.name;

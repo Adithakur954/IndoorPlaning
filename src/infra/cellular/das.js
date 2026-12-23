@@ -119,6 +119,7 @@ export function cableRoute(plan, cable) {
 // have only endpoint coordinates; when exactly one named shaft spans both
 // floors, use that shaft rather than drawing a direct diagonal across slabs.
 function routeThroughDeclaredShaft(plan, cable, route) {
+  if (cable.continuousFeederId) return { route, shaft: null };
   if (route.length < 2 || route[0].floorId === route.at(-1).floorId) return { route, shaft: null };
   // Explicit bends are the designer's route. Only synthesize a shaft path for
   // a bare endpoint-to-endpoint cross-floor cable or an explicitly assigned shaft.
@@ -180,8 +181,9 @@ export function cableRoute3D(plan, cable) {
     const off = (v) => (Number.isFinite(Number(v)) ? Number(v) : 0);
     return { dx: off(c.dx), dz: off(c.dz), dy: off(c.dyM) };
   };
-  const outConn = connector(source, cable.port || "out1");
-  const inConn = connector(target, cable.toPort || (target?.kind === "cellular" ? "ant" : "in"));
+  const outConn = cable.continuousFeederId && cable.feederSegment > 1 ? null : connector(source, cable.port || "out1");
+  const inConn = cable.continuousFeederId && cable.feederSegment < cable.feederSegmentCount ? null
+    : connector(target, cable.toPort || (target?.kind === "cellular" ? "ant" : "in"));
   const sourceHeight = explicitHeight(source);
   const specifiedRouteHeight = cable.routeHeightM != null && cable.routeHeightM !== "" && Number.isFinite(Number(cable.routeHeightM))
     ? Number(cable.routeHeightM)
@@ -190,6 +192,10 @@ export function cableRoute3D(plan, cable) {
   const specifiedBendsComplete = bendHeights.length > 0 && bendHeights.every((h) => h != null);
   const routeHeightM = specifiedRouteHeight ?? bendHeights.find((h) => h != null) ?? sourceHeight ?? DEFAULT_ROUTE_HEIGHT_M;
   const estimatedRouteHeight = specifiedRouteHeight == null && !specifiedBendsComplete;
+  const shaftSegment = cable.continuousFeederId && source?.shaftId && source.shaftId === target?.shaftId &&
+    source.dasType === "riser" && target.dasType === "riser";
+  if (shaftSegment && (source.positionStatus !== "verified" || target.positionStatus !== "verified"))
+    issues.push("A shaft entry position is proposed. Verify it on the floor plan before installation.");
   // floor levels: a missing floor or an invalid elevation is reported (0 m used)
   const elevationOf = (floorId) => {
     const f = plan.floors?.find((x) => x.id === floorId);
@@ -231,10 +237,10 @@ export function cableRoute3D(plan, cable) {
     // straight diagonal through the slab is not a cable route): the cable is
     // taken up / down at the point where it leaves the floor, then across
     if (prev && prev.floorId !== p.floorId && Math.hypot(prev.x - p.x, prev.z - p.z) > 1e-6) {
-      issues.push(
+      if (!shaftSegment) issues.push(
         `the route changes floor between (${prev.x.toFixed(2)}, ${prev.z.toFixed(2)}) and (${p.x.toFixed(2)}, ${p.z.toFixed(2)}): taken vertically at the first point. Add a bend at the shaft on both floors.`,
       );
-      addPoint({ ...p, x: prev.x, z: prev.z }, height, true);
+      addPoint({ ...p, x: prev.x, z: prev.z }, height, !shaftSegment);
     }
     const isTarget = i === middle.length - 1;
     addPoint(p, height, isTarget ? estimatedRouteHeight : h == null && estimatedRouteHeight);
@@ -245,7 +251,8 @@ export function cableRoute3D(plan, cable) {
   return {
     points,
     issues,
-    estimated: estimatedRouteHeight || sourceHeight == null || explicitHeight(target) == null || issues.length > 0,
+    estimated: estimatedRouteHeight && (!cable.continuousFeederId || Boolean(cable.points?.length)) ||
+      sourceHeight == null || explicitHeight(target) == null || issues.length > 0,
   };
 }
 
@@ -474,7 +481,9 @@ export function withoutLooseCables(plan) {
   const cables = plan.cellular?.cables;
   if (!Array.isArray(cables) || !cables.length) return plan;
   const ids = new Set((plan.sources || []).map((s) => s.id));
-  const kept = cables.filter((c) => ids.has(c.from) && ids.has(c.to));
+  const lost = cables.filter((c) => !ids.has(c.from) || !ids.has(c.to));
+  const feeders = new Set(lost.map((c) => c.continuousFeederId).filter(Boolean));
+  const kept = cables.filter((c) => ids.has(c.from) && ids.has(c.to) && !feeders.has(c.continuousFeederId));
   return kept.length === cables.length ? plan : { ...plan, cellular: { ...plan.cellular, cables: kept } };
 }
 

@@ -78,6 +78,32 @@ test("complete IDA round trip packages saved prediction results and remaps their
   );
 });
 
+test("complete IDA preserves Cellular maps from the worker's floor list", async () => {
+  const jobId = "c".repeat(32);
+  const jobRoot = path.join(process.env.SIM_DATA_DIR, "jobs", jobId, "out");
+  await mkdir(path.join(jobRoot, "maps"), { recursive: true });
+  const file = "ground.json";
+  await writeFile(path.join(jobRoot, "result.json"), JSON.stringify({
+    status: "ok", network: "cellular", floors: [{ floorId: "ground", file }],
+  }));
+  await writeFile(path.join(jobRoot, "maps", file), '{"bestSinrDb":[12]}');
+  const run = { jobId, floors: [{ floorId: "ground", jobId, file }] };
+  projectStore().create({
+    id: "cellular-maps", name: "Cellular prediction portability",
+    plan: { schemaVersion: 2, projectType: "cellular", floors: [{ id: "ground" }], rooms: [], sources: [],
+      savedResults: { cellular: { jobId, carrierId: "carrier", runs: { carrier: run } } } },
+    createdAt: "2026-01-01T00:00:00.000Z", updatedAt: "2026-01-02T00:00:00.000Z",
+  });
+  const archive = await exportPortableProject("cellular-maps");
+  assert.deepEqual(archive.manifest.includedPredictionJobs.map((job) => job.id), [jobId]);
+  const imported = await importPortableProject(archive.bytes, { conflict: "new" });
+  const saved = imported.project.plan.savedResults.cellular.runs.carrier;
+  assert.notEqual(saved.jobId, jobId);
+  assert.deepEqual(saved.floors, [{ floorId: "ground", jobId: saved.jobId, file }]);
+  assert.deepEqual(JSON.parse(await readFile(path.join(process.env.SIM_DATA_DIR, "jobs", saved.jobId, "out", "maps", file), "utf8")),
+    { bestSinrDb: [12] });
+});
+
 test("IDA export and import keep every BTS configuration and radio unit, with the same ids", async () => {
   const unit = (id, fields) => ({ id, name: id.toUpperCase(), equipmentId: `EQ-${id}`, manufacturer: "Acme", model: "RRU-9", description: "",
     enabled: true, operator: "Op", technology: "NR", band: "n78", freqMHz: 3500, ulFreqMHz: 3500, bandwidthMHz: 100, duplex: "TDD",

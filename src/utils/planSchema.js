@@ -13,6 +13,7 @@
 import { genericAntennaModelId } from "../infra/cellular/builtInAntennas.js";
 import { cleanDesignPlan, isDasItem, migrateDesignPlan } from "../infra/cellular/designPlanView.js";
 import { cleanWifiDesignPlan } from "../infra/wifi/wifiDesignPlanView.js";
+import { migratePhysicalShafts } from "../infra/cellular/physicalShafts.js";
 
 export const PLAN_SCHEMA_VERSION = 2;
 
@@ -114,6 +115,6 @@ export function migratePlan(input) {
     }
     result = cleanDesignPlan(result);
   }
-  result = cleanWifiDesignPlan(result);
+  result = migratePhysicalShafts(cleanWifiDesignPlan(result));
   return { plan: result, from, to: PLAN_SCHEMA_VERSION, changes };
 }

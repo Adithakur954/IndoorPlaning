@@ -16,7 +16,7 @@ export default Field;
 
 // Number box that keeps what is being typed ("-", "0.", "-7") and passes on
 // only complete numbers, so negative values can be typed from scratch.
-function NumberInput({ id, value, onChange, step, min, placeholder, allowEmpty }) {
+function NumberInput({ id, value, onChange, step, min, max, disabled, placeholder, allowEmpty }) {
   const [text, setText] = useState(String(value ?? ""));
   useEffect(() => {
     // follow outside changes, but never overwrite a half-typed number
@@ -30,6 +30,8 @@ function NumberInput({ id, value, onChange, step, min, placeholder, allowEmpty }
       type="number"
       step={step}
       min={min}
+      max={max}
+      disabled={disabled}
       placeholder={placeholder}
       value={text}
       onChange={(e) => {
@@ -51,6 +53,8 @@ function Field({
   type = "text",
   step = "any",
   min,
+  max,
+  disabled,
   options,
   optionLabels, // optional { value: text shown } for the options
   measurement = null,
@@ -125,7 +129,7 @@ function Field({
     >
       <div className="flex items-center gap-1"><label htmlFor={controlId}>{displayLabel}</label>{description && <InfoPopover title={displayLabel} description={description} maxWidth={240} />}</div>
       {options ? (
-        <Select id={controlId} value={value ?? ""} onChange={(e) => onChange(e.target.value)}>
+        <Select id={controlId} disabled={disabled} value={value ?? ""} onChange={(e) => onChange(e.target.value)}>
           {options.map((o) => (
             <option key={o} value={o}>
               {optionLabels?.[o] ?? o}
@@ -139,6 +143,8 @@ function Field({
           onChange={handleChange}
           step={displayStep}
           min={displayMin}
+          max={max == null ? undefined : displayValue(max)}
+          disabled={disabled}
           placeholder={placeholder}
           allowEmpty={allowEmpty}
         />
@@ -148,6 +154,8 @@ function Field({
           type={type}
           step={step}
           min={min}
+          max={max}
+          disabled={disabled}
           placeholder={placeholder}
           value={value ?? ""}
           onChange={(e) => onChange(e.target.value)}

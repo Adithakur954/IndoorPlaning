@@ -19,7 +19,8 @@ import { cellularCoverageThreshold, cellularOf, mapRanges } from "./model.js";
 import { buildCellularBoqModel, procurementFloorBoq } from "./reportBoq.js";
 import { createExportMapCache } from "../export/mapCache.js";
 import { documentMetadata, metadataProblems, reportDocumentIds, sectionOn } from "../export/reportCentre.js";
-import { rfReadiness } from "./physicalPorts.js";
+import { cableEndpoints, rfReadiness } from "./physicalPorts.js";
+import { rfComponentId } from "./physicalShafts.js";
 import { coveredFloorIds, runFloorMaps } from "./runFloors.js";
 import { cellularRunProblems, portAwareBudget, usesPortAwareRf } from "./rfSignals.js";
 
@@ -282,10 +283,14 @@ export async function buildCellularReportData({ project, settings, selection, pr
   const nodes = new Map(plan.sources.filter((node) => node.kind === "cellular" || node.kind === "das").map((node) => [node.id, node]));
   const cables = config.cables.map((cable) => {
     const part = catalogue.cables[cable.cableId];
+    const endpoints = cableEndpoints(plan, cable);
     const geometry = cableRoute3D(plan, cable);
     const estimated = cableLengthEstimated(plan, cable);
     const specified = Number.isFinite(cable.specifiedLengthM) && cable.specifiedLengthM >= 0;
     return { ...cable, fromNode: nodes.get(cable.from), toNode: nodes.get(cable.to), route: displayCableRoute(plan, cable),
+      rfFrom: rfComponentId(cable.from, endpoints?.from?.port), rfTo: rfComponentId(cable.to, endpoints?.to?.port),
+      fromFeederPort: endpoints?.from?.port?.channelId ? endpoints.from.port.name : undefined,
+      toFeederPort: endpoints?.to?.port?.channelId ? endpoints.to.port.name : undefined,
       length: cableLengthM(plan, cable), estimated, part, geometry: cableReportGeometry(geometry.points),
       routeWarnings: geometry.issues, lengthBasis: specified ? "Specified length" : part?.fixedLengthM ? "Catalogue jumper" : estimated ? "Estimated route" : "3D route",
       label: part?.name || cable.cableId };

@@ -22,17 +22,22 @@ import {
   dasEquipmentOptions,
   portsOf,
 } from "../../infra/cellular/das.js";
-import { componentPorts, withPartModel } from "../../infra/cellular/physicalPorts.js";
+import { componentPorts, patchDasCable, withPartModel } from "../../infra/cellular/physicalPorts.js";
 import { placementStatus, reassignFloor } from "../../infra/cellular/floorReassignment.js";
 import { assignShaft, cellularShaftGroups } from "../../infra/core/shaftIdentity.js";
-import { needsShaft, routeThroughShaft, shaftChoices } from "../../infra/cellular/shaftRouting.js";
+import { needsShaft, reviewLegacyFeeder, routeThroughShaft, shaftChoices } from "../../infra/cellular/shaftRouting.js";
+import { physicalShafts, riserChannels } from "../../infra/cellular/physicalShafts.js";
+import ShaftConfigDialog from "./ShaftConfigDialog.jsx";
 
-export function ShaftIdentityField({plan,part,mutate}) {
+export function ShaftIdentityField({plan,part,mutate,onLocate}) {
   const {groups}=cellularShaftGroups(plan);
   const suggestion=groups.find(g=>g.inferred&&g.entries.some(e=>e.id===part.id));
   const [name,setName]=React.useState("");
+  const [open, setOpen] = React.useState("");
+  const shaft = physicalShafts(plan).find((item) => item.id === part.shaftId);
+  const managed = Boolean(shaft?.channels);
   React.useEffect(()=>setName(part.shaftName||""),[part.id,part.shaftName]);
-  const confirmed=groups.filter(g=>!g.inferred);
+  const confirmed=groups.filter(g=>!g.inferred && !physicalShafts(plan).some((item) => item.id === g.id && item.channels));
   const save=(all)=>{
     const value=name.trim();if(!value)return;
     const id=part.shaftId||crypto.randomUUID();
@@ -40,6 +45,13 @@ export function ShaftIdentityField({plan,part,mutate}) {
     mutate(p=>assignShaft(p,ids,id,value));
   };
   return <div className="grid gap-2">
+    <button type="button" onClick={() => setOpen("settings")}>
+      {shaft ? "Shaft settings" : "Riser settings"} · {riserChannels(plan, part).length} feeder channels
+    </button>
+    {!part.shaftId && <button type="button" onClick={() => setOpen("adopt")}>Create building shaft from this entry</button>}
+    {open && <ShaftConfigDialog key={open} plan={plan} floorId={part.floorId} shaft={shaft} entry={part} adopt={open === "adopt"} onLocate={onLocate}
+      onClose={() => setOpen("")} onSave={(next) => { mutate(next); setOpen(""); }} />}
+    {!managed && !part.riserChannels && <>
     <Field label="Physical shaft" value={part.shaftId||""} options={["",...confirmed.map(g=>g.id)]}
       optionLabels={{"":"Unassigned",...Object.fromEntries(confirmed.map(g=>[g.id,g.name]))}}
       onChange={id=>mutate(p=>assignShaft(p,[part.id],id,confirmed.find(g=>g.id===id)?.name))}/>
@@ -48,6 +60,7 @@ export function ShaftIdentityField({plan,part,mutate}) {
     {suggestion&&<><p className="hint">{suggestion.entries.length} floor entries form a suggested group. Check against the drawings before confirming; cable routes stay unchanged.</p>
       <button type="button" disabled={!name.trim()} onClick={()=>save(true)}>Confirm suggested group with this name</button></>}
     <p className="hint">Entries on different floors can share one shaft identity even when their coordinates differ. Unassigned entries and estimated cable transitions are not additional physical shafts.</p>
+    </>}
   </div>;
 }
 
@@ -197,7 +210,7 @@ export function DasPartInspector({ plan, part, mutate, cellular, onConnectPort, 
       )}
       {modelProblem && <p className="warn">{modelProblem}</p>}
       {part.dasType === "riser" && (
-        <ShaftIdentityField plan={plan} part={part} mutate={mutate}/>
+        <ShaftIdentityField plan={plan} part={part} mutate={mutate} onLocate={onLocate}/>
       )}
       {part.dasType === "riser" && (
         <p className="hint">
@@ -228,11 +241,8 @@ export function DasCableInspector({ plan, cable, mutate, cellular, onDelete, onL
   const from = plan.sources.find((s) => s.id === cable.from);
   const to = plan.sources.find((s) => s.id === cable.to);
   const floorName = (id) => plan.floors.find((f) => f.id === id)?.name || "";
-  const patch = (fields) =>
-    mutate((p) => ({
-      ...p,
-      cellular: { ...p.cellular, cables: (p.cellular?.cables || []).map((x) => (x.id === cable.id ? { ...x, ...fields } : x)) },
-    }));
+  const patch = (fields) => mutate((p) => patchDasCable(p, cable.id, fields));
+  const interior = cable.continuousFeederId && cable.feederSegment > 1 && cable.feederSegment < cable.feederSegmentCount;
   const loss = cellular?.budget?.cables[cable.id];
   const lengthM = loss?.lengthM;
   const lengthEstimated = loss?.estimated;
@@ -258,9 +268,9 @@ export function DasCableInspector({ plan, cable, mutate, cellular, onDelete, onL
         ))}
       <CableRouteFields plan={plan} cable={cable} patch={patch} />
       <Field
-        label="Cable"
+        label={cable.continuousFeederId ? "Physical feeder cable type" : "Cable"}
         value={cable.cableId || "1/2"}
-        options={Object.keys(dasCatalogue(plan).cables)}
+        options={Object.values(dasCatalogue(plan).cables).filter((item) => !cable.continuousFeederId || !item.fixedLengthM).map((item) => item.id)}
         optionLabels={Object.fromEntries(Object.values(dasCatalogue(plan).cables).map((x) => [x.id, x.name]))}
         onChange={(v) => patch({ cableId: v })}
       />
@@ -276,7 +286,8 @@ export function DasCableInspector({ plan, cable, mutate, cellular, onDelete, onL
       {!hasSpecifiedLength && (
         <Field label="Extra length (m)" type="number" value={cable.extraM ?? 0} onChange={(v) => patch({ extraM: Number(v) || 0 })} />
       )}
-      <Field label="Connectors" type="number" value={cable.connectors ?? 2} onChange={(v) => patch({ connectors: Math.max(0, Math.round(Number(v) || 0)) })} />
+      <Field label="Connectors" type="number" min={0} step={1} disabled={Boolean(interior)}
+        value={cable.connectors ?? 2} onChange={(v) => patch({ connectors: Math.max(0, Math.round(Number(v) || 0)) })} />
       <p className="hint">
         Connectors: {endConnector(plan, cable, "from")} → {endConnector(plan, cable, "to")}.
       </p>
@@ -304,37 +315,54 @@ export function DasCableInspector({ plan, cable, mutate, cellular, onDelete, onL
 // (drawn as a slanted line). One click routes it through a shaft: start part →
 // shaft → shaft on the other floor → end part, entries stacked, every change listed.
 export function ShaftRouteField({ plan, cable, mutate }) {
-  const choices = shaftChoices(plan, cable);
+  const choices = shaftChoices(plan, cable).map((choice) => ({ ...choice, key: JSON.stringify([choice.id, choice.channelId]) }));
   const [pick, setPick] = React.useState("");
   const [result, setResult] = React.useState(null);
-  const chosen = choices.some((c) => c.id === pick) || pick === "new" ? pick : choices[0]?.id || "new";
+  const [connectors, setConnectors] = React.useState(2);
+  const chosen = choices.some((c) => c.key === pick) || pick === "new" ? pick : choices.length === 1 ? choices[0].key : "";
   if (result) {
     return (
       <div className="col-span-full rounded-control border border-border-soft p-2 text-ui-sm" role="status">
         {result.problem
           ? <p className="warn m-0">{result.problem}</p>
           : <>
-              <strong>Routed through the shaft. Changes:</strong>
+              <strong>Review feeder route</strong>
               <ul className="m-0 pl-4">{result.changes.map((t) => <li key={t}>{t}</li>)}</ul>
+              <button type="button" onClick={() => {
+                if (result.base === plan) { mutate(result.plan); setResult(null); }
+                else setResult({ problem: "The plan changed. Preview the route again." });
+              }}>Apply route</button>
             </>}
+        <button type="button" onClick={() => setResult(null)}>{result.problem ? "Back" : "Cancel preview"}</button>
       </div>
     );
   }
-  if (!needsShaft(plan, cable)) return null;
+  if (!needsShaft(plan, cable)) {
+    const [from, to] = [cable.from, cable.to].map((id) => plan.sources.find((item) => item.id === id));
+    if (cable.continuousFeederId || from?.dasType !== "riser" || to?.dasType !== "riser" ||
+      !from.shaftId || from.shaftId !== to.shaftId || from.floorId === to.floorId) return null;
+    return <details className="col-span-full">
+      <summary>Review legacy shaft connections</summary>
+      <Field label="Physical connectors" type="number" min={0} step={1} value={connectors} onChange={setConnectors} />
+      <button type="button" onClick={() => setResult({ ...reviewLegacyFeeder(plan, cable.id, connectors), base: plan })}>
+        Preview conversion to continuous feeder
+      </button>
+    </details>;
+  }
   const run = () => {
-    const r = routeThroughShaft(plan, cable.id, { riserId: chosen });
-    setResult(r);
-    if (!r.problem) mutate((p) => routeThroughShaft(p, cable.id, { riserId: chosen }).plan || p);
+    const choice = choices.find((item) => item.key === chosen);
+    const r = routeThroughShaft(plan, cable.id, { riserId: choice?.id || "new", channelId: choice?.channelId });
+    setResult({ ...r, base: plan });
   };
   return (
     <section className="col-span-full grid gap-1.5 rounded-control border border-warning bg-warning-soft p-2" aria-label="Shaft">
       <span className="text-ui-sm text-warning-strong">
         Changes floor without a shaft: the vertical run is guessed (slanted line) and its length is estimated.
       </span>
-      <Field label="Go through shaft" value={chosen} options={[...choices.map((c) => c.id), "new"]}
-        optionLabels={{ ...Object.fromEntries(choices.map((c) => [c.id, c.label])), new: "New shaft beside the start part" }}
+      <Field label="Go through shaft" value={chosen} options={["", ...choices.map((c) => c.key), "new"]}
+        optionLabels={{ "": "Choose shaft and feeder", ...Object.fromEntries(choices.map((c) => [c.key, c.label])), new: "New proposed shaft" }}
         onChange={setPick} />
-      <button type="button" onClick={run}>Route through shaft</button>
+      <button type="button" disabled={!chosen} onClick={run}>Preview shaft route</button>
     </section>
   );
 }

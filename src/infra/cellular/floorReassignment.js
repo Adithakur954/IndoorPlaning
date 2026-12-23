@@ -18,6 +18,7 @@ import { inside, boundaryAreas, pointsOf } from "../../utils/geometry.js";
 import { floorStack } from "../../utils/buildingCoords.js";
 import { cellularOf } from "./model.js";
 import { isDasItem, withSchematicPosition } from "./designPlanView.js";
+import { isRiser, physicalShafts, shaftEntryLocked } from "./physicalShafts.js";
 
 // Equipment is mounted on walls and in shafts: a part on a room's wall line, or this
 // close to it, is on the floor. Further out it needs placing.
@@ -111,6 +112,9 @@ export function reassignFloor(plan, itemId, floorId, { schematic } = {}) {
     const next = schematic ? withSchematicPosition(plan, itemId, { floorId, ...schematic }) : plan;
     return { plan: next, changed: false, warnings: [], cableIds: [] };
   }
+  if (shaftEntryLocked(plan, item) ||
+      (isRiser(item) && physicalShafts(plan).some((shaft) => shaft.id === item.shaftId && shaft.channels)))
+    return { plan, changed: false, problem: "Use shaft settings to change this riser entry's installation floor.", warnings: [], cableIds: [] };
   const moved = { ...item, floorId };
   let next = { ...plan, sources: plan.sources.map((s) => (s.id === itemId ? moved : s)) };
   next = withSchematicPosition(next, itemId, schematic ? { floorId, ...schematic } : null);
