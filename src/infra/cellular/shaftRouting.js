@@ -107,37 +107,48 @@ export function routeThroughShaft(plan, cableId, { riserId = null, newId = () =>
     changes.push(`Placed shaft entry ${part.name} on ${floorName(next, floorId)} at the same position as ${anchor.name}.`);
     return part;
   };
-  const top = entryOn(a.floorId, a);
-  const bottom = entryOn(b.floorId, b);
-  for (const e of [top, bottom])
+  const byElevation = [...(next.floors || [])].sort((p, q) => (+p.elevation || 0) - (+q.elevation || 0));
+  const floorIndex = new Map(byElevation.map((f, i) => [f.id, i]));
+  const ai = floorIndex.get(a.floorId), bi = floorIndex.get(b.floorId);
+  const spanFloors = byElevation.slice(Math.min(ai, bi), Math.max(ai, bi) + 1);
+  if (ai > bi) spanFloors.reverse();
+  const entries = spanFloors.map((f) => entryOn(f.id, f.id === a.floorId ? a : f.id === b.floorId ? b : null));
+  for (const e of entries)
     if (e !== a && e !== b && e.id !== a.id && e.id !== b.id && !usable(next, e))
       return { problem: `${e.name} already carries a feeder: choose another shaft or a new one.` };
 
   // the bends drawn on each floor stay with the run on that floor
   const pts = (floorId) => (c.points || []).filter((p) => (p.floorId ?? a.floorId) === floorId);
   const keep = { cableId: c.cableId, connectors: c.connectors ?? 2 };
-  const runs = [];
-  if (top.id !== a.id)
-    runs.push({ ...keep, id: c.id, from: a.id, ...(c.fromUnitId ? { fromUnitId: c.fromUnitId } : {}), ...(c.port ? { port: c.port } : {}),
-      to: top.id, toPort: "in", extraM: Number(c.extraM) || 0, ...(pts(a.floorId).length ? { points: pts(a.floorId) } : {}), ...(c.routeMode ? { routeMode: c.routeMode } : {}) });
-  runs.push({ ...keep, id: runs.length ? newId() : c.id, from: top.id, port: "out",
-    ...(top.id === a.id && c.port ? { port: c.port } : {}),
-    to: bottom.id, toPort: bottom.id === b.id && c.toPort ? c.toPort : "in", extraM: runs.length ? 0 : Number(c.extraM) || 0 });
-  if (bottom.id !== b.id)
-    runs.push({ ...keep, id: newId(), from: bottom.id, port: "out", to: b.id, ...(c.toPort ? { toPort: c.toPort } : {}),
-      extraM: 0, ...(pts(b.floorId).length ? { points: pts(b.floorId) } : {}), ...(c.routeMode ? { routeMode: c.routeMode } : {}) });
+  const chain = [a, ...entries, b].filter((s, i, all) => all.findIndex((x) => x.id === s.id) === i);
+  const runs = chain.slice(0, -1).map((from, i) => {
+    const to = chain[i + 1];
+    const floorId = from.floorId;
+    return {
+      ...keep,
+      id: i === 0 ? c.id : newId(),
+      from: from.id,
+      ...(i === 0 && c.fromUnitId ? { fromUnitId: c.fromUnitId } : {}),
+      port: isRiser(from) ? "out" : c.port,
+      to: to.id,
+      toPort: isRiser(to) ? "in" : c.toPort,
+      extraM: i === 0 ? Number(c.extraM) || 0 : 0,
+      ...(pts(floorId).length ? { points: pts(floorId) } : {}),
+      ...(c.routeMode ? { routeMode: c.routeMode } : {}),
+    };
+  });
   next = { ...next, cellular: { ...next.cellular, cables: [...cablesOf(next), ...runs] } };
 
   // one physical shaft: every entry used gets the same shaft identity
   const shaftId = anchor.shaftId || newId();
   const shaftName = anchor.shaftName || `Shaft ${anchor.name}`;
-  next = assignShaft(next, [...new Set([...group, top, bottom].map((s) => s.id))], shaftId, shaftName);
+  next = assignShaft(next, [...new Set([...group, ...entries].map((s) => s.id))], shaftId, shaftName);
 
-  const names = [a, top, bottom, b].filter((s, i, all) => all.findIndex((x) => x.id === s.id) === i).map((s) => s.name);
+  const names = chain.map((s) => s.name);
   changes.unshift(`Cable ${a.name} → ${b.name} now runs ${names.join(" → ")} (${runs.length} cable${runs.length === 1 ? "" : "s"}, type ${c.cableId || "unchanged"}).`);
   if (Number.isFinite(c.specifiedLengthM)) changes.push(`Its specified length (${c.specifiedLengthM} m) was removed: each run is now measured along the shaft.`);
   if ((c.points || []).some((p) => ![a.floorId, b.floorId].includes(p.floorId ?? a.floorId)))
     changes.push("Bends drawn on floors in between were removed: the shaft carries the cable there.");
-  changes.push(`${top.name} and ${bottom.name} are recorded as one shaft, "${shaftName}".`);
+  changes.push(`${entries.length} floor entries are recorded as one shaft, "${shaftName}".`);
   return { plan: next, changes };
 }

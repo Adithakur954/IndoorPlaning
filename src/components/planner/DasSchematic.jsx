@@ -1053,7 +1053,7 @@ export default function DasSchematic({ plan, mutate, uid, carrier, budget, onOpe
                 : rus
                   ? `${rus} radio unit${rus === 1 ? "" : "s"}`
                   : s.dasType === "riser"
-                    ? (s.shaftName ? `${s.shaftName} · ${s.floorId}` : partChoices(s.dasType)?.[s.partId]?.name || "Unassigned shaft")
+                    ? (s.shaftName ? `${s.shaftName} · ${floorName(s.floorId)}` : partChoices(s.dasType)?.[s.partId]?.name || "Unassigned shaft")
                     : partChoices(s.dasType)?.[s.partId]?.name || DAS_TYPES[s.dasType]?.label;
               const on = (selected?.type === "part" && selected.id === s.id) || first?.componentId === s.id || pick?.componentId === s.id;
               const pw = powerAt(s);

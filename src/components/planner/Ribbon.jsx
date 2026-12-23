@@ -401,7 +401,7 @@ export default function Ribbon(props) {
                 <Big icon="redo" label="Redo" disabled={!canRedo} title="Redo (Ctrl+Y)" onClick={onRedo} />
               </Group>
               <Group label="Selection">
-                {toolBtn("select", "select", "Select", "Select / Cursor — exit drawing mode (V)")}
+                {toolBtn("select", "select", "Select", "Click or drag to select RF equipment; Shift+drag selects plan items; Shift+Alt+drag selects walls only. Press V to exit drawing mode.")}
                 <Big icon="trash" label="Delete" disabled={!hasSelection} title="Delete the selected item (Delete key)" onClick={onDelete} />
                 <Big
                   icon="props"
