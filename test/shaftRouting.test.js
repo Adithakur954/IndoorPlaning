@@ -30,13 +30,15 @@ test("a floor-changing cable goes start → shaft → shaft → end, entries sta
   assert.ok(r.changes.some((t) => /Linked R2/.test(t)) && r.changes.some((t) => /specified length/.test(t)));
 });
 
-test("no shaft on either floor: a new one beside the start and its stacked entry", () => {
+test("no shaft on either floor: one shared shaft entry is created on every crossed floor", () => {
   const plan = base([part("A", "splitter", "f0", 0, 0, { partId: "s2" }), part("B", "splitter", "f2", 9, 9, { partId: "s2" })], [{ id: "c", from: "A", to: "B", cableId: "1/2" }]);
   const r = routeThroughShaft(plan, "c", { riserId: "new", newId: ids() });
   const risers = r.plan.sources.filter((s) => s.dasType === "riser");
-  assert.equal(risers.length, 2);
-  assert.deepEqual(risers.map((s) => [s.floorId, s.x, s.z]), [["f0", 1, 0], ["f2", 1, 0]]);
-  assert.equal(names(r.plan).length, 3);
+  assert.equal(risers.length, 3);
+  assert.deepEqual(risers.map((s) => [s.floorId, s.x, s.z]), [["f0", 1, 0], ["f1", 1, 0], ["f2", 1, 0]]);
+  assert.equal(new Set(risers.map((s) => s.shaftId)).size, 1);
+  assert.equal(names(r.plan).length, 4);
+  assert.deepEqual(names(r.plan), ["A>n1", "n1>n2", "n2>n3", "n3>B"]);
 });
 
 test("a cable from a shaft entry to another floor gets its matching entry; busy shafts and same-floor cables are refused", () => {

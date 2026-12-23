@@ -44,7 +44,7 @@ function withVolumeCoverage(request, volumeCoverage) {
   return { ...request, profile: { ...request.profile, settings: { ...request.profile.settings, volumeCoverage } } };
 }
 
-export function useCellularPrediction({ plan, mutate, showOnMap, floorId, metric = "rsrp", setMetric }) {
+export function useCellularPrediction({ plan, projectId = null, mutate, showOnMap, floorId, metric = "rsrp", setMetric }) {
   const [licensed, setLicensed] = useState(null); // null until known
   const [carrierId, setCarrierId] = useState(null);
   const [show, setShow] = useState(true);
@@ -168,6 +168,15 @@ export function useCellularPrediction({ plan, mutate, showOnMap, floorId, metric
   useEffect(() => {
     const pending = runningJob("cellular");
     if (!pending?.jobId || !pending.carrierId) return undefined;
+    if (pending.projectId && projectId && pending.projectId !== projectId) return undefined;
+    // A project can be fully loaded while its carrier list is empty (or has
+    // changed since this tab stored a running job). Do not build a design
+    // request with that stale carrier ID. With no projectId yet the project
+    // may still be loading, so leave recovery pending for the next render.
+    if (!cellularOf(plan).carriers.some((carrier) => carrier.id === pending.carrierId)) {
+      if (projectId) forgetRunningJob("cellular");
+      return undefined;
+    }
     const expected = cellularStamp(plan, dasDesignInput(plan, pending.carrierId, null));
     if (pending.stamp !== expected) {
       forgetRunningJob("cellular");

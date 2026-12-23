@@ -43,6 +43,7 @@ import {
   getMetricRanges,
 } from "../utils/logOverlay.js";
 import { num } from "../utils/number.js";
+import { wallsFullyInsideBox } from "../utils/boxSelection.js";
 import DesignPanel from "../components/panels/DesignPanel.jsx";
 import { areaConfig, buildAreas } from "../infra/prediction/areas.js";
 import WifiDesignPlan from "../components/planner/WifiDesignPlan.jsx";
@@ -739,6 +740,7 @@ export default function PlannerPage() {
   useEffect(() => onAntennaSetupRequest((detail) => setAntennaSetup({ modelId: detail.modelId, tab: detail.tab || "datasheet" })), []);
   const cellular = useCellularPrediction({
     plan,
+    projectId,
     mutate,
     floorId,
     // The map and both legends use the page's selection. Separate state with
@@ -1210,6 +1212,16 @@ export default function PlannerPage() {
     setMulti(all);
     setSelected(all[0] || null);
     setMessage(all.length ? `${all.length} item(s) selected. Delete removes them; Ctrl+G groups them; Mirror, Offset and Align use the walls.` : "Nothing lies fully inside the box.");
+  };
+  const wallBoxSelect = (box) => {
+    const p = planRef.current;
+    const ids = new Set();
+    for (const wall of wallsFullyInsideBox(p.interiorWalls, floorId, box))
+      for (const id of curveWallIds(p, wall.id)) ids.add(id);
+    const found = [...ids].map((id) => ({ type: "wall", id }));
+    setMulti(found);
+    setSelected(found[0] || null);
+    setMessage(found.length ? `${found.length} wall${found.length === 1 ? "" : "s"} selected.` : "No walls lie fully inside the selection box.");
   };
   // A plain click-drag selects only RF sources (Wi-Fi APs, cellular antennas
   // and DAS equipment); Shift-drag remains the general plan selection.
@@ -3349,6 +3361,7 @@ export default function PlannerPage() {
     multi,
     toggleMulti,
     boxSelect,
+    wallBoxSelect,
     rfBoxSelect,
     cadPick,
     // a dimension's point dragged to p (snapped in Plan2D); one undo step per drag

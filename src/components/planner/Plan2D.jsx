@@ -378,6 +378,7 @@ export default function Plan2D({
   multi = [],
   onToggleMulti,
   onBoxSelect,
+  onWallBoxSelect,
   onRfBoxSelect,
   // the points a CAD tool (curved wall, mirror line ...) has collected so far
   cadPick = null,
@@ -888,11 +889,19 @@ export default function Plan2D({
     // Room-body gestures wait for a 5 CSS-pixel move before becoming a
     // marquee. Static locks room movement only; they do not block selection.
     if (tool === "select" && type === "room" && e.button !== 0) return;
+    if (tool === "select" && e.button === 0 && e.shiftKey && e.altKey && onWallBoxSelect) {
+      const raw = point(e, false);
+      rfBoxDraft.current = { start: raw, end: raw, general: true, wallsOnly: true, startClient: { x: e.clientX, y: e.clientY }, target: svg.current, pointerId: e.pointerId };
+      updateRfMarquee(raw, raw);
+      svg.current.setPointerCapture(e.pointerId);
+      return;
+    }
     const moveSelectedRoom = type === "room" && !isStatic && e.altKey && selected?.type === "room" && selected.id === id;
     if (tool === "select" && type === "room" && e.button === 0 && !fromEdge && !moveSelectedRoom) {
       pendingRoom.current = {
         id,
         shiftKey: e.shiftKey,
+        altKey: e.altKey,
         pointerId: e.pointerId,
         startClient: { x: e.clientX, y: e.clientY },
         start: point(e, false),
@@ -1023,7 +1032,7 @@ export default function Plan2D({
     if (candidate && candidate.pointerId === e.pointerId) {
       if (Math.hypot(e.clientX - candidate.startClient.x, e.clientY - candidate.startClient.y) < 5) return;
       pendingRoom.current = null;
-      rfBoxDraft.current = { start: candidate.start, end: candidate.start, general: candidate.shiftKey, startClient: candidate.startClient, target: candidate.target, pointerId: candidate.pointerId };
+      rfBoxDraft.current = { start: candidate.start, end: candidate.start, general: candidate.shiftKey, wallsOnly: candidate.shiftKey && candidate.altKey, startClient: candidate.startClient, target: candidate.target, pointerId: candidate.pointerId };
       updateRfMarquee(candidate.start, candidate.start);
     }
     if (rfBoxDraft.current) {
@@ -1159,7 +1168,8 @@ export default function Plan2D({
       if (e && captureTarget?.hasPointerCapture?.(e.pointerId)) captureTarget.releasePointerCapture(e.pointerId);
       if (!cancelled && Math.hypot(e.clientX - (draft.startClient?.x ?? e.clientX), e.clientY - (draft.startClient?.y ?? e.clientY)) >= 5) {
         const box = { minX: x, minZ: z, maxX: x + w, maxZ: z + d };
-        if (draft.general) onBoxSelect?.(box);
+        if (draft.wallsOnly) onWallBoxSelect?.(box);
+        else if (draft.general) onBoxSelect?.(box);
         else onRfBoxSelect?.(box);
       } else if (!cancelled && !draft.general) onRfBoxSelect?.(null);
       return;
