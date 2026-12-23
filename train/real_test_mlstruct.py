@@ -128,7 +128,7 @@ def labels(workers):
     print()
 
 
-KEYS = ("found", "blank", "other", "notwall", "floor", "outside", "right")
+KEYS = ("found", "blank", "other", "notwall", "floor", "outside", "right", "void")
 
 
 def judge(img, lab, truth, full=None):
@@ -150,12 +150,18 @@ def judge(img, lab, truth, full=None):
         out.update(notwall=float((on & nw).sum() / max(int(nw.sum()), 1)),
                    floor=float((on & fl).sum() / max(int(fl.sum()), 1)),
                    outside=float((on & bg).sum() / max(int(bg.sum()), 1)),
-                   right=float(good / max(good + bad, 1)))
+                   right=float(good / max(good + bad, 1)),
+                   # empty floor called void (shaft / atrium): the real labels say nothing of voids, so this share must
+                   # stay as low as before (run8v: a model must not learn to call real floors void)
+                   void=float(((lab == 15) & fl).sum() / max(int(fl.sum()), 1)))
     return out
 
 
 def _full(name):
-    f = os.path.join(OUT, name + "_labels.png")
+    # the corrected labels when made (make_mlstruct_pv.py: possible walls outside the marked plan are not "outside")
+    f = os.path.join(OUT, name + "_labels_pv.png")
+    if not os.path.exists(f):
+        f = os.path.join(OUT, name + "_labels.png")
     return cv2.imread(f, 0) if os.path.exists(f) else None
 
 
@@ -167,7 +173,7 @@ def _say(m):
     s = f"main walls found {m['found']} % | wall on blank paper {m['blank']} % | on other lines {m['other']} %"
     if "notwall" in m:
         s += (f" | on not-wall lines {m['notwall']} % | on empty floor {m['floor']} % | outside {m['outside']} %"
-              f" | right walls {m['right']} %")
+              f" | right walls {m['right']} %" + (f" | empty floor called void {m['void']} %" if "void" in m else ""))
     return s
 
 

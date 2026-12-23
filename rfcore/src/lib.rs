@@ -14,6 +14,7 @@
 //! - `eirpOptimize` the Fix EIRP search (see [`eirp`])
 //! - `dasAutoDesign` Automatic DAS Design of a floor, `rankConnections` the parts
 //!   a cable can go to, best first (see [`autodesign`])
+//! - `dasRepair`    repair an existing DAS with the fewest changes (see [`repair`])
 //! - `patternParse` `{ files: [{ name, text }] }` → measured antenna patterns
 //!   (`.msi`) read, checked and resampled for the prediction (see [`pattern`])
 //!
@@ -26,6 +27,7 @@ pub mod feeds;
 pub mod flow;
 pub mod js;
 pub mod pattern;
+pub mod repair;
 #[cfg(target_arch = "wasm32")]
 mod wasm;
 
@@ -84,6 +86,7 @@ pub fn handle_with(req: &Value, progress: &mut dyn FnMut(usize)) -> Value {
         "eirpOptimize" => eirp::optimize(req, progress),
         "dasAutoDesign" => autodesign::design(req, progress),
         "rankConnections" => autodesign::rank_connections(req),
+        "dasRepair" => repair::repair(req, progress),
         "patternParse" => pattern::parse_request(req),
         other => Err(format!("unknown op: {other}")),
     };

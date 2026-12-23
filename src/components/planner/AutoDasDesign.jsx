@@ -4,8 +4,11 @@
 // Separate from Fix EIRP (EirpOptimizer.jsx), which tunes an existing design.
 import React, { useMemo, useState } from "react";
 import Field from "../ui/Field.jsx";
-import { DESIGN_STARTS, autoDesign, cablesOnly, cancelAutoDesign, chosenFeeds, defaultStart, designBase, designEquipment, designRequirements, feedOptions, panelRoomChoices, panelRoomIds, predictedResult, readRequirements } from "../../infra/cellular/autoDesign.js";
+import { DESIGN_STARTS, autoDesign, designFloors, cablesOnly, cancelAutoDesign, chosenFeeds, defaultStart, designBase, designEquipment, designRequirements, feedOptions, panelRoomChoices, panelRoomIds, predictedResult, readRequirements } from "../../infra/cellular/autoDesign.js";
 import { withRsrpView } from "../../infra/cellular/mapCells.js";
+import { LEVEL_NAMES, REPAIR_ASSUMPTIONS, repairFloors } from "../../infra/cellular/dasRepair.js";
+import { optimiserRecordJson, optimiserReportCsv } from "../../infra/cellular/dasOptimiserReport.js";
+import { downloadBlob } from "../../utils/sceneExport.js";
 import { antennaModels, cellularOf } from "../../infra/cellular/model.js";
 import { carrierLabel } from "../../infra/cellular/bands.js";
 import { isOmni } from "../../infra/cellular/antennaPattern.js";
@@ -23,10 +26,14 @@ function headline(r) {
   if (r.status === "length") return ["error", `No antenna can be reached with ${v.maxRunM} m of cable.`];
   if (r.status === "power" && !Number.isFinite(r.shortDb)) return ["warn", `The ticked equipment cannot feed ${count(r.wantedAntennas, "antenna")} with ${v.minEirpDbm} dBm.${d ? " This is the best it can do:" : " Tick more splitters, couplers or cables."}`];
   if (r.status === "power") return ["warn", `Not enough power for ${v.minEirpDbm} dBm on ${count(r.wantedAntennas, "antenna")}${Number.isFinite(r.shortDb) ? `: ${one(Math.max(0.1, r.shortDb))} dB short` : ""}.${r.feedCause ? ` The output it starts from (${r.feeds?.[0]?.label}) is weak: ${r.feedCause}.` : ""}${d ? " This is the best it can do:" : ""}`];
+  const shortRooms = (r.rooms || []).filter((x) => x.short);
+  if (r.status === "coverage" && d && shortRooms.length && d.coveragePct >= v.coveragePct - 0.05)
+    return ["warn", `${count(shortRooms.length, "room")} below ${v.roomMinPct} %: ${shortRooms.slice(0, 5).map((x) => `${x.name} ${one(x.coveredPct)} %`).join(", ")}${shortRooms.length > 5 ? ", …" : ""}.${cablesOnly(v.start) ? " Add antennas there afterwards." : " Best found:"}`];
   if (r.status === "coverage" && cablesOnly(v.start)) return ["warn", d ? `Every antenna is fed, but the antennas where they stand do not reach ${v.coveragePct} % coverage. To reach it, add antennas afterwards (start “Keep what is there, add what is missing”).` : "No antenna can be cabled with these limits."];
   if (r.status === "coverage") return ["warn", d ? `${v.coveragePct} % coverage is not reached with these limits. Best found:` : "No antenna can be placed with these limits."];
   if (v.maxEirpDbm != null && r.maxEirpDbm > v.maxEirpDbm + 0.05) return ["warn", `Some antennas are above ${v.maxEirpDbm} dBm. Tick more couplers or attenuators.`];
-  return ["hint", "Every requirement is met."];
+  if (r.network && !r.network.verified) return ["warn", `The estimate meets every requirement, but the network check fails: ${r.network.problems[0]}`];
+  return ["hint", "Every requirement is met in the estimate. Confirm it with the checks below."];
 }
 
 const GROUPS = [["splitters", "Splitters"], ["couplers", "Couplers"], ["cables", "Cables"], ["attenuators", "Attenuators"]];
@@ -81,6 +88,20 @@ export default function AutoDasDesign({ plan, mutate, floorId, cellular }) {
   const stop = () => {
     cancelAutoDesign();
     setState(null);
+  };
+  // several floors: one design with one power budget
+  const runFloors = async () => {
+    const { values, problem } = readRequirements({ ...form, start: "add", antennaModelIds: antennas });
+    if (problem) return setState({ floorId, error: problem });
+    cellular.clearProposal();
+    setState({ floorId, busy: true });
+    try {
+      const onProgress = (n) => setState((s) => (s?.busy ? { ...s, progress: n } : s));
+      const building = await designFloors(plan, scopeIds, { values, onProgress });
+      setState(building.problem ? { floorId, error: building.problem } : { floorId, building, sources: plan.sources, cables: plan.cellular?.cables });
+    } catch (error) {
+      if (error.name !== "AbortError") setState({ floorId, error: error.message });
+    }
   };
   // marginDb: signal added to the target after a real prediction came out too low
   const run = async (patch = {}, marginDb = 0) => {
@@ -141,10 +162,69 @@ export default function AutoDasDesign({ plan, mutate, floorId, cellular }) {
     setTicked(null);
     run({ start: "rebuild" });
   };
+  // repair scope: this floor, the ticked floors, or the whole building
+  const [scope, setScope] = useState({ kind: "floor", floorIds: [] });
+  const scopeIds = scope.kind === "all" ? plan.floors.map((f) => f.id) : scope.kind === "chosen" ? plan.floors.map((f) => f.id).filter((id) => id === floorId || scope.floorIds.includes(id)) : [floorId];
+  // repair the network as it is: the fewest changes; when that cannot pass, the rebuild is designed to compare
+  const repair = async () => {
+    const { values, problem } = readRequirements({ ...form, start: "rebuild", antennaModelIds: antennas });
+    if (problem) return setState({ floorId, error: problem });
+    cellular.clearProposal();
+    setState({ floorId, busy: true });
+    try {
+      const onProgress = (n) => setState((s) => (s?.busy ? { ...s, progress: n } : s));
+      const fixed = await repairFloors(plan, scopeIds, values, { onProgress });
+      if ((fixed.status === "partial" || fixed.status === "needs-design") && scopeIds.length === 1) {
+        const rebuilt = await autoDesign(plan, { floorId, values: { ...values, start: "rebuild" }, onProgress }).catch(() => null);
+        if (rebuilt?.design && !rebuilt.problem) fixed.rebuild = rebuilt;
+      }
+      setState({ floorId, repair: fixed, sources: plan.sources, cables: plan.cellular?.cables });
+    } catch (error) {
+      if (error.name !== "AbortError") setState({ floorId, error: error.message });
+    }
+  };
+  const repaired = state?.floorId === floorId ? state.repair : null;
+  const building = state?.floorId === floorId ? state.building : null;
+  const buildingSame = building && state.sources === plan.sources && state.cables === plan.cellular?.cables;
+  const repairSame = repaired && state.sources === plan.sources && state.cables === plan.cellular?.cables;
+  const applyRepair = () => {
+    mutate((p) => put(p, repaired.plan.sources, cellularOf(repaired.plan).cables));
+    const where = repaired.floorIds.length > 1 ? count(repaired.floorIds.length, "floor") : floorName;
+    setState({ floorId, applied: { sources: plan.sources, cables: cellularOf(plan).cables, ids: [], text: `${count(repaired.changes.length, "change")} on ${where}` } });
+  };
 
   return (
     <div className="auto-das" data-auto-das>
-      <NetworkCheck check={check} floorName={floorName} busy={state?.busy} onFix={fixCabling} />
+      {plan.floors.length > 1 && (
+        <div className="inspector-fields" data-auto-scope>
+          <Field label="Floors" value={scope.kind} options={Object.keys(SCOPES)} optionLabels={SCOPES} onChange={(kind) => setScope((s) => ({ ...s, kind }))}
+            description="Design and Repair work on these floors together, with one power budget: a part on one floor may change for antennas on another." />
+          {scope.kind === "chosen" && (
+            <div className="auto-das-feeds" data-auto-scope-floors>
+              {plan.floors.map((f) => (
+                <label className="check" key={f.id}>
+                  <input type="checkbox" disabled={f.id === floorId} checked={f.id === floorId || scope.floorIds.includes(f.id)}
+                    onChange={(e) => setScope((s) => ({ ...s, floorIds: e.target.checked ? [...s.floorIds, f.id] : s.floorIds.filter((id) => id !== f.id) }))} />
+                  <span>{f.name || f.id}</span>
+                </label>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+      <NetworkCheck check={check} floorName={floorName} busy={state?.busy} onFix={fixCabling} onRepair={repair} />
+      {building && (
+        <BuildingResult plan={plan} b={building} same={buildingSame}
+          onApply={() => {
+            mutate((p) => put(p, building.plan.sources, cellularOf(building.plan).cables));
+            setState({ floorId, applied: { sources: plan.sources, cables: cellularOf(plan).cables, ids: [], text: `Design of ${count(building.floorIds.length, "floor")}` } });
+          }}
+          onDiscard={() => setState(null)} />
+      )}
+      {repaired && (
+        <RepairResult plan={plan} r={repaired} same={repairSame} onApply={applyRepair} onDiscard={() => setState(null)}
+          onRebuild={() => { setStarts((s) => ({ ...s, [floorId]: "rebuild" })); setState((st) => ({ ...st, repair: null, result: repaired.rebuild, view: "new" })); }} />
+      )}
       <div className="inspector-fields">
         <Field label={`Start (${floorName})`} value={start} options={Object.keys(DESIGN_STARTS)} optionLabels={DESIGN_STARTS}
           onChange={(v) => { setStarts((s) => ({ ...s, [floorId]: v })); setTicked(null); }} />
@@ -163,6 +243,10 @@ export default function AutoDasDesign({ plan, mutate, floorId, cellular }) {
         <Field label="Minimum EIRP (dBm)" type="number" value={form.minEirpDbm} onChange={set("minEirpDbm")} />
         <Field label="Maximum EIRP (dBm)" type="number" value={form.maxEirpDbm} allowEmpty placeholder="No limit" onChange={(v) => setForm((f) => ({ ...f, maxEirpDbm: v, maxEirpTyped: true }))} />
         <Field label="Coverage (%)" type="number" min={1} value={form.coveragePct} onChange={set("coveragePct")} />
+        <Field label="Every room at least (%)" type="number" min={1} value={form.roomMinPct ?? ""} allowEmpty placeholder="No minimum" onChange={set("roomMinPct")}
+          description="Optional: no room may have less coverage than this." />
+        <Field label="EIRP balance window (dB)" type="number" min={0} value={form.balanceDb ?? ""} allowEmpty placeholder="No limit" onChange={set("balanceDb")}
+          description="Optional: preferred most difference between the strongest and weakest antenna." />
         <Field label="Signal level (dBm)" type="number" value={form.rsrpDbm} onChange={set("rsrpDbm")} description="RSRP that counts as covered, for every band." />
         {!cablesOnly(start) && (
           <Field label="Minimum distance between antennas (m)" type="number" min={0} value={form.minSpacingM} onChange={set("minSpacingM")} />
@@ -199,13 +283,26 @@ export default function AutoDasDesign({ plan, mutate, floorId, cellular }) {
             </>
           )}
           <Field label="Mounting height (m)" type="number" min={1} value={form.heightM} onChange={set("heightM")} />
+          <Field label="SINR at least (dB)" type="number" value={form.sinrDb ?? ""} allowEmpty placeholder="Not checked" onChange={set("sinrDb")}
+            description="Optional: checked on the real prediction (interference from the other cells it knows), on the asked coverage share." />
+          <Field label="Leakage outside at most (dBm)" type="number" value={form.leakDbm ?? ""} allowEmpty placeholder="Not checked" onChange={set("leakDbm")}
+            description="Optional: the strongest RSRP the prediction gives outside the building outline." />
+          <Field label="Phone power (dBm)" type="number" value={form.uePowerDbm} onChange={set("uePowerDbm")} description="Uplink check: 23 dBm = power class 3 (3GPP TS 36.101 / 38.101-1)." />
+          <Field label="BTS noise figure (dB)" type="number" value={form.btsNoiseFigureDb} onChange={set("btsNoiseFigureDb")} description="Uplink check: from the BTS datasheet; 5 dB is a planning assumption." />
+          <Field label="Uplink SINR needed (dB)" type="number" value={form.ulSinrDb} onChange={set("ulSinrDb")} description="Uplink check: SINR the BTS needs at the cell edge (one resource block); a planning assumption." />
           <Field label="Longest cable run (m)" type="number" min={1} value={form.maxRunM} allowEmpty placeholder="No limit" onChange={set("maxRunM")} />
         </div>
       </details>
       <div className="button-row">
-        <button type="button" className="primary" disabled={state?.busy || !used.length} onClick={() => run()} data-auto-run>
-          {state?.busy ? "Designing…" : "Design this floor"}
-        </button>
+        {scopeIds.length > 1 ? (
+          <button type="button" className="primary" disabled={state?.busy} onClick={runFloors} data-auto-run-floors>
+            {state?.busy ? "Designing…" : `Design ${scopeIds.length} floors`}
+          </button>
+        ) : (
+          <button type="button" className="primary" disabled={state?.busy || !used.length} onClick={() => run()} data-auto-run>
+            {state?.busy ? "Designing…" : "Design this floor"}
+          </button>
+        )}
         {state?.busy && <button type="button" onClick={stop}>Stop</button>}
       </div>
       {state?.floorId === floorId && state.error && <p className="error">{state.error}</p>}
@@ -228,9 +325,11 @@ export default function AutoDasDesign({ plan, mutate, floorId, cellular }) {
 
 /** What the design reaches against what was asked, and what it needs. */
 /** What is wrong with this floor's network now: the causes, worst first, each with what fixes it. */
-export function NetworkCheck({ check, floorName, busy, onFix }) {
+const SCOPES = { floor: "This floor", chosen: "Ticked floors", all: "Whole building" };
+
+export function NetworkCheck({ check, floorName, busy, onFix, onRepair, scope = { kind: "floor", floorIds: [] }, onScope = () => {}, floors = [], floorId }) {
   if (!check || (!check.causes.length && !check.antennas.length)) return null;
-  const fixable = check.causes.some((c) => c.fix === "rebuild");
+  const fixable = check.causes.some((c) => c.fix === "rebuild" || c.level === "error" || c.level === "warn");
   return (
     <section className="auto-das-check" data-auto-check aria-label="Network check">
       <h4 className="auto-das-head">Network check · {floorName}</h4>
@@ -240,13 +339,198 @@ export function NetworkCheck({ check, floorName, busy, onFix }) {
         </ul>
       ) : <p className="hint">No problem found: every antenna is fed and meets the minimum EIRP.</p>}
       {fixable && (
-        <div className="button-row">
-          <button type="button" className="primary" disabled={busy} onClick={onFix} data-auto-fix
+        <>
+          <div className="button-row">
+          {onRepair && (
+            <button type="button" className="primary" disabled={busy} onClick={onRepair} data-auto-repair
+              title="Keeps the network as it is and changes as few parts as possible: coupler values, splitter sizes, splitter ↔ coupler, cable types, moving a branch to a free output, taking out parts that only cost loss">
+              Repair (simplest changes first)
+            </button>
+          )}
+          <button type="button" disabled={busy} onClick={onFix} data-auto-fix
             title="Keeps every antenna where it is; removes this floor's splitters, couplers and cables and designs new ones from the strongest output (through the shaft when there is one)">
-            Fix the cabling (keep antennas)
+            Rebuild the cabling (keep antennas)
           </button>
-        </div>
+          </div>
+        </>
       )}
+    </section>
+  );
+}
+
+/** The traceable record of a result, as CSV. */
+function RecordButton({ plan, result, kind }) {
+  const save = () => downloadBlob(new Blob([optimiserReportCsv(plan, result, kind)], { type: "text/csv" }), `das-${kind}-record.csv`);
+  const full = () => downloadBlob(new Blob([JSON.stringify(optimiserRecordJson(plan, result, kind, { assumptions: REPAIR_ASSUMPTIONS }), null, 1)], { type: "application/json" }), `das-${kind}-record.json`);
+  return (
+    <>
+      <button type="button" onClick={save} data-auto-record title="What was asked, every change, each antenna before and after, and the checks">Download record (CSV)</button>
+      <button type="button" onClick={full} data-auto-record-json title="Input network, catalogue, engine, assumptions, every edit and the checks: enough to reproduce this result">Download full record (JSON)</button>
+    </>
+  );
+}
+
+/** The uplink check: ✓ or how much shorter the uplink reaches. */
+function UplinkVerified({ uplink }) {
+  if (!uplink?.rows?.length) return null;
+  const a = uplink.assumptions;
+  return (
+    <div className={uplink.verified ? "hint" : "warn"} data-auto-uplink={uplink.verified ? "verified" : "failed"}>
+      <strong>{uplink.verified ? "✓ Uplink balanced" : "✗ Uplink is the limit"}</strong>
+      {uplink.verified
+        ? ` — a phone at the coverage edge reaches the BTS with ${one(Math.min(...uplink.rows.map((r) => r.marginDb)))} dB to spare (${a.uePowerDbm} dBm phone, BTS noise figure ${a.btsNoiseFigureDb} dB, ${a.ulSinrDb} dB SINR).`
+        : <ul>{uplink.problems.slice(0, 6).map((t) => <li key={t}>{t}</li>)}</ul>}
+    </div>
+  );
+}
+
+/** The link-budget check of a design or repair: ✓ or the reasons it fails. */
+function NetworkVerified({ network, uplink }) {
+  if (!network) return null;
+  return (<>
+    <UplinkVerified uplink={uplink} />
+    <div className={network.verified ? "hint" : "warn"} data-auto-network={network.verified ? "verified" : "failed"}>
+      <strong>{network.verified ? "✓ Network verified" : "✗ Network not verified"}</strong>
+      {network.verified
+        ? ` — link budget of ${count(network.bands, "band")}: every antenna between the minimum and maximum EIRP, no wiring errors, no part above its power rating.`
+        : <ul>{network.problems.slice(0, 8).map((t) => <li key={t}>{t}</li>)}{network.problems.length > 8 && <li>… {network.problems.length - 8} more</li>}</ul>}
+    </div>
+  </>);
+}
+
+// the weakest band of each antenna
+const worstByAntenna = (rows) => {
+  const m = new Map();
+  for (const r of rows || []) if (r.eirpDbm != null && (!m.has(r.antennaId) || r.eirpDbm < m.get(r.antennaId).eirpDbm)) m.set(r.antennaId, r);
+  return m;
+};
+
+/** A design of several floors: each floor, the backbone, the balancing changes and the checks. */
+export function BuildingResult({ plan, b, same, onApply, onDiscard }) {
+  const v = b.values;
+  const ok = b.floors.every((f) => f.met) && b.network.verified;
+  return (
+    <section className="auto-das-result" role="status" data-auto-building={ok ? "ok" : "short"}>
+      <p className={ok ? "hint" : "warn"}><strong>{ok ? `Every floor meets the requirements (${count(b.floorIds.length, "floor")}, one power budget).` : "Not every floor meets the requirements: see below."}</strong></p>
+      {b.backbone && <p className="hint">{b.backbone}</p>}
+      <table className="mini-table" aria-label="Each floor of the design">
+        <thead><tr><th>Floor</th><th>Fed from</th><th>New antennas</th><th>Coverage (estimate)</th><th>Lowest EIRP</th></tr></thead>
+        <tbody>
+          {b.floors.map((f) => (
+            <tr key={f.floorId}>
+              <th>{f.met ? "✓" : "✗"} {f.name}</th>
+              <td>{f.feed || "–"}</td>
+              <td>{f.antennas ?? 0}</td>
+              <td className={f.coveragePct != null && f.coveragePct < v.coveragePct - 0.05 ? "bad" : "good"}>{f.coveragePct == null ? "–" : `${one(f.coveragePct)} %`}</td>
+              <td>{f.problem || (f.minEirpDbm == null ? "–" : `${one(f.minEirpDbm)} dBm`)}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      {b.repair?.changes?.length > 0 && (
+        <details data-auto-building-repair>
+          <summary>Balanced together: {count(b.repair.changes.length, "change")} across the floors</summary>
+          <ol className="hint">{b.repair.changes.map((c) => <li key={c.key}>{c.text}</li>)}</ol>
+        </details>
+      )}
+      <NetworkVerified network={b.network} uplink={b.uplink} />
+      <small className="hint">Coverage here is the design estimate: after applying, run the prediction on each floor to confirm (RF check).</small>
+      {!same && <p className="warn">The plan changed since this design. Design again.</p>}
+      <div className="button-row">
+        <button type="button" className="primary" disabled={!same} onClick={onApply} data-auto-building-apply>Add to plan</button>
+        <RecordButton plan={plan} result={b} kind="building" />
+        <button type="button" onClick={onDiscard}>Discard</button>
+      </div>
+    </section>
+  );
+}
+
+/** A repair: what it changes, in order, each antenna before and after, and the check. */
+export function RepairResult({ plan, r, same, onApply, onDiscard, onRebuild }) {
+  const v = r.values;
+  if (r.status === "blocked") return <section className="auto-das-result" data-auto-repair-result="blocked"><p className="error">Cannot repair: {r.problems.join(" ")}</p></section>;
+  if (r.status === "empty" || r.status === "needs-design")
+    return (
+      <section className="auto-das-result" role="status" data-auto-repair-result={r.status}>
+        <p className="warn"><strong>{r.problems.join(" ")}</strong></p>
+        {r.rebuild && (
+          <p className="hint" data-auto-rebuild>
+            Level 4, full redesign (needs your approval): a new cabling design gives every antenna at least {one(r.rebuild.minEirpDbm)} dBm. Nothing is changed until you apply it.{" "}
+            <button type="button" onClick={onRebuild}>Review the full redesign</button>
+          </p>
+        )}
+        {!r.rebuild && <p className="hint">Use Design below to make the network for {r.floorIds.length > 1 ? "these floors" : "this floor"}.</p>}
+        <div className="button-row"><button type="button" onClick={onDiscard}>Close</button></div>
+      </section>
+    );
+  const before = worstByAntenna(r.before);
+  const after = worstByAntenna(r.after);
+  const short = r.unmet.filter((u) => u.low);
+  const text = r.status === "in-range"
+    ? "Nothing to repair: every antenna is already inside the EIRP window."
+    : r.status === "fixed"
+      ? `Repaired with ${count(r.changes.length, "change")}: every antenna on every band meets the requirements.`
+      : `Best repair: ${count(r.changes.length, "change")}, but ${count(new Set(r.unmet.map((u) => u.antennaId)).size, "antenna")} still ${short.length ? `short (${[...new Map(short.map((u) => [u.antennaId, u])).values()].slice(0, 4).map((u) => (u.unfed ? `${u.name} no cable` : `${u.name} ${u.gapDb} dB`)).join(", ")})` : "outside the window"}${v.balanceDb != null && r.spreadDb > v.balanceDb + 0.05 ? `; EIRP spread ${one(r.spreadDb)} dB` : ""}. Changing parts of this network cannot reach it.`;
+  const plainRows = [...before.values()].map((b) => ({ ...b, after: after.get(b.antennaId)?.eirpDbm }));
+  const floorName = (id) => plan.floors.find((f) => f.id === id)?.name || "";
+  const many = (r.floorIds || []).length > 1;
+  const min = v.minEirpDbm;
+  return (
+    <section className="auto-das-result" role="status" data-auto-repair-result={r.status}>
+      <p className={r.status === "partial" ? "warn" : "hint"}><strong>{text}</strong></p>
+      {r.status === "partial" && short.some((u) => !u.unfed) && (() => {
+        const gap = Math.max(...short.filter((u) => !u.unfed).map((u) => u.gapDb));
+        return (
+          <ul className="hint" data-auto-repair-options>
+            <li>Every antenna passes with {one(gap)} dB more at the source: raise the radio unit power by {one(gap)} dB if it has that headroom.</li>
+            <li>Or lower the minimum EIRP to {one(v.minEirpDbm - gap)} dBm and check the coverage with the prediction.</li>
+            <li>Or feed the short antennas from a point nearer the source, or add antennas so each needs less power.</li>
+            {(r.floorIds || []).length === 1 && plan.floors.length > 1 && <li>A part on another floor (the riser feeding this floor) may need to change: set Floors to Whole building and repair again.</li>}
+          </ul>
+        );
+      })()}
+      {r.status === "partial" && r.rebuild && (
+        <p className="hint" data-auto-rebuild>
+          Level 4, full redesign (needs your approval): no local repair passes. Rebuilding this floor's cabling (antennas kept) gives every antenna at least {one(r.rebuild.minEirpDbm)} dBm,
+          but replaces {count(r.rebuild.removed.length, "splitter/coupler")} and their cables. Nothing is changed until you apply it.{" "}
+          <button type="button" onClick={onRebuild}>Review the full redesign</button>
+        </p>
+      )}
+      {r.levels?.length > 0 && r.status !== "in-range" && (
+        <p className="hint" data-auto-repair-levels>
+          {r.levels.map((l) => `Level ${l.level} (${l.name}): ${l.status === "fixed" ? "passes" : l.status === "blocked" ? "could not run" : l.status === "nothing to try" ? "no local change possible" : `${count(l.unmet, "antenna/band")} short`}`).join(" · ")}
+          {r.status === "fixed" && r.level > 1 ? ` — level ${r.level} used because the simpler levels fall short.` : ""}
+        </p>
+      )}
+      {r.changes.length > 0 && [1, 2, 3].filter((n) => r.changes.some((c) => (c.level ?? 1) === n)).map((n) => (
+        <div key={n} data-auto-repair-level={n}>
+          <strong className="hint">Level {n}: {LEVEL_NAMES[n]}</strong>
+          <ol className="hint" data-auto-repair-changes>{r.changes.filter((c) => (c.level ?? 1) === n).map((c) => <li key={c.key}>{c.text}</li>)}</ol>
+        </div>
+      ))}
+      {r.status !== "in-range" && plainRows.length > 0 && (
+        <table className="mini-table" aria-label="EIRP per antenna before and after the repair">
+          <thead><tr><th>Antenna</th>{many && <th>Floor</th>}<th>Now</th><th>Repaired</th></tr></thead>
+          <tbody>
+            {plainRows.map((a) => (
+              <tr key={a.antennaId}>
+                <th>{a.name}</th>
+                {many && <td>{floorName(a.floorId)}</td>}
+                <td className={a.eirpDbm < min - 0.05 ? "bad" : "good"}>{one(a.eirpDbm)} dBm</td>
+                <td className={!(a.after >= min - 0.05) ? "bad" : "good"}>{one(a.after)} dBm</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+      {r.status !== "in-range" && <NetworkVerified network={r.network} uplink={r.uplink} />}
+      {r.changes.length > 0 && <small className="hint">The coverage is not re-checked here: after applying, run the prediction to confirm (RF check).</small>}
+      {!same && <p className="warn">The plan changed since this repair. Repair again.</p>}
+      <div className="button-row">
+        {r.changes.length > 0 && <button type="button" className={r.status === "fixed" ? "primary" : undefined} disabled={!same} onClick={onApply} data-auto-repair-apply>Apply {count(r.changes.length, "change")}</button>}
+        {r.changes.length > 0 && <RecordButton plan={plan} result={r} kind="repair" />}
+        <button type="button" onClick={onDiscard}>Discard</button>
+      </div>
     </section>
   );
 }
@@ -304,6 +588,7 @@ export function AutoDasResult({ plan, floorId, result: r, same, cellular, view =
     cables[name] = (cables[name] || 0) + c.lengthM;
   }
   const low = r.minEirpDbm < v.minEirpDbm - 0.05;
+  const weakest = (r.rooms || []).reduce((w, x) => (!w || x.coveredPct < w.coveredPct ? x : w), null);
   const high = v.maxEirpDbm != null && r.maxEirpDbm > v.maxEirpDbm + 0.05;
   const row = (label, want, got, bad) => <tr><th>{label}</th><td>{want}</td><td className={bad ? "bad" : "good"}>{got}</td></tr>;
   return (
@@ -327,7 +612,9 @@ export function AutoDasResult({ plan, floorId, result: r, same, cellular, view =
             <thead><tr><th></th><th>Asked</th><th>Design</th></tr></thead>
             <tbody>
               {row(r.marginDb > 0 ? `Coverage (estimate, ${one(r.marginDb)} dB stricter)` : "Coverage (estimate)", `≥ ${v.coveragePct} %`, `${one(d.coveragePct)} %`, d.coveragePct < v.coveragePct - 0.05)}
+              {v.roomMinPct != null && row("Weakest room (estimate)", `≥ ${v.roomMinPct} %`, weakest ? `${one(weakest.coveredPct)} % (${weakest.name})` : "–", Boolean(weakest?.short))}
               {row("Lowest EIRP", `≥ ${v.minEirpDbm} dBm`, `${one(r.minEirpDbm)} dBm`, low)}
+              {v.balanceDb != null && row("EIRP spread", `≤ ${v.balanceDb} dB`, `${one(r.maxEirpDbm - r.minEirpDbm)} dB`, r.maxEirpDbm - r.minEirpDbm > v.balanceDb + 0.05)}
               {row("Highest EIRP", v.maxEirpDbm == null ? "–" : `≤ ${v.maxEirpDbm} dBm`, `${one(r.maxEirpDbm)} dBm`, high)}
               {row("Antennas", v.maxAntennas == null ? "–" : `≤ ${v.maxAntennas}`, kinds.panel > 0 ? `${d.antennas.length} (${kinds.omni} omni, ${kinds.panel} panel)` : d.antennas.length, false)}
               {row("Longest cable run", v.maxRunM == null ? "–" : `≤ ${v.maxRunM} m`, `${one(d.longestRunM)} m`, false)}
@@ -342,25 +629,7 @@ export function AutoDasResult({ plan, floorId, result: r, same, cellular, view =
             </ul>
           </details>
           {cablesOnly(v.start) && <BeforeAfter plan={plan} result={r} />}
-          {r.compared?.length > 1 && (
-            <details data-auto-compared>
-              <summary>Chosen: {r.chosen} (of {r.compared.length} designs compared)</summary>
-              <table className="mini-table">
-                <thead><tr><th>Design</th><th>Coverage</th><th>Lowest EIRP</th><th>Cable</th></tr></thead>
-                <tbody>
-                  {r.compared.map((x) => (
-                    <tr key={x.name} className={x.name === r.chosen ? "selected" : undefined}>
-                      <th>{x.name}{x.name === r.chosen ? " ✓" : ""}</th>
-                      <td className={x.coveragePct < v.coveragePct - 0.05 ? "bad" : "good"}>{one(x.coveragePct)} %</td>
-                      <td>{one(x.minEirpDbm)} dBm</td>
-                      <td>{one(x.cableM)} m</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-              <small className="hint">Every requirement met first, then higher coverage, then the stronger weakest antenna, then less cable.</small>
-            </details>
-          )}
+          <NetworkVerified network={r.network} uplink={r.uplink} />
           {r.shafts?.length > 0 && <ul className="hint">{r.shafts.map((t) => <li key={t}>{t}</li>)}</ul>}
           {r.removed.length > 0 && v.start === "rebuild" && <p className="warn">Removes this floor's {count(r.removed.length, "splitter/coupler")} and their cables; the antennas stay where they are.</p>}
           {r.removed.length > 0 && v.start !== "rebuild" && <p className="warn">Replaces {count(r.removed.length, "antenna and part").replace("antenna and parts", "antennas and parts")} now on this floor.</p>}
@@ -374,6 +643,7 @@ export function AutoDasResult({ plan, floorId, result: r, same, cellular, view =
           <DesignHeatMap plan={plan} floorId={floorId} result={r} same={same} cellular={cellular} onImprove={onImprove} onRun={() => onView("new")} />
           <div className="button-row">
             <button type="button" className="primary" disabled={!same} onClick={onApply} data-auto-apply>Add to plan</button>
+            <RecordButton plan={plan} result={r} kind="design" />
             <button type="button" onClick={onDiscard}>Discard</button>
           </div>
         </>
@@ -404,11 +674,18 @@ function DesignHeatMap({ plan, floorId, result, same, cellular, onImprove, onRun
         {running && <button type="button" onClick={cellular.cancelProposal}>Cancel</button>}
       </div>
       {p?.error && <p className="error">{p.error}</p>}
+      {!stats && !running && <p className="hint" data-auto-rf="unchecked"><strong>RF not verified yet</strong> — the coverage above is an estimate. Show the heat map to run the real prediction ({carrierLabel(carrier)}, the band that arrives weakest).</p>}
       {stats && (
-        <p className={stats.shortDb > 0 ? "warn" : "hint"} data-auto-predicted>
-          <strong>New design predicted: {one(stats.coveredPct)} % ≥ {values.rsrpDbm} dBm</strong> ({carrierLabel(carrier)}){" "}
-          {stats.shortDb > 0 && result.status === "ok" && <button type="button" onClick={() => onImprove(stats.shortDb)} data-auto-improve>Improve to {values.coveragePct} %</button>}
-        </p>
+        <div className={stats.verified ? "hint" : "warn"} data-auto-rf={stats.verified ? "verified" : "failed"}>
+          <p data-auto-predicted>
+            <strong>{stats.verified ? "✓ RF verified" : "✗ RF not verified"}: {one(stats.coveredPct)} % ≥ {values.rsrpDbm} dBm</strong> (real prediction, {carrierLabel(carrier)}){" "}
+            {stats.shortDb > 0 && result.status === "ok" && <button type="button" onClick={() => onImprove(stats.shortDb)} data-auto-improve>Improve to {values.coveragePct} %</button>}
+          </p>
+          {stats.verified && (stats.sinrPct != null || stats.leakDbm != null) && (
+            <small>{stats.sinrPct != null && `SINR ≥ ${values.sinrDb} dB on ${one(stats.sinrPct)} %. `}{stats.leakDbm != null && `Strongest signal outside: ${one(stats.leakDbm)} dBm.`}</small>
+          )}
+          {!stats.verified && <ul>{stats.problems.map((t) => <li key={t}>{t}</li>)}</ul>}
+        </div>
       )}
     </div>
   );

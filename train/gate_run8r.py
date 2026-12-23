@@ -22,6 +22,8 @@ GEN_LIMIT = {"false_wall_rate": ("max", 0.1377), "room_closure": ("min", 0.6435)
              "wall_iou": ("min", 0.6066)}
 # run 8 step 28000 on the first 30 real test plans is measured by this script once (name run8_28000_q)
 REAL_KEYS = {"found": "min", "notwall": "max", "floor": "max", "outside": "max", "right": "min"}
+# real empty floor called void (percentage points over run 8 step 28000)
+VOID_MARGIN = 0.5
 
 
 def generated(ckpt):
@@ -86,12 +88,14 @@ def real(ckpt, name):
 def main():
     ckpt = sys.argv[1]
     name = os.path.basename(os.path.dirname(os.path.dirname(ckpt))) + "_" + os.path.splitext(os.path.basename(ckpt))[0] + "_q"
-    base_name = "run8_28000_q"
+    # the real numbers of the start, measured with the corrected labels (make_mlstruct_pv.py: possible walls outside
+    # the marked plan are not "outside"); the class IoUs (generated pictures) are unchanged
+    base_name = "run8_28000_pv"
     res = os.path.join(HERE, "runs", "real_test_mlstruct")
     if not os.path.exists(os.path.join(res, base_name + "_near.json")):
         real(os.path.join(HERE, "runs", "run8", "snaps", "step_28000.pt"), base_name)
     base = {mode: json.load(open(os.path.join(res, f"{base_name}_{mode}.json")))["mean"] for mode in ("detail", "near")}
-    base_cls_f = os.path.join(res, base_name + "_classes.json")
+    base_cls_f = os.path.join(res, "run8_28000_q_classes.json")
     if not os.path.exists(base_cls_f):
         json.dump(classes(os.path.join(HERE, "runs", "run8", "snaps", "step_28000.pt")), open(base_cls_f, "w"), indent=1)
     base_cls = json.load(open(base_cls_f))
@@ -101,6 +105,12 @@ def main():
             good = got[mode][k] >= base[mode][k] if how == "min" else got[mode][k] <= base[mode][k]
             ok &= good
             print(f"real {mode:6s} {k:8s} {got[mode][k]:6.1f} (start {base[mode][k]:6.1f}) {'ok' if good else 'WORSE'}")
+    # real empty floor called void: at most 0.5 points above run 8 step 28000 (measured once with the void share)
+    base_v = base
+    for mode in ("detail", "near"):
+        good = got[mode]["void"] <= base_v[mode]["void"] + VOID_MARGIN
+        ok &= good
+        print(f"real {mode:6s} void     {got[mode]['void']:6.1f} (start {base_v[mode]['void']:6.1f}, at most +{VOID_MARGIN}) {'ok' if good else 'WORSE'}")
     for k, (how, lim) in GEN_LIMIT.items():
         good = gen[k] <= lim if how == "max" else gen[k] >= lim
         ok &= good

@@ -46,6 +46,9 @@ KEY = [1, 2, 3, 5, 7, 8, 11]  # thin structure + desks/tables, chairs and plants
 IGNORE = 255
 NOT_WALL = 254   # partial label (real plans, make_dataset_mlstruct.py): any class but wall / column is right
 NOT_WALL_BAN = (1, 5)
+# partial label of real plans that never mark voids (make_mlstruct_pv.py): floor or void is right
+FLOOR_OR_VOID = 253
+PARTIAL_OK = {FLOOR_OR_VOID: (4, 15)}
 # Look-alike classes are merged when a mask is loaded (the files on disk stay as generated): a long bench is "desk"
 # whether the generator called it desk or table, and the sofa symbol looks like a plain desk, so it is not judged.
 _LUT = np.arange(256, dtype=np.uint8)
@@ -398,7 +401,7 @@ def boundary_target(y):
     'ignore' are not judged. Returns (target, valid)."""
     yf = y.float()[:, None]
     b = (F.max_pool2d(yf, 3, 1, 1) != -F.max_pool2d(-yf, 3, 1, 1))[:, 0]
-    near_ign = F.max_pool2d(((y == IGNORE) | (y == NOT_WALL)).float()[:, None], 3, 1, 1)[:, 0] > 0
+    near_ign = F.max_pool2d(((y == IGNORE) | (y == NOT_WALL) | (y == FLOOR_OR_VOID)).float()[:, None], 3, 1, 1)[:, 0] > 0
     return (b & ~near_ign).float(), (~near_ign).float()
 
 
@@ -423,7 +426,10 @@ def loss_fn(logits, target, weight, n=len(CLASSES), lines=None, skel_w=0.0, line
     centre-line head. Returns (total, parts)."""
     cls = logits[:, :n]
     nw = target == NOT_WALL
+    part = {code: target == code for code in PARTIAL_OK}
     one = target.masked_fill(nw, IGNORE)            # pixels with one known class
+    for m in part.values():
+        one = one.masked_fill(m, IGNORE)
     ce = F.cross_entropy(cls, one, weight=weight, ignore_index=IGNORE)
     valid = (one != IGNORE)
     p = cls.float().softmax(1)
@@ -442,6 +448,13 @@ def loss_fn(logits, target, weight, n=len(CLASSES), lines=None, skel_w=0.0, line
         extra = torch.zeros_like(den)
         extra[list(NOT_WALL_BAN)] = (p[:, list(NOT_WALL_BAN)] * nw[:, None]).sum((0, 2, 3))
         den = den + extra
+    # "floor or void": -log of the probability of the two (partial-label cross entropy)
+    any_part = sum(int(m.sum()) for m in part.values())
+    if any_part:
+        lp = F.log_softmax(cls.float(), 1)
+        pl = sum(-(torch.logsumexp(lp[:, list(ok)], 1) * part[code]).sum() for code, ok in PARTIAL_OK.items()) / any_part
+        total = total + pl
+        parts["partial"] = float(pl)
     dice = 1 - ((2 * inter + 1) / (den + 1))[1:].mean()  # background left to CE
     total = total + dice
     parts["dice"] = float(dice)

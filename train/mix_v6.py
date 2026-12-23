@@ -110,9 +110,22 @@ def recolour(img, rng, p):
     return np.clip(out * 255 + 0.5, 0, 255).astype(np.uint8)
 
 
+def mask_path(item, manifest):
+    """The mask file of an item: a source with "masks_from" reads its corrected masks from that folder (same split and
+    name; run8v: dataset_mlstruct_pv, see make_mlstruct_pv.py), the pictures from its own."""
+    src = manifest["sources"][item[4]] if manifest is not None else {}
+    if not src.get("masks_from"):
+        return item[1]
+    split_dir, name = os.path.split(os.path.dirname(item[1]))[0], os.path.basename(item[1])
+    split = os.path.basename(split_dir)
+    base = src["masks_from"] if os.path.isabs(src["masks_from"]) else os.path.join(os.path.dirname(src["path"]), src["masks_from"])
+    return os.path.join(base, split, "masks", name)
+
+
 def load(item, rng=None, np_rng=None, manifest=None):
     img = cv2.imread(item[0], cv2.IMREAD_COLOR)
-    mask = cv2.imread(item[1], cv2.IMREAD_GRAYSCALE)
+    m0 = (read_manifest(manifest) if isinstance(manifest, str) else manifest) if manifest is not None else None
+    mask = cv2.imread(mask_path(item, m0), cv2.IMREAD_GRAYSCALE)
     lines = cv2.imread(item[3], cv2.IMREAD_GRAYSCALE) if item[3] else lines_from_mask(mask)
     if manifest is not None and rng is not None:
         m = read_manifest(manifest) if isinstance(manifest, str) else manifest

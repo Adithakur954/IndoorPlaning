@@ -29,13 +29,15 @@
 
 use crate::js::jnum;
 use serde_json::{json, Value};
-use std::collections::{BTreeMap, BinaryHeap};
+use std::collections::{BTreeMap, BinaryHeap, HashMap};
 
 const FAR: f32 = 1.0e6;
 // Beyond this distance the request's `fillDb` (dB per decade) is added: what the
 // other antennas and reflections bring (see autoDesign.js, fitted to the predictions).
 /// Room between two pieces of equipment (m), so each can be mounted and seen.
 const APART_M: f64 = 1.2;
+/// two branch points closer than this may become one part (a 3- or 4-way splitter)
+const MERGE_M: f64 = 8.0;
 const FILL_FROM_M: f64 = 3.0;
 
 struct Wall {
@@ -152,6 +154,9 @@ struct Problem {
     target: f64,
     cells: Vec<[f64; 3]>,
     total_area: f64,
+    /// the room of each cell (-1: none) and the area of each room
+    cell_room: Vec<i32>,
+    room_area: Vec<f64>,
     dh: f64,
     fill: f64,
     walls: Vec<Wall>,
@@ -229,6 +234,9 @@ struct Placer<'a> {
     max: usize,
     /// area wanted
     target: f64,
+    /// the room of each cell (-1 none) and the area each room needs covered (0: no requirement)
+    room: &'a [i32],
+    room_goal: &'a [f64],
 }
 
 impl Placer<'_> {
@@ -245,21 +253,39 @@ impl Placer<'_> {
         let a = n.iter().zip(self.area).filter(|(n, _)| **n > 0).map(|(_, c)| c[2]).sum();
         (n, a)
     }
-    /// the place that adds the most area; a small credit for signal in hand breaks ties
-    fn best(&self, n: &[u16], chosen: &[usize], near: Option<[f64; 2]>, only: Option<usize>, e: f32) -> Option<(usize, f64)> {
+    /// covered area per room
+    fn room_got(&self, n: &[u16]) -> Vec<f64> {
+        let mut out = vec![0.0; self.room_goal.len()];
+        for (i, k) in n.iter().enumerate() {
+            if *k > 0 {
+                if let Some(r) = self.room.get(i).filter(|r| **r >= 0 && (**r as usize) < out.len()) {
+                    out[*r as usize] += self.area[i][2];
+                }
+            }
+        }
+        out
+    }
+    fn rooms_ok(&self, got: &[f64]) -> bool {
+        got.iter().zip(self.room_goal).all(|(g, w)| *g >= w - 1e-9)
+    }
+    /// the place that adds the most area (area in a room still short of its
+    /// requirement counts four times); a small credit for signal in hand breaks ties
+    fn best(&self, n: &[u16], chosen: &[usize], near: Option<[f64; 2]>, only: Option<usize>, e: f32, rg: &[f64]) -> Option<(usize, f64)> {
+        let short = |i: usize| self.room.get(i).map_or(false, |r| *r >= 0 && (*r as usize) < rg.len() && rg[*r as usize] < self.room_goal[*r as usize] - 1e-9);
         let mut best: Option<(usize, f64, f64)> = None;
         for c in 0..self.cand.len() {
             if !self.open[c] || only.map_or(false, |m| m != self.kind[c]) || near.map_or(false, |m| dist(m, self.cand[c]) > 8.0) || chosen.contains(&c) || !self.free(c, chosen) {
                 continue;
             }
-            let (mut gain, mut credit) = (0.0, 0.0);
+            let (mut gain, mut weighted, mut credit) = (0.0, 0.0, 0.0);
             for (i, v) in self.need[c].iter().enumerate() {
                 if n[i] == 0 && *v <= e {
                     gain += self.area[i][2];
+                    weighted += self.area[i][2] * if short(i) { 4.0 } else { 1.0 };
                     credit += self.area[i][2] * ((e - *v).min(10.0) as f64) / 10.0;
                 }
             }
-            let score = gain + 0.1 * credit;
+            let score = weighted + 0.1 * credit;
             if gain > 0.0 && best.map_or(true, |b| score > b.2 + 1e-9) {
                 best = Some((c, gain, score));
             }
@@ -267,7 +293,8 @@ impl Placer<'_> {
         best.map(|b| (b.0, b.1))
     }
     /// The models mixed, or one of them alone where that takes fewer antennas.
-    fn place(&self, e: f64) -> (Vec<usize>, f64) {
+    /// (places, covered area, every room requirement met)
+    fn place(&self, e: f64) -> (Vec<usize>, f64, bool) {
         let mut best = self.place_with(e, None);
         let mut kinds: Vec<usize> = self.kind.iter().zip(self.open).filter(|(_, o)| **o).map(|(k, _)| *k).collect();
         kinds.sort_unstable();
@@ -275,7 +302,7 @@ impl Placer<'_> {
         if kinds.len() > 1 {
             for m in kinds {
                 let one = self.place_with(e, Some(m));
-                let (a, b) = (one.1 >= self.target - 1e-9, best.1 >= self.target - 1e-9);
+                let (a, b) = (one.1 >= self.target - 1e-9 && one.2, best.1 >= self.target - 1e-9 && best.2);
                 if (a && !b) || (a && b && one.0.len() < best.0.len()) || (!a && !b && one.1 > best.1 + 1e-9) {
                     best = one;
                 }
@@ -283,20 +310,28 @@ impl Placer<'_> {
         }
         best
     }
-    fn place_with(&self, e: f64, only: Option<usize>) -> (Vec<usize>, f64) {
+    fn place_with(&self, e: f64, only: Option<usize>) -> (Vec<usize>, f64, bool) {
         let e = e as f32;
         let mut chosen: Vec<usize> = vec![];
         let (mut n, mut got) = self.counts(&chosen, e);
-        while got < self.target - 1e-9 && chosen.len() < self.max {
-            let Some((c, gain)) = self.best(&n, &chosen, None, only, e) else { break };
-            // no antenna for a crumb, unless it completes the target
-            if gain < self.total * 0.0005 && got + gain < self.target {
+        let mut rg = self.room_got(&n);
+        while (got < self.target - 1e-9 || !self.rooms_ok(&rg)) && chosen.len() < self.max {
+            let Some((c, gain)) = self.best(&n, &chosen, None, only, e, &rg) else { break };
+            // no antenna for a crumb, unless it completes the target or a room
+            if gain < self.total * 0.0005 && got + gain < self.target && self.rooms_ok(&rg) {
                 break;
             }
             chosen.push(c);
             (n, got) = self.counts(&chosen, e);
+            rg = self.room_got(&n);
         }
         let goal = got.min(self.target);
+        // what each room has reached (or needs) is kept while thinning out
+        let rgoal: Vec<f64> = rg.iter().zip(self.room_goal).map(|(g, w)| g.min(*w)).collect();
+        let holds = |set: &[usize]| {
+            let (n, a) = self.counts(set, e);
+            a >= goal - 1e-9 && self.room_got(&n).iter().zip(&rgoal).all(|(g, w)| *g >= w - 1e-9)
+        };
         let mut changed = true;
         while changed {
             changed = false;
@@ -304,7 +339,7 @@ impl Placer<'_> {
             for i in (0..chosen.len()).rev() {
                 let mut less = chosen.clone();
                 less.remove(i);
-                if self.counts(&less, e).1 >= goal - 1e-9 {
+                if holds(&less) {
                     chosen = less;
                     changed = true;
                 }
@@ -317,11 +352,13 @@ impl Placer<'_> {
                         continue;
                     }
                     let rest: Vec<usize> = chosen.iter().enumerate().filter(|(k, _)| *k != i && *k != j).map(|(_, c)| *c).collect();
-                    let (n, have) = self.counts(&rest, e);
-                    if let Some((c, gain)) = self.best(&n, &rest, Some([(a[0] + b[0]) / 2.0, (a[1] + b[1]) / 2.0]), only, e) {
-                        if have + gain >= goal - 1e-9 {
-                            chosen = rest;
-                            chosen.push(c);
+                    let (n, _) = self.counts(&rest, e);
+                    let rg = self.room_got(&n);
+                    if let Some((c, _)) = self.best(&n, &rest, Some([(a[0] + b[0]) / 2.0, (a[1] + b[1]) / 2.0]), only, e, &rg) {
+                        let mut one = rest.clone();
+                        one.push(c);
+                        if holds(&one) {
+                            chosen = one;
                             changed = true;
                             break 'pairs;
                         }
@@ -329,8 +366,9 @@ impl Placer<'_> {
                 }
             }
         }
-        let got = self.counts(&chosen, e).1;
-        (chosen, got)
+        let (n, got) = self.counts(&chosen, e);
+        let ok = self.rooms_ok(&self.room_got(&n));
+        (chosen, got, ok)
     }
 }
 
@@ -530,6 +568,7 @@ fn straighten(mut pts: Vec<[f64; 2]>, exact_start: bool, exact_end: bool) -> Vec
 
 // ------------------------------------------------------------- equipment
 
+#[derive(Clone)]
 enum Choice {
     Leaf(usize),
     /// cable type, length, polyline (from the upstream end), what it feeds
@@ -537,6 +576,7 @@ enum Choice {
     /// part, place, what each output feeds
     Split { part: usize, at: [f64; 2], children: Vec<usize> },
 }
+#[derive(Clone)]
 struct Opt {
     lo: Vec<f64>,
     hi: Vec<f64>,
@@ -552,6 +592,8 @@ struct Equip<'a> {
     max: f64,
     arena: Vec<Opt>,
     tried: usize,
+    /// below(i) per tree node: it depends on the node only
+    memo: HashMap<usize, Vec<usize>>,
 }
 
 impl Equip<'_> {
@@ -706,6 +748,14 @@ impl Equip<'_> {
     }
     /// what feeds node `i`, from the node itself down
     fn below(&mut self, i: usize) -> Vec<usize> {
+        if let Some(hit) = self.memo.get(&i) {
+            return hit.clone();
+        }
+        let out = self.below_new(i);
+        self.memo.insert(i, out.clone());
+        out
+    }
+    fn below_new(&mut self, i: usize) -> Vec<usize> {
         let tree = self.tree;
         if let Some(t) = tree[i].term {
             let g = &self.p.models[self.terms[t].aim.model].gain;
@@ -717,18 +767,54 @@ impl Equip<'_> {
             };
             return self.keep(vec![o]);
         }
+        let paths: Vec<(Vec<[f64; 2]>, usize)> = tree[i].children.iter().map(|k| self.path(i, *k)).collect();
         let mut branches = vec![];
-        for k in &tree[i].children {
-            let b = self.branch(i, *k);
+        for (pts, end) in &paths {
+            let b = self.cable_to(pts.clone(), *end, i == 0);
             if b.is_empty() {
                 return vec![];
             }
             branches.push(b);
         }
-        self.junction(&branches, self.p.grid.centre(tree[i].cell))
+        let here = self.p.grid.centre(tree[i].cell);
+        let mut found = self.junction(&branches, here);
+        // a branch point a few metres on: its branches fed from here as well, so
+        // one 3- or 4-way part can replace two 2-way parts
+        let most = self.p.parts.iter().filter(|p| !p.coupler).map(|p| p.ways).max().unwrap_or(2);
+        let near: Vec<usize> = (0..paths.len()).filter(|&n| tree[paths[n].1].term.is_none() && polyline(&paths[n].0) <= MERGE_M).collect();
+        // every set of them (each, and together)
+        for mask in 1usize..(1 << near.len()) {
+            let pulled: Vec<usize> = (0..near.len()).filter(|k| mask >> k & 1 == 1).map(|k| near[k]).collect();
+            let size = paths.len() - pulled.len() + pulled.iter().map(|&n| tree[paths[n].1].children.len()).sum::<usize>();
+            if size > most {
+                continue;
+            }
+            let mut merged: Vec<Vec<usize>> = (0..paths.len()).filter(|m| !pulled.contains(m)).map(|m| branches[m].clone()).collect();
+            let mut ok = true;
+            'pull: for &n in &pulled {
+                let (pts, end) = &paths[n];
+                for k in &tree[*end].children {
+                    let (more, last) = self.path(*end, *k);
+                    let mut through = pts.clone();
+                    through.extend_from_slice(&more[1..]);
+                    let b = self.cable_to(through, last, i == 0);
+                    if b.is_empty() {
+                        ok = false;
+                        break 'pull;
+                    }
+                    merged.push(b);
+                }
+            }
+            if ok {
+                let extra = self.junction(&merged, here);
+                let list: Vec<Opt> = found.iter().chain(&extra).map(|&o| self.arena[o].clone()).collect();
+                found = self.keep(list);
+            }
+        }
+        found
     }
-    /// the cable from node `top` through `first` to the next junction or antenna
-    fn branch(&mut self, top: usize, first: usize) -> Vec<usize> {
+    /// the polyline from node `top` through `first` to the next junction or antenna, and that node
+    fn path(&self, top: usize, first: usize) -> (Vec<[f64; 2]>, usize) {
         let (tree, p) = (self.tree, self.p);
         let mut points = vec![if top == 0 { self.feed.pos } else { p.grid.centre(tree[top].cell) }];
         let mut i = first;
@@ -742,14 +828,31 @@ impl Equip<'_> {
             }
             i = tree[i].children[0];
         }
-        let points = straighten(points, top == 0, tree[i].term.is_some());
-        let length = points.windows(2).map(|w| dist(w[0], w[1])).sum::<f64>() + if top == 0 { self.feed.extra } else { 0.0 };
-        let child = self.below(i);
+        (points, i)
+    }
+    /// the cable along `points` to node `end`, with what `end` feeds
+    fn cable_to(&mut self, points: Vec<[f64; 2]>, end: usize, from_feed: bool) -> Vec<usize> {
+        let p = self.p;
+        let points = straighten(points, from_feed, self.tree[end].term.is_some());
+        let length = points.windows(2).map(|w| dist(w[0], w[1])).sum::<f64>() + if from_feed { self.feed.extra } else { 0.0 };
+        let child = self.below(end);
+        if child.is_empty() {
+            return vec![];
+        }
         if self.max.is_finite() && length > 2.0 && !p.pads.is_empty() {
             return self.padded(&child, length, &points);
         }
         self.run(&child, length, &points)
     }
+    /// the cable from node `top` through `first` to the next junction or antenna
+    fn branch(&mut self, top: usize, first: usize) -> Vec<usize> {
+        let (points, end) = self.path(top, first);
+        self.cable_to(points, end, top == 0)
+    }
+}
+
+fn polyline(pts: &[[f64; 2]]) -> f64 {
+    pts.windows(2).map(|w| dist(w[0], w[1])).sum()
 }
 
 struct Net {
@@ -759,7 +862,7 @@ struct Net {
 }
 /// Cheapest equipment for one cable tree, or how many dB the feed is short of.
 fn equip(p: &Problem, feed: &Feed, tree: &[TreeNode], terms: &[Term], min: f64, max: f64, tried: &mut usize) -> Result<Net, f64> {
-    let mut e = Equip { p, feed, terms, tree, min, max, arena: vec![], tried: 0 };
+    let mut e = Equip { p, feed, terms, tree, min, max, arena: vec![], tried: 0, memo: HashMap::new() };
     let roots = e.branch(0, tree[0].children[0]);
     *tried += e.tried;
     let fits = |o: &Opt| (0..p.nb).all(|b| o.lo[b] <= feed.power[b] + 1e-9 && o.hi[b] >= feed.power[b] - 1e-9);
@@ -810,7 +913,7 @@ fn tree_from(p: &Problem, at: usize, terms: &[Term], which: &[usize], rules: Rul
     let mine: Vec<Term> = which.iter().map(|i| terms[*i].clone()).collect();
     let cells: Vec<usize> = mine.iter().filter_map(|t| p.grid.beside(t.pos, &p.walls)).collect();
     let mut best: Option<Branch> = None;
-    for alpha in [0.0, 0.35, 0.7, 1.0] {
+    for alpha in [0.0, 0.2, 0.35, 0.5, 0.7, 0.85, 1.0] {
         let Some(tree) = route(&p.grid, p.turn, feed.cell, &cells, alpha) else { continue };
         miss.blocked = false;
         let longest = tree.iter().filter(|t| t.term.is_some()).map(|t| t.run).fold(0.0, f64::max) + feed.extra;
@@ -1108,6 +1211,17 @@ fn read_problem(req: &Value, rsrp: f64) -> Result<Problem, String> {
     if cells.is_empty() {
         return Err("There is no floor area to cover.".into());
     }
+    // rooms with their own coverage requirement: the room of each cell
+    let cell_room: Vec<i32> = {
+        let v = nums(req.get("cellRoom"));
+        if v.len() == cells.len() { v.iter().map(|x| if *x >= 0.0 { *x as i32 } else { -1 }).collect() } else { vec![-1; cells.len()] }
+    };
+    let mut room_area = vec![0.0; (cell_room.iter().copied().max().unwrap_or(-1) + 1).max(0) as usize];
+    for (i, r) in cell_room.iter().enumerate() {
+        if *r >= 0 {
+            room_area[*r as usize] += cells[i][2];
+        }
+    }
     let mut pads = vec![];
     for c in list(req, "attenuators") {
         pads.push(parts.len());
@@ -1133,6 +1247,8 @@ fn read_problem(req: &Value, rsrp: f64) -> Result<Problem, String> {
         target: rsrp,
         total_area: cells.iter().map(|c| c[2]).sum(),
         cells,
+        cell_room,
+        room_area,
         dh: f(req, "heightAboveReceiverM").unwrap_or(1.5),
         fill: f(req, "fillDb").unwrap_or(0.0),
         walls,
@@ -1145,6 +1261,96 @@ fn read_problem(req: &Value, rsrp: f64) -> Result<Problem, String> {
         part_cost: f(req, "partCost").unwrap_or(8.0),
         antenna_cost: f(req, "antennaCost").unwrap_or(30.0),
     })
+}
+
+/// What a finished network gives, with the EIRP each antenna really gets.
+struct Eval {
+    /// covered share of the floor, all bands (%)
+    all: f64,
+    per_band: Vec<f64>,
+    /// covered share of each room (%)
+    rooms: Vec<f64>,
+    /// widest EIRP spread between antennas in one band (dB)
+    spread: f64,
+}
+
+/// Walk the network and measure the coverage it really gives (floor and rooms).
+fn evaluate(p: &Problem, d: &Design, base: &[bool]) -> (Out, Eval) {
+    let nb = p.nb;
+    let mut w = Out { parts: vec![], edges: vec![], eirp: vec![vec![]; d.terms.len()], metres: 0.0 };
+    for b in &d.branches {
+        let feed = &p.feeds[b.feed];
+        walk(p, &b.net, &b.terms, &d.terms, &mut w, b.net.root, &feed.power, (&feed.key, "", feed.pos), None);
+    }
+    let mut tmp = vec![0.0; nb];
+    let mut per_band = vec![0.0; nb];
+    let mut all = 0.0;
+    let mut rooms = vec![0.0; p.room_area.len()];
+    for (i, c) in p.cells.iter().enumerate() {
+        let mut ok = vec![base[i]; nb];
+        for (k, t) in d.terms.iter().enumerate() {
+            if ok.iter().all(|x| *x) {
+                break;
+            }
+            p.need(t.pos, t.aim, *c, f64::INFINITY, &mut tmp);
+            for b in 0..nb {
+                ok[b] |= w.eirp[k].get(b).map_or(false, |e| tmp[b] <= *e);
+            }
+        }
+        for b in 0..nb {
+            per_band[b] += if ok[b] { c[2] } else { 0.0 };
+        }
+        if ok.iter().all(|x| *x) {
+            all += c[2];
+            if let Some(r) = p.cell_room.get(i).filter(|r| **r >= 0) {
+                rooms[*r as usize] += c[2];
+            }
+        }
+    }
+    let mut spread: f64 = 0.0;
+    for b in 0..nb {
+        let v: Vec<f64> = w.eirp.iter().filter_map(|e| e.get(b).copied()).collect();
+        if v.len() > 1 {
+            spread = spread.max(v.iter().copied().fold(f64::NEG_INFINITY, f64::max) - v.iter().copied().fold(f64::INFINITY, f64::min));
+        }
+    }
+    let share = |a: f64| 100.0 * a / p.total_area;
+    let rooms = rooms.iter().zip(&p.room_area).map(|(a, t)| if *t > 0.0 { 100.0 * a / t } else { 100.0 }).collect();
+    (w, Eval { all: share(all), per_band: per_band.iter().map(|a| share(*a)).collect(), rooms, spread })
+}
+
+/// The requirements, in the order a design is judged.
+#[derive(Clone, Copy)]
+struct Goal {
+    pct: f64,
+    /// every room at least this share (%), when asked
+    room_pct: Option<f64>,
+    /// the EIRP window: antennas within this many dB of each other, when asked
+    balance: Option<f64>,
+}
+
+/// Score of a design, smaller is better, compared key by key:
+/// [above the maximum EIRP, a hard requirement failed, how far short, EIRP spread beyond the window, cost].
+/// A cheaper design never makes up for a failed requirement.
+fn score(g: &Goal, e: &Eval, cost: f64, over: bool) -> [f64; 5] {
+    let mut short = (g.pct - e.all).max(0.0);
+    if let Some(r) = g.room_pct {
+        short += e.rooms.iter().map(|c| (r - c).max(0.0)).sum::<f64>() / e.rooms.len().max(1) as f64;
+    }
+    let failed = short > 0.01;
+    let excess = g.balance.map_or(0.0, |w| (e.spread - w).max(0.0));
+    [over as u8 as f64, failed as u8 as f64, if failed { short } else { 0.0 }, excess, cost]
+}
+
+/// a better than b (coverage within 0.05 %, spread within 0.25 dB count as equal)
+fn better(a: &[f64; 5], b: &[f64; 5]) -> bool {
+    let tol = [0.0, 0.0, 0.05, 0.25, 1e-9];
+    for i in 0..5 {
+        if (a[i] - b[i]).abs() > tol[i] {
+            return a[i] < b[i];
+        }
+    }
+    false
 }
 
 pub fn design(req: &Value, progress: &mut dyn FnMut(usize)) -> Result<Value, String> {
@@ -1160,6 +1366,10 @@ pub fn design(req: &Value, progress: &mut dyn FnMut(usize)) -> Result<Value, Str
     }
     let p = read_problem(req, f(&t, "rsrpDbm").ok_or("autoDesign: rsrpDbm is required")?)?;
     let nb = p.nb;
+    let goal_of = Goal { pct, room_pct: f(&t, "roomMinPct").map(|v| v.clamp(0.0, 100.0)), balance: f(&t, "balanceDb").filter(|v| *v >= 0.0) };
+    // the area each room must have covered (none without a room requirement)
+    let room_goal: Vec<f64> = p.room_area.iter().map(|a| goal_of.room_pct.map_or(0.0, |r| a * r / 100.0)).collect();
+    let top = if max.is_finite() { max } else { min + 18.0 };
 
     // cells the antennas that stay already cover, and antennas the user placed (to be fed)
     let mut tmp = vec![0.0; nb];
@@ -1214,16 +1424,46 @@ pub fn design(req: &Value, progress: &mut dyn FnMut(usize)) -> Result<Value, Str
     };
 
     if !placed.is_empty() && !fill {
-        match net(&placed, min, &mut tried) {
-            Ok((d, over)) => {
-                max_missed = over;
-                found = Some((d, min));
+        // antennas that stay where they are: coverage depends only on their power,
+        // so every EIRP level the feed allows is designed and judged like any design
+        let mut best: Option<([f64; 5], Design, f64, bool)> = None;
+        let mut rows: Vec<Value> = vec![];
+        let mut e = min;
+        while e <= top + 1e-9 {
+            match net(&placed, e, &mut tried) {
+                Ok((d, over)) => {
+                    let (_, ev) = evaluate(&p, &d, &base);
+                    let s = score(&goal_of, &ev, d.cost(), over);
+                    rows.push(json!({ "eirpDbm": e, "antennas": placed.len(), "coveragePct": ev.all, "cost": d.cost() }));
+                    if best.as_ref().map_or(true, |b| better(&s, &b.0)) {
+                        best = Some((s, d, e, over));
+                    }
+                }
+                Err(m) => {
+                    rows.push(json!({ "eirpDbm": e, "antennas": placed.len(), "shortDb": jnum(m.short.is_finite().then_some(m.short)) }));
+                    if e == min {
+                        why = Some(m);
+                    }
+                    break; // more EIRP needs more power: no higher level works either
+                }
             }
-            Err(m) => {
+            e += 1.5;
+            progress(tried);
+        }
+        levels = rows;
+        match best {
+            Some((s, d, e, over)) => {
+                max_missed = over;
+                found = Some((d, e));
+                if s[1] > 0.0 {
+                    status = "coverage";
+                }
+            }
+            None => {
+                let m = why.clone().unwrap_or(Miss { short: f64::INFINITY, blocked: false, long: false });
                 status = "power";
                 short = m.short.is_finite().then_some(m.short);
                 found = weaker(&m, &mut tried);
-                why = Some(m);
             }
         }
     } else {
@@ -1238,7 +1478,6 @@ pub fn design(req: &Value, progress: &mut dyn FnMut(usize)) -> Result<Value, Str
         if cand.is_empty() {
             return Err("There is no allowed place for an antenna on this floor.".into());
         }
-        let top = if max.is_finite() { max } else { min + 18.0 };
         let mut need: Vec<Vec<f32>> = Vec::with_capacity(cand.len());
         for (i, c) in cand.iter().enumerate() {
             let row = p.cells.iter().map(|x| {
@@ -1259,21 +1498,21 @@ pub fn design(req: &Value, progress: &mut dyn FnMut(usize)) -> Result<Value, Str
         let others: Vec<bool> = own.iter().map(|z| !z).collect();
         let zone: Vec<[f64; 3]> = p.cells.iter().zip(list(req, "zone")).map(|(c, z)| [c[0], c[1], if z.as_f64() == Some(1.0) { c[2] } else { 0.0 }]).collect();
         let zone_area: f64 = zone.iter().map(|c| c[2]).sum();
-        let place = |e: f64| -> (Vec<usize>, f64) {
+        let place = |e: f64| -> (Vec<usize>, f64, bool) {
             let mut base: Vec<bool> = base.iter().enumerate().map(|(i, b)| *b || fixed.iter().any(|n| n[i] <= e)).collect();
             let mut keep = keep.clone();
             let max = max_antennas.saturating_sub(placed.len());
             let mut first = vec![];
             if zone_area > 0.0 && zone.len() == p.cells.len() {
-                first = Placer { cand: &cand, kind: &kind, open: &own, need: &need, area: &zone, total: zone_area, base: &base, keep: &keep, spacing, max, target: zone_area * pct / 100.0 }.place(e).0;
+                first = Placer { cand: &cand, kind: &kind, open: &own, need: &need, area: &zone, total: zone_area, base: &base, keep: &keep, spacing, max, target: zone_area * pct / 100.0, room: &[], room_goal: &[] }.place(e).0;
                 for &c in &first {
                     keep.push(cand[c]);
                     base.iter_mut().zip(&need[c]).for_each(|(b, n)| *b |= *n <= e as f32);
                 }
             }
-            let (rest, got) = Placer { cand: &cand, kind: &kind, open: &others, need: &need, area: &p.cells, total: p.total_area, base: &base, keep: &keep, spacing, max: max - first.len(), target: goal }.place(e);
+            let (rest, got, rooms_ok) = Placer { cand: &cand, kind: &kind, open: &others, need: &need, area: &p.cells, total: p.total_area, base: &base, keep: &keep, spacing, max: max - first.len(), target: goal, room: &p.cell_room, room_goal: &room_goal }.place(e);
             first.extend(rest);
-            (first, got)
+            (first, got, rooms_ok)
         };
         // the antennas to feed: those the user placed, then the new ones
         let terms = |c: &[usize]| -> Vec<Term> { placed.iter().cloned().chain(c.iter().map(|i| Term { pos: cand[*i], aim: aims[*i], id: None })).collect() };
@@ -1285,8 +1524,9 @@ pub fn design(req: &Value, progress: &mut dyn FnMut(usize)) -> Result<Value, Str
         let mut steps: Vec<(f64, Vec<usize>, f64)> = vec![];
         let mut e = min;
         while e <= top + 1e-9 {
-            let (chosen, got) = place(e);
-            steps.push((e, chosen, got));
+            let (chosen, got, rooms_ok) = place(e);
+            // a level whose places miss a room requirement counts as missing the coverage
+            steps.push((e, chosen, if rooms_ok { got } else { got.min(goal - 1e-6) }));
             e += 1.5;
             progress(steps.len());
         }
@@ -1299,28 +1539,31 @@ pub fn design(req: &Value, progress: &mut dyn FnMut(usize)) -> Result<Value, Str
             let (mx, my) = (x.2 >= goal - 1e-9, y.2 >= goal - 1e-9);
             my.cmp(&mx).then(if mx { x.1.len().cmp(&y.1.len()) } else { y.2.total_cmp(&x.2) }).then(a.cmp(b))
         });
-        let mut best = (false, f64::INFINITY);
+        let mut best: Option<[f64; 5]> = None;
+        let feasible = |b: &Option<[f64; 5]>| b.map_or(false, |s| s[0] == 0.0 && s[1] == 0.0);
         let mut rows: Vec<Value> = steps.iter().map(|s| json!({ "eirpDbm": s.0, "antennas": placed.len() + s.1.len(), "coveragePct": 100.0 * s.2 / p.total_area })).collect();
         for i in order {
             let (e, chosen, got) = &steps[i];
             let meets = *got >= goal - 1e-9;
             let n = placed.len() + chosen.len();
-            if n == 0 || (found.is_some() && best.0 && !meets) {
+            if n == 0 || (found.is_some() && feasible(&best) && !meets) {
                 continue;
             }
             // a quarter more antennas also need more parts and cable: never cheaper
             if let Some((d, _)) = &found {
-                if best.0 && !max_missed && n as f64 >= 1.25 * d.terms.len() as f64 && n > d.terms.len() + 1 {
+                if feasible(&best) && !max_missed && n as f64 >= 1.25 * d.terms.len() as f64 && n > d.terms.len() + 1 {
                     continue;
                 }
             }
             match net(&terms(chosen), *e, &mut tried) {
                 Ok((d, over)) => {
                     rows[i]["cost"] = json!(d.cost());
-                    // a design within the maximum is always better than one above it
-                    let score = if meets { d.cost() } else { -got } + if over { 1e9 } else { 0.0 };
-                    if (meets && !best.0) || (meets == best.0 && score < best.1 - 1e-9) {
-                        best = (meets, score);
+                    // judged on what the network really gives: requirements, then balance, then cost
+                    let (_, ev) = evaluate(&p, &d, &base);
+                    rows[i]["coverageRealPct"] = json!(ev.all);
+                    let s = score(&goal_of, &ev, d.cost(), over);
+                    if best.map_or(true, |b| better(&s, &b)) {
+                        best = Some(s);
                         max_missed = over;
                         found = Some((d, *e));
                     }
@@ -1370,8 +1613,8 @@ pub fn design(req: &Value, progress: &mut dyn FnMut(usize)) -> Result<Value, Str
             // the strongest EIRP this feed can give a full design with
             let mut e = min - 1.0;
             while e > min - 20.0 && alternative.is_none() {
-                let (chosen, got) = place(e);
-                if got >= goal - 1e-9 {
+                let (chosen, got, rooms_ok) = place(e);
+                if got >= goal - 1e-9 && rooms_ok {
                     if let Ok((d, _)) = net(&terms(&chosen), e, &mut tried) {
                         alternative = Some(json!({ "minEirpDbm": e, "antennas": d.terms.len(), "coveragePct": 100.0 * got / p.total_area }));
                     }
@@ -1379,7 +1622,7 @@ pub fn design(req: &Value, progress: &mut dyn FnMut(usize)) -> Result<Value, Str
                 progress(tried + cand.len());
                 e -= 1.0;
             }
-        } else if !best.0 {
+        } else if !feasible(&best) {
             status = "coverage";
         }
     }
@@ -1393,39 +1636,20 @@ pub fn design(req: &Value, progress: &mut dyn FnMut(usize)) -> Result<Value, Str
 
     let mut out = json!({ "status": status, "shortDb": jnum(short), "wantedAntennas": wanted, "maxEirpMissed": max_missed, "levels": levels, "evaluated": tried, "alternative": alternative });
     if let Some((d, e)) = &found {
-        let mut w = Out { parts: vec![], edges: vec![], eirp: vec![vec![]; d.terms.len()], metres: 0.0 };
-        for b in &d.branches {
-            let feed = &p.feeds[b.feed];
-            walk(&p, &b.net, &b.terms, &d.terms, &mut w, b.net.root, &feed.power, (&feed.key, "", feed.pos), None);
-        }
         // coverage with the EIRP each antenna really gets
-        let mut per_band = vec![0.0; nb];
-        let mut all = 0.0;
-        for (i, c) in p.cells.iter().enumerate() {
-            let mut ok = vec![base[i]; nb];
-            for (k, t) in d.terms.iter().enumerate() {
-                if ok.iter().all(|x| *x) {
-                    break;
-                }
-                p.need(t.pos, t.aim, *c, f64::INFINITY, &mut tmp);
-                for b in 0..nb {
-                    ok[b] |= tmp[b] <= w.eirp[k][b];
-                }
-            }
-            for b in 0..nb {
-                per_band[b] += if ok[b] { c[2] } else { 0.0 };
-            }
-            all += if ok.iter().all(|x| *x) { c[2] } else { 0.0 };
-        }
-        let share = |a: f64| 100.0 * a / p.total_area;
+        let (w, ev) = evaluate(&p, d, &base);
+        let s = score(&goal_of, &ev, d.cost(), max_missed);
         out["design"] = json!({
             "designEirpDbm": e,
             "antennas": d.terms.iter().enumerate().map(|(k, t)| json!({ "id": format!("a{k}"), "placedId": t.id, "x": t.pos[0], "z": t.pos[1], "model": t.aim.model, "azimuthDeg": t.aim.az.to_degrees(), "eirpDbm": w.eirp[k] })).collect::<Vec<_>>(),
             "parts": w.parts, "cables": w.edges, "cableM": w.metres, "longestRunM": d.branches.iter().map(|b| b.longest).fold(0.0, f64::max), "cost": d.cost(),
-            "coveragePct": share(all),
-            "coveragePerBand": per_band.iter().map(|a| share(*a)).collect::<Vec<_>>(),
+            "coveragePct": ev.all,
+            "coveragePerBand": ev.per_band,
+            "roomCoveragePct": ev.rooms,
+            "eirpSpreadDb": ev.spread,
         });
-        if status == "ok" && share(all) < pct - 0.01 {
+        // every hard requirement (floor coverage and each room) decides the status
+        if status == "ok" && s[1] > 0.0 {
             out["status"] = json!("coverage");
         }
     }
@@ -1484,6 +1708,19 @@ mod tests {
     }
     fn antennas(r: &Value) -> &Vec<Value> {
         r["design"]["antennas"].as_array().unwrap()
+    }
+
+    #[test]
+    fn nearby_branch_points_become_one_bigger_splitter() {
+        let mut v = room(60.0, 20.0, 30.0);
+        v["splitters"] = json!([{ "id": "s2", "ways": 2, "lossDb": [3.3] }, { "id": "s4", "ways": 4, "lossDb": [6.8] }]);
+        v["couplers"] = json!([]);
+        v["placed"] = json!([{ "id": "A1", "x": 27.5, "z": 7.5, "model": 0 }, { "id": "A2", "x": 33.5, "z": 7.5, "model": 0 },
+                             { "id": "A3", "x": 27.5, "z": 13.5, "model": 0 }, { "id": "A4", "x": 33.5, "z": 13.5, "model": 0 }]);
+        let r = run(&v);
+        let parts: Vec<&str> = r["design"]["parts"].as_array().unwrap().iter().map(|p| p["partId"].as_str().unwrap()).collect();
+        assert_eq!(parts, vec!["s4"], "{r}");
+        assert!(antennas(&r).iter().all(|a| a["eirpDbm"][0].as_f64().unwrap() >= 5.0 - 1e-6));
     }
 
     #[test]

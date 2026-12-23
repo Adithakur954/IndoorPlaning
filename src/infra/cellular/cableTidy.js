@@ -160,6 +160,71 @@ export function throughDoors(route, walls, doors, { maxShift = 6 } = {}) {
   return pts;
 }
 
+// the installer's route from part a to part b on one floor: [bends] and the corridor used
+function floorRoute({ corridors, walls, doors }, a, b, reachM) {
+  const A = { x: +a.x, z: +a.z }, B = { x: +b.x, z: +b.z };
+  const cor = corridorFor(corridors, A, B, reachM);
+  let points;
+  const inAny = corridors.some((x) => gap(x, A) < EPS || gap(x, B) < EPS);
+  if (!cor || Math.hypot(A.x - B.x, A.z - B.z) < 1.5 || (!inAny && Math.hypot(A.x - B.x, A.z - B.z) < 10)) {
+    // no corridor near, the two parts side by side, or both in the equipment
+    // room (BTS, combiner, riser): one 90° bend, the shortest tidy run
+    points = [{ x: B.x, z: A.z }];
+  } else {
+    const inA = gap(cor, A) < EPS, inB = gap(cor, B) < EPS;
+    const mid = cor.along === "x" ? (cor.z0 + cor.z1) / 2 : (cor.x0 + cor.x1) / 2;
+    const line = inA ? (cor.along === "x" ? A.z : A.x) : inB ? (cor.along === "x" ? B.z : B.x) : mid;
+    points = cor.along === "x" ? [{ x: A.x, z: line }, { x: B.x, z: line }] : [{ x: line, z: A.z }, { x: line, z: B.z }];
+  }
+  const full = throughDoors(clean([A, ...points, B]), walls, doors);
+  return { points: full.slice(1, -1), corridor: cor };
+}
+
+/**
+ * A new cable's installer route on one floor (along the corridor, through doors:
+ * the same engine as tidyFloorCables) and what blocks it:
+ * { points: [{ floorId, x, z }], bends, lengthM (plan view), walls: wall lines crossed away
+ *   from a door, doorsKnown: the floor has doors, outside: route points outside every room }.
+ * null when the two parts are not on one floor.
+ */
+export function installerRoute(plan, from, to, { reachM = 6 } = {}) {
+  const byId = new Map(plan.sources.map((s) => [s.id, s]));
+  const a = byId.get(from), b = byId.get(to);
+  if (!a || !b || a.floorId !== b.floorId) return null;
+  const floorId = a.floorId;
+  const ctx = { corridors: floorCorridors(plan, floorId), walls: floorWalls(plan, floorId), doors: floorDoors(plan, floorId) };
+  const { points } = floorRoute(ctx, a, b, reachM);
+  const full = [{ x: +a.x, z: +a.z }, ...points, { x: +b.x, z: +b.z }];
+  let lengthM = 0, walls = 0;
+  for (let i = 1; i < full.length; i++) {
+    const p = full[i - 1], q = full[i];
+    lengthM += Math.abs(p.x - q.x) + Math.abs(p.z - q.z);
+    const vertical = Math.abs(p.x - q.x) < EPS;
+    const crossed = vertical ? crossings(ctx.walls, p.x, p.z, q.z, "h") : crossings(ctx.walls, p.z, p.x, q.x, "v");
+    const o = vertical ? "h" : "v", c = vertical ? p.x : p.z;
+    walls += crossed.filter((at) => !ctx.doors.some((d) => d.o === o && Math.abs(d.at - at) < 0.15 && c >= d.lo - 0.05 && c <= d.hi + 0.05)).length;
+  }
+  const rooms = (plan.rooms || []).filter((r) => r.floorId === floorId);
+  const outside = rooms.length ? points.filter((p) => !rooms.some((r) => insideRoom(p, r))).length : 0;
+  return { points: points.map((p) => ({ floorId, x: p.x, z: p.z })), bends: points.length, lengthM, walls, doorsKnown: ctx.doors.length > 0, outside };
+}
+
+// a point inside or on the edge of a room
+function insideRoom(p, room) {
+  const pts = pointsOf(room);
+  for (let i = 0; i < pts.length; i++) {
+    const a = pts[i], b = pts[(i + 1) % pts.length];
+    const cross = (b.x - a.x) * (p.z - a.z) - (b.z - a.z) * (p.x - a.x);
+    if (Math.abs(cross) < 1e-6 && p.x >= Math.min(a.x, b.x) - EPS && p.x <= Math.max(a.x, b.x) + EPS && p.z >= Math.min(a.z, b.z) - EPS && p.z <= Math.max(a.z, b.z) + EPS) return true;
+  }
+  let inside = false;
+  for (let i = 0, j = pts.length - 1; i < pts.length; j = i++) {
+    const a = pts[i], b = pts[j];
+    if ((a.z > p.z) !== (b.z > p.z) && p.x < ((b.x - a.x) * (p.z - a.z)) / (b.z - a.z) + a.x) inside = !inside;
+  }
+  return inside;
+}
+
 /**
  * The floor's cables re-routed. reachM: how far a part may be from a corridor
  * and still use it. Returns { plan, changed: number, skipped: number }.
@@ -174,24 +239,9 @@ export function tidyFloorCables(plan, floorId, { reachM = 6 } = {}) {
   const routes = new Map();
   let skipped = 0;
   for (const k of onFloor) {
-    const a = byId.get(k.from), b = byId.get(k.to);
-    const A = { x: +a.x, z: +a.z }, B = { x: +b.x, z: +b.z };
-    const cor = corridorFor(corridors, A, B, reachM);
-    let points;
-    const inAny = corridors.some((x) => gap(x, A) < EPS || gap(x, B) < EPS);
-    if (!cor || Math.hypot(A.x - B.x, A.z - B.z) < 1.5 || (!inAny && Math.hypot(A.x - B.x, A.z - B.z) < 10)) {
-      // no corridor near, the two parts side by side, or both in the equipment
-      // room (BTS, combiner, riser): one 90° bend, the shortest tidy run
-      points = [{ x: B.x, z: A.z }];
-      if (!cor) skipped++;
-    } else {
-      const inA = gap(cor, A) < EPS, inB = gap(cor, B) < EPS;
-      const mid = cor.along === "x" ? (cor.z0 + cor.z1) / 2 : (cor.x0 + cor.x1) / 2;
-      const line = inA ? (cor.along === "x" ? A.z : A.x) : inB ? (cor.along === "x" ? B.z : B.x) : mid;
-      points = cor.along === "x" ? [{ x: A.x, z: line }, { x: B.x, z: line }] : [{ x: line, z: A.z }, { x: line, z: B.z }];
-    }
-    const full = throughDoors(clean([A, ...points, B]), walls, doors);
-    routes.set(k.id, full.slice(1, -1).map((p) => ({ floorId, x: p.x, z: p.z })));
+    const r = floorRoute({ corridors, walls, doors }, byId.get(k.from), byId.get(k.to), reachM);
+    if (!r.corridor) skipped++;
+    routes.set(k.id, r.points.map((p) => ({ floorId, x: p.x, z: p.z })));
   }
   let changed = 0;
   const cables = c.cables.map((k) => {

@@ -1,11 +1,12 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { autoDesign, defaultStart, designBase, designEquipment, designPreview, panelRoomIds, designRequirements, feedOptions, readRequirements } from "../src/infra/cellular/autoDesign.js";
+import { autoDesign, designFloors, defaultStart, designBase, designEquipment, designPreview, panelRoomIds, designRequirements, feedOptions, readRequirements } from "../src/infra/cellular/autoDesign.js";
 import { nearestConnections } from "../src/infra/cellular/nearestConnection.js";
 import { eirpRows } from "../src/infra/cellular/eirpOptimizer.js";
 import { networkIssues, rfReadiness } from "../src/infra/cellular/physicalPorts.js";
 import { cellularOf } from "../src/infra/cellular/model.js";
 import { rfReady } from "../src/infra/cellular/rfEngine.js";
+import { networkVerification, rfVerification, uplinkCheck } from "../src/infra/cellular/dasVerify.js";
 
 const room = (id, x, width) => ({ id, name: id, floorId: "f", x, z: 0, width, depth: 14, height: 3, material: "drywall" });
 const building = () => ({
@@ -130,11 +131,63 @@ test("locked items stay in a new design, and what is missing is added around the
   }
 });
 
+test("every room is held to the per-room minimum, and each room's coverage is reported", async () => {
+  const plan = building();
+  const r = await autoDesign(plan, { floorId: "f", values: values(plan, { coveragePct: 60, roomMinPct: 90 }) });
+  assert.equal(r.status, "ok", r.problem);
+  assert.deepEqual(r.rooms.map((x) => x.id), ["r1", "r2", "r3"]);
+  for (const x of r.rooms) assert.ok(x.coveredPct >= 90 - 0.05 && !x.short, `${x.name} ${x.coveredPct}`);
+  // without it, a 60 % floor goal can leave a room short
+  const loose = await autoDesign(plan, { floorId: "f", values: values(plan, { coveragePct: 60 }) });
+  assert.ok(loose.design.antennas.length <= r.design.antennas.length);
+});
+
+test("network verified only when every band's link budget passes; RF verified only from a real prediction", async () => {
+  const plan = building();
+  const v = values(plan);
+  const r = await autoDesign(plan, { floorId: "f", values: v });
+  assert.equal(r.network.verified, true, r.network.problems.join(" | "));
+  // a stricter minimum than the design was made for: named per antenna and band
+  const strict = networkVerification(r.plan, "f", { ...v, minEirpDbm: 40 }, r.carriers);
+  assert.equal(strict.verified, false);
+  assert.match(strict.problems[0], /below the 40 dBm minimum/);
+  // an unfed antenna fails the check
+  const cut = structuredClone(r.plan);
+  const a1 = r.added.antennas[0];
+  cut.cellular.cables = cut.cellular.cables.filter((c) => c.to !== a1);
+  assert.ok(networkVerification(cut, "f", v, r.carriers).problems.some((t) => /no signal/.test(t)));
+  // RF: a synthetic map, rooms r1 and r2 strong, r3 weak
+  const xs = Array.from({ length: 60 }, (_, i) => i + 0.5), zs = Array.from({ length: 14 }, (_, i) => i + 0.5);
+  const map = { xCentersM: xs, zCentersM: zs, cellSizeM: 1, bestDbm: zs.map(() => xs.map((x) => (x < 40 ? -60 : -100))) };
+  const rf = rfVerification(plan, "f", map, { rsrpDbm: -80, coveragePct: 60, roomMinPct: 50 });
+  assert.ok(Math.abs(rf.coveredPct - 66.7) < 1);
+  assert.equal(rf.verified, false);
+  assert.deepEqual(rf.rooms.filter((x) => x.short).map((x) => x.id), ["r3"]);
+  assert.equal(rfVerification(plan, "f", map, { rsrpDbm: -80, coveragePct: 60, roomMinPct: null }).verified, true);
+  assert.equal(rfVerification(plan, "f", null, v), null);
+  // SINR and leakage, only when asked
+  const wide = { xCentersM: [-5.5, ...xs, 65.5], zCentersM: zs, cellSizeM: 1 };
+  wide.bestDbm = zs.map(() => wide.xCentersM.map((x) => (x < 0 || x > 60 ? -70 : -60)));
+  wide.bestSinrDb = zs.map(() => wide.xCentersM.map((x) => (x < 30 ? 15 : 2)));
+  const asked = { rsrpDbm: -80, coveragePct: 60, roomMinPct: null };
+  const both = rfVerification(plan, "f", wide, { ...asked, sinrDb: 10, leakDbm: -90 });
+  assert.equal(both.verified, false);
+  assert.ok(Math.abs(both.sinrPct - 50) < 2 && both.leakDbm === -70);
+  assert.ok(both.problems.some((t) => /SINR/.test(t)) && both.problems.some((t) => /leakage/.test(t)));
+  assert.equal(rfVerification(plan, "f", wide, { ...asked, sinrDb: 1, leakDbm: -60 }).verified, true);
+  // uplink: the passive loss cancels; a strong BTS and a weak phone make the uplink the limit
+  const up = uplinkCheck(r.plan, ["f"], v, r.carriers);
+  assert.equal(up.rows.length, r.design.antennas.length);
+  assert.equal(uplinkCheck(r.plan, ["f"], { ...v, uePowerDbm: -60 }, r.carriers).verified, false);
+});
+
 test("bad or missing numbers are named, not guessed", () => {
   const form = { ...designRequirements(building()), start: "add" };
   assert.match(readRequirements({ ...form, minEirpDbm: "" }).problem, /Minimum EIRP/);
   assert.match(readRequirements({ ...form, coveragePct: 120 }).problem, /Coverage/);
   assert.match(readRequirements({ ...form, minEirpDbm: 12, maxEirpDbm: 8 }).problem, /below the minimum/);
+  assert.match(readRequirements({ ...form, roomMinPct: 0 }).problem, /Every room/);
+  assert.equal(readRequirements({ ...form, roomMinPct: "", balanceDb: "" }).values.roomMinPct, null);
 });
 
 test("the Cable tool offers the nearest free connections, those keeping the minimum EIRP first", async () => {
@@ -149,4 +202,21 @@ test("the Cable tool offers the nearest free connections, those keeping the mini
   assert.deepEqual(list.map((n) => n.id), ["SP1", "SP2"]);
   assert.ok(Math.abs(list[0].lengthM - 4) < 1e-6);
   assert.ok(Number.isFinite(list[1].eirpDbm) && list[1].meets);
+});
+
+test("several floors are designed with one power budget: a backbone feeds the floors without a network", async () => {
+  await rfReady;
+  const plan = building();
+  plan.floors.push({ id: "g", name: "First", elevation: 3.5 });
+  plan.rooms.push(...plan.rooms.map((r) => ({ ...r, id: `${r.id}g`, floorId: "g" })));
+  const v = values(plan);
+  const b = await designFloors(plan, ["f", "g"], { values: v });
+  assert.equal(b.problem, undefined, b.problem);
+  assert.deepEqual(b.floorIds, ["f", "g"]);
+  for (const f of b.floors) assert.ok(f.met, JSON.stringify(f));
+  assert.equal(b.network.verified, true, b.network.problems.join("\n"));
+  const ants = b.plan.sources.filter((s) => s.kind === "cellular");
+  assert.ok(ants.some((a) => a.floorId === "f") && ants.some((a) => a.floorId === "g"));
+  assert.deepEqual(networkIssues(b.plan).filter((i) => i.level === "error"), []);
+  for (const row of eirpRows(b.plan).rows) assert.ok(row.eirpDbm >= v.minEirpDbm - 0.05, `${row.name} ${row.eirpDbm}`);
 });
