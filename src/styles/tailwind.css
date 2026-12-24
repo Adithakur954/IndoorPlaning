@@ -13,3 +13,12 @@
 @source "../components";
 @source "../routes";
 @source "../App.jsx";
+
+@layer utilities {
+  .ribbon-properties-panel .field :is(input, select) {
+    height: 26px;
+    padding: 0 4px;
+    border-radius: 6px;
+    font-size: 12px;
+  }
+}

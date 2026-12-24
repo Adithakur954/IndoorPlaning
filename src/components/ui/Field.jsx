@@ -1,4 +1,4 @@
-import React, { useEffect, useId, useState } from "react";
+import React, { useEffect, useId, useRef, useState } from "react";
 import { Input, Select } from "./Controls.jsx";
 import InfoPopover from "./InfoPopover.jsx";
 import {
@@ -16,18 +16,20 @@ export default Field;
 
 // Number box that keeps what is being typed ("-", "0.", "-7") and passes on
 // only complete numbers, so negative values can be typed from scratch.
-function NumberInput({ id, value, onChange, step, min, max, disabled, placeholder, allowEmpty }) {
+function DraftInput({ id, value, onChange, type = "number", step, min, max, disabled, placeholder, allowEmpty, commit }) {
   const [text, setText] = useState(String(value ?? ""));
+  const cancelled = useRef(false);
+  const numeric = type === "number";
   useEffect(() => {
     // follow outside changes, but never overwrite a half-typed number
     const next = String(value ?? "");
-    if (next === "" || text === "" || Number(text) !== Number(next))
+    if (next === "" || text === "" || (numeric ? Number(text) !== Number(next) : text !== next))
       setText(next);
   }, [value]); // eslint-disable-line react-hooks/exhaustive-deps
   return (
     <Input
       id={id}
-      type="number"
+      type={type}
       step={step}
       min={min}
       max={max}
@@ -36,12 +38,30 @@ function NumberInput({ id, value, onChange, step, min, max, disabled, placeholde
       value={text}
       onChange={(e) => {
         setText(e.target.value);
+        if (commit) return;
         const n = Number(e.target.value);
         if (e.target.value === "") {
           if (allowEmpty && !e.target.validity.badInput) onChange("");
         } else if (Number.isFinite(n)) onChange(n);
       }}
-      onBlur={() => setText(String(value ?? ""))}
+      onKeyDown={commit ? (event) => {
+        if (event.key !== "Enter" && event.key !== "Escape") return;
+        event.preventDefault();
+        event.stopPropagation();
+        cancelled.current = event.key === "Escape";
+        event.currentTarget.blur();
+      } : undefined}
+      onBlur={(event) => {
+        const input = event.currentTarget;
+        const draft = input.value;
+        if (commit && !cancelled.current && draft !== String(value ?? "") && input.validity.valid) {
+          if (!numeric) onChange(draft);
+          else if (draft === "" && allowEmpty) onChange("");
+          else if (draft && Number.isFinite(input.valueAsNumber)) onChange(input.valueAsNumber);
+        }
+        cancelled.current = false;
+        setText(String(value ?? ""));
+      }}
     />
   );
 }
@@ -61,6 +81,7 @@ function Field({
   allowEmpty = false,
   placeholder,
   description,
+  commit = false,
   className = "",
 }) {
   const controlId = useId();
@@ -136,9 +157,11 @@ function Field({
             </option>
           ))}
         </Select>
-      ) : type === "number" ? (
-        <NumberInput
+      ) : type === "number" || commit ? (
+        <DraftInput
           id={controlId}
+          type={type}
+          commit={commit}
           value={displayValue(value)}
           onChange={handleChange}
           step={displayStep}

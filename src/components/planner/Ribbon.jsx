@@ -10,16 +10,19 @@ import ApProfileEditor from "./ApProfileEditor.jsx";
 import ProjectImportDialog from "./ProjectImportDialog.jsx";
 import { AppIcon } from "../ui/AppIcon.jsx";
 import { Dialog, Button } from "../ui/Controls.jsx";
+import InfoPopover from "../ui/InfoPopover.jsx";
 import { buildSceneGlb, buildSceneZip, downloadBlob } from "../../utils/sceneExport.js";
 import { ZOOM_PREVIEW_EVENT } from "./viewport/viewportConstants.js";
 import { CableRibbonControls } from "./CableDrawingControls.jsx";
 import { physicalShafts } from "../../infra/cellular/physicalShafts.js";
+import PropertiesRibbon from "./PropertiesRibbon.jsx";
 
 const ICON_PATHS = {
   undo: "M9 14 4 9l5-5M4 9h10a6 6 0 0 1 0 12h-3",
   redo: "m15 14 5-5-5-5M20 9H10a6 6 0 0 0 0 12h3",
   select: "M5 3l14 8-6 1.6L10 19z",
   trash: "M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3",
+  brush: "M13 11l7-7M11 9l4 4-4 8-8-8zM7 11l6 6M7 17l3-3",
   props: "M4 5h16v14H4zM8 9h8M8 13h5",
   rect: "M4 6h16v12H4z",
   polygon: "M12 3l8 6-3 11H7L4 9z",
@@ -121,12 +124,31 @@ function SnapGrid({ value, onChange, disabled }) {
     </label>
   );
 }
-function Check({ label, checked, onChange, title }) {
+function Check({ label, checked, onChange }) {
   return (
-    <label className="ribbon-check" title={title || label}>
+    <label className="ribbon-check" title={label}>
       <input type="checkbox" checked={checked} onChange={(e) => onChange(e.target.checked)} />
       <span>{label}</span>
     </label>
+  );
+}
+
+function DrawingOptions({ snap, setSnap, snapGrid, setSnapGrid, showMeasurements, onShowMeasurementsChange }) {
+  return (
+    <div className="ribbon-drawing-options [&_.info-popover-trigger]:size-5!">
+      <div className="ribbon-drawing-option">
+        <Check label="Snap" checked={snap} onChange={setSnap} />
+        <InfoPopover title="Snap" description="Aligns points to nearby wall ends, midpoints, intersections, or the grid as you draw or place items. Hold Alt to bypass snapping temporarily, or Shift to draw a horizontal or vertical wall." />
+      </div>
+      <div className="ribbon-drawing-option">
+        <SnapGrid value={snapGrid} onChange={setSnapGrid} disabled={!snap} />
+        <InfoPopover title="Grid" description="Sets the spacing between snap points when Snap is on. At 50 cm, grid points are half a metre apart. Choose a smaller spacing for finer placement." />
+      </div>
+      <div className="ribbon-drawing-option">
+        <Check label="Show measurements" checked={showMeasurements} onChange={onShowMeasurementsChange} />
+        <InfoPopover title="Show measurements" description="Shows or hides automatic dimensions on the 2D plan, including wall lengths, room edges, circle diameters, and building boundary lengths." />
+      </div>
+    </div>
   );
 }
 // Opacity of the prediction image: a percentage typed in, or changed 5% at a time with − / +.
@@ -165,11 +187,11 @@ function OpacityStepper({ value, onChange }) {
   );
 }
 
-function Group({ label, children, stack = false }) {
+function Group({ label, children, stack = false, actionRows = false }) {
   return (
     <div className="ribbon-group" role="group" aria-label={label}>
       {/* the group name is for screen readers only: no caption under the buttons */}
-      <div className={`ribbon-group-body${stack ? " stack" : ""}`}>{children}</div>
+      <div className={`ribbon-group-body${stack ? " stack" : ""}${actionRows ? " ribbon-action-rows" : ""}`}>{children}</div>
     </div>
   );
 }
@@ -246,6 +268,9 @@ export default function Ribbon(props) {
     dasOptions = {},
     setDasOptions,
     onOpenCableCatalogue,
+    properties,
+    propertyRequest = 0,
+    onPropertiesVisible,
   } = props;
   const [ribbonZoom, setRibbonZoom] = useState(zoom);
   useEffect(() => setRibbonZoom(zoom), [zoom]);
@@ -278,6 +303,14 @@ export default function Ribbon(props) {
   }, [tab, collapsed]);
   // a collapsed ribbon opens over the plan while a tab is picked, then folds away again
   const [peek, setPeek] = useState(false);
+  const requestedSelection = useRef(propertyRequest);
+  useEffect(() => {
+    if (requestedSelection.current === propertyRequest) return;
+    if (!properties) return;
+    requestedSelection.current = propertyRequest;
+    setTab("properties");
+    if (collapsed) setPeek(true);
+  }, [propertyRequest, properties, collapsed]);
   const [threeDMenuOpen, setThreeDMenuOpen] = useState(false);
   const [threeDMenuPosition, setThreeDMenuPosition] = useState({ top: 0, left: 0 });
   const threeDMenuRef = useRef(null);
@@ -301,8 +334,9 @@ export default function Ribbon(props) {
       setPeek(false);
     }
   };
+  const ToolButton = tab === "draw" ? Small : Big;
   const toolBtn = (id, icon, label, title) => (
-    <Big
+    <ToolButton
       icon={icon}
       label={label}
       title={title}
@@ -317,7 +351,11 @@ export default function Ribbon(props) {
   const toggleLayer = (id, on) =>
     setHiddenLayers(on ? hiddenLayers.filter((x) => x !== id) : [...hiddenLayers, id]);
   const cellular = workspace === "cellular";
-  const panelVisible = open && (showTools || (tab === "settings" && activePage === "design"));
+  const propertiesVisible = open && tab === "properties" && Boolean(properties);
+  const compactActions = tab === "draw" || propertiesVisible;
+  const propertiesOverPlan = propertiesVisible && !showTools;
+  const panelVisible = propertiesVisible || (open && tab !== "properties" && (showTools || (tab === "settings" && activePage === "design")));
+  useEffect(() => { onPropertiesVisible?.(propertiesVisible); }, [onPropertiesVisible, propertiesVisible]);
   const exportScene = async (format) => {
     setSceneExportState({ busy: true });
     try {
@@ -341,17 +379,23 @@ export default function Ribbon(props) {
     }
   };
 
+  const drawingOptions = <DrawingOptions snap={snap} setSnap={setSnap} snapGrid={snapGrid} setSnapGrid={setSnapGrid}
+    showMeasurements={showMeasurements} onShowMeasurementsChange={onShowMeasurementsChange} />;
+
   return (
-    <div className={`ribbon${open ? "" : " collapsed"}${peek ? " peek" : ""}`} onMouseLeave={() => setPeek(false)}>
+    <div className={`ribbon${open ? "" : " collapsed"}${peek || propertiesOverPlan ? " peek" : ""}${propertiesOverPlan ? " properties-over-plan" : ""}`}
+      onMouseLeave={({ currentTarget }) => {
+        if (!currentTarget.contains(document.activeElement)) setPeek(false);
+      }}>
       <div className="ribbon-tabs" role="tablist" aria-label="Editor and project pages">
         <button type="button" role="tab" aria-selected="false" className="ribbon-page-tab" onClick={onProjects} title="Return to the project library">Projects</button>
-        {TABS.map(([id, label]) => (
+        {[...TABS, ...(properties ? [["properties", "Properties"]] : [])].map(([id, label]) => (
           <button
             key={id}
             type="button"
             role="tab"
             aria-selected={tab === id}
-            className={tab === id && panelVisible ? "active" : ""}
+            className={tab === id && (panelVisible || id === "properties") ? "active" : ""}
             onClick={() => {
               if (activePage !== "design") onPageChange?.("design");
               pick(id);
@@ -373,7 +417,7 @@ export default function Ribbon(props) {
           </button>
         ))}
         <span className="ribbon-tabs-fill" />
-        {showTools && <button
+        {(showTools || propertiesVisible) && <button
           type="button"
           className="ribbon-collapse"
           title={collapsed ? "Keep the ribbon open" : "Collapse the ribbon (more room for the plan)"}
@@ -387,7 +431,10 @@ export default function Ribbon(props) {
         </button>}
       </div>
       {panelVisible && (
-        <div className={`ribbon-panel${tab === "settings" ? " settings-ribbon-panel" : ""}`} role="tabpanel">
+        <div className={`ribbon-panel${tab === "settings" ? " settings-ribbon-panel" : ""}${propertiesVisible ? " ribbon-properties-panel" : ""}${compactActions ? " ribbon-compact-actions" : ""}`}
+          role="tabpanel" aria-label={propertiesVisible ? "Properties" : undefined}>
+          {propertiesVisible && <PropertiesRibbon {...properties} key={`${properties.context.kind}:${properties.context.item?.id || ""}`}
+            Group={Group} Action={Small} />}
           {tab === "home" && (
             <>
               {importActions && (
@@ -411,9 +458,9 @@ export default function Ribbon(props) {
                 <Big
                   icon="props"
                   label="Properties"
-                  active={panelMode === "selection"}
-                  title="Show the properties of the selected item"
-                  onClick={() => openPanel("selection")}
+                  active={false}
+                  title="Show the Properties tab"
+                  onClick={() => properties ? pick("properties") : openPanel("selection")}
                 />
               </Group>
               {editActions && (
@@ -425,16 +472,9 @@ export default function Ribbon(props) {
                   <Big icon="ungroup" label="Ungroup" disabled={!editActions.canUngroup} title="Dissolve the selected group (Ctrl+Shift+G)" onClick={editActions.ungroup} />
                 </Group>
               )}
-              <Group label="Plan" stack>
+              <Group label="Plan">
                 <Check label="Static (rooms do not move)" checked={isStatic} onChange={onStaticChange} />
-                <Check
-                  label="Snap"
-                  checked={snap}
-                  onChange={setSnap}
-                  title="Snap to wall ends, midpoints, crossings, walls, 15° angles and the grid (hold Alt to draw freely, Shift for straight walls)"
-                />
-                <SnapGrid value={snapGrid} onChange={setSnapGrid} disabled={!snap} />
-                <Check label="Show measurements" checked={showMeasurements} onChange={onShowMeasurementsChange} />
+                {drawingOptions}
               </Group>
               <Group label="3D view">
                 <div className="ribbon-3d-menu-wrap" ref={threeDMenuRef} onBlur={(event) => {
@@ -492,17 +532,17 @@ export default function Ribbon(props) {
           )}
           {tab === "draw" && (
             <>
-              <Group label="Rooms">
+              <Group label="Rooms" actionRows>
                 {toolBtn("rectangle", "rect", "Rectangle", "Draw a rectangle room: press and drag")}
                 {toolBtn("polygon", "polygon", "Polygon", "Draw a room corner by corner")}
                 {toolBtn("circle", "circle", "Circle room")}
               </Group>
-              <Group label="Building">
+              <Group label="Building" actionRows>
                 {toolBtn("boundary", "boundary", "Boundary", "Draw the building outline")}
                 {toolBtn("wall", "wall", "Wall", "Click corners to draw connected walls. Double-click the last point or press Esc to finish. Closed walls become rooms automatically.")}
                 {toolBtn("arcwall", "arcwall", "Curved wall", "Curved wall: click its start, its end, then a point it passes through")}
               </Group>
-              <Group label="Modify">
+              <Group label="Modify" actionRows>
                 {toolBtn("trim", "trim", "Trim", "Click the part of a wall to cut back to the walls it crosses")}
                 {toolBtn("extend", "extend", "Extend", "Click near a wall end to run it to the next wall")}
                 {toolBtn("offset", "offset", "Offset", "Click a wall, then where its parallel copy goes")}
@@ -513,7 +553,7 @@ export default function Ribbon(props) {
                 {toolBtn("measurearea", "area", "Area", "Click corner after corner, then the first corner again: the area and perimeter stay on the plan")}
               </Group>
               {onJoinWalls && (
-                <Group label="Join walls" stack>
+                <Group label="Join walls" actionRows>
                   <Small icon="wall" label="Join straight" disabled={!canJoinWalls}
                     title="Shift-click the wall pieces, then join them into one straight wall"
                     onClick={() => onJoinWalls("straight")} />
@@ -525,21 +565,12 @@ export default function Ribbon(props) {
                     onClick={() => onJoinWalls("connect")} />
                 </Group>
               )}
-              <Group label="Openings">
+              <Group label="Openings" actionRows>
                 {toolBtn("door", "door", "Door", "Click on a wall to add a door")}
                 {toolBtn("window", "window", "Window", "Click on a wall to add a window")}
               </Group>
-              <Group label="Contents">{toolBtn("furniture", "furniture", "Furniture")}</Group>
-              <Group label="Options" stack>
-                <Check
-                  label="Snap"
-                  checked={snap}
-                  onChange={setSnap}
-                  title="Snap to wall ends, midpoints, crossings, walls, 15° angles and the grid (hold Alt to draw freely, Shift for straight walls)"
-                />
-                <SnapGrid value={snapGrid} onChange={setSnapGrid} disabled={!snap} />
-                <Check label="Show measurements" checked={showMeasurements} onChange={onShowMeasurementsChange} />
-              </Group>
+              <Group label="Contents" actionRows>{toolBtn("furniture", "furniture", "Furniture")}</Group>
+              <Group label="Options">{drawingOptions}</Group>
             </>
           )}
           {tab === "network" && (

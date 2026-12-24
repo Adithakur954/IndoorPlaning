@@ -367,6 +367,7 @@ export default function Plan2D({
   drawingReset = 0,
   // reshape a drawn cable: (cableId, "insert" | "move" | "remove", index in its bends, point)
   onCableBend,
+  tidyRequest,
   // walls lit while the pointer is on a button that uses them (merge, make room)
   highlightWalls = [],
   // a wall waiting for the click that says where to split it
@@ -585,6 +586,13 @@ export default function Plan2D({
   // ---- Cable tool: ports, their connectors and port snapping ------------------
   const drawingCable = tool === "dascable";
   const selectedCable = selected?.type === "dascable" && tool === "select" ? displayCables.find((c) => c.id === selected.id) : null;
+  const processedTidyRequest = useRef(null);
+  useEffect(() => {
+    if (!tidyRequest || tidyRequest === processedTidyRequest.current || selectedCable?.id !== tidyRequest.id) return;
+    processedTidyRequest.current = tidyRequest;
+    const points = tidyCablePoints(plan, tidyRequest.id);
+    if (points) setTidyPreview({ id: tidyRequest.id, points });
+  }, [plan, selectedCable, tidyRequest]);
   const cableToolbarState = tidyPreview && selectedCable && tidyPreview.id === selectedCable.id ? "preview" : drawingCable ? "drawing" : selectedCable ? "editing" : null;
   useEffect(() => {
     setTidyPreview((v) => v && v.id !== selected?.id ? null : v);
@@ -2184,7 +2192,7 @@ export default function Plan2D({
             const eirpKey = eirpMarks?.cables?.get(c.id);
             const eirpOn = Boolean(eirpKey) && eirpMarks.active === eirpKey;
             return (
-              <g key={c.id} data-eirp-change={eirpKey || undefined} display={designPreview && !designPreview.keptCables.has(c.id) ? "none" : undefined} onPointerDown={(e) => {
+              <g key={c.id} data-das-cable-id={c.id} data-eirp-change={eirpKey || undefined} display={designPreview && !designPreview.keptCables.has(c.id) ? "none" : undefined} onPointerDown={(e) => {
                 e.stopPropagation();
                 if (e.button === 0 && tool === "select" && selected?.id === c.id && cableEditMode === "add" && onCableBend && c.route?.length > 1) {
                   const p = equipmentPoint(point(e, false), e, true);

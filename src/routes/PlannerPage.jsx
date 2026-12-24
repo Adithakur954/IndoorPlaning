@@ -53,6 +53,7 @@ import WifiReports from "../components/planner/WifiReports.jsx";
 import { createReportSnapshot } from "../infra/export/reportSnapshot.js";
 import AddFloorDialog from "../components/planner/AddFloorDialog.jsx";
 import MoveFloorDialog from "../components/planner/MoveFloorDialog.jsx";
+import RenameFloorDialog from "../components/planner/RenameFloorDialog.jsx";
 import { moveFloorContents, floorsInOrder } from "../utils/moveFloorContents.js";
 import { scaleFloors, undoFloorScale } from "../utils/floorScale.js";
 import FloorSizeDialog from "../components/planner/FloorSizeDialog.jsx";
@@ -91,6 +92,10 @@ import {
 } from "../utils/geometryTopology.js";
 import { migratePlan } from "../utils/planSchema.js";
 import ShaftConfigDialog from "../components/planner/ShaftConfigDialog.jsx";
+import {
+  activatesProperties, DAS_PLAN_SELECTION, fromPlanSelection, propertySelection, selectionObject,
+  toPlanSelection, WIFI_PLAN_SELECTION,
+} from "../components/planner/propertySelection.js";
 import { Button, Dialog } from "../components/ui/Controls.jsx";
 import { isRiser, MAX_RISER_CHANNELS, physicalShafts, primaryChannel, resizeChannels, shaftEntryLocked } from "../infra/cellular/physicalShafts.js";
 import { linkRadioUnitCarriers } from "../infra/cellular/radioUnitCarrierLink.js";
@@ -312,6 +317,10 @@ export default function PlannerPage() {
     } catch { /* optional preferences */ }
   }, [chosenDasOptions.cable, chosenDasOptions.routeMode, chosenDasOptions.routeFirst, chosenDasOptions.riserChannels]);
   const [shaftDialog, setShaftDialog] = useState(null);
+  const [renameFloorId, setRenameFloorId] = useState(null);
+  const [propertyRequest, setPropertyRequest] = useState(0);
+  const [propertiesVisible, setPropertiesVisible] = useState(false);
+  const [tidyRequest, setTidyRequest] = useState(null);
   const [placementCount, setPlacementCount] = useState(4);
   const dasOptions = useMemo(() => ({
     ...chosenDasOptions,
@@ -496,7 +505,7 @@ export default function PlannerPage() {
     return () => window.removeEventListener("keydown", onKey);
   }, []);
   // the shortcuts belong to the editor, like the footer buttons
-  undoKeys.current = { undo, redo, active: tab === "design" };
+  undoKeys.current = { undo, redo, active: tab === "design" && !renameFloorId };
   useEffect(() => {
     const onKey = (e) => {
       if (!undoKeys.current.active || !(e.ctrlKey || e.metaKey) || e.altKey)
@@ -903,28 +912,7 @@ export default function PlannerPage() {
     : plan.property?.carpetAreaM2 == null
       ? roomTotal
       : num(plan.property.carpetAreaM2, roomTotal);
-  const obj =
-    selected?.type === "room"
-      ? plan.rooms.find((x) => x.id === selected.id)
-      : selected?.type === "door"
-        ? plan.doors.find((x) => x.id === selected.id)
-        : selected?.type === "window"
-          ? plan.windows.find((x) => x.id === selected.id)
-          : selected?.type === "wall"
-            ? plan.interiorWalls.find((x) => x.id === selected.id)
-            : selected?.type === "furniture"
-              ? plan.furniture.find((x) => x.id === selected.id)
-              : selected?.type === "source"
-                ? plan.sources.find((x) => x.id === selected.id)
-                : selected?.type === "dascable"
-                  ? (plan.cellular?.cables || []).find((x) => x.id === selected.id)
-                : selected?.type === "wifiRiser"
-                  ? (plan.cabling?.risers || []).find((x) => x.id === selected.id)
-                : selected?.type === "boundary"
-                  ? (plan.boundaries || []).find((x) => x.id === selected.id)
-                  : selected?.type === "dimension"
-                    ? (plan.dimensions || []).find((x) => x.id === selected.id)
-                    : null;
+  const obj = selectionObject(plan, selected);
   const listKey = {
     dimension: "dimensions",
     room: "rooms",
@@ -1196,13 +1184,14 @@ export default function PlannerPage() {
     return [...ids];
   };
   const toggleMulti = (entity) => {
+    requestProperties();
     const items = entity.type === "wall" ? curveWallIds(planRef.current, entity.id).map((id) => ({ type: "wall", id })) : [entity];
     const matches = (item) => items.some((part) => part.type === item.type && part.id === item.id);
-    setMulti((list) => {
-      const base = list.length ? list : selected ? [selected] : [];
-      return base.some(matches) ? base.filter((item) => !matches(item)) : [...base, ...items];
-    });
-    setSelected(entity);
+    const base = multi.length ? multi : selected ? [selected] : [];
+    const removing = base.some(matches);
+    const next = removing ? base.filter((item) => !matches(item)) : [...base, ...items];
+    setMulti(next);
+    setSelected(removing ? next.at(-1) || null : entity);
   };
   // a box on the plan selects the walls, rooms, furniture and sources fully inside it
   const boxSelect = (box) => {
@@ -1226,6 +1215,7 @@ export default function PlannerPage() {
     const all = expandSelection(p, found);
     setMulti(all);
     setSelected(all[0] || null);
+    if (all.length) requestProperties();
     setMessage(all.length ? `${all.length} item(s) selected. Delete removes them; Ctrl+G groups them; Mirror, Offset and Align use the walls.` : "Nothing lies fully inside the box.");
   };
   const wallBoxSelect = (box) => {
@@ -1236,6 +1226,7 @@ export default function PlannerPage() {
     const found = [...ids].map((id) => ({ type: "wall", id }));
     setMulti(found);
     setSelected(found[0] || null);
+    if (found.length) requestProperties();
     setMessage(found.length ? `${found.length} wall${found.length === 1 ? "" : "s"} selected.` : "No walls lie fully inside the selection box.");
   };
   // A plain click-drag selects only RF sources (Wi-Fi APs, cellular antennas
@@ -1251,6 +1242,7 @@ export default function PlannerPage() {
       .map((s) => ({ type: "source", id: s.id }));
     setMulti(found);
     setSelected(found[0] || null);
+    if (found.length) requestProperties();
     setMessage(found.length ? `${found.length} RF component${found.length === 1 ? "" : "s"} selected.` : "No RF components lie inside the selection box.");
   };
   const alignSelectedSources = (axis) => {
@@ -1538,7 +1530,7 @@ export default function PlannerPage() {
     setSelected(null);
   };
   editKeys.current = {
-    active: tab === "design",
+    active: tab === "design" && !renameFloorId,
     selected: Boolean((selected && obj) || multi.length > 1),
     remove: () => deleteObj(),
     cancel: () => {
@@ -1556,9 +1548,14 @@ export default function PlannerPage() {
   // the cellular Prediction panel stays open on a click on an empty spot or a
   // floor change; selecting an item opens its properties
   const keepsPanel = (mode) => mode === "cellular";
+  const requestProperties = (force = false) => {
+    if (force || activatesProperties({ tool, drafting: draftActive(cableDraftState), panel: panelMode }))
+      setPropertyRequest((number) => number + 1);
+  };
   const selectEntity = (entity) => {
+    if (entity) requestProperties();
     setSelected(entity);
-    setPanelMode((mode) => (!entity && keepsPanel(mode) ? mode : "selection"));
+    setPanelMode((mode) => ["cellular", "prediction", "optimize"].includes(mode) ? mode : "selection");
     // a member of a group selects the whole group
     const g = entity ? groupOf(planRef.current, entity) : null;
     setMulti(g ? liveMembers(planRef.current, g) : []);
@@ -1572,10 +1569,13 @@ export default function PlannerPage() {
   // Floor tabs open the editor for a floor or the building design view.
   const floorTabsRef = useRef(null);
   const showPlan = planView && tab === "design";
+  const floorToRename = plan.floors.find((floor) => floor.id === renameFloorId);
   const openFloor = (id) => {
     setPlanView(false);
     mutate((p) => ({ ...p, selectedFloorId: id }));
     setSelected(null);
+    setMulti([]);
+    requestProperties(true);
     setPanelMode((mode) => (keepsPanel(mode) ? mode : "selection"));
     if (tab !== "design") setTab("design");
   };
@@ -1814,6 +1814,22 @@ export default function PlannerPage() {
     if (item.floorId !== floorId) mutate((p) => ({ ...p, selectedFloorId: item.floorId }));
     setPlanView(false);
     selectEntity({ type: "source", id: componentId });
+  };
+  const locateCable = (id, tidy = false) => {
+    const cable = plan.cellular?.cables?.find((item) => item.id === id);
+    if (!cable) return;
+    const from = plan.sources.find((item) => item.id === cable.from);
+    const to = plan.sources.find((item) => item.id === cable.to);
+    const targetFloor = tidy ? from?.floorId : [from?.floorId, to?.floorId].includes(floorId) ? floorId : from?.floorId;
+    if (targetFloor && targetFloor !== floorId) openFloor(targetFloor);
+    else setPlanView(false);
+    if (tool !== "select") switchTool("select");
+    selectEntity({ type: "dascable", id });
+    setPanelMode("selection");
+    if (tidy) {
+      if (view === "3d") setView("2d");
+      setTidyRequest({ id });
+    }
   };
   // reshape a drawn cable: add a bend in the middle of a piece, move a bend, or take one out
   const bendCable = (cableId, action, index, at) =>
@@ -3356,7 +3372,54 @@ export default function PlannerPage() {
     );
   }, [plan, floorId, workspace, antennaPowers]);
   const measurementUnit = plan.property?.unit || "m";
+  const propertyContext = propertySelection(plan, {
+    floorId, selection: selected, multiple: showPlan ? [] : multi, building: showPlan, wifiDesign: cableDesign,
+  });
+  const inspectPlanItem = (item, types, activate = true) => {
+    const selection = fromPlanSelection(item, types);
+    setSelected(selection);
+    setMulti([]);
+    if (selection && activate) requestProperties();
+  };
+  const propertyActions = {
+    settings: () => setTab("settings"),
+    imports: () => setTab("data"),
+    carriers: () => setTab("network"),
+    cabling: () => setTab("cabling"),
+    addFloor,
+    duplicateFloor: () => setAddFloorOpen("copy"),
+    clearFloor,
+    deleteFloor,
+    moveFloor,
+    correctSize: correctFloorSize,
+    setStatic,
+    locate: locateEquipment,
+    locateCable,
+    tidy: (id) => locateCable(id, true),
+    antennaPattern: (modelId) => setAntennaSetup({ modelId, tab: "pattern" }),
+    trace: () => { setPlanView(true); setMulti([]); },
+    selectShaft: (id) => selectEntity({ type: "shaft", id }),
+    details: () => {
+      if (showPlan && selected?.type === "source") locateEquipment(selected.id);
+      if (showPlan && selected?.type === "dascable") locateCable(selected.id);
+      setPanelMode("selection");
+    },
+    duplicate: duplicateSel,
+    remove: deleteObj,
+    group: groupSel,
+    ungroup: ungroupSel,
+    groupName: selectedGroup?.name,
+    rotate: rotateSelected,
+    alignHorizontal: () => alignSelectedSources("z"),
+    alignVertical: () => alignSelectedSources("x"),
+    lockMultiple: (locked) => {
+      const ids = new Set(multi.map((item) => item.id));
+      mutate((current) => ({ ...current, sources: current.sources.map((item) => ids.has(item.id) ? { ...item, locked } : item) }));
+    },
+  };
   const panelProps = {
+    propertiesContext: propertiesVisible ? propertyContext : null,
+    tidyRequest,
     labelMode,
     setLabelMode,
     labelScale,
@@ -3693,6 +3756,10 @@ export default function PlannerPage() {
               stackMode={stackMode}
               setStackMode={setStackMode}
               showTools={tab === "design" && !showPlan}
+              properties={tab === "design" ? { context: propertyContext, plan, projectName, mutate, edit: patchObj,
+                editCurve, cellular, wifiDesign: cableDesign, actions: propertyActions } : null}
+              propertyRequest={propertyRequest}
+              onPropertiesVisible={setPropertiesVisible}
               workspace={workspace}
               dasOptions={dasOptions}
               setDasOptions={setDasOptions}
@@ -3844,6 +3911,8 @@ export default function PlannerPage() {
                   className={`floor-tab floor-tab-plan ${showPlan ? "active" : ""}`}
                   onClick={() => {
                     setPlanView(true);
+                    setMulti([]);
+                    setSelected(null);
                     if (tab !== "design") setTab("design");
                   }}
                   title={workspace === "cellular" ? "Cellular equipment and floor connections" : "Wi-Fi floor layouts, rack connections and risers"}
@@ -3863,11 +3932,7 @@ export default function PlannerPage() {
                     e.preventDefault();
                     if (plan.floors.length > 1) moveFloor(f.id);
                   }}
-                  onDoubleClick={() => {
-                    const name = window.prompt("Floor name", f.name);
-                    if (name?.trim())
-                      mutate((p) => ({ ...p, floors: p.floors.map((x) => (x.id === f.id ? { ...x, name: name.trim() } : x)) }));
-                  }}
+                  onDoubleClick={() => setRenameFloorId(f.id)}
                 >
                   <span aria-hidden="true">&#x25A4;</span> {f.name}
                 </button>
@@ -3920,6 +3985,8 @@ export default function PlannerPage() {
             </div>
             {workspace === "wifi" && <div className="main-editor-content" hidden={!showPlan}>
               <WifiDesignPlan
+                selection={toPlanSelection(selected, WIFI_PLAN_SELECTION)}
+                onSelectionChange={(item) => inspectPlanItem(item, WIFI_PLAN_SELECTION)}
                 plan={plan}
                 mutate={mutate}
                 floorId={floorId}
@@ -3933,6 +4000,9 @@ export default function PlannerPage() {
             </div>}
             {workspace === "cellular" && <div className="main-editor-content" hidden={!showPlan}>
               <DasSchematic
+                propertiesActive={propertiesVisible}
+                selection={toPlanSelection(selected, DAS_PLAN_SELECTION)}
+                onSelectionChange={(item, activate) => inspectPlanItem(item, DAS_PLAN_SELECTION, activate)}
                 active={tab === "design" && showPlan}
                 plan={plan}
                 mutate={mutate}
@@ -4007,11 +4077,30 @@ export default function PlannerPage() {
       {moveFloorFrom && (
         <MoveFloorDialog plan={plan} currentFloorId={moveFloorFrom} onMove={applyFloorMove} onClose={() => setMoveFloorFrom(null)} />
       )}
+      {floorToRename && (
+        <RenameFloorDialog
+          key={floorToRename.id}
+          floor={floorToRename}
+          onClose={() => setRenameFloorId(null)}
+          onRename={(name) => {
+            if (name !== floorToRename.name) mutate((current) => ({
+              ...current,
+              floors: current.floors.map((floor) => floor.id === floorToRename.id ? { ...floor, name } : floor),
+            }));
+            setRenameFloorId(null);
+          }}
+          onSettings={() => {
+            setRenameFloorId(null);
+            propertyActions.settings();
+          }}
+        />
+      )}
       {floorSize && (
         <FloorSizeDialog plan={beforeRoomEdit(plan, floorSize.room)} start={floorSize} onApply={applyFloorSize} onClose={() => setFloorSize(null)} />
       )}
       {addFloorOpen && (
-        <AddFloorDialog plan={plan} currentFloorId={floorId} onAdd={createFloor} onClose={() => setAddFloorOpen(false)} />
+        <AddFloorDialog plan={plan} currentFloorId={floorId} initialMode={addFloorOpen === "copy" ? "copy" : "empty"}
+          onAdd={createFloor} onClose={() => setAddFloorOpen(false)} />
       )}
       {wifiReportsOpen && workspace === "wifi" && (
         <WifiReports

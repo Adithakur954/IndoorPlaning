@@ -46,6 +46,7 @@ export default function BtsConfigPanel({
   mutate,
   settingsContent = null,
   active = true,
+  renderTrigger,
 }) {
   // every change of the BTS or radio unit links matching carrier data automatically: one step, one undo
   const onChange = (next) =>
@@ -392,8 +393,13 @@ export default function BtsConfigPanel({
     );
 
   return (
-    <div className="grid gap-2">
-      <Card className="flex items-center justify-between gap-2 bg-app p-2">
+    <div className={renderTrigger ? "contents" : "grid gap-2"}>
+      {renderTrigger ? renderTrigger((unitId) => {
+        setBtsForm({ name: part.name || "", bts });
+        setPage("overview");
+        setOpen(true);
+        if (unitId) openRadioUnit({ kind: "existing", unitId });
+      }) : <Card className="flex items-center justify-between gap-2 bg-app p-2">
         <div className="grid min-w-0 gap-0.5 text-ui-sm text-text">
           <strong className="truncate">{part.name || "BTS"}</strong>
           <span className="truncate text-muted">
@@ -421,7 +427,7 @@ export default function BtsConfigPanel({
         >
           Settings
         </Button>
-      </Card>
+      </Card>}
 
       <Dialog
         open={open}

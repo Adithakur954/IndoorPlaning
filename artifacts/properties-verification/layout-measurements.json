@@ -1,0 +1,918 @@
+[
+  {
+    "baselineHome": {
+      "ribbon": 115,
+      "tabs": {
+        "height": 32,
+        "font": "16px",
+        "family": "\"Inter Variable\", \"Segoe UI\", system-ui, sans-serif",
+        "weight": "400",
+        "stroke": null,
+        "width": null
+      },
+      "panel": {
+        "height": 82,
+        "font": "16px",
+        "family": "\"Inter Variable\", \"Segoe UI\", system-ui, sans-serif",
+        "weight": "400",
+        "stroke": null,
+        "width": null
+      },
+      "action": {
+        "height": 64,
+        "font": "12px",
+        "family": "\"Inter Variable\", \"Segoe UI\", system-ui, sans-serif",
+        "weight": "500",
+        "stroke": null,
+        "width": null
+      },
+      "actionIcon": {
+        "height": 22,
+        "font": "12px",
+        "family": "\"Inter Variable\", \"Segoe UI\", system-ui, sans-serif",
+        "weight": "500",
+        "stroke": "1.7",
+        "width": "22"
+      },
+      "label": null,
+      "input": null,
+      "selected": {
+        "height": 31,
+        "font": "11px",
+        "family": "\"Inter Variable\", \"Segoe UI\", system-ui, sans-serif",
+        "weight": "700",
+        "stroke": null,
+        "width": null
+      }
+    },
+    "baselineNetwork": {
+      "ribbon": 115,
+      "tabs": {
+        "height": 32,
+        "font": "16px",
+        "family": "\"Inter Variable\", \"Segoe UI\", system-ui, sans-serif",
+        "weight": "400",
+        "stroke": null,
+        "width": null
+      },
+      "panel": {
+        "height": 82,
+        "font": "16px",
+        "family": "\"Inter Variable\", \"Segoe UI\", system-ui, sans-serif",
+        "weight": "400",
+        "stroke": null,
+        "width": null
+      },
+      "action": {
+        "height": 64,
+        "font": "12px",
+        "family": "\"Inter Variable\", \"Segoe UI\", system-ui, sans-serif",
+        "weight": "500",
+        "stroke": null,
+        "width": null
+      },
+      "actionIcon": {
+        "height": 22,
+        "font": "12px",
+        "family": "\"Inter Variable\", \"Segoe UI\", system-ui, sans-serif",
+        "weight": "500",
+        "stroke": "1.7",
+        "width": "22"
+      },
+      "label": null,
+      "input": {
+        "height": 26,
+        "font": "12px",
+        "family": "\"Inter Variable\", \"Segoe UI\", system-ui, sans-serif",
+        "weight": "400",
+        "stroke": null,
+        "width": null
+      },
+      "selected": {
+        "height": 31,
+        "font": "11px",
+        "family": "\"Inter Variable\", \"Segoe UI\", system-ui, sans-serif",
+        "weight": "700",
+        "stroke": null,
+        "width": null
+      }
+    },
+    "viewport": {
+      "width": 1440,
+      "height": 920,
+      "scale": 1
+    },
+    "floor": {
+      "ribbon": 115,
+      "tabs": {
+        "height": 32,
+        "font": "16px",
+        "family": "\"Inter Variable\", \"Segoe UI\", system-ui, sans-serif",
+        "weight": "400",
+        "stroke": null,
+        "width": null
+      },
+      "panel": {
+        "height": 82,
+        "font": "16px",
+        "family": "\"Inter Variable\", \"Segoe UI\", system-ui, sans-serif",
+        "weight": "400",
+        "stroke": null,
+        "width": null
+      },
+      "action": {
+        "height": 64,
+        "font": "12px",
+        "family": "\"Inter Variable\", \"Segoe UI\", system-ui, sans-serif",
+        "weight": "500",
+        "stroke": null,
+        "width": null
+      },
+      "actionIcon": {
+        "height": 22,
+        "font": "12px",
+        "family": "\"Inter Variable\", \"Segoe UI\", system-ui, sans-serif",
+        "weight": "500",
+        "stroke": "1.7",
+        "width": "22"
+      },
+      "label": {
+        "height": 15,
+        "font": "12px",
+        "family": "\"Inter Variable\", \"Segoe UI\", system-ui, sans-serif",
+        "weight": "600",
+        "stroke": null,
+        "width": null
+      },
+      "input": {
+        "height": 26,
+        "font": "12px",
+        "family": "\"Inter Variable\", \"Segoe UI\", system-ui, sans-serif",
+        "weight": "400",
+        "stroke": null,
+        "width": null
+      },
+      "selected": {
+        "height": 31,
+        "font": "11px",
+        "family": "\"Inter Variable\", \"Segoe UI\", system-ui, sans-serif",
+        "weight": "700",
+        "stroke": null,
+        "width": null
+      }
+    },
+    "bts": {
+      "ribbon": 115,
+      "tabs": {
+        "height": 32,
+        "font": "16px",
+        "family": "\"Inter Variable\", \"Segoe UI\", system-ui, sans-serif",
+        "weight": "400",
+        "stroke": null,
+        "width": null
+      },
+      "panel": {
+        "height": 82,
+        "font": "16px",
+        "family": "\"Inter Variable\", \"Segoe UI\", system-ui, sans-serif",
+        "weight": "400",
+        "stroke": null,
+        "width": null
+      },
+      "action": {
+        "height": 64,
+        "font": "12px",
+        "family": "\"Inter Variable\", \"Segoe UI\", system-ui, sans-serif",
+        "weight": "500",
+        "stroke": null,
+        "width": null
+      },
+      "actionIcon": {
+        "height": 22,
+        "font": "12px",
+        "family": "\"Inter Variable\", \"Segoe UI\", system-ui, sans-serif",
+        "weight": "500",
+        "stroke": "1.7",
+        "width": "22"
+      },
+      "label": {
+        "height": 15,
+        "font": "12px",
+        "family": "\"Inter Variable\", \"Segoe UI\", system-ui, sans-serif",
+        "weight": "600",
+        "stroke": null,
+        "width": null
+      },
+      "input": {
+        "height": 26,
+        "font": "12px",
+        "family": "\"Inter Variable\", \"Segoe UI\", system-ui, sans-serif",
+        "weight": "400",
+        "stroke": null,
+        "width": null
+      },
+      "selected": {
+        "height": 31,
+        "font": "11px",
+        "family": "\"Inter Variable\", \"Segoe UI\", system-ui, sans-serif",
+        "weight": "700",
+        "stroke": null,
+        "width": null
+      }
+    },
+    "riser": {
+      "ribbon": 115,
+      "tabs": {
+        "height": 32,
+        "font": "16px",
+        "family": "\"Inter Variable\", \"Segoe UI\", system-ui, sans-serif",
+        "weight": "400",
+        "stroke": null,
+        "width": null
+      },
+      "panel": {
+        "height": 82,
+        "font": "16px",
+        "family": "\"Inter Variable\", \"Segoe UI\", system-ui, sans-serif",
+        "weight": "400",
+        "stroke": null,
+        "width": null
+      },
+      "action": {
+        "height": 64,
+        "font": "12px",
+        "family": "\"Inter Variable\", \"Segoe UI\", system-ui, sans-serif",
+        "weight": "500",
+        "stroke": null,
+        "width": null
+      },
+      "actionIcon": {
+        "height": 22,
+        "font": "12px",
+        "family": "\"Inter Variable\", \"Segoe UI\", system-ui, sans-serif",
+        "weight": "500",
+        "stroke": "1.7",
+        "width": "22"
+      },
+      "label": {
+        "height": 15,
+        "font": "12px",
+        "family": "\"Inter Variable\", \"Segoe UI\", system-ui, sans-serif",
+        "weight": "600",
+        "stroke": null,
+        "width": null
+      },
+      "input": {
+        "height": 26,
+        "font": "12px",
+        "family": "\"Inter Variable\", \"Segoe UI\", system-ui, sans-serif",
+        "weight": "400",
+        "stroke": null,
+        "width": null
+      },
+      "selected": {
+        "height": 31,
+        "font": "11px",
+        "family": "\"Inter Variable\", \"Segoe UI\", system-ui, sans-serif",
+        "weight": "700",
+        "stroke": null,
+        "width": null
+      }
+    },
+    "cable": {
+      "ribbon": 115,
+      "tabs": {
+        "height": 32,
+        "font": "16px",
+        "family": "\"Inter Variable\", \"Segoe UI\", system-ui, sans-serif",
+        "weight": "400",
+        "stroke": null,
+        "width": null
+      },
+      "panel": {
+        "height": 82,
+        "font": "16px",
+        "family": "\"Inter Variable\", \"Segoe UI\", system-ui, sans-serif",
+        "weight": "400",
+        "stroke": null,
+        "width": null
+      },
+      "action": {
+        "height": 64,
+        "font": "12px",
+        "family": "\"Inter Variable\", \"Segoe UI\", system-ui, sans-serif",
+        "weight": "500",
+        "stroke": null,
+        "width": null
+      },
+      "actionIcon": {
+        "height": 22,
+        "font": "12px",
+        "family": "\"Inter Variable\", \"Segoe UI\", system-ui, sans-serif",
+        "weight": "500",
+        "stroke": "1.7",
+        "width": "22"
+      },
+      "label": {
+        "height": 15,
+        "font": "12px",
+        "family": "\"Inter Variable\", \"Segoe UI\", system-ui, sans-serif",
+        "weight": "600",
+        "stroke": null,
+        "width": null
+      },
+      "input": {
+        "height": 26,
+        "font": "12px",
+        "family": "\"Inter Variable\", \"Segoe UI\", system-ui, sans-serif",
+        "weight": "400",
+        "stroke": null,
+        "width": null
+      },
+      "selected": {
+        "height": 31,
+        "font": "11px",
+        "family": "\"Inter Variable\", \"Segoe UI\", system-ui, sans-serif",
+        "weight": "700",
+        "stroke": null,
+        "width": null
+      }
+    },
+    "antenna": {
+      "ribbon": 115,
+      "tabs": {
+        "height": 32,
+        "font": "16px",
+        "family": "\"Inter Variable\", \"Segoe UI\", system-ui, sans-serif",
+        "weight": "400",
+        "stroke": null,
+        "width": null
+      },
+      "panel": {
+        "height": 82,
+        "font": "16px",
+        "family": "\"Inter Variable\", \"Segoe UI\", system-ui, sans-serif",
+        "weight": "400",
+        "stroke": null,
+        "width": null
+      },
+      "action": {
+        "height": 64,
+        "font": "12px",
+        "family": "\"Inter Variable\", \"Segoe UI\", system-ui, sans-serif",
+        "weight": "500",
+        "stroke": null,
+        "width": null
+      },
+      "actionIcon": {
+        "height": 22,
+        "font": "12px",
+        "family": "\"Inter Variable\", \"Segoe UI\", system-ui, sans-serif",
+        "weight": "500",
+        "stroke": "1.7",
+        "width": "22"
+      },
+      "label": {
+        "height": 15,
+        "font": "12px",
+        "family": "\"Inter Variable\", \"Segoe UI\", system-ui, sans-serif",
+        "weight": "600",
+        "stroke": null,
+        "width": null
+      },
+      "input": {
+        "height": 26,
+        "font": "12px",
+        "family": "\"Inter Variable\", \"Segoe UI\", system-ui, sans-serif",
+        "weight": "400",
+        "stroke": null,
+        "width": null
+      },
+      "selected": {
+        "height": 31,
+        "font": "11px",
+        "family": "\"Inter Variable\", \"Segoe UI\", system-ui, sans-serif",
+        "weight": "700",
+        "stroke": null,
+        "width": null
+      }
+    },
+    "wifi": {
+      "ribbon": 115,
+      "tabs": {
+        "height": 32,
+        "font": "16px",
+        "family": "\"Inter Variable\", \"Segoe UI\", system-ui, sans-serif",
+        "weight": "400",
+        "stroke": null,
+        "width": null
+      },
+      "panel": {
+        "height": 82,
+        "font": "16px",
+        "family": "\"Inter Variable\", \"Segoe UI\", system-ui, sans-serif",
+        "weight": "400",
+        "stroke": null,
+        "width": null
+      },
+      "action": {
+        "height": 64,
+        "font": "12px",
+        "family": "\"Inter Variable\", \"Segoe UI\", system-ui, sans-serif",
+        "weight": "500",
+        "stroke": null,
+        "width": null
+      },
+      "actionIcon": {
+        "height": 22,
+        "font": "12px",
+        "family": "\"Inter Variable\", \"Segoe UI\", system-ui, sans-serif",
+        "weight": "500",
+        "stroke": "1.7",
+        "width": "22"
+      },
+      "label": {
+        "height": 15,
+        "font": "12px",
+        "family": "\"Inter Variable\", \"Segoe UI\", system-ui, sans-serif",
+        "weight": "600",
+        "stroke": null,
+        "width": null
+      },
+      "input": {
+        "height": 26,
+        "font": "12px",
+        "family": "\"Inter Variable\", \"Segoe UI\", system-ui, sans-serif",
+        "weight": "400",
+        "stroke": null,
+        "width": null
+      },
+      "selected": {
+        "height": 31,
+        "font": "11px",
+        "family": "\"Inter Variable\", \"Segoe UI\", system-ui, sans-serif",
+        "weight": "700",
+        "stroke": null,
+        "width": null
+      }
+    }
+  },
+  {
+    "baselineHome": {
+      "ribbon": 115,
+      "tabs": {
+        "height": 32,
+        "font": "16px",
+        "family": "\"Inter Variable\", \"Segoe UI\", system-ui, sans-serif",
+        "weight": "400",
+        "stroke": null,
+        "width": null
+      },
+      "panel": {
+        "height": 82,
+        "font": "16px",
+        "family": "\"Inter Variable\", \"Segoe UI\", system-ui, sans-serif",
+        "weight": "400",
+        "stroke": null,
+        "width": null
+      },
+      "action": {
+        "height": 64,
+        "font": "12px",
+        "family": "\"Inter Variable\", \"Segoe UI\", system-ui, sans-serif",
+        "weight": "500",
+        "stroke": null,
+        "width": null
+      },
+      "actionIcon": {
+        "height": 22,
+        "font": "12px",
+        "family": "\"Inter Variable\", \"Segoe UI\", system-ui, sans-serif",
+        "weight": "500",
+        "stroke": "1.7",
+        "width": "22"
+      },
+      "label": null,
+      "input": null,
+      "selected": {
+        "height": 31,
+        "font": "11px",
+        "family": "\"Inter Variable\", \"Segoe UI\", system-ui, sans-serif",
+        "weight": "700",
+        "stroke": null,
+        "width": null
+      }
+    },
+    "baselineNetwork": {
+      "ribbon": 115,
+      "tabs": {
+        "height": 32,
+        "font": "16px",
+        "family": "\"Inter Variable\", \"Segoe UI\", system-ui, sans-serif",
+        "weight": "400",
+        "stroke": null,
+        "width": null
+      },
+      "panel": {
+        "height": 82,
+        "font": "16px",
+        "family": "\"Inter Variable\", \"Segoe UI\", system-ui, sans-serif",
+        "weight": "400",
+        "stroke": null,
+        "width": null
+      },
+      "action": {
+        "height": 64,
+        "font": "12px",
+        "family": "\"Inter Variable\", \"Segoe UI\", system-ui, sans-serif",
+        "weight": "500",
+        "stroke": null,
+        "width": null
+      },
+      "actionIcon": {
+        "height": 22,
+        "font": "12px",
+        "family": "\"Inter Variable\", \"Segoe UI\", system-ui, sans-serif",
+        "weight": "500",
+        "stroke": "1.7",
+        "width": "22"
+      },
+      "label": null,
+      "input": {
+        "height": 26,
+        "font": "12px",
+        "family": "\"Inter Variable\", \"Segoe UI\", system-ui, sans-serif",
+        "weight": "400",
+        "stroke": null,
+        "width": null
+      },
+      "selected": {
+        "height": 31,
+        "font": "11px",
+        "family": "\"Inter Variable\", \"Segoe UI\", system-ui, sans-serif",
+        "weight": "700",
+        "stroke": null,
+        "width": null
+      }
+    },
+    "viewport": {
+      "width": 1100,
+      "height": 800,
+      "scale": 1.25
+    },
+    "floor": {
+      "ribbon": 115,
+      "tabs": {
+        "height": 32,
+        "font": "16px",
+        "family": "\"Inter Variable\", \"Segoe UI\", system-ui, sans-serif",
+        "weight": "400",
+        "stroke": null,
+        "width": null
+      },
+      "panel": {
+        "height": 82,
+        "font": "16px",
+        "family": "\"Inter Variable\", \"Segoe UI\", system-ui, sans-serif",
+        "weight": "400",
+        "stroke": null,
+        "width": null
+      },
+      "action": {
+        "height": 64,
+        "font": "12px",
+        "family": "\"Inter Variable\", \"Segoe UI\", system-ui, sans-serif",
+        "weight": "500",
+        "stroke": null,
+        "width": null
+      },
+      "actionIcon": {
+        "height": 22,
+        "font": "12px",
+        "family": "\"Inter Variable\", \"Segoe UI\", system-ui, sans-serif",
+        "weight": "500",
+        "stroke": "1.7",
+        "width": "22"
+      },
+      "label": {
+        "height": 15,
+        "font": "12px",
+        "family": "\"Inter Variable\", \"Segoe UI\", system-ui, sans-serif",
+        "weight": "600",
+        "stroke": null,
+        "width": null
+      },
+      "input": {
+        "height": 26,
+        "font": "12px",
+        "family": "\"Inter Variable\", \"Segoe UI\", system-ui, sans-serif",
+        "weight": "400",
+        "stroke": null,
+        "width": null
+      },
+      "selected": {
+        "height": 31,
+        "font": "11px",
+        "family": "\"Inter Variable\", \"Segoe UI\", system-ui, sans-serif",
+        "weight": "700",
+        "stroke": null,
+        "width": null
+      }
+    },
+    "bts": {
+      "ribbon": 115,
+      "tabs": {
+        "height": 32,
+        "font": "16px",
+        "family": "\"Inter Variable\", \"Segoe UI\", system-ui, sans-serif",
+        "weight": "400",
+        "stroke": null,
+        "width": null
+      },
+      "panel": {
+        "height": 82,
+        "font": "16px",
+        "family": "\"Inter Variable\", \"Segoe UI\", system-ui, sans-serif",
+        "weight": "400",
+        "stroke": null,
+        "width": null
+      },
+      "action": {
+        "height": 64,
+        "font": "12px",
+        "family": "\"Inter Variable\", \"Segoe UI\", system-ui, sans-serif",
+        "weight": "500",
+        "stroke": null,
+        "width": null
+      },
+      "actionIcon": {
+        "height": 22,
+        "font": "12px",
+        "family": "\"Inter Variable\", \"Segoe UI\", system-ui, sans-serif",
+        "weight": "500",
+        "stroke": "1.7",
+        "width": "22"
+      },
+      "label": {
+        "height": 15,
+        "font": "12px",
+        "family": "\"Inter Variable\", \"Segoe UI\", system-ui, sans-serif",
+        "weight": "600",
+        "stroke": null,
+        "width": null
+      },
+      "input": {
+        "height": 26,
+        "font": "12px",
+        "family": "\"Inter Variable\", \"Segoe UI\", system-ui, sans-serif",
+        "weight": "400",
+        "stroke": null,
+        "width": null
+      },
+      "selected": {
+        "height": 31,
+        "font": "11px",
+        "family": "\"Inter Variable\", \"Segoe UI\", system-ui, sans-serif",
+        "weight": "700",
+        "stroke": null,
+        "width": null
+      }
+    },
+    "riser": {
+      "ribbon": 115,
+      "tabs": {
+        "height": 32,
+        "font": "16px",
+        "family": "\"Inter Variable\", \"Segoe UI\", system-ui, sans-serif",
+        "weight": "400",
+        "stroke": null,
+        "width": null
+      },
+      "panel": {
+        "height": 82,
+        "font": "16px",
+        "family": "\"Inter Variable\", \"Segoe UI\", system-ui, sans-serif",
+        "weight": "400",
+        "stroke": null,
+        "width": null
+      },
+      "action": {
+        "height": 64,
+        "font": "12px",
+        "family": "\"Inter Variable\", \"Segoe UI\", system-ui, sans-serif",
+        "weight": "500",
+        "stroke": null,
+        "width": null
+      },
+      "actionIcon": {
+        "height": 22,
+        "font": "12px",
+        "family": "\"Inter Variable\", \"Segoe UI\", system-ui, sans-serif",
+        "weight": "500",
+        "stroke": "1.7",
+        "width": "22"
+      },
+      "label": {
+        "height": 15,
+        "font": "12px",
+        "family": "\"Inter Variable\", \"Segoe UI\", system-ui, sans-serif",
+        "weight": "600",
+        "stroke": null,
+        "width": null
+      },
+      "input": {
+        "height": 26,
+        "font": "12px",
+        "family": "\"Inter Variable\", \"Segoe UI\", system-ui, sans-serif",
+        "weight": "400",
+        "stroke": null,
+        "width": null
+      },
+      "selected": {
+        "height": 31,
+        "font": "11px",
+        "family": "\"Inter Variable\", \"Segoe UI\", system-ui, sans-serif",
+        "weight": "700",
+        "stroke": null,
+        "width": null
+      }
+    },
+    "cable": {
+      "ribbon": 115,
+      "tabs": {
+        "height": 32,
+        "font": "16px",
+        "family": "\"Inter Variable\", \"Segoe UI\", system-ui, sans-serif",
+        "weight": "400",
+        "stroke": null,
+        "width": null
+      },
+      "panel": {
+        "height": 82,
+        "font": "16px",
+        "family": "\"Inter Variable\", \"Segoe UI\", system-ui, sans-serif",
+        "weight": "400",
+        "stroke": null,
+        "width": null
+      },
+      "action": {
+        "height": 64,
+        "font": "12px",
+        "family": "\"Inter Variable\", \"Segoe UI\", system-ui, sans-serif",
+        "weight": "500",
+        "stroke": null,
+        "width": null
+      },
+      "actionIcon": {
+        "height": 22,
+        "font": "12px",
+        "family": "\"Inter Variable\", \"Segoe UI\", system-ui, sans-serif",
+        "weight": "500",
+        "stroke": "1.7",
+        "width": "22"
+      },
+      "label": {
+        "height": 15,
+        "font": "12px",
+        "family": "\"Inter Variable\", \"Segoe UI\", system-ui, sans-serif",
+        "weight": "600",
+        "stroke": null,
+        "width": null
+      },
+      "input": {
+        "height": 26,
+        "font": "12px",
+        "family": "\"Inter Variable\", \"Segoe UI\", system-ui, sans-serif",
+        "weight": "400",
+        "stroke": null,
+        "width": null
+      },
+      "selected": {
+        "height": 31,
+        "font": "11px",
+        "family": "\"Inter Variable\", \"Segoe UI\", system-ui, sans-serif",
+        "weight": "700",
+        "stroke": null,
+        "width": null
+      }
+    },
+    "antenna": {
+      "ribbon": 115,
+      "tabs": {
+        "height": 32,
+        "font": "16px",
+        "family": "\"Inter Variable\", \"Segoe UI\", system-ui, sans-serif",
+        "weight": "400",
+        "stroke": null,
+        "width": null
+      },
+      "panel": {
+        "height": 82,
+        "font": "16px",
+        "family": "\"Inter Variable\", \"Segoe UI\", system-ui, sans-serif",
+        "weight": "400",
+        "stroke": null,
+        "width": null
+      },
+      "action": {
+        "height": 64,
+        "font": "12px",
+        "family": "\"Inter Variable\", \"Segoe UI\", system-ui, sans-serif",
+        "weight": "500",
+        "stroke": null,
+        "width": null
+      },
+      "actionIcon": {
+        "height": 22,
+        "font": "12px",
+        "family": "\"Inter Variable\", \"Segoe UI\", system-ui, sans-serif",
+        "weight": "500",
+        "stroke": "1.7",
+        "width": "22"
+      },
+      "label": {
+        "height": 15,
+        "font": "12px",
+        "family": "\"Inter Variable\", \"Segoe UI\", system-ui, sans-serif",
+        "weight": "600",
+        "stroke": null,
+        "width": null
+      },
+      "input": {
+        "height": 26,
+        "font": "12px",
+        "family": "\"Inter Variable\", \"Segoe UI\", system-ui, sans-serif",
+        "weight": "400",
+        "stroke": null,
+        "width": null
+      },
+      "selected": {
+        "height": 31,
+        "font": "11px",
+        "family": "\"Inter Variable\", \"Segoe UI\", system-ui, sans-serif",
+        "weight": "700",
+        "stroke": null,
+        "width": null
+      }
+    },
+    "wifi": {
+      "ribbon": 115,
+      "tabs": {
+        "height": 32,
+        "font": "16px",
+        "family": "\"Inter Variable\", \"Segoe UI\", system-ui, sans-serif",
+        "weight": "400",
+        "stroke": null,
+        "width": null
+      },
+      "panel": {
+        "height": 82,
+        "font": "16px",
+        "family": "\"Inter Variable\", \"Segoe UI\", system-ui, sans-serif",
+        "weight": "400",
+        "stroke": null,
+        "width": null
+      },
+      "action": {
+        "height": 64,
+        "font": "12px",
+        "family": "\"Inter Variable\", \"Segoe UI\", system-ui, sans-serif",
+        "weight": "500",
+        "stroke": null,
+        "width": null
+      },
+      "actionIcon": {
+        "height": 22,
+        "font": "12px",
+        "family": "\"Inter Variable\", \"Segoe UI\", system-ui, sans-serif",
+        "weight": "500",
+        "stroke": "1.7",
+        "width": "22"
+      },
+      "label": {
+        "height": 15,
+        "font": "12px",
+        "family": "\"Inter Variable\", \"Segoe UI\", system-ui, sans-serif",
+        "weight": "600",
+        "stroke": null,
+        "width": null
+      },
+      "input": {
+        "height": 26,
+        "font": "12px",
+        "family": "\"Inter Variable\", \"Segoe UI\", system-ui, sans-serif",
+        "weight": "400",
+        "stroke": null,
+        "width": null
+      },
+      "selected": {
+        "height": 31,
+        "font": "11px",
+        "family": "\"Inter Variable\", \"Segoe UI\", system-ui, sans-serif",
+        "weight": "700",
+        "stroke": null,
+        "width": null
+      }
+    }
+  }
+]

@@ -63,12 +63,10 @@ export default function WorkspaceFooter({
   onCursor,
   zoom,
   onZoom,
-  floorName,
   rooms,
   area,
   unit = "m",
   sources,
-  saveState,
   view,
   onViewChange,
   outputBand,
@@ -96,15 +94,9 @@ export default function WorkspaceFooter({
     setDisplayZoom(next);
     onZoom(next);
   };
-  const failed = saveState === "Save failed";
   return (
     <footer className="statusbar">
       <div className="sb-side">
-        <span className={`sb-item sb-save${failed ? " error" : ""}`} title="Changes are saved automatically">
-          <span className="sb-dot" aria-hidden="true" />
-          {saveState}
-        </span>
-        {floorName && <span className="sb-item" title="Floor shown">{floorName}</span>}
         <span className="sb-item sb-stat">{rooms} rooms</span>
         <span className="sb-item sb-stat">{formatArea(area, unit)}</span>
         <span className="sb-item sb-stat">

@@ -97,7 +97,7 @@ function approvedAntennaModels(c, models) {
     : [];
 }
 
-export function CellularAntennaInspector({ plan, antenna: selected, mutate, cellular }) {
+export function CellularAntennaInspector({ plan, antenna: selected, mutate, cellular, surface = "all" }) {
   const c = cellularOf(plan);
   const models = antennaModels(plan);
   const selectedModel = models[selected.antennaModelId];
@@ -111,19 +111,11 @@ export function CellularAntennaInspector({ plan, antenna: selected, mutate, cell
     ...p,
     sources: p.sources.map((source) => source.id === selected.id ? { ...source, ...patch } : source),
   }));
-  return (
-    <div className="inspector-fields">
-      {selectedModel && (
-        <p className="hint">
-          <strong>{selectedModel.model || selectedModel.name}</strong>
-          {(selectedModel.manufacturer || selectedModel.vendor) && ` \u00b7 ${selectedModel.manufacturer || selectedModel.vendor}`}
-        </p>
-      )}
+  const modelFields = <>
       {plan.equipmentNaming === BUILDING_EQUIPMENT_NAMES
-        ? <p className="hint">Antenna <strong>{selected.name}</strong></p>
-        : <Field label="Name" value={selected.name} onChange={(v) => patchAntenna({ name: v })} />}
-      <LockField item={selected} patch={patchAntenna} />
-      <Field
+        ? <span className="ribbon-property-value">{selected.name}</span>
+        : <Field commit={surface === "ribbon"} label="Name" value={selected.name} onChange={(v) => patchAntenna({ name: v })} />}
+      <Field commit={surface === "ribbon"}
         label="Antenna model"
         value={selected.antennaModelId || ""}
         options={antennaChoices.map((m) => m.id)}
@@ -132,6 +124,32 @@ export function CellularAntennaInspector({ plan, antenna: selected, mutate, cell
         ]))}
         onChange={(v) => patchAntenna({ antennaModelId: v })}
       />
+  </>;
+  const mountingFields = <>
+      <Field commit={surface === "ribbon"} label="Mounting height (m)" type="number" value={selected.heightM ?? ""}
+        onChange={(v) => patchAntenna({ heightM: Number(v) })} />
+      {selectedModel?.type !== "omni" && (
+        <Field commit={surface === "ribbon"} label="Mounting" value={selected.mount || "wall"} options={["wall", "ceiling"]}
+          optionLabels={{ wall: "Wall (faces the azimuth)", ceiling: "Ceiling (faces down)" }}
+          onChange={(v) => patchAntenna({ mount: v })} />
+      )}
+      {selectedModel?.type !== "omni" && (selected.mount || "wall") === "wall" && (
+        <Field commit={surface === "ribbon"} label="Azimuth (deg)" type="number" value={selected.azimuthDeg ?? 0}
+          onChange={(v) => patchAntenna({ azimuthDeg: Number(v) })} />
+      )}
+      <Field commit={surface === "ribbon"} label="Downtilt (deg)" type="number" value={selected.downtiltDeg ?? 0}
+        onChange={(v) => patchAntenna({ downtiltDeg: Number(v) })} />
+  </>;
+  if (surface === "ribbon") return <>{modelFields}{mountingFields}</>;
+  return (
+    <div className="inspector-fields">
+      {selectedModel && (
+        <p className="hint">
+          <strong>{selectedModel.model || selectedModel.name}</strong>
+          {(selectedModel.manufacturer || selectedModel.vendor) && ` \u00b7 ${selectedModel.manufacturer || selectedModel.vendor}`}
+        </p>
+      )}
+      {surface !== "details" && <>{modelFields}<LockField item={selected} patch={patchAntenna} /></>}
       <Field
         label="Sector"
         value={selected.sectorId || c.sectors[0].id}
@@ -146,19 +164,7 @@ export function CellularAntennaInspector({ plan, antenna: selected, mutate, cell
           onChange={(v) => patchAntenna({ inputPowerDbm: Number(v) })} />
       )}
       <InstallationFloorField plan={plan} item={selected} mutate={mutate} label="Floor" />
-      <Field label="Mounting height (m)" type="number" value={selected.heightM ?? ""}
-        onChange={(v) => patchAntenna({ heightM: Number(v) })} />
-      {selectedModel?.type !== "omni" && (
-        <Field label="Mounting" value={selected.mount || "wall"} options={["wall", "ceiling"]}
-          optionLabels={{ wall: "Wall (faces the azimuth)", ceiling: "Ceiling (faces down)" }}
-          onChange={(v) => patchAntenna({ mount: v })} />
-      )}
-      {selectedModel?.type !== "omni" && (selected.mount || "wall") === "wall" && (
-        <Field label="Azimuth (deg)" type="number" value={selected.azimuthDeg ?? 0}
-          onChange={(v) => patchAntenna({ azimuthDeg: Number(v) })} />
-      )}
-      <Field label="Downtilt (deg)" type="number" value={selected.downtiltDeg ?? 0}
-        onChange={(v) => patchAntenna({ downtiltDeg: Number(v) })} />
+      {surface !== "details" && mountingFields}
       {carrier && selectedModel && (
         <p className={bandProblems(selectedModel, carrier.freqMHz).length ? "warn" : "hint"}>
           {bandProblems(selectedModel, carrier.freqMHz)[0] ||

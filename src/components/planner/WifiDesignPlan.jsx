@@ -8,8 +8,10 @@ import { exportDesignPlan } from "../../infra/cellular/designPlanExport.js";
 const floorName = (plan, id) => plan.floors.find((floor) => floor.id === id)?.name || "Unknown floor";
 const nameOf = (items, id) => items.find((item) => item.id === id)?.name || id || "—";
 
-export default function WifiDesignPlan({ plan, mutate, floorId, projectName, cablingState, onOpenCabling, onOpenFloor, onExport, setMessage }) {
-  const [selected, setSelected] = useState(null);
+export default function WifiDesignPlan({ plan, mutate, floorId, projectName, cablingState, onOpenCabling, onOpenFloor, onExport, setMessage, selection, onSelectionChange }) {
+  const [localSelection, setLocalSelection] = useState(null);
+  const selected = onSelectionChange ? selection : localSelection;
+  const setSelected = onSelectionChange || setLocalSelection;
   const [filter, setFilter] = useState({ floorId: "all", type: "all", rackId: "all", status: "all", branchOnly: false });
   const [zoom, setZoom] = useState(1);
   const [pan, setPan] = useState({ x: 0, y: 0 });
