@@ -15,22 +15,45 @@ export function nextEquipmentName(plan, source) {
   return `${prefix}${Math.max(max, plan.equipmentSequence?.[prefix] || 0) + 1}`;
 }
 
+// The DAS prefixes a removed or replaced DAS design frees.
+const DAS_PREFIXES = ["A", "SP", "CP", "AT"];
+/**
+ * After a DAS design was removed or replaced: its numbers start again after the
+ * highest name still in the plan (a building with no antennas left starts at A1).
+ * Ordinary deletions never do this: their numbers are not used again.
+ */
+export function restartDasNumbers(plan) {
+  const sequence = { ...(plan.equipmentSequence || {}) };
+  for (const prefix of DAS_PREFIXES)
+    sequence[prefix] = (plan.sources || []).filter((s) => prefixOf(s) === prefix).reduce((n, s) => Math.max(n, nameNumber(s.name, prefix)), 0);
+  return { ...plan, equipmentSequence: sequence, equipmentSequenceRestart: true };
+}
+const withoutRestart = (plan) => {
+  if (!plan.equipmentSequenceRestart) return plan;
+  const { equipmentSequenceRestart: _drop, ...rest } = plan; // eslint-disable-line no-unused-vars
+  return rest;
+};
+
 // Existing labels follow device IDs, so moving floors or reordering the list
-// preserves their names. Only new devices (or a device changing type) are numbered.
+// preserves their names. Only new devices (or a device changing type) are numbered;
+// a device that comes back with its own free name (a saved design made live
+// again, a new design) keeps it.
 export function syncEquipmentNames(previous, next) {
-  if (next.equipmentNaming !== BUILDING_EQUIPMENT_NAMES || previous?.sources === next.sources) return next;
+  if (next.equipmentNaming !== BUILDING_EQUIPMENT_NAMES || previous?.sources === next.sources) return withoutRestart(next);
   const old = new Map((previous?.equipmentNaming === BUILDING_EQUIPMENT_NAMES ? previous.sources : []).map((item) => [item.id, item]));
   const counters = { ...next.equipmentSequence };
-  for (const [prefix, number] of Object.entries(previous?.equipmentSequence || {}))
-    counters[prefix] = Math.max(counters[prefix] || 0, number);
+  if (!next.equipmentSequenceRestart)
+    for (const [prefix, number] of Object.entries(previous?.equipmentSequence || {}))
+      counters[prefix] = Math.max(counters[prefix] || 0, number);
   const chosen = new Map();
   const used = new Set(next.sources.filter((item) => !prefixOf(item)).map((item) => item.name?.toUpperCase()));
   const added = [];
-  for (const item of next.sources) {
+  // devices already there keep their names before a new one may take its own
+  for (const item of [...next.sources].sort((a, b) => Number(!old.has(a.id)) - Number(!old.has(b.id)))) {
     const prefix = prefixOf(item);
     if (!prefix) continue;
     const earlier = old.get(item.id);
-    const name = earlier && prefixOf(earlier) === prefix ? earlier.name : null;
+    const name = earlier ? (prefixOf(earlier) === prefix ? earlier.name : null) : previous ? item.name : null;
     const number = nameNumber(name, prefix);
     if (number && !used.has(name.toUpperCase())) {
       counters[prefix] = Math.max(counters[prefix] || 0, number);
@@ -56,7 +79,7 @@ export function syncEquipmentNames(previous, next) {
     used.add(name);
   }
   return {
-    ...next,
+    ...withoutRestart(next),
     equipmentSequence: counters,
     sources: next.sources.map((item) => {
       const name = chosen.get(item.id);

@@ -379,7 +379,7 @@ export default function PlannerPage() {
     [gridSize, setGridSize] = useState(1),
     [aggregation, setAggregation] = useState("mean");
   const [zoom, setZoomState] = useState(1);
-  const [labelMode, setLabelMode] = useState("type");
+  const [labelMode, setLabelMode] = useState("id"); // 3D equipment labels: the name only ("A8") unless the user picks more
   const [labelScale, setLabelScale] = useState(1);
   const [stackMode, setStackMode] = useState("floor");
   const zoomRef = useRef(1);
@@ -566,6 +566,7 @@ export default function PlannerPage() {
       showAntennaEirp,
       showDasCableLengths,
       showMeasurements,
+      labelMode,
     };
     if (JSON.stringify(plan.preferences) === JSON.stringify(preferences))
       return;
@@ -591,6 +592,7 @@ export default function PlannerPage() {
     showAntennaEirp,
     showDasCableLengths,
     showMeasurements,
+    labelMode,
     project?.id,
     plan.preferences,
   ]);
@@ -676,6 +678,7 @@ export default function PlannerPage() {
       setShowAntennaEirp(pref.showAntennaEirp !== false);
       setShowDasCableLengths(pref.showDasCableLengths === true);
       setShowMeasurements(pref.showMeasurements === true);
+      setLabelMode(["off", "id", "type", "model"].includes(pref.labelMode) ? pref.labelMode : "id");
       setSelected(null);
       setPanelMode("selection");
       setSaveState("Saved");

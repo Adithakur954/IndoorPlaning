@@ -2,10 +2,11 @@
 // engine places the antennas, splitters, couplers and cables. Nothing in the plan
 // changes until "Add to plan". Logic: infra/cellular/autoDesign.js.
 // Separate from Fix EIRP (EirpOptimizer.jsx), which tunes an existing design.
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import Field from "../ui/Field.jsx";
 import { BUILDING_STARTS, DESIGN_STARTS, autoDesign, designFloors, cablesOnly, cancelAutoDesign, chosenFeeds, defaultStart, designBase, designEquipment, designRequirements, feedOptions, panelRoomChoices, panelRoomIds, predictedResult, readRequirements, upstreamDiagnosis } from "../../infra/cellular/autoDesign.js";
 import { withRsrpView } from "../../infra/cellular/mapCells.js";
+import { restartDasNumbers } from "../../infra/cellular/equipmentNames.js";
 import { LEVEL_NAMES, REPAIR_ASSUMPTIONS, repairFloors } from "../../infra/cellular/dasRepair.js";
 import { optimiserRecordJson, optimiserReportCsv } from "../../infra/cellular/dasOptimiserReport.js";
 import { downloadBlob } from "../../utils/sceneExport.js";
@@ -16,6 +17,9 @@ import { dasCatalogue } from "../../infra/cellular/das.js";
 import { diagnoseFloor, feedWeakness } from "../../infra/cellular/dasDiagnosis.js";
 import { IMPROVEMENT_KINDS, issueFixes } from "../../infra/cellular/issueFixes.js";
 import IssueFixes from "./IssueFixes.jsx";
+import { designChanges, hasAntennaMaps, reduceAntennas } from "../../infra/cellular/antennaReduction.js";
+import { eirpRows } from "../../infra/cellular/eirpOptimizer.js";
+import { compareLayouts } from "../../infra/cellular/layoutOptions.js";
 import { liveScenario, saveScenario, scenariosOf } from "../../infra/cellular/scenarios.js";
 
 const one = (v) => (Number.isFinite(v) ? v.toFixed(1) : "–");
@@ -73,6 +77,7 @@ export default function AutoDasDesign({ plan, mutate, floorId, cellular, onShowI
   const [buildingStart, setBuildingStart] = useState("auto"); // several floors: one start for all
   const start = starts[floorId] || defaultStart(plan, floorId);
   const set = (key) => (v) => setForm((f) => ({ ...f, [key]: v }));
+  const [coverageTyped, setCoverageTyped] = useState(false); // the warning shows when the user types a high target
   const state = cellular.panelUi?.autoDesign || null;
   const setState = (v) => cellular.setPanelUi((u) => ({ ...u, autoDesign: typeof v === "function" ? v(u.autoDesign) : v }));
   const base = useMemo(() => designBase(plan, floorId, start).plan, [plan.sources, plan.cellular?.cables, floorId, start]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -89,6 +94,11 @@ export default function AutoDasDesign({ plan, mutate, floorId, cellular, onShowI
   const tick = (group) => (ids) => setForm((f) => ({ ...f, without: { ...f.without, [group]: equipment[group].map((x) => x.id).filter((id) => !ids.includes(id)) } }));
   const floorName = plan.floors.find((f) => f.id === floorId)?.name || "this floor";
 
+  // what was typed is remembered for the next time (every kind of run); no prediction depends on it
+  const remember = (typed) => {
+    const { start: _start, ...keep } = typed; // eslint-disable-line no-unused-vars
+    mutate((p) => ({ ...p, cellular: { ...(p.cellular || {}), settings: { ...cellularOf(p).settings, autoDesign: keep } } }));
+  };
   const stop = () => {
     cancelAutoDesign();
     setState(null);
@@ -97,6 +107,7 @@ export default function AutoDasDesign({ plan, mutate, floorId, cellular, onShowI
   const runFloors = async () => {
     const { values, problem } = readRequirements({ ...form, start: "add", antennaModelIds: antennas });
     if (problem) return setState({ floorId, error: problem });
+    remember({ ...form, antennaModelIds: antennas });
     cellular.clearProposal();
     setState({ floorId, busy: true });
     try {
@@ -114,9 +125,7 @@ export default function AutoDasDesign({ plan, mutate, floorId, cellular, onShowI
     const { values, problem } = readRequirements(typed);
     if (problem) return setState({ floorId, error: problem });
     setForm(typed);
-    // remembered for the next run; no prediction depends on it
-    const { start: _start, ...keep } = typed; // eslint-disable-line no-unused-vars
-    mutate((p) => ({ ...p, cellular: { ...(p.cellular || {}), settings: { ...cellularOf(p).settings, autoDesign: keep } } }));
+    remember(typed);
     cellular.clearProposal();
     setState({ floorId, busy: true });
     try {
@@ -143,13 +152,16 @@ export default function AutoDasDesign({ plan, mutate, floorId, cellular, onShowI
     cellular.setProposalView(view === "new" ? "proposal" : "current");
   };
   const put = (p, sources, cables) => ({ ...p, sources, cellular: { ...(p.cellular || {}), cables } });
-  // an optimised design added to the plan is saved as a scenario; the network it replaces too, when it was not saved
-  const addAsScenario = (p, sources, cables, what) => {
+  // an optimised design added to the plan is saved as a scenario; the network it replaces too, when it was not saved.
+  // A design that replaced antennas keeps its own numbering (A1… when the old design was removed).
+  const addAsScenario = (p, designed, what) => {
     const before = !p.sources.some((s) => s.kind === "cellular") || liveScenario(p) ? p : saveScenario(p, { name: "Before optimisation", kind: scenariosOf(p).length ? "asBuilt" : "other" }).plan;
-    return saveScenario(put(before, sources, cables), { name: `Optimised · ${what}`, kind: "optimised" }).plan;
+    let next = put(before, designed.sources, cellularOf(designed).cables);
+    if (designed.equipmentSequenceRestart) next = restartDasNumbers(next);
+    return saveScenario(next, { name: `Optimised · ${what}`, kind: "optimised" }).plan;
   };
   const apply = () => {
-    mutate((p) => addAsScenario(p, result.plan.sources, cellularOf(result.plan).cables, floorName));
+    mutate((p) => addAsScenario(p, result.plan, floorName));
     cellular.clearProposal();
     setState({ floorId, applied: { sources: plan.sources, cables: cellularOf(plan).cables, ids: [...result.added.antennas, ...result.added.parts], text: `${count(result.design.antennas.length, "antenna")} on ${floorName}` } });
   };
@@ -194,6 +206,7 @@ export default function AutoDasDesign({ plan, mutate, floorId, cellular, onShowI
   const repair = async () => {
     const { values, problem } = readRequirements({ ...form, start: "rebuild", antennaModelIds: antennas });
     if (problem) return setState({ floorId, error: problem });
+    remember({ ...form, antennaModelIds: antennas });
     cellular.clearProposal();
     setState({ floorId, busy: true });
     try {
@@ -212,6 +225,77 @@ export default function AutoDasDesign({ plan, mutate, floorId, cellular, onShowI
   const building = state?.floorId === floorId ? state.building : null;
   const buildingSame = building && state.sources === plan.sources && state.cables === plan.cellular?.cables;
   const repairSame = repaired && state.sources === plan.sources && state.cables === plan.cellular?.cables;
+  // fewer antennas, checked on the design's real prediction (one antenna at a time; a new prediction confirms it)
+  const [reducing, setReducing] = useState(null); // { text } while it runs, { done } after
+  const reduceStop = useRef(null);
+  const reduce = async () => {
+    const target = building || result;
+    const floors = building ? building.floorIds : [floorId];
+    const maps = cellular.proposal?.maps;
+    if (!target || !hasAntennaMaps(maps, floors)) return;
+    const combining = (cellular.rsrpView || maps[floors[0]].rsrpCombining) === "strongest-antenna" ? "max" : "sum";
+    const ctl = new AbortController();
+    reduceStop.current = ctl;
+    setReducing({ text: "Checking which antennas each floor needs…" });
+    try {
+      const out = await reduceAntennas(target.plan, maps, {
+        floorIds: floors, values: target.values, carrier: target.carrier, combining, signal: ctl.signal,
+        onProgress: (x) => setReducing({ text: `Trying without ${x.trying} (${count(x.removed, "antenna")} taken out so far)…` }),
+      });
+      if (!out.removed.length) return setReducing({ done: "No antenna can be taken out: each one is needed for the coverage, a room's minimum or the EIRP limits." });
+      const changes = designChanges(plan, out.plan);
+      const reduced = { removed: out.removed, floors: out.floors, original: target };
+      cellular.clearProposal(); // the reduced design is predicted again by itself, to confirm it
+      if (building) {
+        const floorsNow = building.floors.map((f) => {
+          const r = out.floors.find((x) => x.floorId === f.floorId);
+          if (!r || r.after === r.before) return f;
+          const rows = eirpRows(out.plan, { floorIds: [f.floorId] }).rows.filter((x) => Number.isFinite(x.eirpDbm));
+          const mine = (id) => out.plan.sources.find((x) => x.id === id)?.floorId === f.floorId;
+          return { ...f, antennas: changes.added.antennas.filter(mine).length, total: r.after, coveragePct: r.coveredPct, minEirpDbm: rows.length ? Math.min(...rows.map((x) => x.eirpDbm)) : f.minEirpDbm };
+        });
+        setState((st) => ({ ...st, building: { ...building, plan: out.plan, floors: floorsNow, reduced } }));
+      } else {
+        const last = out.designs[floorId];
+        setState((st) => ({ ...st, result: { ...result, ...last, values: result.values, carrier: result.carrier, marginDb: result.marginDb,
+          plan: out.plan, added: changes.added, removed: changes.removed, reduced } }));
+      }
+      setReducing(null);
+    } catch (error) {
+      setReducing(error.name === "AbortError" ? null : { done: error.message });
+    } finally {
+      reduceStop.current = null;
+    }
+  };
+  const undoReduce = (target) => {
+    cellular.clearProposal();
+    PREDICTED.delete(target.reduced.original); // predicted again (the service keeps that result: quick)
+    setState((st) => (building ? { ...st, building: target.reduced.original } : { ...st, result: target.reduced.original }));
+  };
+  // the same floors as other layouts (coupler chains, splitter tree), side by side; the user picks one
+  const [layouts, setLayouts] = useState(null); // { busy, text } | { rows } | { error }
+  const compare = async () => {
+    const target = building || result;
+    if (!target) return;
+    setLayouts({ busy: true, text: "Designing the other layouts…" });
+    try {
+      const rows = await compareLayouts(plan, {
+        current: target, floorIds: building ? building.floorIds : [floorId], values: target.values, start: building?.start, building: Boolean(building),
+        marginDb: result?.marginDb || 0, onProgress: (label) => setLayouts({ busy: true, text: `Designing: ${label}…` }),
+      });
+      setLayouts({ rows });
+    } catch (error) {
+      setLayouts(error.name === "AbortError" ? null : { error: error.message });
+    }
+  };
+  const useLayout = (row) => {
+    cellular.clearProposal(); // the chosen layout is predicted by itself
+    setState((st) => (building ? { ...st, building: row.result } : { ...st, result: row.result }));
+  };
+  const shownTarget = building || result;
+  const layoutRows = layouts?.rows?.some((r) => r.result === shownTarget) ? layouts : layouts?.busy || layouts?.error ? layouts : null;
+  const reduceProps = { reducing, onReduce: reduce, onStopReduce: () => reduceStop.current?.abort(), onUndoReduce: undoReduce,
+    layouts: layoutRows, onCompare: compare, onUseLayout: useLayout };
   const applyRepair = () => {
     mutate((p) => put(p, repaired.plan.sources, cellularOf(repaired.plan).cables));
     const where = repaired.floorIds.length > 1 ? count(repaired.floorIds.length, "floor") : floorName;
@@ -242,9 +326,9 @@ export default function AutoDasDesign({ plan, mutate, floorId, cellular, onShowI
       <IssueFixes plan={plan} issues={fixes} mutate={mutate} title={`Resolve before designing · ${floorName}`} />
       <IssueFixes plan={plan} issues={improvements} mutate={mutate} title={`Optional improvements · ${floorName}`} folded />
       {building && (
-        <BuildingResult plan={plan} b={building} same={buildingSame} floorId={floorId} cellular={cellular} view={state.view || "new"} onView={showView}
+        <BuildingResult plan={plan} b={building} same={buildingSame} floorId={floorId} cellular={cellular} view={state.view || "new"} onView={showView} {...reduceProps}
           onApply={() => {
-            mutate((p) => addAsScenario(p, building.plan.sources, cellularOf(building.plan).cables, count(building.floorIds.length, "floor")));
+            mutate((p) => addAsScenario(p, building.plan, count(building.floorIds.length, "floor")));
             setState({ floorId, applied: { sources: plan.sources, cables: cellularOf(plan).cables, ids: [], text: `Design of ${count(building.floorIds.length, "floor")}` } });
           }}
           onDiscard={() => setState(null)} />
@@ -276,7 +360,8 @@ export default function AutoDasDesign({ plan, mutate, floorId, cellular, onShowI
         ) : <p className="warn">No free output. Place a BTS or riser here{start === "new" ? "" : ", or choose “New design”"}.</p>}
         <Field label="Minimum EIRP (dBm)" type="number" value={form.minEirpDbm} onChange={set("minEirpDbm")} />
         <Field label="Maximum EIRP (dBm)" type="number" value={form.maxEirpDbm} allowEmpty placeholder="No limit" onChange={(v) => setForm((f) => ({ ...f, maxEirpDbm: v, maxEirpTyped: true }))} />
-        <Field label="Coverage (%)" type="number" min={1} value={form.coveragePct} onChange={set("coveragePct")} />
+        <Field label="Coverage (%)" type="number" min={1} value={form.coveragePct} onChange={(v) => { setCoverageTyped(true); set("coveragePct")(v); }}
+          description="Share of the floor area at or above the signal level. 95 % is a common design target; above 98 % the last corners (toilets, small rooms behind concrete) need many more antennas." />
         <Field label="Every room at least (%)" type="number" min={1} value={form.roomMinPct ?? ""} allowEmpty placeholder="No minimum" onChange={set("roomMinPct")}
           description="Optional: no room may have less coverage than this." />
         <Field label="EIRP balance window (dB)" type="number" min={0} value={form.balanceDb ?? ""} allowEmpty placeholder="No limit" onChange={set("balanceDb")}
@@ -288,6 +373,12 @@ export default function AutoDasDesign({ plan, mutate, floorId, cellular, onShowI
         <Field label="Minimum distance between splitters and couplers (m)" type="number" min={0} value={form.partSpacingM ?? ""} onChange={set("partSpacingM")}
           description="A layout choice for new parts (not a standard). Parts joined at one junction and parts at a riser may stand closer." />
       </div>
+      {coverageTyped && Number(form.coveragePct) > 98 && (
+        <p className="warn" data-auto-coverage-cost>
+          {Number(form.coveragePct)} % coverage: every corner must be covered, which can take up to twice the antennas of a 95 % design.
+          Use it only when the client asks for it; “Every room at least” keeps rooms covered with fewer antennas.
+        </p>
+      )}
       <h4 className="auto-das-head">Equipment to use</h4>
       {!cablesOnly(start) && (
         <>
@@ -349,7 +440,7 @@ export default function AutoDasDesign({ plan, mutate, floorId, cellular, onShowI
         </p>
       )}
       {result && (
-        <AutoDasResult plan={plan} floorId={floorId} result={result} same={same} cellular={cellular} onApply={apply} view={state.view || "new"} onView={showView}
+        <AutoDasResult plan={plan} floorId={floorId} result={result} same={same} cellular={cellular} onApply={apply} view={state.view || "new"} onView={showView} {...reduceProps}
           onDiscard={() => { cellular.clearProposal(); setState(null); }}
           onAlternative={(minEirpDbm) => run({ minEirpDbm })}
           onBetter={() => { setStarts((s) => ({ ...s, [floorId]: "rebuild" })); setState((st) => ({ ...st, result: result.better, view: "new" })); }}
@@ -454,7 +545,7 @@ const worstByAntenna = (rows) => {
 const FLOOR_HOW = { add: "Antennas added", placed: "Placed antennas cabled", rebuild: "Cabling rebuilt", new: "New design", kept: "Kept as it is" };
 
 /** A design of several floors: each floor, the backbone, the balancing changes and the checks. */
-export function BuildingResult({ plan, b, same, onApply, onDiscard, floorId = null, cellular = null, view = "new", onView = () => {} }) {
+export function BuildingResult({ plan, b, same, onApply, onDiscard, floorId = null, cellular = null, view = "new", onView = () => {}, ...reduceProps }) {
   const v = b.values;
   // the real prediction of each floor (once it is done), else the design estimate
   const maps = cellular?.proposalValid && cellular.proposal?.maps;
@@ -524,7 +615,7 @@ export function BuildingResult({ plan, b, same, onApply, onDiscard, floorId = nu
       </div>
       {!same && <p className="warn">The plan changed since this design. Design again.</p>}
       {cellular && b.carrier && floorId && b.floorIds.includes(floorId) && (
-        <DesignHeatMap plan={plan} floorId={floorId} floorIds={b.floorIds} result={b} same={same} cellular={cellular} onRun={() => onView("new")} />
+        <DesignHeatMap plan={plan} floorId={floorId} floorIds={b.floorIds} result={b} same={same} cellular={cellular} onRun={() => onView("new")} {...reduceProps} />
       )}
       <div className="button-row">
         <button type="button" className="primary" disabled={!same} onClick={onApply} data-auto-building-apply>Add to plan</button>
@@ -653,7 +744,7 @@ function BeforeAfter({ plan, result }) {
   );
 }
 
-export function AutoDasResult({ plan, floorId, result: r, same, cellular, view = "new", onView = () => {}, onApply, onDiscard, onAlternative, onImprove, onBetter = () => {} }) {
+export function AutoDasResult({ plan, floorId, result: r, same, cellular, view = "new", onView = () => {}, onApply, onDiscard, onAlternative, onImprove, onBetter = () => {}, ...reduceProps }) {
   const { design: d, values: v } = r;
   const [tone, text] = headline(r);
   const catalogue = dasCatalogue(plan);
@@ -739,7 +830,7 @@ export function AutoDasResult({ plan, floorId, result: r, same, cellular, view =
             ))}
           </div>
           {!same && <p className="warn">The plan changed since this design. Design again.</p>}
-          <DesignHeatMap plan={plan} floorId={floorId} result={r} same={same} cellular={cellular} onImprove={onImprove} onRun={() => onView("new")} />
+          <DesignHeatMap plan={plan} floorId={floorId} result={r} same={same} cellular={cellular} onImprove={onImprove} onRun={() => onView("new")} {...reduceProps} />
           <div className="button-row">
             <button type="button" className="primary" disabled={!same} onClick={onApply} data-auto-apply>Add to plan</button>
             <RecordButton plan={plan} result={r} kind="design" />
@@ -751,10 +842,43 @@ export function AutoDasResult({ plan, floorId, result: r, same, cellular, view =
   );
 }
 
+// the current design next to the other layouts: what each needs, its lowest EIRP and coverage
+function LayoutTable({ result, layouts, onCompare, onUse }) {
+  if (!layouts) return <button type="button" onClick={onCompare} data-auto-compare>Compare layouts (coupler chains, splitter tree)</button>;
+  if (layouts.busy) return <p className="hint" data-auto-compare>{layouts.text}</p>;
+  if (layouts.error) return <p className="error" data-auto-compare>{layouts.error}</p>;
+  return (
+    <div data-auto-compare>
+      <table className="mini-table" aria-label="Layouts compared">
+        <thead><tr><th>Layout</th><th>Antennas</th><th>Splitters</th><th>Couplers</th><th>New cable</th><th>Lowest EIRP</th><th>Coverage (estimate)</th><th>Longest coupler chain</th><th></th></tr></thead>
+        <tbody>
+          {layouts.rows.map((row) => (
+            <tr key={row.layout} className={row.result === result ? "active" : undefined}>
+              <th>{row.met ? "✓" : row.problem ? "–" : "✗"} {row.label}</th>
+              {row.problem ? <td colSpan={7}>{row.problem}</td> : (<>
+                <td>{row.figures.antennas}</td>
+                <td>{row.figures.splitters}</td>
+                <td>{row.figures.couplers}</td>
+                <td>{one(row.figures.cableM)} m</td>
+                <td>{row.figures.minEirpDbm == null ? "–" : `${one(row.figures.minEirpDbm)} dBm`}</td>
+                <td>{row.coveragePct == null ? "–" : `${one(row.coveragePct)} %`}</td>
+                <td className={row.figures.longestChain > 6 ? "bad" : undefined}>{row.figures.longestChain}</td>
+              </>)}
+              <td>{row.result === result ? "Shown" : row.result ? <button type="button" onClick={() => onUse(row)}>Use</button> : null}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      <small className="hint">Each layout is designed for the same requirements; “Use” shows it on the plan and runs its real prediction. More than about 6 couplers in a row is marked: each adds loss, and one fault darkens everything after it.</small>
+    </div>
+  );
+}
+
 // the designs whose real prediction was started (so closing the panel does not start it again)
 const PREDICTED = new WeakSet();
 // the real prediction of the design, on the plan, before it is added
-function DesignHeatMap({ plan, floorId, floorIds = null, result, same, cellular, onImprove = null, onRun }) {
+function DesignHeatMap({ plan, floorId, floorIds = null, result, same, cellular, onImprove = null, onRun, reducing = null, onReduce = null, onStopReduce = () => {}, onUndoReduce = () => {},
+  layouts = null, onCompare = null, onUseLayout = () => {} }) {
   const p = cellular.proposal;
   const running = Boolean(p && !p.maps && !p.error);
   const map = cellular.proposalValid ? p.maps?.[floorId] : null;
@@ -764,7 +888,7 @@ function DesignHeatMap({ plan, floorId, floorIds = null, result, same, cellular,
   const run = () => {
     onRun();
     if (cellular.carrierId !== carrier.id) cellular.setCarrierId(carrier.id);
-    cellular.runProposal({ plan: result.plan, floorIds: floorIds || [floorId], carrierId: carrier.id, label: "Automatic DAS design" });
+    cellular.runProposal({ plan: result.plan, floorIds: floorIds || [floorId], carrierId: carrier.id, label: "Automatic DAS design", perAntenna: true });
   };
   // a new design: its real prediction starts by itself (once; "Predict again" runs it again)
   useEffect(() => {
@@ -781,6 +905,25 @@ function DesignHeatMap({ plan, floorId, floorIds = null, result, same, cellular,
         {running && <button type="button" onClick={cellular.cancelProposal}>Cancel</button>}
       </div>
       {p?.error && <p className="error">{p.error}</p>}
+      {result.reduced && (
+        <p className="hint" data-auto-reduced>
+          <strong>{count(result.reduced.removed.length, "antenna")} taken out</strong> ({result.reduced.removed.slice(0, 8).map((x) => x.name).join(", ")}{result.reduced.removed.length > 8 ? ", …" : ""}):{" "}
+          {result.reduced.floors.filter((f) => f.after !== f.before).map((f) => `${plan.floors.find((x) => x.id === f.floorId)?.name || f.floorId} ${f.before} → ${f.after}`).join(", ")}.
+          Each one was checked on the real prediction (coverage, every room, EIRP on every band); the new prediction {running ? "is confirming it now" : "confirms it below"}.{" "}
+          <button type="button" onClick={() => onUndoReduce(result)} data-auto-reduce-undo>Undo</button>
+        </p>
+      )}
+      {onReduce && !running && same && cellular.proposalValid && (
+        <div data-auto-reduce>
+          {reducing?.text
+            ? <p className="hint">{reducing.text} <button type="button" onClick={onStopReduce}>Stop</button></p>
+            : hasAntennaMaps(p?.maps, floorIds || [floorId])
+              ? <button type="button" onClick={onReduce} data-auto-reduce-run>Remove extra antennas (checked on this prediction)</button>
+              : <p className="hint">Predict again to check which antennas could be taken out (this prediction has no map per antenna).</p>}
+          {reducing?.done && <p className="hint">{reducing.done}</p>}
+        </div>
+      )}
+      {onCompare && same && <LayoutTable result={result} layouts={layouts} onCompare={onCompare} onUse={onUseLayout} />}
       {!stats && !running && <p className="hint" data-auto-rf="unchecked"><strong>RF not verified yet</strong> — the coverage above is an estimate. The real prediction ({carrierLabel(carrier)}, the band that arrives weakest) starts by itself; “Show heat map” runs it again.</p>}
       {stats && (
         <div className={stats.verified ? "hint" : "warn"} data-auto-rf={stats.verified ? "verified" : "failed"}>

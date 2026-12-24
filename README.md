@@ -11,7 +11,7 @@ The repository implements both wireless workspaces. Each project belongs to one 
 | Radio configuration   | AP profiles, bands, channels, power and mounting                                         | LTE/NR carriers, operators, sectors, radio units and antenna patterns                                                                |
 | Infrastructure design | AP-to-rack Ethernet, switches, PoE, pathways and risers                                  | Physical RF ports, feeders, combiners, splitters, couplers, risers and antenna feeds                                                 |
 | RF prediction         | Strongest-AP RSSI and assumed-noise SNR                                                  | Carrier-specific RSRP/SINR; Best path and Total RSRP views when available in the saved map                                           |
-| Design studies        | AP placement optimisation, demand/airtime, Monte Carlo and simulated load testing        | Automatic DAS Design of a floor, EIRP Optimisation of an existing design, link budgets, per-carrier signal-flow checks and manual/proposed coverage comparison |
+| Design studies        | AP placement optimisation, demand/airtime, Monte Carlo and simulated load testing        | Automatic DAS Design (floor, ticked floors or building) with repair, real-prediction check and antenna reduction; Fix EIRP of an existing design; sectors and combiner outputs; design scenarios; link budgets and per-carrier signal-flow checks |
 | Deliverables          | Engineering/band-comparison DOCX, prediction/cabling PDFs, BoQ, statistics and 3D review | Design/trunking and coverage PDFs, BoQ/link-budget workbooks, statistics and 3D review; additional outputs depend on supplied inputs |
 
 Start with the [Wi-Fi module guide](src/infra/wifi/README.md) or the [Cellular module guide](src/infra/cellular/README.md). The [project code guide](docs/PROJECT_GUIDE.md) explains their shared application shell and separate computation paths.
@@ -51,12 +51,18 @@ See the [Wi-Fi module guide](src/infra/wifi/README.md) for implementation entry 
 ## Cellular / IBS / DAS workflow
 
 1. Create a Cellular project and prepare its floors, geometry, materials and alignment.
-2. Configure LTE/NR carriers, operators, frequencies, bandwidths and sectors; select antenna models or import compatible patterns/catalogue specifications.
-3. Place BTS/source equipment, radio units and antennas. Assign carriers and output power to the appropriate radio-unit ports.
+2. Place the BTS and give each radio unit its operator, 4G/5G, band and power; this is the only place bands are entered (the carriers are created from it, never assumed). Select antenna models or import compatible patterns/catalogue specifications.
+3. Place antennas, splitters, couplers, combiners and risers, and choose sectors where needed.
 4. Connect feeders, combiners, splitters, couplers and risers through physical ports. Review cable lengths, frequency-dependent losses, antenna-port power and the signal path for each carrier.
 5. Resolve connectivity, equipment/passband and power-allocation issues before running prediction for the selected carrier and floors.
 6. Review RSRP/SINR maps, floor/room coverage, receiver assumptions and smooth/banded legends. Where a saved map contains both grids, compare Best path (strongest antenna) and Total (cell-combined) RSRP without a new run.
-7. Use the design tools and review what they propose before applying it. **Automatic DAS Design** places the antennas, cables, splitters and couplers of one floor from requirements the user types (signal level, coverage, minimum EIRP, spacing). **EIRP Optimisation** brings the antennas of an existing design into an EIRP range with few equipment changes. Compare manual and proposed predictions before choosing a design. These studies are separate from Wi-Fi AP optimisation and capacity testing.
+7. Use the design tools under **Optimise** and review what they propose before applying it:
+   - **Automatic DAS Design** places the antennas, cables, splitters and couplers of one floor, the ticked floors or the whole building from requirements the user types (signal level, coverage, room minimum, EIRP range, spacing, uplink). A network check and a **Repair** (simplest changes first) come before a redesign. After a design the real prediction runs once and is shown next to the estimate; **Remove extra antennas** takes out antennas that this prediction shows are not needed, and **Compare layouts** shows coupler chains and a splitter tree side by side.
+   - **Fix EIRP** (EIRP Optimisation) brings the antennas of an existing design into an EIRP range with few part changes.
+   - **Sectors & combiner** advises how many sectors the building's users need and which combiner output feeds which floors.
+   - **Design scenarios** save the optimised, as-built and re-optimised networks and compare their predictions. **Remove DAS design…** clears the antennas and their cabling but keeps the BTS, combiners and risers.
+
+   These studies are separate from Wi-Fi AP optimisation and capacity testing.
 8. Export selected design/trunking, coverage and comparison reports, BoQ/link-budget outputs, engineering statistics and the offline 3D review package. Survey/rate-card-dependent outputs require those inputs.
 
 See the [Cellular module guide](src/infra/cellular/README.md) for code ownership and checks, [multi-operator RF engine](docs/MULTI_OPERATOR_RF_ENGINE.md) for carrier/feed rules and [physical port management](docs/PHYSICAL_RF_PORT_MANAGEMENT.md) for connection behaviour.
@@ -69,8 +75,8 @@ See the [Cellular module guide](src/infra/cellular/README.md) for code ownership
 | Node / Express API (`server/`)                 | Project persistence, imports, sessions, equipment and licensing; SQLite project storage           |
 | Rust service (`service/`)                      | RF job orchestration, scene uploads, cache, saved maps, worker execution and Wi-Fi cabling calculations |
 | Wi-Fi RF worker (`worker/sionna_worker/`)      | Sionna coverage prediction, adaptive sampling and AP placement optimisation                       |
-| Cellular worker (`worker/cellular_worker/`)    | Carrier-specific propagation, RF signal-flow/link budgets and DAS design jobs                     |
-| Rust cellular RF engine (`rfcore/`)            | Signal flow, antenna feeds, EIRP Optimisation search, Automatic DAS Design and antenna-pattern reading; WebAssembly in the interface and native in the service |
+| Cellular worker (`worker/cellular_worker/`)    | Carrier-specific propagation (each antenna's own map on request), Python twin of the signal flow, area DAS design job |
+| Rust cellular RF engine (`rfcore/`)            | Signal flow, antenna feeds, Fix EIRP search, Automatic DAS Design, repair search, sector plan, coverage check on per-antenna maps and antenna-pattern reading; WebAssembly in the interface and native in the service |
 | Shared floor-plan worker (`worker/floorplan/`) | Local reading of CAD PDF lines, pictures and scans; text, printed lengths, scale and geometry for review |
 | Rust capacity engine (`capacity/`)             | Wi-Fi demand and load modelling; WebAssembly in the interface and native execution in the service |
 | Tauri desktop launcher (`src-tauri/`)          | Native window, local backend lifecycle and Windows installer                                      |
@@ -142,7 +148,7 @@ For a consistent manual backup, stop the application and both services, then cop
 | Wi-Fi RF prediction and AP optimisation                           | [Sionna worker](worker/sionna_worker/README.md)  |
 | Drawing reconstruction and calibration                            | [Floor-plan worker](worker/floorplan/README.md)  |
 | Wi-Fi demand, Monte Carlo and load testing                        | [Capacity engine](capacity/README.md)            |
-| Cellular RF calculation, EIRP Optimisation and Automatic DAS Design | [Cellular RF engine](rfcore/README.md)         |
+| Cellular RF calculation, Fix EIRP, Automatic DAS Design, repair, sectors | [Cellular RF engine](rfcore/README.md)         |
 | Engineering exports and offline review                            | [Reports and export](src/infra/export/README.md) |
 | Node API and SQLite persistence                                   | [Server](server/README.md)                       |
 | Rust job service and cache                                        | [Simulation service](service/README.md)          |

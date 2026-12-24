@@ -14,7 +14,8 @@ plan (sources, radio units, carriers, cables, catalogue)
   │    └─ physicalPorts.js     ports, endpoints, enabled state, ratings
   ▼
 rf-signal-flow contract v1
-  ├─ JS   engine/signalFlow.js   evaluateSignalFlow   (application)
+  ├─ JS   engine/signalFlow.js   evaluateSignalFlow   (application: feeds, budgets, checks)
+  ├─ Rs   rfcore/src/flow.rs     evaluate             (WebAssembly: Fix EIRP, Automatic DAS Design and repair searches; service /api/cellular/rf)
   └─ Py   cellular_worker/signal_flow.py  evaluate    (prediction worker)
   ▼
 per-signal port / cable / component / antenna results + issues

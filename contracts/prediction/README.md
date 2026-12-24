@@ -85,6 +85,7 @@ Each transmitter states exactly one power reference point, so gain or feeder los
 - The grid origin is the first cell centre `(xCentersM[0], zCentersM[0])`.
 - **Categorical metrics** (`bestServer`, `bestAntenna`, `bestAp`) hold integer indices into `labels[labelSet]`.
 - `perTransmitter` holds one grid per AP (Wi-Fi) or per sector (cellular), in label order.
+- Worker format only (not yet a contract field): when the cellular request sets `settings.perAntennaMaps`, each floor's result also has `antennaRsrpDbm` = `{ antennaId: RSRP grid in dBm }` for the antennas on that floor, in the same grid order. The planner uses it to rebuild a floor's map with antennas at other EIRPs or taken out (`rfcore` op `coverageCheck`).
 
 ## Missing values
 
