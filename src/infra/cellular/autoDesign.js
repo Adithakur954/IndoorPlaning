@@ -33,6 +33,8 @@ import { needsShaft, routeThroughShaft, shaftChoices } from "./shaftRouting.js";
 import { DROP_MAX_M, PART_APART_M, TURN_M, installationAudit } from "./designAudit.js";
 import { isRiser } from "./physicalShafts.js";
 import { rfSignalFlow } from "./rfSignals.js";
+import { installerRoute } from "./cableTidy.js";
+import { orthogonalElbow } from "./cableDrawing.js";
 import { bypassPart } from "./issueFixes.js";
 import { cableEndpoints } from "./physicalPorts.js";
 import { bandsFromBts } from "./radioUnitCarrierLink.js";
@@ -845,6 +847,26 @@ const bandDbm = (port) => {
   return Number.isFinite(v) ? v : null;
 };
 
+/** Cables of `after` that are not in `before`, on one floor and with no bends: given right-angled runs. */
+export function squareNewCables(before, after) {
+  const had = new Set(cellularOf(before).cables.map((c) => c.id));
+  const byId = new Map(after.sources.map((s) => [s.id, s]));
+  let changed = false;
+  const cables = cellularOf(after).cables.map((c) => {
+    const a = byId.get(c.from), b = byId.get(c.to);
+    if (had.has(c.id) || c.points?.length || !a || !b || a.floorId !== b.floorId) return c;
+    const straight = Math.abs(a.x - b.x) + Math.abs(a.z - b.z);
+    const r = installerRoute(after, a.id, b.id);
+    const points = r && r.points.length && r.lengthM <= straight * 1.5 + 2
+      ? r.points
+      : orthogonalElbow({ x: +a.x, z: +a.z }, { x: +b.x, z: +b.z }).map((p) => ({ floorId: a.floorId, ...p }));
+    if (!points.length) return c;
+    changed = true;
+    return { ...c, points, routeMode: "orthogonal", specifiedLengthM: undefined };
+  });
+  return changed ? { ...after, cellular: { ...cellularOf(after), cables } } : after;
+}
+
 /** Each floor after the balance: { met: [floorIds], byFloor: Map(floorId -> { minEirpDbm, met }) }. */
 function judge(plan, floors, values) {
   const carriers = sentCarriers(plan);
@@ -1272,6 +1294,9 @@ export async function designFloors(plan, floorIds, { values, onProgress, makeId 
       notes.push(`${part.name || "The backbone splitter"} was taken out: only one of its outputs was still used.`);
     }
   }
+  // cables this design made on one floor without a route (the backbone: combiner, splitter, riser)
+  // run at right angles like the floor cabling, not as diagonal lines across the room
+  current = squareNewCables(plan, current);
   // 5. one budget: the floors and the backbone balanced together
   const balanced = async (p) => {
     const rep = await repairFloors(p, ordered, values, { onProgress });

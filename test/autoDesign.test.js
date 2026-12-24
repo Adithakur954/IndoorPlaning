@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { autoDesign, designFloors, defaultStart, designBase, designEquipment, designPreview, panelRoomIds, designRequirements, feedOptions, readRequirements } from "../src/infra/cellular/autoDesign.js";
+import { autoDesign, designFloors, squareNewCables, defaultStart, designBase, designEquipment, designPreview, panelRoomIds, designRequirements, feedOptions, readRequirements } from "../src/infra/cellular/autoDesign.js";
 import { nearestConnections } from "../src/infra/cellular/nearestConnection.js";
 import { eirpRows } from "../src/infra/cellular/eirpOptimizer.js";
 import { networkIssues, rfReadiness } from "../src/infra/cellular/physicalPorts.js";
@@ -270,4 +270,32 @@ test("a several-floor design shows what changes on each floor before it is added
   assert.equal(pv.cables.length, r.added.cables.length);
   assert.equal(pv.removed.size, 0);
   assert.equal(planDiffPreview(plan, plan, "f").cables.length, 0);
+});
+
+test("an antenna close to the feed: the branch point keeps away from it, not on top of it", async () => {
+  await rfReady;
+  const plan = building();
+  const antenna = (id, x, z) => ({ id, kind: "cellular", name: id, floorId: "f", x, z, heightM: 3, antennaModelId: "builtin-omni-siso", sectorId: "s1" });
+  // A1 2.8 m from the BTS: no place on its cable is 3 m from both
+  plan.sources.push(antenna("A1", 1, 3.8), antenna("A2", 30, 7), antenna("A3", 50, 7));
+  const r = await autoDesign(plan, { floorId: "f", values: values(plan, { start: "placed" }) });
+  assert.equal(r.problem, undefined, r.problem);
+  const parts = r.plan.sources.filter((s) => r.added.parts.includes(s.id));
+  const ants = r.plan.sources.filter((s) => s.kind === "cellular");
+  for (const p of parts) for (const a of ants)
+    assert.ok(Math.hypot(p.x - a.x, p.z - a.z) >= 1, `${p.name} stands ${Math.hypot(p.x - a.x, p.z - a.z).toFixed(2)} m from ${a.name}`);
+});
+
+test("new cables without a route get right-angled runs; cables already there are left alone", () => {
+  const plan = building();
+  plan.sources.push({ id: "sp", kind: "das", dasType: "splitter", partId: "s2", name: "SP1", floorId: "f", x: 5, z: 6, heightM: 3 });
+  const old = { id: "old", from: "bts", port: "out", to: "sp", toPort: "in", cableId: "1/2" };
+  const made = { id: "new", from: "bts", port: "out", to: "sp", toPort: "in", cableId: "1/2" };
+  const before = { ...plan, cellular: { ...plan.cellular, cables: [old] } };
+  const after = squareNewCables(before, { ...plan, cellular: { ...plan.cellular, cables: [old, made] } });
+  const [o, n] = after.cellular.cables;
+  assert.equal(o.points, undefined, "an existing cable is not changed silently");
+  assert.ok(n.points.length >= 1 && n.routeMode === "orthogonal");
+  const run = [{ x: 1, z: 1 }, ...n.points, { x: 5, z: 6 }];
+  for (let i = 1; i < run.length; i++) assert.ok(Math.abs(run[i].x - run[i - 1].x) < 1e-6 || Math.abs(run[i].z - run[i - 1].z) < 1e-6, "every leg is horizontal or vertical");
 });

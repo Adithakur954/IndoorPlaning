@@ -74,6 +74,7 @@ export default function AutoDasDesign({ plan, mutate, floorId, cellular, onShowI
   const [buildingStart, setBuildingStart] = useState("auto"); // several floors: one start for all
   const start = starts[floorId] || defaultStart(plan, floorId);
   const set = (key) => (v) => setForm((f) => ({ ...f, [key]: v }));
+  const [coverageTyped, setCoverageTyped] = useState(false); // the warning shows when the user types a high target
   const state = cellular.panelUi?.autoDesign || null;
   const setState = (v) => cellular.setPanelUi((u) => ({ ...u, autoDesign: typeof v === "function" ? v(u.autoDesign) : v }));
   const base = useMemo(() => designBase(plan, floorId, start).plan, [plan.sources, plan.cellular?.cables, floorId, start]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -90,6 +91,11 @@ export default function AutoDasDesign({ plan, mutate, floorId, cellular, onShowI
   const tick = (group) => (ids) => setForm((f) => ({ ...f, without: { ...f.without, [group]: equipment[group].map((x) => x.id).filter((id) => !ids.includes(id)) } }));
   const floorName = plan.floors.find((f) => f.id === floorId)?.name || "this floor";
 
+  // what was typed is remembered for the next time (every kind of run); no prediction depends on it
+  const remember = (typed) => {
+    const { start: _start, ...keep } = typed; // eslint-disable-line no-unused-vars
+    mutate((p) => ({ ...p, cellular: { ...(p.cellular || {}), settings: { ...cellularOf(p).settings, autoDesign: keep } } }));
+  };
   const stop = () => {
     cancelAutoDesign();
     setState(null);
@@ -98,6 +104,7 @@ export default function AutoDasDesign({ plan, mutate, floorId, cellular, onShowI
   const runFloors = async () => {
     const { values, problem } = readRequirements({ ...form, start: "add", antennaModelIds: antennas });
     if (problem) return setState({ floorId, error: problem });
+    remember({ ...form, antennaModelIds: antennas });
     cellular.clearProposal();
     setState({ floorId, busy: true });
     try {
@@ -115,9 +122,7 @@ export default function AutoDasDesign({ plan, mutate, floorId, cellular, onShowI
     const { values, problem } = readRequirements(typed);
     if (problem) return setState({ floorId, error: problem });
     setForm(typed);
-    // remembered for the next run; no prediction depends on it
-    const { start: _start, ...keep } = typed; // eslint-disable-line no-unused-vars
-    mutate((p) => ({ ...p, cellular: { ...(p.cellular || {}), settings: { ...cellularOf(p).settings, autoDesign: keep } } }));
+    remember(typed);
     cellular.clearProposal();
     setState({ floorId, busy: true });
     try {
@@ -198,6 +203,7 @@ export default function AutoDasDesign({ plan, mutate, floorId, cellular, onShowI
   const repair = async () => {
     const { values, problem } = readRequirements({ ...form, start: "rebuild", antennaModelIds: antennas });
     if (problem) return setState({ floorId, error: problem });
+    remember({ ...form, antennaModelIds: antennas });
     cellular.clearProposal();
     setState({ floorId, busy: true });
     try {
@@ -280,7 +286,7 @@ export default function AutoDasDesign({ plan, mutate, floorId, cellular, onShowI
         ) : <p className="warn">No free output. Place a BTS or riser here{start === "new" ? "" : ", or choose “New design”"}.</p>}
         <Field label="Minimum EIRP (dBm)" type="number" value={form.minEirpDbm} onChange={set("minEirpDbm")} />
         <Field label="Maximum EIRP (dBm)" type="number" value={form.maxEirpDbm} allowEmpty placeholder="No limit" onChange={(v) => setForm((f) => ({ ...f, maxEirpDbm: v, maxEirpTyped: true }))} />
-        <Field label="Coverage (%)" type="number" min={1} value={form.coveragePct} onChange={set("coveragePct")}
+        <Field label="Coverage (%)" type="number" min={1} value={form.coveragePct} onChange={(v) => { setCoverageTyped(true); set("coveragePct")(v); }}
           description="Share of the floor area at or above the signal level. 95 % is a common design target; above 98 % the last corners (toilets, small rooms behind concrete) need many more antennas." />
         <Field label="Every room at least (%)" type="number" min={1} value={form.roomMinPct ?? ""} allowEmpty placeholder="No minimum" onChange={set("roomMinPct")}
           description="Optional: no room may have less coverage than this." />
@@ -293,7 +299,7 @@ export default function AutoDasDesign({ plan, mutate, floorId, cellular, onShowI
         <Field label="Minimum distance between splitters and couplers (m)" type="number" min={0} value={form.partSpacingM ?? ""} onChange={set("partSpacingM")}
           description="A layout choice for new parts (not a standard). Parts joined at one junction and parts at a riser may stand closer." />
       </div>
-      {Number(form.coveragePct) > 98 && (
+      {coverageTyped && Number(form.coveragePct) > 98 && (
         <p className="warn" data-auto-coverage-cost>
           {Number(form.coveragePct)} % coverage: every corner must be covered, which can take up to twice the antennas of a 95 % design.
           Use it only when the client asks for it; “Every room at least” keeps rooms covered with fewer antennas.

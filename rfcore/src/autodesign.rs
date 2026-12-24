@@ -489,11 +489,21 @@ fn route(g: &Grid, turn: f64, feed: usize, terms: &[usize], alpha: f64, avoid: &
             })
             .collect();
         // a part already on the floor stands anywhere in its cell: half a cell more
-        let clear = |i: usize, t: &TreeNode| t.term.is_none() && (t.children.len() > 1 && i > 1 || (ends.iter().all(|e| dist(*e, g.centre(t.cell)) >= apart)
-            && avoid.iter().all(|e| dist(*e, g.centre(t.cell)) >= apart + g.cell * 0.75)));
+        // how far a new part here would stand from the nearest end or existing part
+        let room = |t: &TreeNode| {
+            let c = g.centre(t.cell);
+            let a = ends.iter().map(|e| dist(*e, c)).fold(f64::INFINITY, f64::min);
+            let b = avoid.iter().map(|e| dist(*e, c) - g.cell * 0.75).fold(f64::INFINITY, f64::min);
+            a.min(b)
+        };
+        let clear = |i: usize, t: &TreeNode| t.term.is_none() && (t.children.len() > 1 && i > 1 || room(t) >= apart);
         let any = tree.iter().enumerate().skip(1).any(|(i, t)| clear(i, t));
+        // nowhere far enough (the feed and the first antenna close together): only the
+        // places farthest from everything, never one beside an antenna or a part
+        let best = tree.iter().skip(1).filter(|t| t.term.is_none()).map(|t| room(t)).fold(f64::NEG_INFINITY, f64::max);
+        let roomy = |t: &TreeNode| room(t) >= best - g.cell * 0.5;
         for (i, t) in tree.iter().enumerate().skip(1) {
-            if t.term.is_some() || (any && !clear(i, t)) {
+            if t.term.is_some() || (any && !clear(i, t)) || (!any && !roomy(t)) {
                 continue; // an antenna is the end of its cable
             }
             if owner.get(&t.cell).map_or(true, |o| tree[*o].run > t.run) {
