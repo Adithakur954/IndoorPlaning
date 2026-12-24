@@ -50,6 +50,7 @@ import { CableContextToolbar, CableDraftStatus, CablePortPicker, NearestConnecti
 import { tidyCablePoints } from "../../infra/cellular/cableTidy.js";
 
 const AP_FONT = 0.4;
+const RF_MIN_M = 0.38; // the smallest an antenna symbol gets on the plan (radius, m)
 
 // SVG path of a room outline with its holes (even-odd fill leaves holes open)
 const ringPath = (pts) => (pts.length ? `M${pts.map((p) => `${p.x},${p.z}`).join("L")}Z` : "");
@@ -300,6 +301,7 @@ export default function Plan2D({
   showWifiNames = true,
   showDasNames = true,
   showAntennaPortPower = true,
+  showAntennaEirp = true,
   showDasCableLengths = false,
   showMeasurements = false,
   cables = null,
@@ -340,6 +342,7 @@ export default function Plan2D({
   cableDraft = null,
   // port power per antenna at the chosen band, and used / free outputs per DAS part
   antennaPowers = {},
+  antennaEirps = {},
   dasPorts = {},
   // hover text of DAS parts and antennas: ports, connections, connector
   portInfo = {},
@@ -566,13 +569,16 @@ export default function Plan2D({
     panLimitX = Math.max(0, (width - viewWidth) / 2),
     panLimitZ = Math.max(0, (height - viewHeight) / 2);
   const mPerPx = Math.max(viewWidth / Math.max(svgPx.w, 1), viewHeight / Math.max(svgPx.h, 1));
-  // RF marks are plan geometry: let the SVG viewBox scale them with the floor.
-  // Only edit handles and hit areas below use the zoom-adjusted mPerPx.
-  const planMPerPx = Math.max(width / Math.max(svgPx.w, 1), height / Math.max(svgPx.h, 1));
-  const apR = Math.max(0.38, 7 * planMPerPx);
+  // RF marks (antennas, parts, their labels) keep one size on screen, as CAD
+  // symbols do: sized from the settled zoom (the zoom state is committed once
+  // after a wheel gesture, so they follow the floor during the gesture and
+  // snap back after it), never smaller than RF_MIN_M on the plan. Sized from
+  // the whole plan instead, a large building got symbols metres wide that
+  // covered each other at every zoom.
+  const apR = Math.max(RF_MIN_M, 7 * mPerPx);
   const antennaMarkers = floorAntennaMarkers(sources, apR);
-  const apFont = Math.max(AP_FONT, 12 * planMPerPx);
-  const apStroke = Math.max(0.12, 2 * planMPerPx);
+  const apFont = Math.max(AP_FONT, 12 * mPerPx);
+  const apStroke = Math.max(0.12, 2 * mPerPx);
   const displayCables = useMemo(() => floorCableDisplay(dasCables, apStroke * 4), [dasCables, apStroke]);
   // ---- Cable tool: ports, their connectors and port snapping ------------------
   const drawingCable = tool === "dascable";
@@ -2321,7 +2327,7 @@ export default function Plan2D({
             {designPreview.parts.map((p) => (
               <g key={p.id}>
                 <rect x={p.x - apR * 0.6} y={p.z - apR * 0.6} width={apR * 1.2} height={apR * 1.2} fill="#fff" stroke="#15803d" strokeWidth={apStroke} />
-                <text x={p.x} y={p.z - apR * 0.9} fontSize={apFont * 0.8} textAnchor="middle" fill="#14532d" stroke="#fff" strokeWidth={apFont * 0.16} paintOrder="stroke">{p.name}</text>
+                {showDasNames && <text x={p.x} y={p.z - apR * 0.9} fontSize={apFont * 0.8} textAnchor="middle" fill="#14532d" stroke="#fff" strokeWidth={apFont * 0.16} paintOrder="stroke">{p.name}</text>}
               </g>
             ))}
             {designPreview.antennas.map((a) => (
@@ -2332,7 +2338,12 @@ export default function Plan2D({
                     stroke="#15803d" strokeWidth={apStroke * 2.4} strokeLinecap="round" />
                 )}
                 <circle cx={a.x} cy={a.z} r={apR} fill="#15803d" stroke="#fff" strokeWidth={apStroke} />
-                <text x={a.x} y={a.z - apR * 1.4} fontSize={apFont} textAnchor="middle" fill="#14532d" stroke="#fff" strokeWidth={apFont * 0.2} paintOrder="stroke">{a.name}</text>
+                {showWifiNames && <text x={a.x} y={a.z - apR * 1.4} fontSize={apFont} textAnchor="middle" fill="#14532d" stroke="#fff" strokeWidth={apFont * 0.2} paintOrder="stroke">{a.name}</text>}
+                {showAntennaEirp && Number.isFinite(designPreview.eirp?.[a.id]) && (
+                  <text x={a.x} y={a.z + apR + apFont * 0.75} fontSize={apFont * 0.8} fontWeight={600} textAnchor="middle" dominantBaseline="middle" fill="#14532d" stroke="#fff" strokeWidth={apFont * 0.16} paintOrder="stroke">
+                    {designPreview.eirp[a.id].toFixed(1)} dBm EIRP
+                  </text>
+                )}
               </g>
             ))}
           </g>
@@ -2497,6 +2508,21 @@ export default function Plan2D({
                 pointerEvents="none"
               >
                 {antennaPowers[s.id].toFixed(1)} dBm
+              </text>
+            )}
+            {showAntennaEirp && s.kind === "cellular" && Number.isFinite((designPreview?.eirp || antennaEirps)[s.id]) && (
+              <text
+                x={s.x}
+                y={+s.z + apR + apFont * (showAntennaPortPower && Number.isFinite(antennaPowers[s.id]) ? 1.75 : 0.75)}
+                fontSize={apFont * 0.8}
+                fontWeight={600}
+                textAnchor="middle"
+                dominantBaseline="middle"
+                fill="#0f766e"
+                className="plan-label"
+                pointerEvents="none"
+              >
+                {(designPreview?.eirp || antennaEirps)[s.id].toFixed(1)} dBm EIRP
               </text>
             )}
             {geo &&

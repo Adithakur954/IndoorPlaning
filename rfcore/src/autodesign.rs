@@ -36,6 +36,11 @@ const FAR: f32 = 1.0e6;
 // other antennas and reflections bring (see autoDesign.js, fitted to the predictions).
 /// Room between two pieces of equipment (m), so each can be mounted and seen.
 const APART_M: f64 = 1.2;
+/// A new branch leaves the cable tree at least this far from the feed, an
+/// antenna or another branch point, so splitters and couplers are spread out
+/// along the run instead of piled at the shaft (an existing branch point may
+/// still take one more branch).
+const BRANCH_APART_M: f64 = 3.0;
 /// two branch points closer than this may become one part (a 3- or 4-way splitter)
 const MERGE_M: f64 = 8.0;
 const FILL_FROM_M: f64 = 3.0;
@@ -69,6 +74,8 @@ struct CableType {
     per_m: Vec<f64>,
     base: Vec<f64>,
     cost: f64,
+    /// the longest run this type may be used for (m); infinite: no limit
+    max_run: f64,
 }
 /// A free output the design starts from.
 struct Feed {
@@ -167,6 +174,8 @@ struct Problem {
     pads: Vec<usize>,
     grid: Grid,
     turn: f64,
+    /// parts already on the floor: new junctions keep BRANCH_APART_M from them
+    avoid: Vec<[f64; 2]>,
     part_cost: f64,
     antenna_cost: f64,
 }
@@ -455,7 +464,7 @@ fn grow(tree: &mut Vec<TreeNode>, parent: usize, cell: usize, term: Option<usize
 
 /// A cable tree from the feed to every terminal; alpha 0: least cable, 1: shortest ways to the feed.
 /// None when a terminal cannot be reached.
-fn route(g: &Grid, turn: f64, feed: usize, terms: &[usize], alpha: f64) -> Option<Vec<TreeNode>> {
+fn route(g: &Grid, turn: f64, feed: usize, terms: &[usize], alpha: f64, avoid: &[[f64; 2]]) -> Option<Vec<TreeNode>> {
     // node 0 is the feed's port (one cable), node 1 the first point it can branch at
     let mut tree = vec![TreeNode { cell: feed, children: vec![], term: None, run: 0.0 }];
     grow(&mut tree, 0, feed, None, 0.0);
@@ -469,8 +478,8 @@ fn route(g: &Grid, turn: f64, feed: usize, terms: &[usize], alpha: f64) -> Optio
         let mut heap = BinaryHeap::new();
         let mut owner: BTreeMap<usize, usize> = BTreeMap::new();
         // a part needs its own place: not on the feed, an antenna or another part
-        let ends: Vec<[f64; 2]> = tree.iter().enumerate().filter(|(i, t)| *i == 0 || t.term.is_some() || (*i > 1 && t.children.len() > 1)).map(|(_, t)| g.centre(t.cell)).collect();
-        let clear = |i: usize, t: &TreeNode| t.term.is_none() && (t.children.len() > 1 && i > 1 || ends.iter().all(|e| dist(*e, g.centre(t.cell)) >= APART_M));
+        let ends: Vec<[f64; 2]> = tree.iter().enumerate().filter(|(i, t)| *i == 0 || t.term.is_some() || (*i > 1 && t.children.len() > 1)).map(|(_, t)| g.centre(t.cell)).chain(avoid.iter().copied()).collect();
+        let clear = |i: usize, t: &TreeNode| t.term.is_none() && (t.children.len() > 1 && i > 1 || ends.iter().all(|e| dist(*e, g.centre(t.cell)) >= BRANCH_APART_M));
         let any = tree.iter().enumerate().skip(1).any(|(i, t)| clear(i, t));
         for (i, t) in tree.iter().enumerate().skip(1) {
             if t.term.is_some() || (any && !clear(i, t)) {
@@ -633,6 +642,9 @@ impl Equip<'_> {
     fn run(&mut self, child: &[usize], length: f64, points: &[[f64; 2]]) -> Vec<usize> {
         let mut list = vec![];
         for (k, c) in self.p.cables.iter().enumerate() {
+            if length > c.max_run + 1e-9 {
+                continue; // too long for this type (a thin jumper over a long run)
+            }
             let loss: Vec<f64> = c.per_m.iter().zip(&c.base).map(|(m, b)| m * length + b).collect();
             for &o in child {
                 let x = &self.arena[o];
@@ -914,7 +926,7 @@ fn tree_from(p: &Problem, at: usize, terms: &[Term], which: &[usize], rules: Rul
     let cells: Vec<usize> = mine.iter().filter_map(|t| p.grid.beside(t.pos, &p.walls)).collect();
     let mut best: Option<Branch> = None;
     for alpha in [0.0, 0.2, 0.35, 0.5, 0.7, 0.85, 1.0] {
-        let Some(tree) = route(&p.grid, p.turn, feed.cell, &cells, alpha) else { continue };
+        let Some(tree) = route(&p.grid, p.turn, feed.cell, &cells, alpha, &p.avoid) else { continue };
         miss.blocked = false;
         let longest = tree.iter().filter(|t| t.term.is_some()).map(|t| t.run).fold(0.0, f64::max) + feed.extra;
         if longest > rules.max_run {
@@ -1188,7 +1200,13 @@ fn read_problem(req: &Value, rsrp: f64) -> Result<Problem, String> {
     }
     let mut cables = vec![];
     for c in list(req, "cables") {
-        cables.push(CableType { id: text(c, "id"), per_m: per(c, "lossPerM", nb)?, base: per(c, "baseDb", nb)?, cost: f(c, "cost").unwrap_or(1.0) });
+        cables.push(CableType {
+            id: text(c, "id"),
+            per_m: per(c, "lossPerM", nb)?,
+            base: per(c, "baseDb", nb)?,
+            cost: f(c, "cost").unwrap_or(1.0),
+            max_run: f(c, "maxRunM").filter(|m| *m > 0.0).unwrap_or(f64::INFINITY),
+        });
     }
     if cables.is_empty() {
         return Err("No cable type has loss values for every band.".into());
@@ -1258,6 +1276,7 @@ fn read_problem(req: &Value, rsrp: f64) -> Result<Problem, String> {
         pads,
         grid,
         turn: f(req, "turnM").unwrap_or(1.0),
+        avoid: list(req, "keepClear").iter().map(|v| [f(v, "x").unwrap_or(0.0), f(v, "z").unwrap_or(0.0)]).collect(),
         part_cost: f(req, "partCost").unwrap_or(8.0),
         antenna_cost: f(req, "antennaCost").unwrap_or(30.0),
     })

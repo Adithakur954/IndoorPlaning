@@ -6,7 +6,8 @@
 // Every rule is general (no project-specific value): the thresholds are
 // engineering limits a DAS designer would apply to any network.
 import { carrierLabel } from "./bands.js";
-import { dasCatalogue, dasPowers } from "./das.js";
+import { dasCatalogue, dasPowers, isThickCable } from "./das.js";
+import { allowedDasPart } from "./optimizerParts.js";
 import { eirpRows } from "./eirpOptimizer.js";
 import { cableLossDb } from "./engine/passive.js";
 import { cellularAntennas, cellularOf } from "./model.js";
@@ -40,7 +41,8 @@ const sentCarriers = (plan) => {
 
 /**
  * Problems of the network serving one floor: { causes: [{ level, text, fix, ids }], antennas: [{ id, name, eirpDbm, band }] }.
- * level "error" | "warn"; fix "rebuild" (redesign the cabling, keep the antennas),
+ * level "error" | "warn" (the network fails), "info", or "improve" (it works; an
+ * optional saving, with kind "unused-combiner" | "thin-cable"); fix "rebuild" (redesign the cabling, keep the antennas),
  * "shaft" (route the cable through a shaft) or null.
  */
 export function diagnoseFloor(plan, floorId, { minEirpDbm = null } = {}) {
@@ -51,11 +53,29 @@ export function diagnoseFloor(plan, floorId, { minEirpDbm = null } = {}) {
   const here = cellularAntennas(plan, floorId);
   const hereIds = new Set(here.map((a) => a.id));
   const causes = [];
-  const add = (level, text, fix = null, ids = [], locate = null) => {
-    if (!causes.some((x) => x.text === text)) causes.push({ level, text, fix, ids, ...(locate && { locate }) });
+  const add = (level, text, fix = null, ids = [], locate = null, extra = null) => {
+    if (!causes.some((x) => x.text === text)) causes.push({ level, text, fix, ids, ...(locate && { locate }), ...extra });
   };
   const catalogue = dasCatalogue(plan);
-  const thick = Object.values(catalogue.cables).find((x) => /7\/8/.test(`${x.id} ${x.name}`) && !x.fixedLengthM);
+  // the thick feeder the project may use (the approved list, when there is one)
+  // ...with loss data for every band sent, so a change never breaks another band's budget
+  const sentFreqs = sentCarriers(plan).map((x) => Number(x.freqMHz));
+  const hasData = (x) => sentFreqs.every((f) => {
+    try {
+      return Number.isFinite(cableLossDb(x, 1, f));
+    } catch {
+      return false;
+    }
+  });
+  const thicks = Object.values(catalogue.cables).filter((x) => isThickCable(x) && !x.fixedLengthM && allowedDasPart(c.optimizationParts, "cables", x.id) && hasData(x));
+  // the thick feeder with loss data at this band that saves the most
+  const thickFor = (lengthM, freqMHz) => thicks.map((x) => {
+    try {
+      return { x, db: cableLossDb(x, lengthM, freqMHz) };
+    } catch {
+      return null;
+    }
+  }).filter((t) => t && Number.isFinite(t.db)).sort((a, b) => a.db - b.db)[0] || null;
 
   const fed = new Set(c.cables.map((x) => x.to));
   const loose = here.filter((a) => !fed.has(a.id));
@@ -104,19 +124,21 @@ export function diagnoseFloor(plan, floorId, { minEirpDbm = null } = {}) {
       if (s.kind === "combiner") {
         const used = c.cables.filter((x) => x.to === s.componentId).length;
         const part = byId.get(s.componentId);
-        if (used <= 1 && Number(s.lossDb) >= 1 && part?.role !== "attenuator")
-          add("warn", `${name(s.componentId)} is a combiner with only one input used: it costs ${fmt(s.lossDb)} dB for nothing. Remove it and connect the cable straight through, or connect the second source.`, null, [s.componentId]);
+        // not a fault: the network may meet everything with it; an optional saving
+        if (used <= 1 && Number(s.lossDb) >= 1 && part?.role !== "attenuator" && !part?.keepSingleInput)
+          add("improve", `${name(s.componentId)} is a combiner with only one input used: it costs ${fmt(s.lossDb)} dB for nothing. Remove it and connect the cable straight through, or connect the second source.`, null, [s.componentId], null,
+            { kind: "unused-combiner", componentId: s.componentId, savedDb: Number(s.lossDb) });
       }
       if (s.kind === "cable" && !seenCable.has(s.cableId) && Number(s.lossDb) >= THIN_CABLE_DB) {
         seenCable.add(s.cableId);
         const cable = c.cables.find((x) => x.id === s.cableId);
-        if (thick && cable && cable.cableId !== thick.id) {
-          let saved = null;
-          try {
-            saved = s.lossDb - cableLossDb(thick, s.lengthM, a.freqMHz);
-          } catch { /* no data */ }
+        const best = cable && !isThickCable(catalogue.cables[cable.cableId]) ? thickFor(s.lengthM, a.freqMHz) : null;
+        if (best && cable.cableId !== best.x.id && !cable.keepType && !cable.continuousFeederId && !catalogue.cables[cable.cableId]?.fixedLengthM) {
+          const thick = best.x;
+          const saved = s.lossDb - best.db;
           if (saved >= SAVE_DB)
-            add("warn", `Cable ${name(s.fromComponentId)} → ${name(s.toComponentId)} (${fmt(s.lengthM)} m ${catalogue.cables[cable.cableId]?.name || cable.cableId}) loses ${fmt(s.lossDb)} dB; ${thick.name || "7/8\""} would save ${fmt(saved)} dB.`, null, [cable.id]);
+            add("improve", `Cable ${name(s.fromComponentId)} → ${name(s.toComponentId)} (${fmt(s.lengthM)} m ${catalogue.cables[cable.cableId]?.name || cable.cableId}) loses ${fmt(s.lossDb)} dB; ${thick.name || "7/8\""} would save ${fmt(saved)} dB.`, null, [cable.id], null,
+              { kind: "thin-cable", cableId: cable.id, toCableId: thick.id, savedDb: saved });
         }
       }
     }
@@ -148,7 +170,7 @@ export function diagnoseFloor(plan, floorId, { minEirpDbm = null } = {}) {
   for (const a of here) if (!worst.has(a.id) && fed.has(a.id) && hereIds.has(a.id))
     add("warn", `${a.name} has a cable but no signal reaches it: check that its chain goes back to the BTS.`, null, [a.id]);
 
-  const order = { error: 0, warn: 1 };
+  const order = { error: 0, warn: 1, info: 2, improve: 3 };
   return { causes: causes.sort((x, y) => order[x.level] - order[y.level]), antennas };
 }
 

@@ -27,7 +27,7 @@ import PartPickerDialog, { PART_TYPES } from "../planner/PartPickerDialog.jsx";
 import AntennaPickerDialog from "../planner/AntennaPickerDialog.jsx";
 import { defaultAntennaModel } from "../../infra/cellular/model.js";
 import { dasTypeLabel } from "../../infra/cellular/das.js";
-import { designPreview } from "../../infra/cellular/autoDesign.js";
+import { antennaEirps as eirpsOf, designPreview, planDiffPreview } from "../../infra/cellular/autoDesign.js";
 import { BUILDING_EQUIPMENT_NAMES } from "../../infra/cellular/equipmentNames.js";
 import { cellularOf } from "../../infra/cellular/model.js";
 import PredictionPanel from "../planner/PredictionPanel.jsx";
@@ -73,6 +73,7 @@ export default function DesignPanel({
   showWifiNames = true,
   showDasNames = true,
   showAntennaPortPower = true,
+  showAntennaEirp = true,
   showDasCableLengths = false,
   showMeasurements = false,
   cableDesign = null,
@@ -154,6 +155,7 @@ export default function DesignPanel({
   cableDraft = null,
   cablePoints = [],
   antennaPowers = {},
+  antennaEirps = {},
   dasPorts = {},
   bendCable,
   dasOptions,
@@ -184,9 +186,15 @@ export default function DesignPanel({
   const unit = useMeasurementUnit();
   // an automatic DAS design shown on the plan until it is added or the plan changes
   const auto = workspace === "cellular" ? cellular?.panelUi?.autoDesign : null;
-  const autoShown = auto?.result && auto.sources === plan.sources && auto.cables === plan.cellular?.cables ? auto.result : null;
+  const unchanged = auto && auto.sources === plan.sources && auto.cables === plan.cellular?.cables;
+  const autoShown = unchanged ? auto.result || auto.building || null : null;
   const autoNew = autoShown && auto.view !== "old" ? autoShown : null; // "Now" shows the plan as it is
-  const autoPreview = useMemo(() => designPreview(autoNew, floorId), [autoNew, floorId]);
+  // one floor's design, or a design of several floors (drawn on each of its floors)
+  const autoPreview = useMemo(() => {
+    const preview = autoNew && auto?.building === autoNew ? planDiffPreview(plan, autoNew.plan, floorId) : designPreview(autoNew, floorId);
+    // the EIRP the new design gives each antenna on this floor (same band as the plan's labels)
+    return preview && { ...preview, eirp: eirpsOf(autoNew.plan, cellular?.carrierId, floorId) };
+  }, [autoNew, floorId, cellular?.carrierId]); // eslint-disable-line react-hooks/exhaustive-deps
   // the new design without its own prediction: the old design's heat map would mislead
   const autoNoMap = Boolean(autoPreview) && cellular?.proposalView !== "proposal";
   // a fault of the checks shown on its floor: selected on the plan, the prediction panel stays open
@@ -503,6 +511,7 @@ export default function DesignPanel({
                 showWifiNames,
                 showDasNames,
                 showAntennaPortPower,
+                showAntennaEirp,
                 showDasCableLengths,
                 showMeasurements,
                 cables: cableDesign,
@@ -542,6 +551,7 @@ export default function DesignPanel({
                 cableFrom,
                 cableDraft,
                 antennaPowers,
+                antennaEirps,
                 dasPorts,
                 portInfo,
                 cablePick,

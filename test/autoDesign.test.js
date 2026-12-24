@@ -5,6 +5,7 @@ import { nearestConnections } from "../src/infra/cellular/nearestConnection.js";
 import { eirpRows } from "../src/infra/cellular/eirpOptimizer.js";
 import { networkIssues, rfReadiness } from "../src/infra/cellular/physicalPorts.js";
 import { cellularOf } from "../src/infra/cellular/model.js";
+import { newDasPart } from "../src/infra/cellular/das.js";
 import { rfReady } from "../src/infra/cellular/rfEngine.js";
 import { networkVerification, rfVerification, uplinkCheck } from "../src/infra/cellular/dasVerify.js";
 
@@ -51,7 +52,8 @@ test("what the user types changes the design", async () => {
   const base = await run({});
   const strong = await run({ rsrpDbm: -70 });
   assert.ok(strong.design.antennas.length > base.design.antennas.length);
-  const limited = await run({ rsrpDbm: -70, maxAntennas: 1 });
+  // one antenna cannot cover the floor at -60 dBm (its 21 m feed is 7/8": thin cable is only for drops up to 20 m)
+  const limited = await run({ rsrpDbm: -60, maxAntennas: 1 });
   assert.equal(limited.status, "coverage");
   assert.equal(limited.design.antennas.length, 1);
   const high = await run({ minEirpDbm: 18, maxEirpDbm: "" });
@@ -209,6 +211,9 @@ test("several floors are designed with one power budget: a backbone feeds the fl
   const plan = building();
   plan.floors.push({ id: "g", name: "First", elevation: 3.5 });
   plan.rooms.push(...plan.rooms.map((r) => ({ ...r, id: `${r.id}g`, floorId: "g" })));
+  // the signal goes up only through the shaft: a riser on each floor, joined, the first one unfed
+  plan.sources.push(newDasPart(plan, "riser", "f", { x: 2, z: 2 }, "rf"), newDasPart(plan, "riser", "g", { x: 2, z: 2 }, "rg"));
+  plan.cellular.cables = [{ id: "up", from: "rf", port: "out", to: "rg", toPort: "in", cableId: "7/8", connectors: 2, extraM: 0 }];
   const v = values(plan);
   const b = await designFloors(plan, ["f", "g"], { values: v });
   assert.equal(b.problem, undefined, b.problem);
@@ -219,4 +224,50 @@ test("several floors are designed with one power budget: a backbone feeds the fl
   assert.ok(ants.some((a) => a.floorId === "f") && ants.some((a) => a.floorId === "g"));
   assert.deepEqual(networkIssues(b.plan).filter((i) => i.level === "error"), []);
   for (const row of eirpRows(b.plan).rows) assert.ok(row.eirpDbm >= v.minEirpDbm - 0.05, `${row.name} ${row.eirpDbm}`);
+});
+
+test("installation rules: thin cable only for drops, parts spread out, few bends, corridors as the route", async () => {
+  const { DROP_MAX_M, TURN_M, designRequest } = await import("../src/infra/cellular/autoDesign.js");
+  const { cableLengthM, dasCatalogue, isThickCable } = await import("../src/infra/cellular/das.js");
+  // three offices and a long corridor along them
+  const plan = building();
+  plan.rooms = plan.rooms.map((r) => ({ ...r, material: "concrete" }));
+  plan.rooms.push({ id: "cor", name: "Corridor", floorId: "f", x: 0, z: 14, width: 60, depth: 3, height: 3, material: "concrete" });
+  const v = values(plan, { rsrpDbm: -75 });
+  const job = designRequest(plan, "f", v);
+  assert.equal(job.request.turnM, TURN_M);
+  const thin = job.request.cables.filter((c) => !isThickCable(dasCatalogue(plan).cables[c.id]));
+  assert.ok(thin.length && thin.every((c) => c.maxRunM === DROP_MAX_M), "a thin cable is limited to drops");
+  assert.ok(job.request.cables.some((c) => c.maxRunM == null), "the thick feeder has no limit");
+  assert.ok(job.request.grid.tray.some(Boolean), "the corridor is the cable route");
+
+  const r = await autoDesign(plan, { floorId: "f", values: v });
+  assert.equal(r.problem, undefined);
+  const catalogue = dasCatalogue(r.plan);
+  const cables = cellularOf(r.plan).cables;
+  for (const c of cables) {
+    const type = catalogue.cables[c.cableId];
+    if (!isThickCable(type) && !type.fixedLengthM) assert.ok(cableLengthM(r.plan, c) <= DROP_MAX_M + 1.5, `${c.id} ${c.cableId} ${cableLengthM(r.plan, c)} m`);
+    assert.ok((c.points || []).length <= 4, `${c.id} has ${(c.points || []).length} bends`);
+  }
+  // parts at least 3 m apart, unless one feeds the other beside it (mounted together at one branch point)
+  const parts = r.plan.sources.filter((s) => s.kind === "das" && r.added.parts.includes(s.id));
+  const joined = (a, b) => cables.some((c) => (c.from === a.id && c.to === b.id) || (c.from === b.id && c.to === a.id));
+  for (const a of parts) for (const b of parts)
+    if (a !== b && !joined(a, b)) assert.ok(Math.hypot(a.x - b.x, a.z - b.z) >= 3 - 0.05, `${a.name} and ${b.name} too close`);
+  // no new branch point piled at the BTS
+  const bts = r.plan.sources.find((s) => s.dasType === "source");
+  assert.ok(parts.filter((p) => Math.hypot(p.x - bts.x, p.z - bts.z) < 3 - 0.05).length <= 1);
+});
+
+test("a several-floor design shows what changes on each floor before it is added", async () => {
+  const { planDiffPreview } = await import("../src/infra/cellular/autoDesign.js");
+  const plan = building();
+  const r = await autoDesign(plan, { floorId: "f", values: values(plan) });
+  const pv = planDiffPreview(plan, r.plan, "f");
+  assert.equal(pv.antennas.length, r.added.antennas.length);
+  assert.equal(pv.parts.length, r.added.parts.length);
+  assert.equal(pv.cables.length, r.added.cables.length);
+  assert.equal(pv.removed.size, 0);
+  assert.equal(planDiffPreview(plan, plan, "f").cables.length, 0);
 });

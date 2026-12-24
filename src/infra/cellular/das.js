@@ -259,6 +259,9 @@ export function cableRoute3D(plan, cable) {
 // Cable length: the 3D centre-line along its route plus any extra length typed
 // (up/down walls, slack). A jumper and a specified installed length keep their
 // explicit fixed lengths.
+/** A thick feeder (7/8", 1-1/4", 1-5/8"): the type for long runs and risers; the rest are drops and jumpers. */
+export const isThickCable = (c) => /7\/8|1[ -]?1\/4|1[ -]?5\/8/.test(`${c?.id || ""} ${c?.name || ""} ${c?.model || ""}`);
+
 export function cableLengthM(plan, cable) {
   if (Number.isFinite(cable.specifiedLengthM) && cable.specifiedLengthM >= 0)
     return cable.specifiedLengthM;

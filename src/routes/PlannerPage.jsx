@@ -186,6 +186,7 @@ import { MeasurementUnitProvider } from "../utils/measurementUnits.jsx";
 import { setTauriWindowTitle } from "../utils/tauriWindow.js";
 import { useWindowTitlebar } from "../components/WindowTitlebarContext.jsx";
 import AntennaPickerDialog from "../components/planner/AntennaPickerDialog.jsx";
+import { antennaEirps } from "../infra/cellular/autoDesign.js";
 import { onAntennaSetupRequest } from "../components/planner/antennaSetup.js";
 
 // heights for a newly placed source come from the project's radio settings (plan.rf)
@@ -338,6 +339,7 @@ export default function PlannerPage() {
     [showWifiNames, setShowWifiNames] = useState(true),
     [showDasNames, setShowDasNames] = useState(true),
     [showAntennaPortPower, setShowAntennaPortPower] = useState(true),
+    [showAntennaEirp, setShowAntennaEirp] = useState(true),
     [showDasCableLengths, setShowDasCableLengths] = useState(false),
     [showMeasurements, setShowMeasurements] = useState(false),
     [showCablesChoice, setShowCablesChoice] = useState(null),
@@ -552,6 +554,7 @@ export default function PlannerPage() {
       showWifiNames,
       showDasNames,
       showAntennaPortPower,
+      showAntennaEirp,
       showDasCableLengths,
       showMeasurements,
     };
@@ -576,6 +579,7 @@ export default function PlannerPage() {
     showWifiNames,
     showDasNames,
     showAntennaPortPower,
+    showAntennaEirp,
     showDasCableLengths,
     showMeasurements,
     project?.id,
@@ -660,6 +664,7 @@ export default function PlannerPage() {
       setShowWifiNames(pref.showWifiNames !== false);
       setShowDasNames(pref.showDasNames !== false);
       setShowAntennaPortPower(pref.showAntennaPortPower !== false);
+      setShowAntennaEirp(pref.showAntennaEirp !== false);
       setShowDasCableLengths(pref.showDasCableLengths === true);
       setShowMeasurements(pref.showMeasurements === true);
       setSelected(null);
@@ -3284,6 +3289,11 @@ export default function PlannerPage() {
   const antennaPowers = useMemo(() => {
     return Object.fromEntries(Object.entries(cellular.budget?.antennas || {}).map(([id, a]) => [id, a.powerDbm]));
   }, [cellular.budget]);
+  // EIRP of each antenna on this floor at the same band
+  const antennaEirpMap = useMemo(
+    () => (workspace === "cellular" ? antennaEirps(plan, cellular.carrierId, floorId) : {}),
+    [plan, floorId, workspace, cellular.carrierId],
+  );
   // connectors of each DAS part and antenna on this floor: its input (used or free) and its outputs
   const dasPorts = useMemo(() => {
     return Object.fromEntries(
@@ -3359,6 +3369,7 @@ export default function PlannerPage() {
     cableDraft,
     cablePoints,
     antennaPowers,
+    antennaEirps: antennaEirpMap,
     dasPorts,
     bendCable,
     portInfo,
@@ -3418,6 +3429,7 @@ export default function PlannerPage() {
     showWifiNames,
     showDasNames,
     showAntennaPortPower,
+    showAntennaEirp,
     showDasCableLengths,
     showMeasurements,
     cableDesign,
@@ -3789,6 +3801,13 @@ export default function PlannerPage() {
                     label: "Antenna port power (2D)",
                     checked: showAntennaPortPower,
                     onChange: setShowAntennaPortPower,
+                    defaultOn: true,
+                  },
+                  workspace === "cellular" && {
+                    id: "anteirp",
+                    label: "Antenna EIRP (2D)",
+                    checked: showAntennaEirp,
+                    onChange: setShowAntennaEirp,
                     defaultOn: true,
                   },
                   workspace === "cellular" && {

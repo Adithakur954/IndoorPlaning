@@ -4,7 +4,7 @@
 // Separate from Fix EIRP (EirpOptimizer.jsx), which tunes an existing design.
 import React, { useMemo, useState } from "react";
 import Field from "../ui/Field.jsx";
-import { DESIGN_STARTS, autoDesign, designFloors, cablesOnly, cancelAutoDesign, chosenFeeds, defaultStart, designBase, designEquipment, designRequirements, feedOptions, panelRoomChoices, panelRoomIds, predictedResult, readRequirements } from "../../infra/cellular/autoDesign.js";
+import { BUILDING_STARTS, DESIGN_STARTS, autoDesign, designFloors, cablesOnly, cancelAutoDesign, chosenFeeds, defaultStart, designBase, designEquipment, designRequirements, feedOptions, panelRoomChoices, panelRoomIds, predictedResult, readRequirements } from "../../infra/cellular/autoDesign.js";
 import { withRsrpView } from "../../infra/cellular/mapCells.js";
 import { LEVEL_NAMES, REPAIR_ASSUMPTIONS, repairFloors } from "../../infra/cellular/dasRepair.js";
 import { optimiserRecordJson, optimiserReportCsv } from "../../infra/cellular/dasOptimiserReport.js";
@@ -14,6 +14,8 @@ import { carrierLabel } from "../../infra/cellular/bands.js";
 import { isOmni } from "../../infra/cellular/antennaPattern.js";
 import { dasCatalogue } from "../../infra/cellular/das.js";
 import { diagnoseFloor, feedWeakness } from "../../infra/cellular/dasDiagnosis.js";
+import { IMPROVEMENT_KINDS, issueFixes } from "../../infra/cellular/issueFixes.js";
+import IssueFixes from "./IssueFixes.jsx";
 
 const one = (v) => (Number.isFinite(v) ? v.toFixed(1) : "–");
 const count = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
@@ -67,6 +69,7 @@ function TickList({ label, items, ticked, onChange, hint = null, open = false })
 export default function AutoDasDesign({ plan, mutate, floorId, cellular, onShowItem }) {
   const [form, setForm] = useState(() => designRequirements(plan));
   const [starts, setStarts] = useState({}); // floorId -> start, when the user chose one
+  const [buildingStart, setBuildingStart] = useState("auto"); // several floors: one start for all
   const start = starts[floorId] || defaultStart(plan, floorId);
   const set = (key) => (v) => setForm((f) => ({ ...f, [key]: v }));
   const state = cellular.panelUi?.autoDesign || null;
@@ -97,7 +100,7 @@ export default function AutoDasDesign({ plan, mutate, floorId, cellular, onShowI
     setState({ floorId, busy: true });
     try {
       const onProgress = (n) => setState((s) => (s?.busy ? { ...s, progress: n } : s));
-      const building = await designFloors(plan, scopeIds, { values, onProgress });
+      const building = await designFloors(plan, scopeIds, { values, onProgress, start: buildingStart });
       setState(building.problem ? { floorId, error: building.problem } : { floorId, building, sources: plan.sources, cables: plan.cellular?.cables });
     } catch (error) {
       if (error.name !== "AbortError") setState({ floorId, error: error.message });
@@ -157,6 +160,22 @@ export default function AutoDasDesign({ plan, mutate, floorId, cellular, onShowI
       return null;
     }
   }, [plan, floorId, form.minEirpDbm]);
+  // problems the user can resolve with one choice (feeds, connectors, wall materials)
+  const fixes = useMemo(() => {
+    try {
+      return issueFixes(plan, { floorId });
+    } catch {
+      return [];
+    }
+  }, [plan, floorId]);
+  // savings the network does not need: each with its options, never applied by itself
+  const improvements = useMemo(() => {
+    try {
+      return issueFixes(plan, { floorId, kinds: IMPROVEMENT_KINDS });
+    } catch {
+      return [];
+    }
+  }, [plan, floorId]);
   const fixCabling = () => {
     setStarts((s) => ({ ...s, [floorId]: "rebuild" }));
     setTicked(null);
@@ -212,10 +231,12 @@ export default function AutoDasDesign({ plan, mutate, floorId, cellular, onShowI
           )}
         </div>
       )}
-      <NetworkCheck check={check} floorName={floorName} busy={state?.busy} onFix={fixCabling} onRepair={repair}
+      <NetworkCheck check={check} floorName={floorName} busy={state?.busy} onFix={fixCabling} onRepair={repair} minEirpDbm={Number(form.minEirpDbm)}
         onLocate={onShowItem && ((item) => onShowItem(floorId, item))} />
+      <IssueFixes plan={plan} issues={fixes} mutate={mutate} title={`Resolve before designing · ${floorName}`} />
+      <IssueFixes plan={plan} issues={improvements} mutate={mutate} title={`Optional improvements · ${floorName}`} folded />
       {building && (
-        <BuildingResult plan={plan} b={building} same={buildingSame}
+        <BuildingResult plan={plan} b={building} same={buildingSame} floorId={floorId} cellular={cellular} view={state.view || "new"} onView={showView}
           onApply={() => {
             mutate((p) => put(p, building.plan.sources, cellularOf(building.plan).cables));
             setState({ floorId, applied: { sources: plan.sources, cables: cellularOf(plan).cables, ids: [], text: `Design of ${count(building.floorIds.length, "floor")}` } });
@@ -227,9 +248,15 @@ export default function AutoDasDesign({ plan, mutate, floorId, cellular, onShowI
           onRebuild={() => { setStarts((s) => ({ ...s, [floorId]: "rebuild" })); setState((st) => ({ ...st, repair: null, result: repaired.rebuild, view: "new" })); }} />
       )}
       <div className="inspector-fields">
-        <Field label={`Start (${floorName})`} value={start} options={Object.keys(DESIGN_STARTS)} optionLabels={DESIGN_STARTS}
-          onChange={(v) => { setStarts((s) => ({ ...s, [floorId]: v })); setTicked(null); }} />
-        {outputs.length > 0 ? (
+        {scopeIds.length > 1 ? (
+          <Field label={`Start (${scopeIds.length} floors)`} value={buildingStart} options={Object.keys(BUILDING_STARTS)} optionLabels={BUILDING_STARTS}
+            onChange={setBuildingStart}
+            description="Each floor is fed through its own riser or shaft; a cable never changes floor outside a shaft. “Rebuild” redoes every floor's splitters and cables with the antennas kept." />
+        ) : (
+          <Field label={`Start (${floorName})`} value={start} options={Object.keys(DESIGN_STARTS)} optionLabels={DESIGN_STARTS}
+            onChange={(v) => { setStarts((s) => ({ ...s, [floorId]: v })); setTicked(null); }} />
+        )}
+        {scopeIds.length > 1 ? null : outputs.length > 0 ? (
           <div className="auto-das-feeds" data-auto-feeds>
             <span>Power from</span>
             {outputs.map((o) => (
@@ -328,19 +355,27 @@ export default function AutoDasDesign({ plan, mutate, floorId, cellular, onShowI
 /** What is wrong with this floor's network now: the causes, worst first, each with what fixes it. */
 const SCOPES = { floor: "This floor", chosen: "Ticked floors", all: "Whole building" };
 
-export function NetworkCheck({ check, floorName, busy, onFix, onRepair, onLocate, scope = { kind: "floor", floorIds: [] }, onScope = () => {}, floors = [], floorId }) {
+export function NetworkCheck({ check, floorName, busy, onFix, onRepair, onLocate, minEirpDbm = null, scope = { kind: "floor", floorIds: [] }, onScope = () => {}, floors = [], floorId }) {
   if (!check || (!check.causes.length && !check.antennas.length)) return null;
-  const fixable = check.causes.some((c) => c.fix === "rebuild" || c.level === "error" || c.level === "warn");
+  // optional savings are listed with their options below (Optional improvements), not as faults
+  const shown = check.causes.filter((c) => c.level !== "improve");
+  const fixable = shown.some((c) => c.fix === "rebuild" || c.level === "error" || c.level === "warn");
+  const met = !fixable && check.antennas.length > 0;
   return (
-    <section className="auto-das-check" data-auto-check aria-label="Network check">
+    <section className="auto-das-check" data-auto-check={met ? "met" : "problems"} aria-label="Network check">
       <h4 className="auto-das-head">Network check · {floorName}</h4>
-      {check.causes.length ? (
+      {met && (
+        <p className="hint" data-auto-check-met>
+          <strong>✓ Requirements met</strong>: every antenna on {floorName} is fed and at or above the {minEirpDbm ?? "minimum"}{minEirpDbm != null ? " dBm" : ""} EIRP. Nothing needs repairing.
+        </p>
+      )}
+      {shown.length > 0 && (
         <ul className="m-0 pl-4">
-          {check.causes.map((c) => <li key={c.text} className={c.level === "info" ? "hint" : c.level === "error" ? "error" : "warn"}>
+          {shown.map((c) => <li key={c.text} className={c.level === "info" ? "hint" : c.level === "error" ? "error" : "warn"}>
             {c.text}{onLocate && c.locate && <button type="button" onClick={() => onLocate(c.locate)}>Locate</button>}
           </li>)}
         </ul>
-      ) : <p className="hint">No problem found: every antenna is fed and meets the minimum EIRP.</p>}
+      )}
       {fixable && (
         <>
           <div className="button-row">
@@ -408,8 +443,10 @@ const worstByAntenna = (rows) => {
   return m;
 };
 
+const FLOOR_HOW = { add: "Antennas added", placed: "Placed antennas cabled", rebuild: "Cabling rebuilt", new: "New design", kept: "Kept as it is" };
+
 /** A design of several floors: each floor, the backbone, the balancing changes and the checks. */
-export function BuildingResult({ plan, b, same, onApply, onDiscard }) {
+export function BuildingResult({ plan, b, same, onApply, onDiscard, floorId = null, cellular = null, view = "new", onView = () => {} }) {
   const v = b.values;
   const ok = b.floors.every((f) => f.met) && b.network.verified;
   return (
@@ -417,19 +454,36 @@ export function BuildingResult({ plan, b, same, onApply, onDiscard }) {
       <p className={ok ? "hint" : "warn"}><strong>{ok ? `Every floor meets the requirements (${count(b.floorIds.length, "floor")}, one power budget).` : "Not every floor meets the requirements: see below."}</strong></p>
       {b.backbone && <p className="hint">{b.backbone}</p>}
       <table className="mini-table" aria-label="Each floor of the design">
-        <thead><tr><th>Floor</th><th>Fed from</th><th>New antennas</th><th>Coverage (estimate)</th><th>Lowest EIRP</th></tr></thead>
+        <thead><tr><th>Floor</th><th>Design</th><th>Fed from</th><th>Antennas</th><th>Coverage (estimate)</th><th>Lowest EIRP</th></tr></thead>
         <tbody>
           {b.floors.map((f) => (
             <tr key={f.floorId}>
               <th>{f.met ? "✓" : "✗"} {f.name}</th>
+              <td title={f.note || undefined}>{FLOOR_HOW[f.start] || "–"}{f.note ? " *" : ""}</td>
               <td>{f.feed || "–"}</td>
-              <td>{f.antennas ?? 0}</td>
+              <td>{f.total != null && f.total !== (f.antennas ?? 0) ? `${f.total} (${f.antennas ?? 0} new)` : `${f.antennas ?? 0} new`}</td>
               <td className={f.coveragePct != null && f.coveragePct < v.coveragePct - 0.05 ? "bad" : "good"}>{f.coveragePct == null ? "–" : `${one(f.coveragePct)} %`}</td>
               <td>{f.problem || (f.minEirpDbm == null ? "–" : `${one(f.minEirpDbm)} dBm`)}</td>
             </tr>
           ))}
         </tbody>
       </table>
+      {b.floors.filter((f) => f.note).map((f) => <p className="hint" key={`n-${f.floorId}`}>* {f.name}: {f.note}</p>)}
+      {b.audit && (
+        <div className={b.audit.ok ? "hint" : "warn"} data-auto-install={b.audit.ok ? "ok" : "failed"}>
+          <strong>{b.audit.ok ? "✓ Installation rules met" : "✗ Installation rules not met"}</strong>
+          {b.audit.ok
+            ? " — every cable changes floor only through a riser or shaft, thin cable only for drops (≤ 20 m), few bends, splitters and couplers spread out."
+            : <ul>{b.audit.problems.slice(0, 8).map((t) => <li key={t}>{t}</li>)}{b.audit.problems.length > 8 && <li>… {b.audit.problems.length - 8} more</li>}</ul>}
+        </div>
+      )}
+      {b.audit?.existing?.length > 0 && (
+        <details className="warn" data-auto-install-existing>
+          <summary>Already in the plan before this design: {count(b.audit.existing.length, "installation problem")}</summary>
+          <ul>{b.audit.existing.slice(0, 8).map((t) => <li key={t}>{t}</li>)}{b.audit.existing.length > 8 && <li>… {b.audit.existing.length - 8} more</li>}</ul>
+          <p className="hint">Choose “Rebuild every floor's cabling” to redo them, or fix them by hand.</p>
+        </details>
+      )}
       {b.repair?.changes?.length > 0 && (
         <details data-auto-building-repair>
           <summary>Balanced together: {count(b.repair.changes.length, "change")} across the floors</summary>
@@ -437,8 +491,17 @@ export function BuildingResult({ plan, b, same, onApply, onDiscard }) {
         </details>
       )}
       <NetworkVerified network={b.network} uplink={b.uplink} />
-      <small className="hint">Coverage here is the design estimate: after applying, run the prediction on each floor to confirm (RF check).</small>
+      <small className="hint">Coverage here is the design estimate. Look at each floor (choose it on the plan) and show the heat map to check it with the real prediction before adding.</small>
+      <div className="segmented" aria-label="Plan shows" data-auto-view>
+        {[["old", "Now"], ["new", "New design"]].map(([id, label]) => (
+          <button type="button" key={id} className={view === id ? "active" : undefined} aria-pressed={view === id} disabled={!same}
+            onClick={() => onView(id)}>{label}</button>
+        ))}
+      </div>
       {!same && <p className="warn">The plan changed since this design. Design again.</p>}
+      {cellular && b.carrier && floorId && b.floorIds.includes(floorId) && (
+        <DesignHeatMap plan={plan} floorId={floorId} floorIds={b.floorIds} result={b} same={same} cellular={cellular} onRun={() => onView("new")} />
+      )}
       <div className="button-row">
         <button type="button" className="primary" disabled={!same} onClick={onApply} data-auto-building-apply>Add to plan</button>
         <RecordButton plan={plan} result={b} kind="building" />
@@ -656,7 +719,7 @@ export function AutoDasResult({ plan, floorId, result: r, same, cellular, view =
 }
 
 // the real prediction of the design, on the plan, before it is added
-function DesignHeatMap({ plan, floorId, result, same, cellular, onImprove, onRun }) {
+function DesignHeatMap({ plan, floorId, floorIds = null, result, same, cellular, onImprove = null, onRun }) {
   const p = cellular.proposal;
   const running = Boolean(p && !p.maps && !p.error);
   const map = cellular.proposalValid ? p.maps?.[floorId] : null;
@@ -666,7 +729,7 @@ function DesignHeatMap({ plan, floorId, result, same, cellular, onImprove, onRun
   const run = () => {
     onRun();
     if (cellular.carrierId !== carrier.id) cellular.setCarrierId(carrier.id);
-    cellular.runProposal({ plan: result.plan, floorIds: [floorId], carrierId: carrier.id, label: "Automatic DAS design" });
+    cellular.runProposal({ plan: result.plan, floorIds: floorIds || [floorId], carrierId: carrier.id, label: "Automatic DAS design" });
   };
   return (
     <div data-auto-heat>
@@ -682,7 +745,7 @@ function DesignHeatMap({ plan, floorId, result, same, cellular, onImprove, onRun
         <div className={stats.verified ? "hint" : "warn"} data-auto-rf={stats.verified ? "verified" : "failed"}>
           <p data-auto-predicted>
             <strong>{stats.verified ? "✓ RF verified" : "✗ RF not verified"}: {one(stats.coveredPct)} % ≥ {values.rsrpDbm} dBm</strong> (real prediction, {carrierLabel(carrier)}){" "}
-            {stats.shortDb > 0 && result.status === "ok" && <button type="button" onClick={() => onImprove(stats.shortDb)} data-auto-improve>Improve to {values.coveragePct} %</button>}
+            {stats.shortDb > 0 && result.status === "ok" && onImprove && <button type="button" onClick={() => onImprove(stats.shortDb)} data-auto-improve>Improve to {values.coveragePct} %</button>}
           </p>
           {stats.verified && (stats.sinrPct != null || stats.leakDbm != null) && (
             <small>{stats.sinrPct != null && `SINR ≥ ${values.sinrDb} dB on ${one(stats.sinrPct)} %. `}{stats.leakDbm != null && `Strongest signal outside: ${one(stats.leakDbm)} dBm.`}</small>

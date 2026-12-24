@@ -15,6 +15,8 @@ import {
   unassignedCables,
   withoutCables,
 } from "../../infra/cellular/physicalPorts.js";
+import { issueFixes } from "../../infra/cellular/issueFixes.js";
+import IssueFixes from "./IssueFixes.jsx";
 import { RU_CONNECTORS, patchRadioUnitPort, radioUnitPortIssues, radioUnitsOf } from "../../infra/cellular/radioUnits.js";
 
 const DIR_LABEL = { in: "IN", out: "OUT", bidirectional: "IN/OUT" };
@@ -210,6 +212,10 @@ export function PortManager({ plan, componentId, mutate, onConnect, onLocate, ti
   const issues = networkIssues(plan).filter(
     (i) => i.level !== "unknown" && (i.componentId === componentId || (i.cableId && (plan.cellular?.cables || []).some((c) => c.id === i.cableId && (c.from === componentId || c.to === componentId)))),
   );
+  // problems with options to resolve them; their plain warning is not repeated
+  const fixes = issueFixes(plan, { kinds: ["no-input", "connector"] }).filter((f) => f.componentIds.includes(componentId));
+  const fixedCables = new Set(fixes.map((f) => f.cableId).filter(Boolean));
+  const plainIssues = issues.filter((i) => !(i.code === "compatibility" && /Connectors differ/.test(i.text) && fixedCables.has(i.cableId)));
   return (
     <section className="grid gap-2 border-t border-border-soft pt-2" aria-label={`${title} of ${item.name}`}>
       <div className="flex items-center justify-between gap-2">
@@ -297,7 +303,8 @@ export function PortManager({ plan, componentId, mutate, onConnect, onLocate, ti
           })}
         </div>
       )}
-      {issues.slice(0, 6).map((i, n) => (
+      <IssueFixes plan={plan} issues={fixes} mutate={mutate} title="Resolve" />
+      {plainIssues.slice(0, 6).map((i, n) => (
         <p key={n} className={`m-0 text-ui-sm ${i.level === "error" ? "text-error-strong" : "text-warning-strong"}`}>
           {i.level === "error" ? "Error" : "Check"}: {i.text}
         </p>
