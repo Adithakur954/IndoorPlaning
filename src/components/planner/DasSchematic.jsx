@@ -364,7 +364,7 @@ function DesignInspectorDivider({ setWidth }) {
   );
 }
 
-export default function DasSchematic({ plan, mutate, uid, carrier, budget, onOpenFloor, setMessage, onExportReports, projectName = "Indoor Planner", active = true }) {
+export default function DasSchematic({ plan, mutate, uid, carrier, budget, onOpenFloor, setMessage, onExportReports, projectName = "Indoor Planner", active = true, selection, onSelectionChange, propertiesActive = false }) {
   const [inspectorWidth, setInspectorWidth] = useState(() => {
     try {
       const saved = Number(localStorage.getItem(INSPECTOR_WIDTH_KEY));
@@ -385,7 +385,9 @@ export default function DasSchematic({ plan, mutate, uid, carrier, budget, onOpe
   // connecting: the first end ({ componentId, port }) and the component whose port is being chosen
   const [first, setFirst] = useState(null);
   const [pick, setPick] = useState(null); // { componentId, direction }
-  const [selected, setSelected] = useState(null); // { type: "part" | "cable", id }
+  const [localSelection, setLocalSelection] = useState(null);
+  const selected = onSelectionChange ? selection : localSelection;
+  const setSelected = (item) => onSelectionChange ? onSelectionChange(item, !connect) : setLocalSelection(item);
   const [focusedFeedId, setFocusedFeedId] = useState(null);
   const [selectedFeeder, setSelectedFeeder] = useState(null);
   // RF inspection: highlight the signals of one operator / carrier / BTS / radio unit
@@ -1172,7 +1174,7 @@ export default function DasSchematic({ plan, mutate, uid, carrier, budget, onOpe
                     </select>
                   </label>
                 )}
-                {part.kind === "das" && partChoices(part.dasType) && (
+                {(!propertiesActive || part.dasType === "riser") && part.kind === "das" && partChoices(part.dasType) && (
                   <label>
                     Type
                     <select value={part.partId || ""} onChange={(e) => setModel(part.id, e.target.value)}>
@@ -1184,7 +1186,7 @@ export default function DasSchematic({ plan, mutate, uid, carrier, budget, onOpe
                     </select>
                   </label>
                 )}
-                {part.dasType === "source" && (
+                {!propertiesActive && part.dasType === "source" && (
                   <BtsConfigPanel
                     key={part.id}
                     active={active}

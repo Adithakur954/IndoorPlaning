@@ -9,6 +9,8 @@ import RoomMaterials from "../planner/RoomMaterials.jsx";
 import RoomTopology from "../planner/RoomTopology.jsx";
 import { EditorToolOptions } from "../planner/EditorMenu.jsx";
 import Field from "../ui/Field.jsx";
+import { FloorPropertyFields } from "../planner/PropertiesRibbon.jsx";
+import { quickPropertyGroups } from "../planner/propertySelection.js";
 import { formatArea, useMeasurementUnit } from "../../utils/measurementUnits.jsx";
 
 const DEFAULT_PANEL_WIDTH = 340;
@@ -38,11 +40,14 @@ import { areaOf, pointsOf, resizePolygonPoints } from "../../utils/geometry.js";
 import { num } from "../../utils/number.js";
 import { ownThickness, wallThicknessOf } from "../../utils/wallSolids.js";
 import { distanceAlongWall, mergeableWalls, roomOutlineFromWalls } from "../../utils/wallRoom.js";
-import { applyGeometryFixes } from "../../utils/buildingValidation.js";
+import { applyGeometryFixes, validateBuilding } from "../../utils/buildingValidation.js";
+import { shaftEntries } from "../../infra/cellular/physicalShafts.js";
 import { wifiRiserCableCount, wifiRiserServedFloors } from "../../infra/wifi/floorPlanOverlay.js";
 
 export default function DesignPanel({
   active = true,
+  propertiesContext = null,
+  tidyRequest,
   wifiBand,
   zoom,
   setZoom,
@@ -325,6 +330,14 @@ export default function DesignPanel({
           ...(obj.curve ? { radius: Math.round(Number(obj.curve.radius) * 1e4) / 1e4 } : {}),
         }
       : null;
+  const movedKeys = new Set(propertiesContext ? quickPropertyGroups(propertiesContext, plan.equipmentNaming === BUILDING_EQUIPMENT_NAMES).flatMap(([, keys]) => keys) : []);
+  const propertyDetails = propertiesContext?.selection?.id === obj?.id && Boolean(obj);
+  const emptyFloor = panelMode === "selection" && propertiesContext?.kind === "floor" &&
+    !plan.logs?.length && !warnings.length && !nestedNotes.length &&
+    ![plan.rooms, plan.interiorWalls, plan.doors, plan.windows, plan.boundaries].some((list) =>
+      list?.some((item) => item.floorId === floorId));
+  const floorChecks = emptyFloor ? validateBuilding(plan, floorId) : null;
+  const sidebarOpen = Boolean(panelMode && propertiesContext?.kind !== "floor" && (!emptyFloor || floorChecks?.errors.length || floorChecks?.warnings.length));
   const roomFieldKeys = obj?.wallBound
     ? // the outline comes from the walls: x / z move them, the rest is edited on the walls
       ["name", "x", "z", "height", "apMounting", "receiverGrid"]
@@ -348,7 +361,7 @@ export default function DesignPanel({
         </div>
       )}
       <div
-        className={`editor-grid ${panelMode ? "" : "panel-closed"}`}
+        className={`editor-grid ${sidebarOpen ? "" : "panel-closed"}`}
         style={{ "--panel-width": `${panelWidth}px` }}
       >
         <div className="view-stack">
@@ -558,6 +571,7 @@ export default function DesignPanel({
                 drawingReset,
                 splitWallId: splitPick,
                 onCableBend: bendCable,
+                tidyRequest,
                 highlightWalls: wallHighlight,
                 onSplitWallAt: splitWallAt,
                 onSplitWallCancel: () => setSplitPick(null),
@@ -620,7 +634,7 @@ export default function DesignPanel({
             />
           )}
         </div>
-        {panelMode && (
+        {sidebarOpen && (
           <div
             className="panel-resizer"
             style={{ right: panelWidth }}
@@ -635,7 +649,7 @@ export default function DesignPanel({
             onDoubleClick={() => setPanelWidth(DEFAULT_PANEL_WIDTH)}
           />
         )}
-        {panelMode && (
+        {sidebarOpen && (
           <aside className="inspector">
             <div className="inspector-heading">
               <h3>
@@ -657,7 +671,7 @@ export default function DesignPanel({
                       ? "Antenna properties"
                     : obj
                       ? `${selected.type[0].toUpperCase() + selected.type.slice(1)} properties`
-                      : "Floor properties"}
+                      : propertiesContext ? "Floor details" : "Floor properties"}
               </h3>
               <button
                 className="inspector-close"
@@ -735,6 +749,15 @@ export default function DesignPanel({
                 floorId={floorId}
                 onShowItem={showItem}
               />
+            ) : selected?.type === "shaft" && obj ? (
+              <section className="inspector-fields" aria-label="Shaft entries">
+                <strong>{obj.name}</strong>
+                {shaftEntries(plan, obj.id).map((entry) => (
+                  <button key={entry.id} type="button" onClick={() => locateEquipment?.(entry.id)}>
+                    {entry.name} · {plan.floors.find((item) => item.id === entry.floorId)?.name || entry.floorId}
+                  </button>
+                ))}
+              </section>
             ) : selected?.type === "wifiRiser" && obj ? (
               <div className="inspector-fields">
                 <strong>{obj.name || "Wi-Fi riser"}</strong>
@@ -764,7 +787,7 @@ export default function DesignPanel({
                 })()}
                 {selected.type === "source" && obj.kind === "cellular" && (
                   <>
-                    <CellularAntennaInspector plan={plan} antenna={obj} mutate={mutate} cellular={cellular} />
+                    <CellularAntennaInspector plan={plan} antenna={obj} mutate={mutate} cellular={cellular} surface={propertyDetails ? "details" : "all"} />
                     <div className="inspector-fields">
                       <AntennaPortCount plan={plan} antenna={obj} mutate={mutate} />
                       <PortManager plan={plan} componentId={obj.id} mutate={mutate} onConnect={startCableAt} onLocate={locateEquipment} />
@@ -842,7 +865,7 @@ export default function DesignPanel({
                                 ? ["sillHeight"]
                                 : []),
                             ]
-                  ).map((key) => {
+                  ).filter((key) => !movedKeys.has(key)).map((key) => {
                     const hasGrowthDirection =
                       selected.type === "room" &&
                       obj.shape === "rectangle" &&
@@ -1144,14 +1167,14 @@ export default function DesignPanel({
                 {selected.type === "source" && obj.kind === "das" && (
                   <>
                     {plan.equipmentNaming === BUILDING_EQUIPMENT_NAMES && <p className="hint"><strong>{obj.name}</strong></p>}
-                    <DasPartInspector plan={plan} part={obj} mutate={mutate} cellular={cellular} onConnectPort={startCableAt} onLocate={locateEquipment} settingsActive={active} />
+                    <DasPartInspector surface={propertyDetails ? "details" : "all"} plan={plan} part={obj} mutate={mutate} cellular={cellular} onConnectPort={startCableAt} onLocate={locateEquipment} settingsActive={active} />
                     <button type="button" className="danger-text" onClick={deleteObj}>
                       Delete {obj.name} and its cables (Delete key)
                     </button>
                   </>
                 )}
                 {selected.type === "dascable" && (
-                  <DasCableInspector plan={plan} cable={obj} mutate={mutate} cellular={cellular} onDelete={deleteObj} onLocate={locateEquipment} />
+                  <DasCableInspector surface={propertyDetails ? "details" : "all"} plan={plan} cable={obj} mutate={mutate} cellular={cellular} onDelete={deleteObj} onLocate={locateEquipment} />
                 )}
                 {selected.type === "source" && workspace === "wifi" && (
                   <div className="sectors">
@@ -1319,37 +1342,7 @@ export default function DesignPanel({
               </>
             ) : (
               <>
-                <Field
-                  label="Floor name"
-                  value={floor?.name || ""}
-                  onChange={(v) =>
-                    mutate((p) => ({
-                      ...p,
-                      floors: p.floors.map((f) =>
-                        f.id === floorId ? { ...f, name: v } : f,
-                      ),
-                    }))
-                  }
-                />
-                <Field
-                  label="Elevation (m)"
-                  type="number"
-                  value={floor?.elevation || 0}
-                  onChange={(v) =>
-                    mutate((p) => ({
-                      ...p,
-                      floors: p.floors.map((f) =>
-                        f.id === floorId ? { ...f, elevation: v } : f,
-                      ),
-                    }))
-                  }
-                />
-                <Field
-                  label="Wall thickness (m)"
-                  type="number"
-                  value={plan.wallThickness}
-                  onChange={(v) => mutate((p) => ({ ...p, wallThickness: v }))}
-                />
+                {!propertiesContext && <FloorPropertyFields plan={plan} floor={floor} mutate={mutate} />}
                 {plan.logs?.length > 0 && (
                   <LogManager
                     plan={plan}
@@ -1358,6 +1351,7 @@ export default function DesignPanel({
                     metric={metric}
                   />
                 )}
+                {!propertiesContext && <>
                 {plan.images?.[floorId] && (
                   <Field
                     label="Floor image rotation (°)"
@@ -1397,6 +1391,7 @@ export default function DesignPanel({
                   to edit it here. Drag rooms, sources, and furniture to
                   reposition them.
                 </div>
+                </>}
               </>
             )}
             {panelMode === "selection" && (

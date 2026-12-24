@@ -3876,6 +3876,9 @@ p.warn {
   border-bottom: 1px solid #dce7e2;
   box-shadow: 0 12px 28px #0b2a2222;
 }
+.ribbon.properties-over-plan .ribbon-panel {
+  top: calc(100% + 32px);
+}
 .ribbon-group {
   display: flex;
   flex-direction: column;
@@ -3980,6 +3983,53 @@ p.warn {
   color: #203b38;
   font-size: 12px;
 }
+.ribbon-properties-panel .ribbon-group-body {
+  gap: 8px;
+}
+.ribbon-group-body.ribbon-action-rows {
+  display: grid;
+  grid-auto-flow: column;
+  grid-template-rows: repeat(3, auto);
+  align-content: center;
+  gap: 2px 8px;
+}
+.ribbon-compact-actions .ribbon-small {
+  min-height: 22px;
+  padding: 2px 6px;
+  color: #203b38;
+  line-height: 1.2;
+  white-space: nowrap;
+}
+.ribbon-compact-actions .ribbon-small svg {
+  color: #0d7662;
+}
+.ribbon-properties-panel .field,
+.ribbon-property-value {
+  flex: none;
+  max-width: 168px;
+  min-width: 80px;
+}
+.ribbon-properties-panel .field {
+  margin: 0;
+}
+.ribbon-properties-panel .field input {
+  max-width: 132px;
+}
+.ribbon-property-value {
+  display: grid;
+  gap: 4px;
+  color: #3f514b;
+  font-size: 11px;
+  font-weight: 600;
+}
+.ribbon-property-value strong {
+  overflow: hidden;
+  color: #203b38;
+  font-size: 12px;
+  font-weight: 500;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .ribbon-cable-routes {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
@@ -4063,6 +4113,20 @@ p.warn {
   grid-template-rows: repeat(3, auto);
   grid-auto-flow: column;
   gap: 4px 18px;
+}
+.ribbon-drawing-options {
+  display: grid;
+  gap: 3px;
+  padding-inline: 6px;
+}
+.ribbon-drawing-option {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.ribbon-drawing-option select {
+  height: 24px;
+  padding: 0 6px;
 }
 .ribbon-3d-menu-wrap {
   display: flex;

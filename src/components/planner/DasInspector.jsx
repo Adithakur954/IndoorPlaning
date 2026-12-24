@@ -111,7 +111,18 @@ export function LockField({ item, patch }) {
   );
 }
 
-export function DasPartInspector({ plan, part, mutate, cellular, onConnectPort, onLocate, settingsActive = true }) {
+export function BtsOutputFields({ plan, part, mutate }) {
+  const carriers = cellularOf(plan).carriers;
+  return carriers.length ? carriers.map((carrier) => (
+    <Field key={carrier.id} label={`Output power at ${carrierLabel(carrier)} (dBm)`} type="number"
+      value={part.powerDbm?.[carrier.id] ?? DEFAULT_SOURCE_POWER_DBM}
+      onChange={(value) => mutate((current) => ({ ...current, sources: current.sources.map((source) =>
+        source.id === part.id ? { ...source, powerDbm: { ...source.powerDbm, [carrier.id]: Number(value) } } : source),
+      }))} />
+  )) : <p className="hint">Add a band in the BTS radio-unit settings to set this source's output power.</p>;
+}
+
+export function DasPartInspector({ plan, part, mutate, cellular, onConnectPort, onLocate, settingsActive = true, surface = "all" }) {
   const c = cellularOf(plan);
   const carrier = activeCarrier(plan, cellular);
   const [modelProblem, setModelProblem] = React.useState("");
@@ -132,36 +143,9 @@ export function DasPartInspector({ plan, part, mutate, cellular, onConnectPort, 
   const inDbm = das?.nodeInputDbm?.[part.id];
   const choices = dasEquipmentOptions(plan, part.dasType, part.partId);
   const model = choices.find((item) => item.id === part.partId);
-  return (
-    <div className="inspector-fields">
-      {["splitter", "coupler", "combiner"].includes(part.dasType) && <LockField item={part} patch={patch} />}
-      <InstallationFloorField plan={plan} item={part} mutate={mutate} label={part.dasType === "source" ? "Installation floor" : "Floor"} />
-      <p className="hint">
-        <strong>{dasTypeLabel(part)}</strong>
-        {input ? ` · fed from ${name(input.from)}` : part.dasType === "source" ? "" : " · not connected yet"}
-        {outputs.length ? ` · ${outputs.length} output${outputs.length === 1 ? "" : "s"}: ${outputs.map((o) => name(o.to)).join(", ")}` : ""}
-      </p>
-      {part.dasType === "source" && (
-        <BtsConfigPanel
-          key={part.id}
-          active={settingsActive}
-          plan={plan}
-          part={part}
-          mutate={mutate}
-          onChange={(next) => mutate((p) => ({ ...p, sources: p.sources.map((s) => (s.id === part.id ? next : s)) }))}
-          settingsContent={c.carriers.length ? c.carriers.map((x) => (
-            <Field
-              key={x.id}
-              label={`Output power at ${carrierLabel(x)} (dBm)`}
-              type="number"
-              value={part.powerDbm?.[x.id] ?? DEFAULT_SOURCE_POWER_DBM}
-              onChange={(v) => patch({ powerDbm: { ...(part.powerDbm || {}), [x.id]: Number(v) } })}
-            />
-          )) : <p className="hint">Add a band in the BTS radio-unit settings to set this source's output power.</p>}
-        />
-      )}
+  const modelFields = <>
       {part.dasType === "splitter" && (
-        <Field label="Splitter model" value={part.partId || "s2"}
+        <Field commit={surface === "ribbon"} label="Splitter model" value={part.partId || "s2"}
           options={choices.filter((sp) => fits(sp.id)).map((sp) => sp.id)}
           optionLabels={Object.fromEntries(choices.map((sp) => [
             sp.id, `${sp.model || sp.name} · ${sp.ways}-way · ${fmt(splitterLossDb(sp))} dB per output`,
@@ -171,7 +155,7 @@ export function DasPartInspector({ plan, part, mutate, cellular, onConnectPort, 
       )}
       {part.dasType === "coupler" && (
         <>
-          <Field
+          <Field commit={surface === "ribbon"}
             label="Coupler model"
             value={part.partId || "c10"}
             options={choices.map((cp) => cp.id)}
@@ -183,11 +167,11 @@ export function DasPartInspector({ plan, part, mutate, cellular, onConnectPort, 
             )}
             onChange={setModel}
           />
-          <p className="hint">The first cable drawn from a coupler is its through output, the second its tap (each cable can be switched).</p>
+          {surface !== "ribbon" && <p className="hint">The first cable drawn from a coupler is its through output, the second its tap (each cable can be switched).</p>}
         </>
       )}
       {part.dasType === "combiner" && (
-        <Field
+        <Field commit={surface === "ribbon"}
           label="Combiner model"
           value={part.partId || "cm21"}
           options={choices.filter((x) => (x.model || x.imported) && fits(x.id)).map((x) => x.id)}
@@ -198,7 +182,7 @@ export function DasPartInspector({ plan, part, mutate, cellular, onConnectPort, 
         />
       )}
       {part.dasType === "riser" && Object.keys(dasCatalogue(plan).risers).length > 1 && (
-        <Field
+        <Field commit={surface === "ribbon"}
           label="Riser"
           value={part.partId || "riser"}
           options={Object.keys(dasCatalogue(plan).risers)}
@@ -208,7 +192,30 @@ export function DasPartInspector({ plan, part, mutate, cellular, onConnectPort, 
           onChange={setModel}
         />
       )}
-      {modelProblem && <p className="warn">{modelProblem}</p>}
+      {modelProblem && <span className="warn" role="status" title={modelProblem}>{surface === "ribbon" ? "Port conflict" : modelProblem}</span>}
+  </>;
+  if (surface === "ribbon") return modelFields;
+  return (
+    <div className="inspector-fields">
+      {surface !== "details" && ["splitter", "coupler", "combiner"].includes(part.dasType) && <LockField item={part} patch={patch} />}
+      <InstallationFloorField plan={plan} item={part} mutate={mutate} label={part.dasType === "source" ? "Installation floor" : "Floor"} />
+      <p className="hint">
+        <strong>{dasTypeLabel(part)}</strong>
+        {input ? ` · fed from ${name(input.from)}` : part.dasType === "source" ? "" : " · not connected yet"}
+        {outputs.length ? ` · ${outputs.length} output${outputs.length === 1 ? "" : "s"}: ${outputs.map((o) => name(o.to)).join(", ")}` : ""}
+      </p>
+      {surface !== "details" && part.dasType === "source" && (
+        <BtsConfigPanel
+          key={part.id}
+          active={settingsActive}
+          plan={plan}
+          part={part}
+          mutate={mutate}
+          onChange={(next) => mutate((p) => ({ ...p, sources: p.sources.map((s) => (s.id === part.id ? next : s)) }))}
+          settingsContent={<BtsOutputFields plan={plan} part={part} mutate={mutate} />}
+        />
+      )}
+      {surface !== "details" && modelFields}
       {part.dasType === "riser" && (
         <ShaftIdentityField plan={plan} part={part} mutate={mutate} onLocate={onLocate}/>
       )}
@@ -235,7 +242,7 @@ export function DasPartInspector({ plan, part, mutate, cellular, onConnectPort, 
   );
 }
 
-export function DasCableInspector({ plan, cable, mutate, cellular, onDelete, onLocate }) {
+export function DasCableInspector({ plan, cable, mutate, cellular, onDelete, onLocate, surface = "all" }) {
   const unit = useMeasurementUnit();
   const carrier = activeCarrier(plan, cellular);
   const from = plan.sources.find((s) => s.id === cable.from);
@@ -250,9 +257,33 @@ export function DasCableInspector({ plan, cable, mutate, cellular, onDelete, onL
   const routeIssues = cableRoute3D(plan, cable).issues || [];
   const hasSpecifiedLength = Number.isFinite(cable.specifiedLengthM) && cable.specifiedLengthM >= 0;
   const autoLengthM = hasSpecifiedLength ? null : cableLengthM(plan, cable);
+  const specifications = <>
+      <Field commit={surface === "ribbon"}
+        label={cable.continuousFeederId ? "Physical feeder cable type" : "Cable"}
+        disabled={surface === "ribbon" && cable.locked} value={cable.cableId || "1/2"}
+        options={Object.values(dasCatalogue(plan).cables).filter((item) => !cable.continuousFeederId || !item.fixedLengthM).map((item) => item.id)}
+        optionLabels={Object.fromEntries(Object.values(dasCatalogue(plan).cables).map((x) => [x.id, x.name]))}
+        onChange={(v) => patch({ cableId: v })}
+      />
+      <Field commit={surface === "ribbon"}
+        label="Specified length (m)" disabled={surface === "ribbon" && cable.locked}
+        type="number"
+        min={0}
+        allowEmpty
+        placeholder={Number.isFinite(autoLengthM) ? `Auto · ${formatLength(autoLengthM, unit)}` : undefined}
+        value={hasSpecifiedLength ? cable.specifiedLengthM : ""}
+        onChange={(v) => patch({ specifiedLengthM: String(v).trim() === "" ? null : Math.max(0, Number(v) || 0) })}
+      />
+      {!hasSpecifiedLength && (
+        <Field commit={surface === "ribbon"} label="Extra length (m)" disabled={surface === "ribbon" && cable.locked} type="number" value={cable.extraM ?? 0} onChange={(v) => patch({ extraM: Number(v) || 0 })} />
+      )}
+      <Field commit={surface === "ribbon"} label="Connectors" type="number" min={0} step={1} disabled={Boolean(interior || (surface === "ribbon" && cable.locked))}
+        value={cable.connectors ?? 2} onChange={(v) => patch({ connectors: Math.max(0, Math.round(Number(v) || 0)) })} />
+  </>;
+  if (surface === "ribbon") return specifications;
   return (
     <div className="inspector-fields">
-      <LockField item={cable} patch={patch} />
+      {surface !== "details" && <LockField item={cable} patch={patch} />}
       <CableEndpoints plan={plan} cable={cable} mutate={mutate} onLocate={onLocate} />
       {from && to && from.floorId !== to.floorId && (
         <p className="hint">
@@ -267,27 +298,7 @@ export function DasCableInspector({ plan, cable, mutate, cellular, onDelete, onL
           </p>
         ))}
       <CableRouteFields plan={plan} cable={cable} patch={patch} />
-      <Field
-        label={cable.continuousFeederId ? "Physical feeder cable type" : "Cable"}
-        value={cable.cableId || "1/2"}
-        options={Object.values(dasCatalogue(plan).cables).filter((item) => !cable.continuousFeederId || !item.fixedLengthM).map((item) => item.id)}
-        optionLabels={Object.fromEntries(Object.values(dasCatalogue(plan).cables).map((x) => [x.id, x.name]))}
-        onChange={(v) => patch({ cableId: v })}
-      />
-      <Field
-        label="Specified length (m)"
-        type="number"
-        min={0}
-        allowEmpty
-        placeholder={Number.isFinite(autoLengthM) ? `Auto · ${formatLength(autoLengthM, unit)}` : undefined}
-        value={hasSpecifiedLength ? cable.specifiedLengthM : ""}
-        onChange={(v) => patch({ specifiedLengthM: String(v).trim() === "" ? null : Math.max(0, Number(v) || 0) })}
-      />
-      {!hasSpecifiedLength && (
-        <Field label="Extra length (m)" type="number" value={cable.extraM ?? 0} onChange={(v) => patch({ extraM: Number(v) || 0 })} />
-      )}
-      <Field label="Connectors" type="number" min={0} step={1} disabled={Boolean(interior)}
-        value={cable.connectors ?? 2} onChange={(v) => patch({ connectors: Math.max(0, Math.round(Number(v) || 0)) })} />
+      {surface !== "details" && specifications}
       <p className="hint">
         Connectors: {endConnector(plan, cable, "from")} → {endConnector(plan, cable, "to")}.
       </p>

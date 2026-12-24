@@ -12,7 +12,7 @@ const uid = () => crypto.randomUUID();
 const statusLabels = { proposed: "Proposed", verified: "Verified", unavailable: "Unavailable" };
 const number = (value) => value === "" ? null : Number(value);
 
-export default function ShaftConfigDialog({ plan, floorId, shaft, entry, adopt = false, onClose, onSave, onLocate }) {
+export default function ShaftConfigDialog({ plan, floorId, shaft, entry, adopt = false, initialPage = "main", onClose, onSave, onLocate }) {
   const floors = floorsByElevation(plan);
   const standalone = entry && !shaft && !adopt;
   const startFloor = floors.find((floor) => floor.id === floorId) || floors[0];
@@ -23,7 +23,7 @@ export default function ShaftConfigDialog({ plan, floorId, shaft, entry, adopt =
     entry ? riserChannels(plan, entry) : shaft?.channels || [primaryChannel(draft.id)]);
   const [entries, setEntries] = useState(() =>
     standalone || adopt ? [entry] : shaft ? shaftEntries(plan, shaft.id) : []);
-  const [page, setPage] = useState("main");
+  const [page, setPage] = useState(initialPage);
   const [problem, setProblem] = useState("");
   const [dirty, setDirty] = useState(false);
   const [count, setCount] = useState(String(channels.length));

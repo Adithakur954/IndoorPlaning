@@ -3,7 +3,7 @@
 import React, { useEffect, useMemo, useState } from "react";
 import { DUPLICATE_PARTS } from "../../utils/duplicateFloor.js";
 
-export default function AddFloorDialog({ plan, currentFloorId, onAdd, onClose }) {
+export default function AddFloorDialog({ plan, currentFloorId, onAdd, onClose, initialMode = "empty" }) {
   const floors = plan.floors;
   const top = useMemo(() => Math.max(...floors.map((f) => Number(f.elevation) || 0)), [floors]);
   // the usual height between floors: the step between the two highest, else 3.2 m
@@ -11,7 +11,7 @@ export default function AddFloorDialog({ plan, currentFloorId, onAdd, onClose })
     const e = [...new Set(floors.map((f) => Number(f.elevation) || 0))].sort((a, b) => b - a);
     return e.length > 1 && e[0] - e[1] > 0 ? +(e[0] - e[1]).toFixed(2) : 3.2;
   }, [floors]);
-  const [mode, setMode] = useState("empty");
+  const [mode, setMode] = useState(initialMode);
   const [from, setFrom] = useState(currentFloorId || floors[0]?.id);
   const [name, setName] = useState(`Level ${floors.length + 1}`);
   const [elevation, setElevation] = useState(+(top + step).toFixed(2));
