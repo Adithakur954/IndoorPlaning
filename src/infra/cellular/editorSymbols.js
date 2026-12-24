@@ -54,11 +54,12 @@ export function symbolKind(item, part) {
 }
 
 // The shapes of one symbol. ring: outline colour when selected (else the usual one).
-export function symbolShapes(item, part, r = 1, w = r * 0.25, ring = null) {
+// tint: one colour for the whole symbol (a design not in the plan yet), else the usual ones.
+export function symbolShapes(item, part, r = 1, w = r * 0.25, ring = null, tint = null) {
   if (item?.kind !== "cellular" && item?.kind !== "das")
     return [{ type: "circle", cx: 0, cy: 0, r, fill: SYMBOL_COLORS.wifi, stroke: ring || "white", width: w }];
   const k = r * 0.62;
-  const ink = SYMBOL_INK;
+  const ink = tint || SYMBOL_INK;
   if (item.kind === "cellular") {
     const out = [
       { type: "circle", cx: 0, cy: 0, r, fill: "white", stroke: ring || ink, width: w },
@@ -72,7 +73,7 @@ export function symbolShapes(item, part, r = 1, w = r * 0.25, ring = null) {
   }
   const box = (fill) => ({ type: "rect", x: -r, y: -r, w: r * 2, h: r * 2, rx: r * 0.25, fill, stroke: ring || "white", width: w });
   const label = (text, size) => ({ type: "text", x: 0, y: 0, text: String(text), size: r * size, fill: "white" });
-  if (item.dasType === "source") return [box(SYMBOL_COLORS.source), label("BTS", 0.9)];
+  if (item.dasType === "source") return [box(tint || SYMBOL_COLORS.source), label("BTS", 0.9)];
   if (item.dasType === "riser")
     return [
       box(ink),
@@ -80,7 +81,7 @@ export function symbolShapes(item, part, r = 1, w = r * 0.25, ring = null) {
     ];
   if (item.dasType === "combiner")
     return [
-      box(SYMBOL_COLORS.combiner),
+      box(tint || SYMBOL_COLORS.combiner),
       label(part?.inputs && part?.outputs ? `${part.inputs}x${part.outputs}` : part?.name?.match(/\d\s*[x×]\s*\d/i)?.[0] || "CB", 0.75),
     ];
   if (item.dasType === "coupler")

@@ -30,6 +30,7 @@ import { buildCellularRequest } from "../infra/cellular/request.js";
 import { nextAutoPrediction } from "../infra/cellular/autoPrediction.js";
 import { rfReadiness } from "../infra/cellular/physicalPorts.js";
 import { cellularRunProblems, portAwareBudget, usesPortAwareRf } from "../infra/cellular/rfSignals.js";
+import { scenarioJobIds } from "../infra/cellular/scenarios.js";
 import { unavailableBudget } from "../infra/cellular/das.js";
 import { pendingPatternChoices, runPatterns, withPatternChoices } from "../infra/cellular/patternUpload.js";
 import { jobFloors, mergedRunFloors, runFloorMaps, runJobIds } from "../infra/cellular/runFloors.js";
@@ -343,6 +344,8 @@ export function useCellularPrediction({ plan, projectId = null, mutate, showOnMa
       const keptIds = new Set([
         ...(latestPlan.current.predictionHistory || []).map((item) => item.jobId),
         ...Object.values(latestPlan.current.savedResults?.cellular?.runs || {}).flatMap(runJobIds),
+        // the predictions saved design scenarios refer to
+        ...scenarioJobIds(latestPlan.current),
       ]);
       for (const item of evicted) if (item.jobId && !keptIds.has(item.jobId)) deleteJob(item.jobId).catch(() => {});
       setNote(null);
@@ -617,7 +620,8 @@ export function useCellularPrediction({ plan, projectId = null, mutate, showOnMa
       return { ...p, predictionHistory, savedResults };
     });
     if (historySnapshot?.jobId === entry.jobId) setHistorySnapshot(null);
-    deleteJob(entry.jobId).catch(() => {});
+    // a design scenario still shows this prediction: its maps stay
+    if (!scenarioJobIds(latestPlan.current).includes(entry.jobId)) deleteJob(entry.jobId).catch(() => {});
   };
 
   // Forget every cellular result of the project (their files are deleted too).
@@ -628,8 +632,10 @@ export function useCellularPrediction({ plan, projectId = null, mutate, showOnMa
       return { ...p, savedResults: rest };
     });
     const historical = (latestPlan.current.predictionHistory || []).filter((item) => item.network === "cellular");
-    for (const r of Object.values(old?.runs || {})) for (const id of runJobIds(r)) deleteJob(id).catch(() => {});
-    for (const item of historical) if (item.jobId) deleteJob(item.jobId).catch(() => {});
+    // the predictions of saved design scenarios stay (delete the scenario to let them go)
+    const inScenarios = new Set(scenarioJobIds(latestPlan.current));
+    for (const r of Object.values(old?.runs || {})) for (const id of runJobIds(r)) if (!inScenarios.has(id)) deleteJob(id).catch(() => {});
+    for (const item of historical) if (item.jobId && !inScenarios.has(item.jobId)) deleteJob(item.jobId).catch(() => {});
     mutate((p) => ({ ...p, predictionHistory: (p.predictionHistory || []).filter((item) => item.network !== "cellular") }));
     setLoaded({});
     setRun(null);

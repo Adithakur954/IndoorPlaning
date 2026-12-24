@@ -240,7 +240,8 @@ function improvementIssues(plan, floorId, kind) {
 }
 
 // Take a combiner with one input out: its input cable runs on to where its output went.
-function bypassCombiner(plan, componentId) {
+/** Takes out a part with one input and one output; its two cables become one. { plan } or { problem }. */
+export function bypassPart(plan, componentId) {
   const config = cellularOf(plan);
   const part = plan.sources.find((x) => x.id === componentId);
   const ins = config.cables.filter((c) => c.to === componentId);
@@ -329,7 +330,7 @@ export function applyIssueFix(plan, issueId, optionId) {
     return { plan: { ...plan, rooms: set(plan.rooms), interiorWalls: set(plan.interiorWalls), boundaries: set(plan.boundaries) } };
   }
   if (kind === "unused-combiner") {
-    if (option.id === "bypass") return bypassCombiner(plan, issue.componentIds[0]);
+    if (option.id === "bypass") return bypassPart(plan, issue.componentIds[0]);
     return { plan: { ...plan, sources: plan.sources.map((x) => (x.id === issue.componentIds[0] ? { ...x, keepSingleInput: true } : x)) } };
   }
   if (kind === "thin-cable")

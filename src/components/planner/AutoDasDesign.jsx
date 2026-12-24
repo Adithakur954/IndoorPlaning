@@ -2,9 +2,9 @@
 // engine places the antennas, splitters, couplers and cables. Nothing in the plan
 // changes until "Add to plan". Logic: infra/cellular/autoDesign.js.
 // Separate from Fix EIRP (EirpOptimizer.jsx), which tunes an existing design.
-import React, { useMemo, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import Field from "../ui/Field.jsx";
-import { BUILDING_STARTS, DESIGN_STARTS, autoDesign, designFloors, cablesOnly, cancelAutoDesign, chosenFeeds, defaultStart, designBase, designEquipment, designRequirements, feedOptions, panelRoomChoices, panelRoomIds, predictedResult, readRequirements } from "../../infra/cellular/autoDesign.js";
+import { BUILDING_STARTS, DESIGN_STARTS, autoDesign, designFloors, cablesOnly, cancelAutoDesign, chosenFeeds, defaultStart, designBase, designEquipment, designRequirements, feedOptions, panelRoomChoices, panelRoomIds, predictedResult, readRequirements, upstreamDiagnosis } from "../../infra/cellular/autoDesign.js";
 import { withRsrpView } from "../../infra/cellular/mapCells.js";
 import { LEVEL_NAMES, REPAIR_ASSUMPTIONS, repairFloors } from "../../infra/cellular/dasRepair.js";
 import { optimiserRecordJson, optimiserReportCsv } from "../../infra/cellular/dasOptimiserReport.js";
@@ -16,6 +16,7 @@ import { dasCatalogue } from "../../infra/cellular/das.js";
 import { diagnoseFloor, feedWeakness } from "../../infra/cellular/dasDiagnosis.js";
 import { IMPROVEMENT_KINDS, issueFixes } from "../../infra/cellular/issueFixes.js";
 import IssueFixes from "./IssueFixes.jsx";
+import { liveScenario, saveScenario, scenariosOf } from "../../infra/cellular/scenarios.js";
 
 const one = (v) => (Number.isFinite(v) ? v.toFixed(1) : "–");
 const count = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
@@ -142,8 +143,13 @@ export default function AutoDasDesign({ plan, mutate, floorId, cellular, onShowI
     cellular.setProposalView(view === "new" ? "proposal" : "current");
   };
   const put = (p, sources, cables) => ({ ...p, sources, cellular: { ...(p.cellular || {}), cables } });
+  // an optimised design added to the plan is saved as a scenario; the network it replaces too, when it was not saved
+  const addAsScenario = (p, sources, cables, what) => {
+    const before = !p.sources.some((s) => s.kind === "cellular") || liveScenario(p) ? p : saveScenario(p, { name: "Before optimisation", kind: scenariosOf(p).length ? "asBuilt" : "other" }).plan;
+    return saveScenario(put(before, sources, cables), { name: `Optimised · ${what}`, kind: "optimised" }).plan;
+  };
   const apply = () => {
-    mutate((p) => put(p, result.plan.sources, cellularOf(result.plan).cables));
+    mutate((p) => addAsScenario(p, result.plan.sources, cellularOf(result.plan).cables, floorName));
     cellular.clearProposal();
     setState({ floorId, applied: { sources: plan.sources, cables: cellularOf(plan).cables, ids: [...result.added.antennas, ...result.added.parts], text: `${count(result.design.antennas.length, "antenna")} on ${floorName}` } });
   };
@@ -238,7 +244,7 @@ export default function AutoDasDesign({ plan, mutate, floorId, cellular, onShowI
       {building && (
         <BuildingResult plan={plan} b={building} same={buildingSame} floorId={floorId} cellular={cellular} view={state.view || "new"} onView={showView}
           onApply={() => {
-            mutate((p) => put(p, building.plan.sources, cellularOf(building.plan).cables));
+            mutate((p) => addAsScenario(p, building.plan.sources, cellularOf(building.plan).cables, count(building.floorIds.length, "floor")));
             setState({ floorId, applied: { sources: plan.sources, cables: cellularOf(plan).cables, ids: [], text: `Design of ${count(building.floorIds.length, "floor")}` } });
           }}
           onDiscard={() => setState(null)} />
@@ -279,6 +285,8 @@ export default function AutoDasDesign({ plan, mutate, floorId, cellular, onShowI
         {!cablesOnly(start) && (
           <Field label="Minimum distance between antennas (m)" type="number" min={0} value={form.minSpacingM} onChange={set("minSpacingM")} />
         )}
+        <Field label="Minimum distance between splitters and couplers (m)" type="number" min={0} value={form.partSpacingM ?? ""} onChange={set("partSpacingM")}
+          description="A layout choice for new parts (not a standard). Parts joined at one junction and parts at a riser may stand closer." />
       </div>
       <h4 className="auto-das-head">Equipment to use</h4>
       {!cablesOnly(start) && (
@@ -448,21 +456,37 @@ const FLOOR_HOW = { add: "Antennas added", placed: "Placed antennas cabled", reb
 /** A design of several floors: each floor, the backbone, the balancing changes and the checks. */
 export function BuildingResult({ plan, b, same, onApply, onDiscard, floorId = null, cellular = null, view = "new", onView = () => {} }) {
   const v = b.values;
-  const ok = b.floors.every((f) => f.met) && b.network.verified;
+  // the real prediction of each floor (once it is done), else the design estimate
+  const maps = cellular?.proposalValid && cellular.proposal?.maps;
+  const real = useMemo(() => {
+    const out = {};
+    if (maps) for (const f of b.floors) if (maps[f.floorId]) out[f.floorId] = predictedResult(plan, f.floorId, withRsrpView(maps[f.floorId], cellular.rsrpView), v);
+    return out;
+  }, [maps, cellular?.rsrpView, b]); // eslint-disable-line react-hooks/exhaustive-deps
+  const metOf = (f) => {
+    const r = real[f.floorId];
+    if (!r) return f.met;
+    return !f.problem && r.verified && !(f.minEirpDbm != null && f.minEirpDbm < v.minEirpDbm - 0.05);
+  };
+  const allReal = b.floors.every((f) => real[f.floorId]);
+  const ok = b.floors.every(metOf) && b.network.verified;
   return (
     <section className="auto-das-result" role="status" data-auto-building={ok ? "ok" : "short"}>
-      <p className={ok ? "hint" : "warn"}><strong>{ok ? `Every floor meets the requirements (${count(b.floorIds.length, "floor")}, one power budget).` : "Not every floor meets the requirements: see below."}</strong></p>
+      <p className={ok ? "hint" : "warn"}><strong>{ok ? `Every floor meets the requirements (${count(b.floorIds.length, "floor")}, one power budget${allReal ? ", real prediction" : ""}).` : "Not every floor meets the requirements: see below."}</strong></p>
       {b.backbone && <p className="hint">{b.backbone}</p>}
       <table className="mini-table" aria-label="Each floor of the design">
-        <thead><tr><th>Floor</th><th>Design</th><th>Fed from</th><th>Antennas</th><th>Coverage (estimate)</th><th>Lowest EIRP</th></tr></thead>
+        <thead><tr><th>Floor</th><th>Design</th><th>Fed from</th><th>Antennas</th><th>Coverage (estimate)</th><th>Coverage (real)</th><th>Lowest EIRP</th></tr></thead>
         <tbody>
           {b.floors.map((f) => (
             <tr key={f.floorId}>
-              <th>{f.met ? "✓" : "✗"} {f.name}</th>
+              <th>{metOf(f) ? "✓" : "✗"} {f.name}</th>
               <td title={f.note || undefined}>{FLOOR_HOW[f.start] || "–"}{f.note ? " *" : ""}</td>
               <td>{f.feed || "–"}</td>
               <td>{f.total != null && f.total !== (f.antennas ?? 0) ? `${f.total} (${f.antennas ?? 0} new)` : `${f.antennas ?? 0} new`}</td>
               <td className={f.coveragePct != null && f.coveragePct < v.coveragePct - 0.05 ? "bad" : "good"}>{f.coveragePct == null ? "–" : `${one(f.coveragePct)} %`}</td>
+              <td className={real[f.floorId] ? (real[f.floorId].verified ? "good" : "bad") : undefined} title={real[f.floorId]?.problems.join(" ") || undefined} data-auto-real={f.floorId}>
+                {real[f.floorId] ? `${one(real[f.floorId].coveredPct)} %` : "–"}
+              </td>
               <td>{f.problem || (f.minEirpDbm == null ? "–" : `${one(f.minEirpDbm)} dBm`)}</td>
             </tr>
           ))}
@@ -491,7 +515,7 @@ export function BuildingResult({ plan, b, same, onApply, onDiscard, floorId = nu
         </details>
       )}
       <NetworkVerified network={b.network} uplink={b.uplink} />
-      <small className="hint">Coverage here is the design estimate. Look at each floor (choose it on the plan) and show the heat map to check it with the real prediction before adding.</small>
+      <small className="hint">{allReal ? "✓ and ✗ follow the real prediction of each floor (the weakest band); the estimate is the design engine’s quick check." : "The real prediction of every designed floor runs by itself; until it is done, ✓ and ✗ follow the design estimate."}</small>
       <div className="segmented" aria-label="Plan shows" data-auto-view>
         {[["old", "Now"], ["new", "New design"]].map(([id, label]) => (
           <button type="button" key={id} className={view === id ? "active" : undefined} aria-pressed={view === id} disabled={!same}
@@ -656,6 +680,10 @@ export function AutoDasResult({ plan, floorId, result: r, same, cellular, view =
   const low = r.minEirpDbm < v.minEirpDbm - 0.05;
   const weakest = (r.rooms || []).reduce((w, x) => (!w || x.coveredPct < w.coveredPct ? x : w), null);
   const high = v.maxEirpDbm != null && r.maxEirpDbm > v.maxEirpDbm + 0.05;
+  // short of power on one floor: how much, and the part before it to change
+  const feedHere = r.status === "power" && r.plan && Number.isFinite(r.shortDb)
+    ? [...(r.feeds || [])].sort((x, y) => Math.max(...Object.values(y.power)) - Math.max(...Object.values(x.power)))[0] : null;
+  const upstream = feedHere ? upstreamDiagnosis(r.plan, { floorId: r.floorId, feedId: feedHere.componentId, feedPort: feedHere.portId }, v, r.shortDb) : null;
   const row = (label, want, got, bad) => <tr><th>{label}</th><td>{want}</td><td className={bad ? "bad" : "good"}>{got}</td></tr>;
   return (
     <section className="auto-das-result" role="status" data-auto-result={r.status}>
@@ -670,6 +698,11 @@ export function AutoDasResult({ plan, floorId, result: r, same, cellular, view =
         <p className="hint">
           With a minimum of {one(r.alternative.minEirpDbm)} dBm the whole floor works with {count(r.alternative.antennas, "antenna")}.{" "}
           <button type="button" onClick={() => onAlternative(Math.round(r.alternative.minEirpDbm * 10) / 10)} data-auto-alternative>Use {one(r.alternative.minEirpDbm)} dBm</button>
+        </p>
+      )}
+      {upstream && (
+        <p className="hint" data-auto-upstream>
+          {upstream} Designing this floor alone never changes other floors: run it for the whole building to re-tune the backbone (every floor's result is shown before anything is added).
         </p>
       )}
       {d && (
@@ -718,6 +751,8 @@ export function AutoDasResult({ plan, floorId, result: r, same, cellular, view =
   );
 }
 
+// the designs whose real prediction was started (so closing the panel does not start it again)
+const PREDICTED = new WeakSet();
 // the real prediction of the design, on the plan, before it is added
 function DesignHeatMap({ plan, floorId, floorIds = null, result, same, cellular, onImprove = null, onRun }) {
   const p = cellular.proposal;
@@ -731,6 +766,12 @@ function DesignHeatMap({ plan, floorId, floorIds = null, result, same, cellular,
     if (cellular.carrierId !== carrier.id) cellular.setCarrierId(carrier.id);
     cellular.runProposal({ plan: result.plan, floorIds: floorIds || [floorId], carrierId: carrier.id, label: "Automatic DAS design" });
   };
+  // a new design: its real prediction starts by itself (once; "Predict again" runs it again)
+  useEffect(() => {
+    if (!same || p || cellular.busy || PREDICTED.has(result)) return;
+    PREDICTED.add(result);
+    run();
+  }, [result, same, p, cellular.busy]); // eslint-disable-line react-hooks/exhaustive-deps
   return (
     <div data-auto-heat>
       <div className="button-row">
@@ -740,7 +781,7 @@ function DesignHeatMap({ plan, floorId, floorIds = null, result, same, cellular,
         {running && <button type="button" onClick={cellular.cancelProposal}>Cancel</button>}
       </div>
       {p?.error && <p className="error">{p.error}</p>}
-      {!stats && !running && <p className="hint" data-auto-rf="unchecked"><strong>RF not verified yet</strong> — the coverage above is an estimate. Show the heat map to run the real prediction ({carrierLabel(carrier)}, the band that arrives weakest).</p>}
+      {!stats && !running && <p className="hint" data-auto-rf="unchecked"><strong>RF not verified yet</strong> — the coverage above is an estimate. The real prediction ({carrierLabel(carrier)}, the band that arrives weakest) starts by itself; “Show heat map” runs it again.</p>}
       {stats && (
         <div className={stats.verified ? "hint" : "warn"} data-auto-rf={stats.verified ? "verified" : "failed"}>
           <p data-auto-predicted>

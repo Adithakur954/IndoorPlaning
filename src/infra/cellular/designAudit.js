@@ -27,7 +27,8 @@ const SLACK_M = 1.5; // drawn lengths: a little over the rule is the route, not 
  * { ok, problems: [text], counts } for the DAS on these floors (all floors when none given).
  * only: cable / part ids to judge (a design's new items); others are left alone.
  */
-export function installationAudit(plan, floorIds = null, { only = null } = {}) {
+export function installationAudit(plan, floorIds = null, { only = null, partApartM = PART_APART_M } = {}) {
+  const apart = Number.isFinite(Number(partApartM)) ? Number(partApartM) : PART_APART_M;
   const floors = new Set(floorIds || plan.floors.map((f) => f.id));
   const items = new Map(plan.sources.map((s) => [s.id, s]));
   const config = cellularOf(plan);
@@ -64,18 +65,22 @@ export function installationAudit(plan, floorIds = null, { only = null } = {}) {
   const joined = (x, y) => config.cables.some((c) => (c.from === x.id && c.to === y.id) || (c.from === y.id && c.to === x.id));
   const parts = plan.sources.filter((s) => s.kind === "das" && floors.has(s.floorId) && ["splitter", "coupler"].includes(s.dasType));
   // parts cabled one to the next within PART_APART_M are one group mounted together (as at a junction)
-  const group = new Map(parts.map((p) => [p.id, p.id]));
+  // (a riser counts too: what is chained at one riser stands together in the shaft room)
+  const mounted = [...parts, ...plan.sources.filter((s) => floors.has(s.floorId) && isRiser(s))];
+  const group = new Map(mounted.map((p) => [p.id, p.id]));
   const root = (id) => (group.get(id) === id ? id : root(group.get(id)));
-  for (const x of parts)
-    for (const y of parts)
-      if (x !== y && x.floorId === y.floorId && joined(x, y) && Math.hypot(x.x - y.x, x.z - y.z) < PART_APART_M) group.set(root(x.id), root(y.id));
+  for (const x of mounted)
+    for (const y of mounted)
+      if (x !== y && x.floorId === y.floorId && joined(x, y) && Math.hypot(x.x - y.x, x.z - y.z) < apart) group.set(root(x.id), root(y.id));
+  // parts at a riser stand in the shaft room, where the floor's feed leaves the shaft: not crowding
+  const shaftRoom = new Set(mounted.filter((s) => isRiser(s)).map((s) => root(s.id)));
   for (let i = 0; i < parts.length; i++)
     for (let j = i + 1; j < parts.length; j++) {
       const [x, y] = [parts[i], parts[j]];
-      if (x.floorId !== y.floorId || (!judged(x.id) && !judged(y.id)) || root(x.id) === root(y.id)) continue;
-      if (Math.hypot(x.x - y.x, x.z - y.z) < PART_APART_M - 0.05) {
+      if (x.floorId !== y.floorId || (!judged(x.id) && !judged(y.id)) || root(x.id) === root(y.id) || shaftRoom.has(root(x.id)) || shaftRoom.has(root(y.id))) continue;
+      if (Math.hypot(x.x - y.x, x.z - y.z) < apart - 0.05) {
         counts.crowded++;
-        problems.push(`${x.name} and ${y.name} stand ${Math.hypot(x.x - y.x, x.z - y.z).toFixed(1)} m apart (at least ${PART_APART_M} m).`);
+        problems.push(`${x.name} and ${y.name} stand ${Math.hypot(x.x - y.x, x.z - y.z).toFixed(1)} m apart (at least ${apart} m).`);
       }
     }
 

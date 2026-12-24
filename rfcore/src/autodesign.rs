@@ -174,8 +174,10 @@ struct Problem {
     pads: Vec<usize>,
     grid: Grid,
     turn: f64,
-    /// parts already on the floor: new junctions keep BRANCH_APART_M from them
+    /// parts already on the floor: new junctions keep `apart` from them
     avoid: Vec<[f64; 2]>,
+    /// least distance between two splitters / couplers (m)
+    apart: f64,
     part_cost: f64,
     antenna_cost: f64,
 }
@@ -464,7 +466,7 @@ fn grow(tree: &mut Vec<TreeNode>, parent: usize, cell: usize, term: Option<usize
 
 /// A cable tree from the feed to every terminal; alpha 0: least cable, 1: shortest ways to the feed.
 /// None when a terminal cannot be reached.
-fn route(g: &Grid, turn: f64, feed: usize, terms: &[usize], alpha: f64, avoid: &[[f64; 2]]) -> Option<Vec<TreeNode>> {
+fn route(g: &Grid, turn: f64, feed: usize, terms: &[usize], alpha: f64, avoid: &[[f64; 2]], apart: f64) -> Option<Vec<TreeNode>> {
     // node 0 is the feed's port (one cable), node 1 the first point it can branch at
     let mut tree = vec![TreeNode { cell: feed, children: vec![], term: None, run: 0.0 }];
     grow(&mut tree, 0, feed, None, 0.0);
@@ -478,8 +480,17 @@ fn route(g: &Grid, turn: f64, feed: usize, terms: &[usize], alpha: f64, avoid: &
         let mut heap = BinaryHeap::new();
         let mut owner: BTreeMap<usize, usize> = BTreeMap::new();
         // a part needs its own place: not on the feed, an antenna or another part
-        let ends: Vec<[f64; 2]> = tree.iter().enumerate().filter(|(i, t)| *i == 0 || t.term.is_some() || (*i > 1 && t.children.len() > 1)).map(|(_, t)| g.centre(t.cell)).chain(avoid.iter().copied()).collect();
-        let clear = |i: usize, t: &TreeNode| t.term.is_none() && (t.children.len() > 1 && i > 1 || ends.iter().all(|e| dist(*e, g.centre(t.cell)) >= BRANCH_APART_M));
+        // (a junction of k branches may hold a row of parts, APART_M apart along x: see Equip::junction)
+        let ends: Vec<[f64; 2]> = tree.iter().enumerate().filter(|(i, t)| *i == 0 || t.term.is_some() || (*i > 1 && t.children.len() > 1))
+            .flat_map(|(_, t)| {
+                let c = g.centre(t.cell);
+                let row = t.children.len().saturating_sub(1).max(1);
+                (0..row).map(move |k| [c[0] + APART_M * k as f64, c[1]])
+            })
+            .collect();
+        // a part already on the floor stands anywhere in its cell: half a cell more
+        let clear = |i: usize, t: &TreeNode| t.term.is_none() && (t.children.len() > 1 && i > 1 || (ends.iter().all(|e| dist(*e, g.centre(t.cell)) >= apart)
+            && avoid.iter().all(|e| dist(*e, g.centre(t.cell)) >= apart + g.cell * 0.75)));
         let any = tree.iter().enumerate().skip(1).any(|(i, t)| clear(i, t));
         for (i, t) in tree.iter().enumerate().skip(1) {
             if t.term.is_some() || (any && !clear(i, t)) {
@@ -891,6 +902,8 @@ struct Branch {
     terms: Vec<usize>,
     net: Net,
     longest: f64,
+    /// where its splitters and couplers stand (the branch points of its cable tree)
+    joints: Vec<[f64; 2]>,
 }
 struct Design {
     terms: Vec<Term>,
@@ -919,14 +932,16 @@ struct Rules {
 }
 
 /// The cheapest of several cable trees from one feed to these antennas.
-fn tree_from(p: &Problem, at: usize, terms: &[Term], which: &[usize], rules: Rules, tried: &mut usize) -> Result<Branch, Miss> {
+fn tree_from(p: &Problem, at: usize, terms: &[Term], which: &[usize], rules: Rules, tried: &mut usize, others: &[[f64; 2]]) -> Result<Branch, Miss> {
     let feed = &p.feeds[at];
     let mut miss = Miss { short: f64::INFINITY, blocked: true, long: false };
     let mine: Vec<Term> = which.iter().map(|i| terms[*i].clone()).collect();
     let cells: Vec<usize> = mine.iter().filter_map(|t| p.grid.beside(t.pos, &p.walls)).collect();
     let mut best: Option<Branch> = None;
     for alpha in [0.0, 0.2, 0.35, 0.5, 0.7, 0.85, 1.0] {
-        let Some(tree) = route(&p.grid, p.turn, feed.cell, &cells, alpha, &p.avoid) else { continue };
+        // parts already on the floor and those of the other feeds' trees keep their distance
+        let avoid: Vec<[f64; 2]> = p.avoid.iter().chain(others.iter()).copied().collect();
+        let Some(tree) = route(&p.grid, p.turn, feed.cell, &cells, alpha, &avoid, p.apart) else { continue };
         miss.blocked = false;
         let longest = tree.iter().filter(|t| t.term.is_some()).map(|t| t.run).fold(0.0, f64::max) + feed.extra;
         if longest > rules.max_run {
@@ -936,7 +951,9 @@ fn tree_from(p: &Problem, at: usize, terms: &[Term], which: &[usize], rules: Rul
         match equip(p, feed, &tree, &mine, rules.min, rules.max, tried) {
             Ok(net) => {
                 if best.as_ref().map_or(true, |b| net.cost < b.net.cost - 1e-9) {
-                    best = Some(Branch { feed: at, terms: which.to_vec(), net, longest });
+                    let joints = tree.iter().enumerate().filter(|(i, t)| *i >= 1 && t.children.len() > 1)
+                        .flat_map(|(_, t)| { let c = p.grid.centre(t.cell); (0..t.children.len() - 1).map(move |k| [c[0] + APART_M * k as f64, c[1]]) }).collect();
+                    best = Some(Branch { feed: at, terms: which.to_vec(), net, longest, joints });
                 }
             }
             Err(s) => miss.short = miss.short.min(s),
@@ -956,7 +973,7 @@ fn network(p: &Problem, terms: &[Term], rules: Rules, tried: &mut usize) -> Resu
         miss.long |= m.long;
     };
     for at in 0..p.feeds.len() {
-        match tree_from(p, at, terms, &all, rules, tried) {
+        match tree_from(p, at, terms, &all, rules, tried, &[]) {
             Ok(b) => {
                 if best.as_ref().map_or(true, |d| b.net.cost < d.cost() - 1e-9) {
                     best = Some(Design { terms: terms.to_vec(), branches: vec![b] });
@@ -1006,7 +1023,9 @@ fn shared(p: &Problem, terms: &[Term], rules: Rules, tried: &mut usize) -> Resul
             if made[f].is_none() {
                 let g = group(&own, f);
                 if !g.is_empty() {
-                    made[f] = Some(tree_from(p, f, terms, &g, rules, tried));
+                    let others: Vec<[f64; 2]> = made.iter().enumerate().filter(|(o, _)| *o != f)
+                        .filter_map(|(_, m)| m.as_ref().and_then(|m| m.as_ref().ok())).flat_map(|b| b.joints.iter().copied()).collect();
+                    made[f] = Some(tree_from(p, f, terms, &g, rules, tried, &others));
                 }
             }
         }
@@ -1276,6 +1295,7 @@ fn read_problem(req: &Value, rsrp: f64) -> Result<Problem, String> {
         pads,
         grid,
         turn: f(req, "turnM").unwrap_or(1.0),
+        apart: req.get("target").and_then(|t| f(t, "partSpacingM")).unwrap_or(BRANCH_APART_M).max(0.0),
         avoid: list(req, "keepClear").iter().map(|v| [f(v, "x").unwrap_or(0.0), f(v, "z").unwrap_or(0.0)]).collect(),
         part_cost: f(req, "partCost").unwrap_or(8.0),
         antenna_cost: f(req, "antennaCost").unwrap_or(30.0),
@@ -1631,8 +1651,14 @@ pub fn design(req: &Value, progress: &mut dyn FnMut(usize)) -> Result<Value, Str
             }
             // the strongest EIRP this feed can give a full design with
             let mut e = min - 1.0;
+            // a lower EIRP needs more antennas: past twice the antennas asked for it is no alternative
+            // (and the equipment search for hundreds of antennas would not end)
+            let most = (2 * wanted).max(placed.len() + 4);
             while e > min - 20.0 && alternative.is_none() {
                 let (chosen, got, rooms_ok) = place(e);
+                if placed.len() + chosen.len() > most {
+                    break;
+                }
                 if got >= goal - 1e-9 && rooms_ok {
                     if let Ok((d, _)) = net(&terms(&chosen), e, &mut tried) {
                         alternative = Some(json!({ "minEirpDbm": e, "antennas": d.terms.len(), "coveragePct": 100.0 * got / p.total_area }));

@@ -30,7 +30,9 @@ import { AntennaFeed, InstallationFloorField, LockField } from "./DasInspector.j
 import { BUILDING_EQUIPMENT_NAMES } from "../../infra/cellular/equipmentNames.js";
 import DasOptimizer from "./DasOptimizer.jsx";
 import EirpOptimizer from "./EirpOptimizer.jsx";
+import DesignScenarios from "./DesignScenarios.jsx";
 import AutoDasDesign from "./AutoDasDesign.jsx";
+import SectorPlan from "./SectorPlan.jsx";
 import { usesPortAwareRf } from "../../infra/cellular/rfSignals.js";
 import PredictionWorkspace from "./PredictionWorkspace.jsx";
 import EquipmentLibraryEditor from "./EquipmentLibraryEditor.jsx";
@@ -649,12 +651,14 @@ export default function CellularPanel({ plan, mutate, cellular, floorId, selecte
           <Field
             label="What to optimise"
             value={optimise}
-            options={["eirp", "auto", "area"]}
-            optionLabels={{ eirp: "Fix EIRP (existing design)", auto: "Automatic DAS Design", area: "Design DAS for an area" }}
+            options={["eirp", "auto", "area", "sectors"]}
+            optionLabels={{ eirp: "Fix EIRP (existing design)", auto: "Automatic DAS Design", area: "Design DAS for an area", sectors: "Sectors & combiner (capacity)" }}
             description={optimise === "eirp"
               ? "Raises the antennas below the minimum EIRP with the fewest equipment changes, for every band the BTS sends; nothing is lowered. Or keeps every antenna inside a min–max range. Locked parts and cables are kept."
               : optimise === "auto"
               ? "Places the antennas, splitters, couplers and cables of this floor for the coverage and minimum EIRP you type."
+              : optimise === "sectors"
+              ? "How many BTS sectors the building needs for its users, which floors each serves and which combiner output feeds them."
               : "Designs the DAS for a selected coverage area using the configured antennas, cables and passive equipment."}
             onChange={setOptimise}
           />
@@ -664,6 +668,8 @@ export default function CellularPanel({ plan, mutate, cellular, floorId, selecte
         {optimise === "area" && (usesPortAwareRf(plan)
           ? <p className="hint">Designing an area is not available yet for a BTS fed from radio unit ports. Use Fix EIRP to tune the existing design.</p>
           : <DasOptimizer plan={plan} floorId={floorId} cellular={cellular} setCellular={setCellular} />)}
+        {optimise === "sectors" && <SectorPlan plan={plan} mutate={mutate} />}
+        <DesignScenarios plan={plan} mutate={mutate} cellular={cellular} />
       </section>
       )}
 

@@ -21,6 +21,7 @@ const getPanelMaxWidth = () =>
   );
 import MapLegend from "../planner/MapLegend.jsx";
 import CellularPanel, { CellularAntennaInspector } from "../planner/CellularPanel.jsx";
+import ClearDasDesign from "../planner/ClearDasDesign.jsx";
 import CellularLegend from "../planner/CellularLegend.jsx";
 import { DasCableInspector, DasPartInspector, DasToolBar } from "../planner/DasInspector.jsx";
 import PartPickerDialog, { PART_TYPES } from "../planner/PartPickerDialog.jsx";
@@ -1394,6 +1395,7 @@ export default function DesignPanel({
                     Move contents to another floor…
                   </button>
                 )}
+                {workspace === "cellular" && <ClearDasDesign plan={plan} floorId={floorId} mutate={mutate} />}
                 <button className="delete-button" onClick={clearFloor}>
                   Clear this floor
                 </button>

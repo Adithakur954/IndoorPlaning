@@ -131,3 +131,31 @@ test("the whole-building start: rebuild every floor's cabling keeps the antennas
   noCableOutsideShaft(again.plan);
   assert.ok(installationAudit(again.plan).counts.crossFloor === 0);
 });
+
+test("a floor fed by a cable outside the shaft is re-cabled through its riser; the leftover backbone splitter goes", async () => {
+  await rfReady;
+  // like a plan from an older design: BTS -> SP (backbone) -> riser R1 -> R2, but SP also feeds a Level 2 splitter directly
+  let plan = building(["Level 1", "Level 2"]);
+  plan = riser(plan, "r1", "L1", 6, 13.5);
+  plan = riser(plan, "r2", "L2", 6, 13.5);
+  plan = add(plan, { ...newDasPart(plan, "splitter", "L1", { x: 4, z: 13.5 }, "sp", { partId: "s2" }), name: "SP7", backbone: true });
+  plan = add(plan, { ...newDasPart(plan, "splitter", "L2", { x: 10, z: 13.5 }, "sp2", { partId: "s2" }), name: "SP8" });
+  plan = add(plan, { id: "a1", floorId: "L2", kind: "cellular", name: "A1", x: 10, z: 6, heightM: 3, antennaModelId: "builtin-omni-siso", sectorId: "sector-1" });
+  plan = add(plan, { id: "a2", floorId: "L2", kind: "cellular", name: "A2", x: 30, z: 6, heightM: 3, antennaModelId: "builtin-omni-siso", sectorId: "sector-1" });
+  plan = connect(plan, ep("bts", "out1"), ep("sp", "in"), "k1");
+  plan = connect(plan, ep("sp", "out1"), ep("r1", "in"), "k2");
+  plan = connect(plan, ep("r1", "out"), ep("r2", "in"), "k3");
+  plan = connect(plan, ep("sp", "out2"), ep("sp2", "in"), "k4");
+  plan = connect(plan, ep("sp2", "out1"), ep("a1", "ant"), "k5");
+  plan = connect(plan, ep("sp2", "out2"), ep("a2", "ant"), "k6");
+
+  const b = await designFloors(plan, ["L1", "L2"], { values: values(plan) });
+  assert.equal(b.problem, undefined, b.problem);
+  noCableOutsideShaft(b.plan);
+  assert.match(b.floors.find((f) => f.floorId === "L2").feed, /R2/);
+  assert.ok(["rebuild", "new"].includes(b.floors.find((f) => f.floorId === "L2").start));
+  assert.ok(!b.plan.sources.some((s) => s.id === "sp"), "the backbone splitter with one used output is taken out");
+  assert.ok(cellularOf(b.plan).cables.some((c) => c.from === "bts" && c.to === "r1"), "BTS feeds the riser directly");
+  assert.ok(b.network.verified, b.network.problems.join(" "));
+  assert.ok(b.audit.ok, b.audit.problems.join(" "));
+});

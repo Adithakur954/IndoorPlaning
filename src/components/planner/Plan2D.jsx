@@ -286,6 +286,8 @@ function Connector({ x, z, size, hit, status, label, title, side, font, stroke, 
 
 // Plan symbols: the shared editor symbols (infra/cellular/editorSymbols.js), so
 // the design plan and every export draw the same pictogram.
+// a design that is not in the plan yet: the same symbols, in green
+const PREVIEW_INK = "#15803d";
 function SourceSymbol({ s, part, r, stroke, selected }) {
   return <EquipmentSymbol item={s} part={part} x={+s.x} z={+s.z} r={r} stroke={stroke} ring={selected ? "#e8790a" : null} />;
 }
@@ -2326,18 +2328,15 @@ export default function Plan2D({
             ))}
             {designPreview.parts.map((p) => (
               <g key={p.id}>
-                <rect x={p.x - apR * 0.6} y={p.z - apR * 0.6} width={apR * 1.2} height={apR * 1.2} fill="#fff" stroke="#15803d" strokeWidth={apStroke} />
+                <EquipmentSymbol item={p} part={({ splitter: equipment.splitters, coupler: equipment.couplers, combiner: equipment.inline })[p.dasType]?.[p.partId]}
+                  x={+p.x} z={+p.z} r={apR} stroke={apStroke} tint={PREVIEW_INK} />
                 {showDasNames && <text x={p.x} y={p.z - apR * 0.9} fontSize={apFont * 0.8} textAnchor="middle" fill="#14532d" stroke="#fff" strokeWidth={apFont * 0.16} paintOrder="stroke">{p.name}</text>}
               </g>
             ))}
             {designPreview.antennas.map((a) => (
               <g key={a.id}>
-                {a.mount === "wall" && (
-                  // a panel: which way it faces
-                  <line x1={a.x} y1={a.z} x2={a.x + Math.cos((a.azimuthDeg * Math.PI) / 180) * apR * 2.4} y2={a.z + Math.sin((a.azimuthDeg * Math.PI) / 180) * apR * 2.4}
-                    stroke="#15803d" strokeWidth={apStroke * 2.4} strokeLinecap="round" />
-                )}
-                <circle cx={a.x} cy={a.z} r={apR} fill="#15803d" stroke="#fff" strokeWidth={apStroke} />
+                {/* the plan's antenna symbol (a panel shows where it points), in the colour of the new design */}
+                <EquipmentSymbol item={a} x={+a.x} z={+a.z} r={apR} stroke={apStroke} tint={PREVIEW_INK} />
                 {showWifiNames && <text x={a.x} y={a.z - apR * 1.4} fontSize={apFont} textAnchor="middle" fill="#14532d" stroke="#fff" strokeWidth={apFont * 0.2} paintOrder="stroke">{a.name}</text>}
                 {showAntennaEirp && Number.isFinite(designPreview.eirp?.[a.id]) && (
                   <text x={a.x} y={a.z + apR + apFont * 0.75} fontSize={apFont * 0.8} fontWeight={600} textAnchor="middle" dominantBaseline="middle" fill="#14532d" stroke="#fff" strokeWidth={apFont * 0.16} paintOrder="stroke">

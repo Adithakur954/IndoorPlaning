@@ -5,10 +5,10 @@ import { symbolShapes } from "../../infra/cellular/editorSymbols.js";
 
 const polyline = (d, x, z) => d.map((line) => line.map(([px, py], i) => `${i ? "L" : "M"}${x + px} ${z + py}`).join("")).join("");
 
-export default function EquipmentSymbol({ item, part, x = 0, z = 0, r, stroke, ring = null }) {
+export default function EquipmentSymbol({ item, part, x = 0, z = 0, r, stroke, ring = null, tint = null }) {
   return (
     <g>
-      {symbolShapes(item, part, r, stroke, ring).map((s, i) =>
+      {symbolShapes(item, part, r, stroke, ring, tint).map((s, i) =>
         s.type === "circle" ? (
           <circle key={i} cx={x + s.cx} cy={z + s.cy} r={s.r} fill={s.fill} stroke={s.stroke} strokeWidth={s.width} />
         ) : s.type === "rect" ? (

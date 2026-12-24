@@ -32,6 +32,8 @@ import { UPLINK_DEFAULTS, networkVerification, rfVerification, uplinkCheck } fro
 import { needsShaft, routeThroughShaft, shaftChoices } from "./shaftRouting.js";
 import { DROP_MAX_M, PART_APART_M, TURN_M, installationAudit } from "./designAudit.js";
 import { isRiser } from "./physicalShafts.js";
+import { rfSignalFlow } from "./rfSignals.js";
+import { bypassPart } from "./issueFixes.js";
 import { cableEndpoints } from "./physicalPorts.js";
 import { bandsFromBts } from "./radioUnitCarrierLink.js";
 import { orientationDeg } from "./request.js";
@@ -90,6 +92,7 @@ export function designRequirements(plan) {
     leakDbm: "", // checked on the prediction only when typed
     ...UPLINK_DEFAULTS,
     minSpacingM: 5,
+    partSpacingM: PART_APART_M, // splitters and couplers: a layout choice, not a standard
     wallClearanceM: 1,
     maxAntennas: "",
     maxRunM: "",
@@ -117,6 +120,7 @@ const LIMITS = {
   btsNoiseFigureDb: ["BTS noise figure", 0, 15],
   ulSinrDb: ["Uplink SINR needed", -10, 30],
   minSpacingM: ["Distance between antennas", 0, 100],
+  partSpacingM: ["Distance between splitters and couplers", 0, 50],
   wallClearanceM: ["Distance from walls", 0, 10],
   maxAntennas: ["Most antennas", 1, 200, true],
   maxRunM: ["Longest cable run", 1, 2000, true],
@@ -460,6 +464,24 @@ export function designRequest(plan, floorId, values, feedKeys = null, marginDb =
     const [x, z] = [(b.minX + b.maxX) / 2, (b.minZ + b.maxZ) / 2];
     if (inside(x, z, r) && wallRoom(x, z)) candidates.push([x, z]);
   }
+  // a room where no spot keeps the wall clearance (toilets with stalls, small stores):
+  // its spot farthest from the walls, so it is not left without a possible antenna
+  for (const r of rooms.filter((room) => !dasObstructedRoom(room))) {
+    if (candidates.some(([x, z]) => inside(x, z, r))) continue;
+    const b = bbox(r);
+    const spots = [];
+    for (let x = b.minX + 0.25; x < b.maxX; x += 0.5)
+      for (let z = b.minZ + 0.25; z < b.maxZ; z += 0.5) {
+        if (!inside(x, z, r) || !allowed(x, z)) continue;
+        const d = distToWalls(walls, x, z);
+        if (d >= MIN_CLEARANCE_M) spots.push([x, z, d]);
+      }
+    // the clearest spots, apart from each other (a few for a room cut up by partitions)
+    const picked = [];
+    for (const spot of spots.sort((u, v) => v[2] - u[2]))
+      if (picked.length < MAX_TIGHT_SPOTS && picked.every((q) => Math.hypot(q[0] - spot[0], q[1] - spot[1]) >= TIGHT_APART_M)) picked.push(spot);
+    candidates.push(...picked.map(([x, z]) => [x, z]));
+  }
   // an omni goes on the ceiling, a panel on a wall facing the room: in the rooms kept for panels, or anywhere
   const kept = omnis.length && panels.length ? panelRoomIds(base, floorId, values) : null;
   const perPanel = Math.floor(MAX_WALL_PLACES / Math.max(1, panels.length));
@@ -550,7 +572,7 @@ export function designRequest(plan, floorId, values, feedKeys = null, marginDb =
       })),
       target: {
         rsrpDbm: values.rsrpDbm + marginDb, coveragePct: values.coveragePct, minEirpDbm: values.minEirpDbm, maxEirpDbm: values.maxEirpDbm,
-        minSpacingM: values.minSpacingM, maxAntennas: values.maxAntennas, maxRunM: values.maxRunM,
+        minSpacingM: values.minSpacingM, partSpacingM: values.partSpacingM, maxAntennas: values.maxAntennas, maxRunM: values.maxRunM,
         roomMinPct: values.roomMinPct ?? null, balanceDb: values.balanceDb ?? null,
       },
       cellRoom,
@@ -690,10 +712,12 @@ export const predictedResult = rfVerification;
  *   alternative (a lower minimum EIRP the power does reach), carriers, feeds, floorId, minEirpDbm, maxEirpDbm, weak, cableM, engine }.
  *   status  "ok" | "covered" (nothing to add) | "coverage" | "power" | "route" | "length"
  */
-export async function autoDesign(plan, { floorId, values, feedKeys = null, marginDb = 0, onProgress } = {}) {
+export async function autoDesign(plan, { floorId, values, feedKeys = null, marginDb = 0, boostDb = 0, onProgress } = {}) {
   const job = designRequest(plan, floorId, values, feedKeys, marginDb);
   if (job.problem) return job;
   let request = job.request;
+  // designed for the power the floor needs (boostDb more than its outputs give now): the backbone is re-tuned after
+  if (boostDb > 0) request = { ...request, feeds: request.feeds.map((f) => ({ ...f, powerDbm: f.powerDbm.map((p) => p + boostDb) })) };
   for (let pass = 0; ; pass++) {
     const answer = await callEngine(request, onProgress);
     if (answer.error) return { problem: answer.error };
@@ -710,7 +734,7 @@ export async function autoDesign(plan, { floorId, values, feedKeys = null, margi
     const rows = check.rows.filter((r) => ids.has(r.antennaId));
     if (rows.length !== ids.size * job.carriers.length) return { problem: "The link budget could not be calculated for every new antenna." };
     const min = Math.min(...rows.map((r) => r.eirpDbm));
-    const short = values.minEirpDbm - min;
+    const short = values.minEirpDbm - boostDb - min;
     const over = values.maxEirpDbm == null || answer.maxEirpMissed ? 0 : Math.max(...rows.map((r) => r.eirpDbm)) - values.maxEirpDbm;
     if (over > ROUTE_DB && pass < 2 && request.target.maxEirpDbm - over - 0.05 > values.minEirpDbm) {
       // or a little less: keep that much further below the maximum
@@ -723,7 +747,7 @@ export async function autoDesign(plan, { floorId, values, feedKeys = null, margi
       continue;
     }
     return {
-      ...head, plan: made, added, shafts, rows, network: networkVerification(made, floorId, values, job.carriers), uplink: uplinkCheck(made, [floorId], values, job.carriers), minEirpDbm: min, maxEirpDbm: Math.max(...rows.map((r) => r.eirpDbm)),
+      ...head, boostDb, plan: made, added, shafts, rows, network: networkVerification(made, floorId, values, job.carriers), uplink: uplinkCheck(made, [floorId], values, job.carriers), minEirpDbm: min, maxEirpDbm: Math.max(...rows.map((r) => r.eirpDbm)),
       weak: new Set(rows.filter((r) => r.eirpDbm < values.minEirpDbm - ROUTE_DB).map((r) => r.antennaId)).size,
     };
   }
@@ -812,6 +836,74 @@ export function antennaEirps(plan, carrierId, floorId) {
 }
 
 /** Whole-building starts: "auto" lets each floor choose (defaultStart). */
+// the backbone stage: the margin over the engine's shortfall, and the most a floor may ask for
+const BOOST_MARGIN_DB = 1;
+const BOOST_MAX_DB = 20;
+
+// the strongest single band at a port of the signal flow (as the output labels show it)
+const bandDbm = (port) => {
+  const v = Math.max(...(port?.signals || []).map((x) => x.powerDbm).filter(Number.isFinite));
+  return Number.isFinite(v) ? v : null;
+};
+
+/** Each floor after the balance: { met: [floorIds], byFloor: Map(floorId -> { minEirpDbm, met }) }. */
+function judge(plan, floors, values) {
+  const carriers = sentCarriers(plan);
+  const byFloor = new Map();
+  for (const f of floors) {
+    if (f.problem) { byFloor.set(f.floorId, { minEirpDbm: null, met: false }); continue; }
+    const rows = eirpRows(plan, { carriers, floorIds: [f.floorId] }).rows;
+    const low = rows.length ? Math.min(...rows.map((x) => x.eirpDbm)) : null;
+    const covered = f.start === "kept" ? f.met : (f.coveragePct ?? 0) >= values.coveragePct - 0.05 || f.status === "covered";
+    byFloor.set(f.floorId, { minEirpDbm: low, met: covered && (low == null || low >= values.minEirpDbm - 0.05) });
+  }
+  return { byFloor, met: [...byFloor].filter(([, o]) => o.met).map(([id]) => id) };
+}
+
+/**
+ * Why a floor gets too little: its weakest antenna, how many dB short, and the
+ * part on the way from the BTS that loses the most (the one to change first).
+ */
+export function upstreamDiagnosis(plan, floor, values, gapDb = null) {
+  const carriers = sentCarriers(plan);
+  const rows = eirpRows(plan, { carriers, floorIds: [floor.floorId] }).rows;
+  if (!rows.length && !Number.isFinite(gapDb)) return null;
+  const weakest = rows.length ? rows.reduce((a, b) => (b.eirpDbm < a.eirpDbm ? b : a)) : null;
+  const gap = Number.isFinite(gapDb) ? gapDb : values.minEirpDbm - weakest.eirpDbm;
+  let ports = {};
+  try {
+    ports = rfSignalFlow(plan).ports || {};
+  } catch {
+    /* no flow: the text names the shortfall only */
+  }
+  const items = new Map(plan.sources.map((s) => [s.id, s]));
+  const cables = cellularOf(plan).cables;
+  // from the floor's feed back to the BTS: the drop across each part on the way
+  let id = floor.feedId;
+  let outPort = floor.feedPort;
+  const seen = new Set();
+  let worst = null;
+  while (id && !seen.has(id)) {
+    seen.add(id);
+    const into = cables.find((c) => c.to === id);
+    if (!into) break;
+    const part = items.get(id);
+    const inDbm = bandDbm(ports[`${id}|${into.toPort}`]);
+    const outDbm = outPort ? bandDbm(ports[`${id}|${outPort}`]) : null;
+    if (part && Number.isFinite(inDbm) && Number.isFinite(outDbm) && ["splitter", "coupler", "combiner"].includes(part.dasType) && (!worst || inDbm - outDbm > worst.drop))
+      worst = { name: part.name || id, drop: inDbm - outDbm, port: outPort };
+    id = into.from;
+    outPort = into.port;
+  }
+  const where = worst ? ` The biggest loss on the way from the BTS is ${worst.name} (${one(worst.drop)} dB at ${worst.port}): a stronger tap or split there, or feeding this floor from earlier in the backbone, gives it more.` : "";
+  return `Needs about ${one(Math.max(0.1, gap))} dB more at its feed${weakest && !Number.isFinite(gapDb) ? `: its weakest antenna gets ${one(weakest.eirpDbm)} dBm EIRP` : ""}.${where} If no backbone change gives it, the building needs more BTS power or a second feed.`;
+}
+
+// the least room an antenna needs from a wall when the asked clearance fits nowhere in a room
+const MIN_CLEARANCE_M = 0.3;
+const MAX_TIGHT_SPOTS = 4;
+const TIGHT_APART_M = 2.5;
+
 export const BUILDING_STARTS = {
   auto: "Each floor as it is (keep networks, add what is missing)",
   rebuild: "Rebuild every floor's cabling (keep antennas)",
@@ -868,11 +960,11 @@ export function shaftLinks(plan, floorId) {
  * floor that is PART_APART_M from every splitter and coupler there and
  * clear of the other equipment (risers, BTS), else beside `at`.
  */
-export function spotNear(plan, floorId, at) {
+export function spotNear(plan, floorId, at, apartM = PART_APART_M) {
   const rooms = (plan.rooms || []).filter((r) => r.floorId === floorId && !dasObstructedRoom(r));
   const others = plan.sources.filter((s) => s.kind === "das" && s.floorId === floorId);
   const ok = (x, z) => (!rooms.length || rooms.some((r) => inside(x, z, r))) &&
-    others.every((s) => Math.hypot(+s.x - x, +s.z - z) >= (["splitter", "coupler"].includes(s.dasType) ? PART_APART_M : 1.2) - 1e-6);
+    others.every((s) => Math.hypot(+s.x - x, +s.z - z) >= (["splitter", "coupler"].includes(s.dasType) ? apartM : 1.2) - 1e-6);
   for (const r of [1.5, 3, 4.5, 6, 8])
     for (let k = 0; k < 16; k++) {
       const a = (k * Math.PI) / 8;
@@ -928,7 +1020,7 @@ function feedShaftEntries(plan, g, links, keepOne, values, makeId) {
   if (!model) return { problem: `Feeding the shaft on ${floorName} needs a ${ways}-way splitter: add one to the equipment, or design fewer floors at a time.` };
   const at = links[0].entry;
   const id = makeId();
-  const part = { ...newDasPart(current, "splitter", g, spotNear(current, g, at), id, { partId: model.id }), backbone: true };
+  const part = { ...newDasPart(current, "splitter", g, spotNear(current, g, at, values.partSpacingM), id, { partId: model.id }), backbone: true };
   current = { ...current, sources: [...current.sources, part] };
   if (base) {
     const built = buildConnection(current, endpoint(base), { componentId: id, portId: componentPorts(current, id).find((x) => x.direction === "in")?.id }, makeId());
@@ -991,8 +1083,17 @@ export async function designFloors(plan, floorIds, { values, onProgress, makeId 
   const anyOwn = (p, f) => feedOptions(p, f).find((o) => !o.problem && o.floorId === f);
   // a floor that only gets antennas added to a network that works is not given a new feed up front
   const complete = (p, f) => hasFedAntennas(p, f) && networkVerification(p, f, values, sentCarriers(p)).verified;
+  // a floor fed by a cable that changes floor outside the shaft: its cabling is redone
+  const fedAcross = (p, f) => {
+    const at = new Map(p.sources.map((s) => [s.id, s]));
+    return cellularOf(p).cables.some((c) => {
+      const a = at.get(c.from), b = at.get(c.to);
+      // (a riser's input fed from another floor is the shaft's matter, not this floor's cabling)
+      return a && b && b.floorId === f && a.floorId !== f && !isRiser(b);
+    });
+  };
   const startFor = (p, f) => {
-    if (start === "auto") return defaultStart(p, f);
+    if (start === "auto") return fedAcross(p, f) && cellularAntennas(p, f).length ? "rebuild" : defaultStart(p, f);
     const antennas = cellularAntennas(p, f).length;
     if (start === "rebuild") return antennas ? "rebuild" : "add";
     return start === "new" ? "new" : defaultStart(p, f);
@@ -1044,7 +1145,7 @@ export async function designFloors(plan, floorIds, { values, onProgress, makeId 
       // beside the shaft entry on that floor when there is one, else beside the output
       const entry = current.sources.find((x) => isRiser(x) && x.floorId === at.floorId) || at;
       const id = makeId();
-      const part = { ...newDasPart(current, "splitter", at.floorId, spotNear(current, at.floorId, entry), id, { partId: model.id }), backbone: true };
+      const part = { ...newDasPart(current, "splitter", at.floorId, spotNear(current, at.floorId, entry, values.partSpacingM), id, { partId: model.id }), backbone: true };
       current = { ...current, sources: [...current.sources, part] };
       if (o) {
         current = withCable(current, { ...newCable(current, at.id, id, makeId(), { port: o.portId }), ...(o.radioUnitId && { fromUnitId: o.radioUnitId }) });
@@ -1077,14 +1178,29 @@ export async function designFloors(plan, floorIds, { values, onProgress, makeId 
   };
   const design = async (p, f, how) => {
     const base = designBase(p, f, how).plan;
-    const feed = pick(base, f);
-    if (!feed) return { problem: "No output with signal reaches this floor: connect its riser to the shaft (or a shaft entry on this floor), then design again." };
-    const r = await autoDesign(p, { floorId: f, values: { ...values, start: how }, feedKeys: [feed.key], onProgress });
+    const first = pick(base, f);
+    if (!first) return { problem: "No output with signal reaches this floor: connect its riser to the shaft (or a shaft entry on this floor), then design again." };
+    // every free output on the floor may feed it (as when one floor is designed alone), the BTS and combiners kept for the shaft
+    const own = feedOptions(base, f).filter((o) => !o.problem && o.floorId === f && !["source", "combiner"].includes(kindOf(base, o.componentId)));
+    const keys = own.some((o) => o.key === first.key) || !own.length ? [...new Set([first.key, ...own.map((o) => o.key)])] : [first.key];
+    const r = await autoDesign(p, { floorId: f, values: { ...values, start: how }, feedKeys: keys, onProgress });
+    const used = r.feeds?.length ? [...r.feeds].sort((x, y) => Math.max(...Object.values(y.power)) - Math.max(...Object.values(x.power))) : [first];
+    const feed = { ...used[0], label: used[0].label + (used.length > 1 ? ` + ${used.length - 1} more` : "") };
     if (r.problem || !r.plan) return { ...r, feed };
     const outside = crossesOutside(r);
     if (outside)
       return { problem: `No riser or verified shaft carries the signal to this floor: the design would need a cable outside a shaft (${feed.label}). Connect the floor's riser to the shaft, or verify the building shaft, then design again.`, feed };
     return { ...r, feed };
+  };
+  // a design for more power than the floor's outputs give now (the backbone is re-tuned after)
+  const designBoosted = async (p, f, how, boostDb) => {
+    const base = designBase(p, f, how).plan;
+    const own = feedOptions(base, f).filter((o) => !o.problem && o.floorId === f && !["source", "combiner"].includes(kindOf(base, o.componentId)));
+    if (!own.length) return null;
+    const r = await autoDesign(p, { floorId: f, values: { ...values, start: how }, feedKeys: own.map((o) => o.key), boostDb, onProgress }).catch(() => null);
+    if (!r || r.problem || !r.plan || crossesOutside(r)) return null;
+    const best = [...(r.feeds || own)].sort((x, y) => Math.max(...Object.values(y.power)) - Math.max(...Object.values(x.power)))[0];
+    return { ...r, feed: { ...best, label: best.label + ((r.feeds?.length ?? 1) > 1 ? ` + ${r.feeds.length - 1} more` : "") } };
   };
   const met = (r) => !r.problem && (r.status === "covered" || ((r.design?.coveragePct ?? 0) >= values.coveragePct - 0.05 && (r.minEirpDbm ?? -Infinity) >= values.minEirpDbm - 0.05));
   for (const floorId of ordered) {
@@ -1121,22 +1237,108 @@ export async function designFloors(plan, floorIds, { values, onProgress, makeId 
         used = "rebuild";
       }
     }
+    // the existing antennas cannot reach the target once fed through the shaft: a new design
+    if (start === "auto" && used === "rebuild" && !r.problem && !met(r)) {
+      const again = await design(current, floorId, "new").catch(() => null);
+      // the new design is taken when it meets the target, or comes clearly closer to it
+      if (again && !again.problem && (met(again) || (again.design?.coveragePct ?? 0) >= (r.design?.coveragePct ?? 0) + 1)) {
+        note = `New design: with its old antennas, fed through the shaft, the floor reached only ${one(r.design?.coveragePct ?? 0)} % coverage.`;
+        r = again;
+        used = "new";
+      }
+    }
+    if (start === "auto" && used === "rebuild" && !note && fedAcross(current, floorId))
+      note = "Cabling rebuilt (antennas kept): the floor was fed by a cable that changed floor outside the shaft.";
     // short of coverage while the antennas already sit at the minimum EIRP: the feed has too little power
-    if (!r.problem && !met(r) && !note && r.feed && (r.minEirpDbm ?? Infinity) < values.minEirpDbm + 1) {
-      note = `Limited by power: ${r.feed.label} gives too little to light more antennas at ${values.minEirpDbm} dBm EIRP. ` +
+    const limited = !r.problem && !met(r) && Boolean(r.feed) && (r.status === "power" || (r.minEirpDbm ?? Infinity) < values.minEirpDbm + 1);
+    if (limited) {
+      note = (note ? note + " " : "") + `Limited by power: ${r.feed.label} gives too little to light more antennas at ${values.minEirpDbm} dBm EIRP. ` +
         "Feed this floor from a stronger output (a coupler with a stronger tap, or its own riser feeder) or lower the minimum EIRP.";
     }
     floors.push({
       floorId, name, start: used, note, status: r.problem ? "problem" : r.status, problem: r.problem || null, antennas: r.added?.antennas.length ?? 0,
       coveragePct: r.design?.coveragePct ?? r.coveragePct ?? null, minEirpDbm: r.minEirpDbm ?? null, shortDb: r.shortDb ?? null, wanted: r.wantedAntennas ?? null, feed: r.feed?.label || null,
       // what counts: the asked coverage (estimate) and the minimum EIRP
-      met: met(r),
+      met: met(r), limited, feedId: r.feed?.componentId || null, feedPort: r.feed?.portId || null,
     });
     if (r.plan && !r.problem) current = r.plan;
   }
+  // a backbone splitter left with one used output is taken out (its two cables become one)
+  for (const part of current.sources.filter((s) => s.backbone && s.dasType === "splitter" && scope.has(s.floorId))) {
+    const cables = cellularOf(current).cables;
+    if (cables.filter((c) => c.from === part.id).length !== 1 || cables.filter((c) => c.to === part.id).length !== 1) continue;
+    const out = bypassPart(current, part.id);
+    if (out.plan) {
+      current = out.plan;
+      notes.push(`${part.name || "The backbone splitter"} was taken out: only one of its outputs was still used.`);
+    }
+  }
   // 5. one budget: the floors and the backbone balanced together
-  const repair = await repairFloors(current, ordered, values, { onProgress });
-  if (repair.plan && repair.status !== "blocked" && repair.changes?.length) current = repair.plan;
+  const balanced = async (p) => {
+    const rep = await repairFloors(p, ordered, values, { onProgress });
+    return { repair: rep, plan: rep.plan && rep.status !== "blocked" && rep.changes?.length ? rep.plan : p };
+  };
+  let { repair, plan: done } = await balanced(current);
+  let outcome = judge(done, floors, values);
+  // 6. the backbone for what each floor needs: a floor short of power is designed for the power it needs
+  //    (the engine's shortfall, plus a margin), then the backbone's couplers and splitters are re-tuned to give it
+  const starved = floors.filter((f) => f.limited);
+  if (starved.length) {
+    let next = current;
+    const redone = new Map();
+    for (const f of starved) {
+      const how = f.start === "new" ? "new" : "add";
+      for (const extra of [BOOST_MARGIN_DB, BOOST_MARGIN_DB + 5]) {
+        const boostDb = Math.min(BOOST_MAX_DB, (Number.isFinite(f.shortDb) ? f.shortDb : 4) + extra);
+        const r = await designBoosted(next, f.floorId, how, boostDb);
+        if (r && !r.problem && r.plan && (r.design?.coveragePct ?? 0) >= values.coveragePct - 0.05) {
+          redone.set(f.floorId, { r, how, boostDb });
+          next = r.plan;
+          break;
+        }
+      }
+    }
+    if (redone.size) {
+      const floorsB = floors.map((f) => {
+        const d = redone.get(f.floorId);
+        if (!d) return f;
+        return { ...f, start: d.how === "new" ? "new" : f.start, antennas: (d.how === "add" ? f.antennas : 0) + (d.r.added?.antennas.length ?? 0), feedId: d.r.feed?.componentId || f.feedId, feedPort: d.r.feed?.portId || f.feedPort,
+          coveragePct: d.r.design?.coveragePct ?? f.coveragePct, wanted: d.r.wantedAntennas ?? f.wanted, boostDb: d.boostDb, feed: d.r.feed?.label || f.feed, limited: false,
+          note: `Designed for ${one(d.boostDb)} dB more than its outputs gave; the backbone was re-tuned to give it.` };
+      });
+      const b = await balanced(next);
+      const outcomeB = judge(b.plan, floorsB, values);
+      // taken only when more floors meet what was asked and none that met it loses it
+      const lost = outcome.met.some((id) => !outcomeB.met.includes(id));
+      if (!lost && outcomeB.met.length > outcome.met.length) {
+        ({ repair, plan: done } = b);
+        outcome = outcomeB;
+        floors.splice(0, floors.length, ...floorsB);
+        notes.push(`Backbone re-tuned for what each floor needs: ${[...redone.keys()].map((id) => floorOf(id)?.name || id).join(", ")} designed for the power they need, the couplers and splitters before them changed to give it.`);
+      }
+    }
+  }
+  current = done;
+  // the power each floor's feed has now (the backbone may have changed it)
+  let flowPorts = {};
+  try {
+    flowPorts = rfSignalFlow(current).ports || {};
+  } catch {
+    /* labels keep the power from the design */
+  }
+  for (const f of floors) {
+    const now = f.feedId && f.feedPort ? bandDbm(flowPorts[`${f.feedId}|${f.feedPort}`]) : null;
+    if (Number.isFinite(now) && f.feed) f.feed = f.feed.replace(/· -?[\d.]+ dBm/, `· ${one(now)} dBm`);
+  }
+  // each floor as it stands after the balance: lowest EIRP, met, and why a floor still falls short
+  for (const f of floors) {
+    const o = outcome.byFloor.get(f.floorId);
+    if (!o || f.start === "kept") continue;
+    f.minEirpDbm = o.minEirpDbm ?? f.minEirpDbm;
+    f.met = o.met;
+    if (!f.met && o.minEirpDbm != null && o.minEirpDbm < values.minEirpDbm - 0.05)
+      f.note = [f.note, upstreamDiagnosis(current, f, values)].filter(Boolean).join(" ");
+  }
   const carriers = sentCarriers(current);
   const each = ordered.map((f) => networkVerification(current, f, values, carriers)).filter((n) => n.antennas > 0);
   for (const f of floors) f.total = cellularAntennas(current, f.floorId).length;
@@ -1145,7 +1347,7 @@ export async function designFloors(plan, floorIds, { values, onProgress, makeId 
   const madeIds = new Set([...current.sources.map((s) => s.id), ...cellularOf(current).cables.map((c) => c.id)].filter((id) => !before.has(id)));
   const kept = new Set([...current.sources.map((s) => s.id), ...cellularOf(current).cables.map((c) => c.id)].filter((id) => before.has(id)));
   // what was already in the plan and still breaks a rule (shown, never changed silently)
-  const audit = { ...installationAudit(current, ordered, { only: madeIds }), existing: installationAudit(current, ordered, { only: kept }).problems };
+  const audit = { ...installationAudit(current, ordered, { only: madeIds, partApartM: values.partSpacingM }), existing: installationAudit(current, ordered, { only: kept, partApartM: values.partSpacingM }).problems };
   return {
     plan: current, floors, backbone: notes.length ? notes.join(" ") : null, repair, values, floorIds: ordered, start, audit,
     network: { verified: each.length > 0 && each.every((n) => n.verified), problems: [...new Set(each.flatMap((n) => n.problems))], bands: carriers.length },
