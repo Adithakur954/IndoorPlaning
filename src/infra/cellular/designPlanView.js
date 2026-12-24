@@ -16,11 +16,11 @@
 import { cellularOf } from "./model.js";
 import { btsNodeLines } from "./radioUnits.js";
 
-export const COL_W = 210;
-export const NODE_W = 140;
-export const NODE_H = 46;
-export const ROW_H = 76;
-export const BAND_PAD = 18;
+export const COL_W = 198;
+export const NODE_W = 132;
+export const NODE_H = 42;
+export const ROW_H = 66;
+export const BAND_PAD = 12;
 export const LABEL_W = 132;
 /** Nodes never sit over the floor names on the left. */
 export const MIN_X = LABEL_W + 12;

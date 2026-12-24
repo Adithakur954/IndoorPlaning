@@ -3737,7 +3737,7 @@ export default function PlannerPage() {
             <Ribbon
               activePage={tab}
               onProjects={() => navigate("/")}
-              onPageChange={setTab}
+              onPageChange={(page) => { if (page === "design") setPlanView(false); setTab(page); }}
               importActions={{ drawings: openFloorBatch, building: importBuilding, logs: importLogs }}
               availablePages={[
                 ["design", "Editor"],
@@ -3745,6 +3745,8 @@ export default function PlannerPage() {
                 ["alignment", "Geo alignment"],
                 ...(workspace === "wifi" ? [["cabling", "Cabling"], ["capacity", "Capacity"]] : []),
               ]}
+              designPlanOpen={showPlan}
+              onOpenDesignPlan={() => { setPlanView(true); setMulti([]); setSelected(null); }}
               settingsPanel={<SettingsPanel {...panelProps} ribbon />}
               plan={plan}
               mutate={mutate}
@@ -3902,23 +3904,8 @@ export default function PlannerPage() {
               onWifiReports={() => setWifiReportsOpen(true)}
             />
           </>
-          {!(tab === "settings" || tab === "network" || cellularReportsOpen || (tab === "design" && !showPlan && catalogueDialogOpen)) && <div className="floor-tabs" role="tablist" aria-label="Floors">
+          {!(tab === "settings" || tab === "network" || cellularReportsOpen || (tab === "design" && !showPlan && catalogueDialogOpen) || showPlan) && <div className="floor-tabs" role="tablist" aria-label="Floors">
             <div className="floor-tabs-scroll" ref={floorTabsRef}>
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={showPlan}
-                  className={`floor-tab floor-tab-plan ${showPlan ? "active" : ""}`}
-                  onClick={() => {
-                    setPlanView(true);
-                    setMulti([]);
-                    setSelected(null);
-                    if (tab !== "design") setTab("design");
-                  }}
-                  title={workspace === "cellular" ? "Cellular equipment and floor connections" : "Wi-Fi floor layouts, rack connections and risers"}
-                >
-                  <span aria-hidden="true">✎</span> Design plan
-                </button>
               {floorsInOrder(plan.floors).map((f) => (
                 <button
                   key={f.id}
@@ -4040,6 +4027,21 @@ export default function PlannerPage() {
           </main>
         </div>
       </div>
+      {tab === "design" && showPlan && (
+        <WorkspaceFooter
+          designPlan={{
+            components: plan.sources.filter((source) => workspace === "cellular"
+              ? source.kind === "das" || source.kind === "cellular"
+              : source.kind === "wifi").length,
+            connections: workspace === "cellular"
+              ? (plan.cellular?.cables || []).length
+              : (cableDesign?.runs || []).length,
+            floors: plan.floors.length,
+            componentLabel: workspace === "cellular" ? "DAS components" : "access points",
+            connectionLabel: workspace === "cellular" ? "cable connections" : "cable runs",
+          }}
+        />
+      )}
       {tab === "design" && !showPlan && (
       <WorkspaceFooter
         tool={tool}

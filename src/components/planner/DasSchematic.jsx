@@ -88,6 +88,36 @@ const TYPE_COLOR = {
   cable: "#6b8079",
 };
 
+function PlanToolIcon({ type }) {
+  const paths = {
+    source: "M12 3v18M8 21h8M8 7a4 4 0 0 0 0 6M16 7a4 4 0 0 1 0 6",
+    coupler: "M3 12h18M12 12v8",
+    splitter: "M3 12h7m0 0 8-6m-8 6 8 6M18 6h3m-3 12h3",
+    combiner: "M3 6l8 6-8 6m8-6h10",
+    riser: "M12 21V3M7 8l5-5 5 5M7 16l5 5 5-5",
+  };
+  return <svg className="das-plan-tool-icon" viewBox="0 0 24 24" aria-hidden="true" style={{ color: TYPE_COLOR[type] }}><path d={paths[type]} /></svg>;
+}
+
+function EquipmentModelMenu({ type, value, options, onChange }) {
+  const selected = options.find((item) => item.id === value) || options[0];
+  return (
+    <details className="das-model-menu">
+      <summary title={`Choose ${type} model`} aria-label={`Choose ${type} model`}>
+        <svg viewBox="0 0 16 16" aria-hidden="true"><path d="m3 6 5 5 5-5" /></svg>
+      </summary>
+      <div role="menu" aria-label={`${type} models`}>
+        {options.map((item) => (
+          <button key={item.id} type="button" role="menuitemradio" aria-checked={item.id === selected?.id}
+            onClick={(event) => { onChange(item.id); event.currentTarget.closest("details").open = false; }}>
+            {item.model || item.name}
+          </button>
+        ))}
+      </div>
+    </details>
+  );
+}
+
 // the filters of the Import window, in this order
 const IMPORT_TYPES = [
   ["all", "All"],
@@ -139,7 +169,9 @@ const RISER_X = 24;
 // (round the back when the second is to the left).
 function edgePath(a, b, { lane, outputIndex, outputCount, down, downIndex = 0 }, fromHeight = NODE_H) {
   if (down) {
-    const x1 = Math.min(a.x + RISER_X + downIndex * 14, a.x + NODE_W - 8);
+    // Keep floor-to-floor riser links on the same vertical axis. Offsetting
+    // each output made otherwise aligned riser boxes draw a small dogleg.
+    const x1 = a.x + RISER_X;
     const y1 = a.y + fromHeight;
     const x2 = b.x + RISER_X;
     const straight = Math.abs(x2 - x1) < 1;
@@ -373,6 +405,7 @@ export default function DasSchematic({ plan, mutate, uid, carrier, budget, onOpe
       return DEFAULT_INSPECTOR_WIDTH;
     }
   });
+  const [zoom, setZoom] = useState(1);
   useEffect(() => {
     try { localStorage.setItem(INSPECTOR_WIDTH_KEY, String(inspectorWidth)); }
     catch { /* storage unavailable */ }
@@ -813,46 +846,31 @@ export default function DasSchematic({ plan, mutate, uid, carrier, budget, onOpe
         </label>
         <span className="das-schematic-sep" />
         <button type="button" onClick={() => addPart("source")} title="Source: BTS or repeater">
-          <i style={{ background: TYPE_COLOR.source }} /> BTS
+          <PlanToolIcon type="source" /> BTS
         </button>
         <span className="das-schematic-split">
           <button type="button" onClick={() => addPart("coupler")}>
-            <i style={{ background: TYPE_COLOR.coupler }} /> Coupler
+            <PlanToolIcon type="coupler" /> Coupler
           </button>
-          <select value={options.coupler} onChange={(e) => setOptions((o) => ({ ...o, coupler: e.target.value }))} aria-label="Coupler type">
-            {dasEquipmentOptions(plan, "coupler").map((c) => (
-              <option key={c.id} value={c.id}>
-                {c.model || c.name}
-              </option>
-            ))}
-          </select>
+          <EquipmentModelMenu type="coupler" value={options.coupler} options={dasEquipmentOptions(plan, "coupler")}
+            onChange={(id) => setOptions((o) => ({ ...o, coupler: id }))} />
         </span>
         <span className="das-schematic-split">
           <button type="button" onClick={() => addPart("splitter")}>
-            <i style={{ background: TYPE_COLOR.splitter }} /> Splitter
+            <PlanToolIcon type="splitter" /> Splitter
           </button>
-          <select value={options.splitter} onChange={(e) => setOptions((o) => ({ ...o, splitter: e.target.value }))} aria-label="Splitter type">
-            {dasEquipmentOptions(plan, "splitter").map((c) => (
-              <option key={c.id} value={c.id}>
-                {c.model || c.name}
-              </option>
-            ))}
-          </select>
+          <EquipmentModelMenu type="splitter" value={options.splitter} options={dasEquipmentOptions(plan, "splitter")}
+            onChange={(id) => setOptions((o) => ({ ...o, splitter: id }))} />
         </span>
         <span className="das-schematic-split">
           <button type="button" onClick={() => addPart("combiner")}>
-            <i style={{ background: TYPE_COLOR.combiner }} /> Combiner
+            <PlanToolIcon type="combiner" /> Combiner
           </button>
-          <select value={options.combiner} onChange={(e) => setOptions((o) => ({ ...o, combiner: e.target.value }))} aria-label="Combiner type">
-            {dasEquipmentOptions(plan, "combiner").map((c) => (
-              <option key={c.id} value={c.id}>
-                {c.model || c.name}
-              </option>
-            ))}
-          </select>
+          <EquipmentModelMenu type="combiner" value={options.combiner} options={dasEquipmentOptions(plan, "combiner")}
+            onChange={(id) => setOptions((o) => ({ ...o, combiner: id }))} />
         </span>
         <button type="button" onClick={() => addPart("riser")} title="Shaft (riser): takes the feeder from the BTS or a part and carries it to another floor">
-          <i style={{ background: TYPE_COLOR.riser }} /> Shaft
+          <PlanToolIcon type="riser" /> Shaft
         </button>
         <span className="das-schematic-sep" />
         <CursorButton active={!connect} onClick={leaveConnect} />
@@ -892,6 +910,11 @@ export default function DasSchematic({ plan, mutate, uid, carrier, budget, onOpe
         >
           ≋ RF signals
         </button>
+        <span className="das-schematic-zoom" role="group" aria-label="Design plan zoom" title="Hold Ctrl and scroll over the schematic to zoom">
+          <button type="button" aria-label="Zoom out" title="Zoom out" disabled={zoom <= 0.5} onClick={() => setZoom((value) => Math.max(0.5, Math.round((value - 0.1) * 10) / 10))}>−</button>
+          <button type="button" className="das-schematic-zoom-value" aria-label={`Zoom ${Math.round(zoom * 100)} percent`} title="Reset zoom" onClick={() => setZoom(1)}>{Math.round(zoom * 100)}%</button>
+          <button type="button" aria-label="Zoom in" title="Zoom in" disabled={zoom >= 2} onClick={() => setZoom((value) => Math.min(2, Math.round((value + 0.1) * 10) / 10))}>+</button>
+        </span>
         <span className="das-schematic-fill" />
         <span className="das-schematic-band">{carrier ? `Power at ${carrier.name || carrier.band || "band"}` : "Choose a band in Prediction to see powers"}</span>
       </div>
@@ -964,8 +987,14 @@ export default function DasSchematic({ plan, mutate, uid, carrier, budget, onOpe
           onClick={() => {
             if (!connect) focusFeed(null);
           }}
+          onWheel={(event) => {
+            if ((!event.ctrlKey && !event.metaKey) || !event.deltaY) return;
+            event.preventDefault();
+            const direction = event.deltaY < 0 ? 1 : -1;
+            setZoom((value) => Math.max(0.5, Math.min(2, Math.round((value + direction * 0.1) * 10) / 10)));
+          }}
         >
-          <svg ref={schematicSvgRef} width={width} height={fullHeight} style={{ minWidth: "100%" }} role="img" aria-label="DAS schematic" className={drag?.moved ? "dragging" : ""}>
+          <svg ref={schematicSvgRef} width={width * zoom} height={fullHeight * zoom} viewBox={`0 0 ${width} ${fullHeight}`} preserveAspectRatio="xMinYMin meet" style={{ display: "block" }} role="img" aria-label="DAS schematic" className={drag?.moved ? "dragging" : ""}>
             {bands.map((b, i) => (
               <g key={b.floor.id}>
                 <rect x={0} y={b.y} width="100%" height={b.h} fill={i % 2 ? "#f7faf9" : "#fff"} data-band={b.floor.id}

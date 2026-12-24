@@ -78,6 +78,7 @@ export default function WorkspaceFooter({
   isStatic = true,
   onStaticChange,
   sourcesLabel = "Sources",
+  designPlan,
 }) {
   const [displayZoom, setDisplayZoom] = useState(zoom);
   useEffect(() => setDisplayZoom(zoom), [zoom]);
@@ -94,6 +95,20 @@ export default function WorkspaceFooter({
     setDisplayZoom(next);
     onZoom(next);
   };
+  if (designPlan) {
+    return (
+      <footer className="statusbar" aria-label="Design Plan status">
+        <div className="sb-side">
+          <span className="sb-item sb-stat">{designPlan.components} {designPlan.componentLabel || "components"}</span>
+          <span className="sb-item sb-stat">{designPlan.connections} {designPlan.connectionLabel || "connections"}</span>
+          <span className="sb-item sb-stat">{designPlan.floors} floors</span>
+        </div>
+        <div className="sb-side sb-right">
+          <span className="sb-item sb-stat">Design plan · all floors</span>
+        </div>
+      </footer>
+    );
+  }
   return (
     <footer className="statusbar">
       <div className="sb-side">

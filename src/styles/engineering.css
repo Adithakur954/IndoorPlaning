@@ -48,12 +48,12 @@
   stroke-width: 3px;
 }
 .das-band-name {
-  font-size: 13px;
+  font-size: 12.5px;
   font-weight: 600;
   fill: #1f3a33;
 }
 .das-band-sub {
-  font-size: 11px;
+  font-size: 10.5px;
   fill: #718b82;
 }
 .das-node {
@@ -63,16 +63,16 @@
   fill: #f7faf9;
 }
 .das-node-name {
-  font-size: 12.5px;
+  font-size: 12px;
   font-weight: 600;
   fill: #1f3a33;
 }
 .das-node-sub {
-  font-size: 10.5px;
+  font-size: 10px;
   fill: #6b8079;
 }
 .das-node-power {
-  font-size: 10.5px;
+  font-size: 10px;
   font-weight: 600;
   fill: #0b7660;
 }

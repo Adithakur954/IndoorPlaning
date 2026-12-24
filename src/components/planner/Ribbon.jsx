@@ -204,6 +204,7 @@ const TABS = [
   ["view", "View"],
   ["export", "Export"],
   ["settings", "Settings"],
+  ["designplan", "Design plan"],
 ];
 
 export default function Ribbon(props) {
@@ -211,6 +212,8 @@ export default function Ribbon(props) {
     activePage = "design",
     onProjects,
     onPageChange,
+    onOpenDesignPlan,
+    designPlanOpen = false,
     availablePages = [],
     importActions,
     showTools = true,
@@ -351,7 +354,9 @@ export default function Ribbon(props) {
   const toggleLayer = (id, on) =>
     setHiddenLayers(on ? hiddenLayers.filter((x) => x !== id) : [...hiddenLayers, id]);
   const cellular = workspace === "cellular";
-  const propertiesVisible = open && tab === "properties" && Boolean(properties);
+  // The Design Plan is a full workspace. A Properties panel here would cover
+  // its component ribbon and schematic, so keep the global panel closed.
+  const propertiesVisible = open && tab === "properties" && Boolean(properties) && !designPlanOpen;
   const compactActions = tab === "draw" || propertiesVisible;
   const propertiesOverPlan = propertiesVisible && !showTools;
   const panelVisible = propertiesVisible || (open && tab !== "properties" && (showTools || (tab === "settings" && activePage === "design")));
@@ -394,13 +399,19 @@ export default function Ribbon(props) {
             key={id}
             type="button"
             role="tab"
-            aria-selected={tab === id}
-            className={tab === id && (panelVisible || id === "properties") ? "active" : ""}
+            aria-selected={id === "designplan" ? designPlanOpen : tab === id && (id !== "properties" || propertiesVisible)}
+            className={(id === "designplan" ? designPlanOpen : tab === id && panelVisible) ? "active" : ""}
             onClick={() => {
-              if (activePage !== "design") onPageChange?.("design");
+              if (id === "designplan") {
+                if (activePage !== "design") onPageChange?.("design");
+                onOpenDesignPlan?.();
+                return;
+              }
+              if (designPlanOpen || activePage !== "design") onPageChange?.("design");
               pick(id);
             }}
           >
+            {id === "designplan" && <Icon name="view2d" size={16} />}
             {label}
           </button>
         ))}
@@ -409,8 +420,8 @@ export default function Ribbon(props) {
             key={id}
             type="button"
             role="tab"
-            aria-selected={activePage === id}
-            className={`ribbon-page-tab${activePage === id ? " active" : ""}`}
+            aria-selected={activePage === id && !(id === "design" && designPlanOpen)}
+            className={`ribbon-page-tab${activePage === id && !(id === "design" && designPlanOpen) ? " active" : ""}`}
             onClick={() => onPageChange?.(id)}
           >
             {label}
