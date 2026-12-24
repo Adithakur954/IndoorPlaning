@@ -113,6 +113,15 @@ class Maths(unittest.TestCase):
         with self.assertRaisesRegex(CellularJobError, "rsrpCombining"):
             CellularJob.from_dict(base)
 
+    def test_per_antenna_maps_setting(self):
+        base = job_dict("o", [antenna("a", (4, -4, 2.7))], {"omni": parametric(5, 360, 70)})
+        self.assertFalse(CellularJob.from_dict(base).per_antenna_maps)
+        base["settings"]["perAntennaMaps"] = True
+        self.assertTrue(CellularJob.from_dict(base).per_antenna_maps)
+        base["settings"]["perAntennaMaps"] = "yes"
+        with self.assertRaisesRegex(CellularJobError, "perAntennaMaps"):
+            CellularJob.from_dict(base)
+
     def test_sinr_against_the_other_sector(self):
         # sector 0 gets 4x the power of sector 1, negligible noise: SINR = 6.02 dB
         rss = np.array([[[4e-6]], [[1e-6]]])

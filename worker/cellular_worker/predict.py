@@ -25,7 +25,7 @@ from sionna_worker.simulate import apply_materials, load_export
 
 from . import patterns as pattern_mod
 from .job import MAX_CELLS_PER_MAP, CellularJob, CellularJobError
-from .kpi import FLOOR_DBM, cell_grids, noise_per_re_dbm
+from .kpi import FLOOR_DBM, cell_grids, noise_per_re_dbm, to_dbm
 from .version import model_info
 
 MAX_VOLUME_CELLS = 240_000
@@ -151,7 +151,9 @@ def run(job: CellularJob, session: dict | None = None) -> dict:
                 centers = np.array(radio_map.cell_centers)
             rss[members] = part
         dr.sync_thread()
-        return cell_grids(rss, sector_of, len(job.sectors), job.carrier.rsrp_offset_db, noise_re, rx_adjustment), centers
+        grids = cell_grids(rss, sector_of, len(job.sectors), job.carrier.rsrp_offset_db, noise_re, rx_adjustment)
+        grids["rssW"] = rss
+        return grids, centers
 
     for floor in floors:
         plane = floor["radioMapPlane"]
@@ -199,6 +201,15 @@ def run(job: CellularJob, session: dict | None = None) -> dict:
             "noisePerReDbm": round(float(noise_re), 2),
             "nullMeans": "no received power reached the cell",
         }
+        if job.per_antenna_maps:
+            # each antenna of this floor on its own (RSRP per resource element, the
+            # same scale as the maps above): the map without one antenna, or with
+            # another EIRP, is these added up again
+            re_scale = 10.0 ** ((rx_adjustment - job.carrier.rsrp_offset_db) / 10.0)
+            payload["antennaRsrpDbm"] = {
+                a.id: _rounded(to_dbm(g["rssW"][i] * re_scale))
+                for i, a in enumerate(job.antennas) if a.floor_id == floor["id"]
+            }
         if floor["id"] in volumes:
             clear_height, volume_cell, layer_count = volumes[floor["id"]]
             layers = []

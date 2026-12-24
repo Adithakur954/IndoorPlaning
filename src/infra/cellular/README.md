@@ -12,9 +12,16 @@ Cellular is a separately licensed workspace for LTE/NR carriers, sectors, antenn
 | Radio units and carrier allocation                           | [radioUnits.js](radioUnits.js), [carrierMapping.js](carrierMapping.js)                                         |
 | Physical equipment ports and connections                     | [physicalPorts.js](physicalPorts.js)                                                                           |
 | Canonical signal-flow input, evaluation and prediction feeds | [rfSignals.js](rfSignals.js), [engine/signalFlow.js](engine/signalFlow.js)                                     |
-| Rust RF engine (signal flow, feeds, EIRP Optimisation search, Automatic DAS Design, .msi pattern reading) | [rfEngine.js](rfEngine.js) loader, [rfWorkerClient.js](rfWorkerClient.js), crate [rfcore/](../../../rfcore/README.md) |
+| Rust RF engine (signal flow, feeds, EIRP Optimisation search, Automatic DAS Design, repair search, sector plan, coverage check, .msi pattern reading) | [rfEngine.js](rfEngine.js) loader, [rfWorkerClient.js](rfWorkerClient.js), crate [rfcore/](../../../rfcore/README.md) |
 | Uploaded antenna patterns (.msi or .zip per antenna model, Uploaded/Default choice asked at Run, saved with each run) | [patternUpload.js](patternUpload.js), [AntennaPatternView.jsx](../../components/planner/AntennaPatternView.jsx) |
-| Automatic DAS Design of a floor                              | [autoDesign.js](autoDesign.js), [AutoDasDesign.jsx](../../components/planner/AutoDasDesign.jsx)                |
+| Automatic DAS Design of one floor, ticked floors or the building | [autoDesign.js](autoDesign.js), [AutoDasDesign.jsx](../../components/planner/AutoDasDesign.jsx)            |
+| Network check, cause of each problem and the fixes offered   | [dasVerify.js](dasVerify.js), [dasDiagnosis.js](dasDiagnosis.js), [designAudit.js](designAudit.js), [issueFixes.js](issueFixes.js), [IssueFixes.jsx](../../components/planner/IssueFixes.jsx) |
+| Repair of an existing design (simplest changes first)        | [dasRepair.js](dasRepair.js)                                                                                   |
+| Fewer antennas checked on the real prediction; layouts compared | [antennaReduction.js](antennaReduction.js), [layoutOptions.js](layoutOptions.js)                            |
+| Sectors and combiner outputs for the building's users        | [sectorPlan.js](sectorPlan.js), [SectorPlan.jsx](../../components/planner/SectorPlan.jsx)                      |
+| Design scenarios (saved copies of the DAS network); removing a DAS design | [scenarios.js](scenarios.js), [DesignScenarios.jsx](../../components/planner/DesignScenarios.jsx), [ClearDasDesign.jsx](../../components/planner/ClearDasDesign.jsx) |
+| Equipment names (A1, SP1, CP1, AT1 … numbered across the building) | [equipmentNames.js](equipmentNames.js)                                                                    |
+| Risers, physical shafts and routes through a shaft           | [physicalShafts.js](physicalShafts.js), [shaftRouting.js](shaftRouting.js)                                    |
 | EIRP Optimisation of an existing design                      | [eirpOptimizer.js](eirpOptimizer.js), [EirpOptimizer.jsx](../../components/planner/EirpOptimizer.jsx)          |
 | Cable drawing: suggestions for the next connection, tidy routes along corridors | [nearestConnection.js](nearestConnection.js), [cableDrawing.js](cableDrawing.js), [cableTidy.js](cableTidy.js) |
 | Design plan (a view of the physical network) and its export  | [designPlanView.js](designPlanView.js), [designPlanExport.js](designPlanExport.js), [insertPart.js](insertPart.js) |
@@ -37,17 +44,28 @@ The signal-flow contract defines handling of disconnected/invalid paths, loops, 
 
 ## Design studies and deliverables
 
-There are three separate design tools. Each shows its proposal for review before the plan changes.
+Editor → Cellular → **Optimise** offers one tool at a time ("What to optimise"). Each shows its proposal for review; the plan changes only when the user adds it, and every change is one undoable edit. Design scenarios are shown under every tool.
 
-| Tool                     | Starting point                          | What it does                                                                                              |
-| ------------------------ | --------------------------------------- | --------------------------------------------------------------------------------------------------------- |
-| **Automatic DAS Design** | One floor and the requirements typed by the user | Places omni and panel antennas and chooses cable routes, splitters, couplers and cables. Requirements include signal level, coverage, minimum EIRP, spacing and equipment to leave out. It can start new, add to a design or cable antennas already placed. If the power is too small it says what is missing |
-| **EIRP Optimisation**    | An existing design                      | Brings every antenna's EIRP inside a range with few equipment changes. It never moves antennas, changes the BTS power or touches locked parts |
-| **Optimized DAS**        | A floor's existing antennas, or verified mounting points | Previews cable and equipment changes within an EIRP range, using approved parts; the worker job described below |
+| Tool | Starting point | What it does |
+| --- | --- | --- |
+| **Fix EIRP** (EIRP Optimisation) | An existing design | Raises antennas below the minimum EIRP, or keeps every antenna inside a min–max range, with the fewest part changes, on every band the BTS sends. It never moves antennas, changes BTS power or touches locked parts ([eirpOptimizer.js](eirpOptimizer.js), search in `rfcore/src/eirp.rs`). |
+| **Automatic DAS Design** | This floor, the ticked floors or the whole building, and the requirements the user types | Places omni and panel antennas and chooses cable routes, splitters, couplers and cables. Requirements: signal level, coverage (95 % by default), every room's minimum, SINR, minimum/maximum EIRP, spacing, mounting height, panel rooms, equipment to use, leakage outside and the uplink. Starts: keep and add, cable the antennas already placed, fix the cabling (keep the antennas) or new design. Several floors share one power budget through the riser. If the power is too small it says what is missing. |
+| **Design DAS for an area** | A floor's antennas or verified mounting points | The older worker design job ([das_job.py](../../../worker/cellular_worker/das_job.py), [DasOptimizer.jsx](../../components/planner/DasOptimizer.jsx)). Only for a single-feed BTS; for a BTS fed from radio unit ports it says to use Fix EIRP. |
+| **Sectors & combiner (capacity)** | The building's rooms (users from area per person and room kind) or a chosen figure, and the BTS | How many sectors the users need, which floors each serves and which combiner output feeds which floors. Advice only: nothing is wired. |
 
-Automatic DAS Design estimates coverage to choose places. Its powers are confirmed with the plan's own link budget; run the prediction to confirm coverage.
+Automatic DAS Design in steps:
 
-[DasOptimizer](../../components/planner/DasOptimizer.jsx) and [useDasComparison](../../hooks/useDasComparison.js) provide DAS proposal generation and manual/proposed prediction comparison. The worker's [DAS job pipeline](../../../worker/cellular_worker/das_job.py) handles design jobs. Review antenna/equipment placement, component choices, evaluated feeds, EIRP and coverage changes before adopting a proposal; this is separate from Wi-Fi AP search and capacity simulation.
+1. **Network check** before designing: every antenna's EIRP on every band from the plan's own link budget, the cause of each problem ([dasDiagnosis.js](dasDiagnosis.js)) and fixes offered as options ([issueFixes.js](issueFixes.js)). **Repair** ([dasRepair.js](dasRepair.js)) tries the simplest changes first and stops at the first level that meets the requirements: part swaps (the Fix EIRP search, unchanged), local changes on one floor, a branch moved on one floor; a full redesign is only offered when these fail.
+2. **Design**: the engine estimates coverage to choose places, then the result is checked with the plan's link budget ("Network verified": every antenna fed and inside the EIRP range on every band, installation rules of [designAudit.js](designAudit.js)).
+3. **Real prediction**: after a design the heat map runs once by itself (with each antenna's own map kept, `perAntennaMaps`) and the result shows **Coverage (real)** next to the estimate ("RF verified", [dasVerify.js](dasVerify.js)). Preview parts and antennas are drawn green until added.
+4. **Remove extra antennas (checked on this prediction)** ([antennaReduction.js](antennaReduction.js)): takes out one antenna at a time, designs that floor's cabling again without it, rebuilds the floor's map from the antennas' own maps at their new EIRPs (Rust op `coverageCheck`) and keeps the removal only when coverage, every room's minimum and every band's EIRP still pass. **Undo** restores the design. Confirm the result with a new prediction.
+5. **Compare layouts** ([layoutOptions.js](layoutOptions.js)): the same requirements designed as the engine's mix, coupler chains and a splitter tree, side by side (antennas, splitters, couplers, new cable, lowest EIRP, coverage, longest coupler chain); **Use** shows the chosen one.
+
+Each design run keeps its typed requirements for the next time. A new design restarts equipment numbers from the highest name still in the building ([equipmentNames.js](equipmentNames.js)). **Remove DAS design…** (Design panel, outside the optimiser) takes the antennas, splitters, couplers and cables of the chosen floors out, keeps the BTS, combiners and risers, and first saves the network as the scenario "Before removing the DAS design".
+
+**Design scenarios** ([scenarios.js](scenarios.js)) save named copies of the DAS network (optimised, as-built, re-optimised, other) with their figures and the prediction runs made for exactly that network. **Make live** puts one back into the plan; the difference map compares a scenario's prediction with the live one. Walls, rooms, settings and BTS bands are shared by every scenario.
+
+Automatic DAS Design and the antenna reduction are planning tools: review the antennas, parts, EIRPs and the real prediction before adopting a design. [useDasComparison](../../hooks/useDasComparison.js) compares manual and proposed predictions of the area design job.
 
 [mapCells.js](mapCells.js) switches between Best path (the strongest single antenna) and Total (cell-combined) RSRP when the saved map contains both grids. Metric/carrier selection, per-carrier thresholds and smooth/banded presentation must stay consistent with report selection. Presentation changes do not constitute a new RF calculation.
 
@@ -72,7 +90,8 @@ From the repository root:
 ```powershell
 node --test test/rfSignalFlow.test.js test/rfSignalIntegration.test.js test/physicalPorts.test.js
 node --test test/cellularPrediction.test.js test/cellularDas.test.js test/cellularMapStyle.test.js
-node --test test/autoDesign.test.js test/eirpOptimizer.test.js test/cableTidy.test.js test/insertPart.test.js
+node --test test/autoDesign.test.js test/buildingDesign.test.js test/eirpOptimizer.test.js test/cableTidy.test.js test/insertPart.test.js
+node --test test/dasRepair.test.js test/issueFixes.test.js test/scenarios.test.js test/sectorPlan.test.js test/antennaReduction.test.js test/equipmentNames.test.js
 npm.cmd run rf:test
 ```
 
@@ -80,9 +99,7 @@ With the Python worker environment installed:
 
 ```powershell
 Push-Location worker
-./.venv/Scripts/python.exe -m unittest tests.test_cellular
-# These are pytest files; unittest finds no tests in them (python -m pip install pytest):
-./.venv/Scripts/python.exe -m pytest tests/test_signal_flow.py tests/test_das_backend.py
+./.venv/Scripts/python.exe -m pytest tests/test_cellular.py tests/test_signal_flow.py tests/test_das_backend.py
 Pop-Location
 ```
 

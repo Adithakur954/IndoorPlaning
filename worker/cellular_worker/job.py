@@ -96,6 +96,8 @@ class CellularJob:
     # what the RSRP map shows: "sector-sum" (all antennas of the best sector
     # added, a DAS sends one cell) or "strongest-antenna" (best path / server)
     rsrp_combining: str = "sector-sum"
+    # each antenna's own map on its floor (antenna reduction on the real prediction)
+    per_antenna_maps: bool = False
     floor_ids: list | None = None
     seed: int = 42
     cpu_threads: int | None = None
@@ -170,6 +172,9 @@ class CellularJob:
         volume_coverage = s.get("volumeCoverage", False)
         if not isinstance(volume_coverage, bool):
             raise CellularJobError("'volumeCoverage' must be true or false")
+        per_antenna = s.get("perAntennaMaps", False)
+        if not isinstance(per_antenna, bool):
+            raise CellularJobError("'perAntennaMaps' must be true or false")
         floor_ids = s.get("floorIds")
         if floor_ids is not None and (not isinstance(floor_ids, list) or not all(isinstance(x, str) for x in floor_ids)):
             raise CellularJobError("'floorIds' must be a list of floor ids")
@@ -191,6 +196,7 @@ class CellularJob:
             ue_antenna_gain_dbi=_num(s, "ueAntennaGainDbi", -20, 30) if "ueAntennaGainDbi" in s else 0.0,
             ue_body_loss_db=_num(s, "ueBodyLossDb", 0, 40) if "ueBodyLossDb" in s else 0.0,
             rsrp_combining=combining,
+            per_antenna_maps=per_antenna,
             floor_ids=floor_ids,
             cpu_threads=int(cpu) if isinstance(cpu, int) and cpu > 0 else None,
         )

@@ -42,36 +42,32 @@ Cellular operations do not modify the Wi-Fi AP layout or its saved prediction/op
 | 6    | Trunking/design, coverage and comparison reports; offline 3D review                                                           | implemented; current saved RF maps required for prediction outputs                                          |
 | 7    | Several operators and per-carrier radio-unit/feed allocation                                                                  | implemented; do not infer Cellular MCS/throughput simulation from multi-operator support                    |
 | 8    | DAS design proposals and manual/proposed RF comparison                                                                        | implemented for supported inputs; requires engineering review, not a guarantee of a globally optimal design |
+| 9    | Automatic DAS Design of one floor, ticked floors or the building; network check, repair, real-prediction check, antenna reduction, layout comparison | implemented (2026-12-24); planning tool, review before adopting                                  |
+| 10   | Sectors and combiner outputs from the building's users; design scenarios (optimised / as-built / re-optimised)                | implemented (2026-12-24); sector plan is advice only, nothing is wired                                      |
 
 ## Using it
 
 1. Open the **Cellular** workspace (asked on start when the license has both Wi-Fi and cellular;
    with a cellular-only license the app opens there directly) and create or open a Cellular project.
    Each project is Wi-Fi or Cellular, never both.
-   In the editor, press **Prediction**.
-2. In the Editor, place a **Source** (BTS / repeater) and open its **Settings**. Add radio units
-   with the operator, technology, band, frequency and bandwidth. A matching carrier is created
-   and linked automatically for prediction.
-3. In the Editor's **Prediction** panel, choose the ceiling or wall antenna model for new antennas,
-   plus their port power and height. The supplied antenna models are documented in
-   `src/infra/cellular/builtInAntennas.js`; prediction uses the model row matching each band's frequency.
-4. **Advanced** settings include sectors (each is its own cell on every band it sends), antenna
-   datasheets, other vendor catalogues (JSON, format below), measured pattern files (`.msi`,
-   within Â±15 % of their frequency) and prediction settings.5. Editor → **Prediction** → **DAS network**: place a **Source** (BTS / repeater, output power per
-   band) at the shaft, **Splitters** (2/3/4-way), **Couplers** (5/7/10/15 dB; first cable = through,
-   second = tap) and **Risers** (where a cable changes floor). With **Cable**, click a part, then
-   the part or antenna it feeds (also on another floor). Cable length = run on the plan + floor
-   height + extra length; loss per frequency from the cable table, plus connectors. Every antenna
-   a source feeds gets its port power from the network (its panel shows the loss chain); the
-   others keep their typed power. Losses come from the datasheets (splitter 2/3/4-way 3.4 / 5.4 / 6.6 dB;
-   coupler tap = its value, through 2.2 / 1.4 / 1.1 / 0.6 / 0.4 dB for 5 / 7 / 10 / 15 / 20 dB; 1/2" superflex
-   16.0 dB/100 m at 1800 MHz; 7/8" riser 7.94 dB/100 m at 3500 MHz; 0.1 dB per connector; combiner 3.8 / 3.9 / 7.0 dB).
-   Cables to or from a riser, or between floors, default to the 7/8" feeder.
-6. Editor → **Prediction** → **Place antenna**; select one to change its model, sector, port power,
-   height, mounting, azimuth and downtilt.
-7. Press **Prediction**, choose the band and **Run prediction**. The map shows RSRP or SINR of the best
-   cell; the panel gives the share of the floor at or above the target, median and range.
-   Each band keeps its latest run, so switching bands needs no new run.
+2. Editor → **More tools** → **DAS network**: place a **Source (BTS)** and open its settings. Add radio
+   units with operator, 4G/5G, band and power. This is the only place bands are entered: a matching
+   carrier is created and linked, and Network & RF lists the bands read-only. Operators are never assumed.
+3. Place **Antennas**, **Splitters**, **Couplers**, **Combiners** and **Shafts (risers)** from the same
+   menu (models from the catalogue picker), then draw **Cables** from an output port to an input port,
+   also to another floor through a riser. Cable length = run on the plan + floor height + extra length;
+   loss per frequency from the cable table, plus connectors. Every antenna fed from the BTS gets its
+   power from the network; the inspector shows the loss chain per band. Part losses come from the
+   catalogue entries (editable in the equipment library).
+4. Select an antenna to change its model, sector, height, mounting (wall faces the azimuth, ceiling
+   faces down), azimuth and downtilt.
+5. Cellular panel → **Prediction**: tick the floors and **Run**. Every band the BTS sends is run. The
+   map shows RSRP or SINR; the panel gives the share of the floor at or above the target, median and
+   range. Each band keeps its latest run, so switching bands needs no new run. Problems that block a
+   run are listed with fixes.
+6. Cellular panel → **Optimise**: Fix EIRP, Automatic DAS Design, Design DAS for an area, or Sectors &
+   combiner, plus design scenarios. See the [Cellular module guide](../src/infra/cellular/README.md#design-studies-and-deliverables).
+7. **Reports**: design/trunking, coverage and comparison PDFs, BoQ and link-budget workbooks, 3D review.
 
 ## Multi-operator DAS (radio units)
 
@@ -86,9 +82,18 @@ limitations: [MULTI_OPERATOR_RF_ENGINE.md](MULTI_OPERATOR_RF_ENGINE.md).
 
 - Planner: `src/infra/cellular`, `src/hooks/useCellularPrediction.js`, `CellularPanel` (Editor → Cellular).
 - Scene: the building only (`buildSceneZip(plan, { sources: "none" })`); Wi-Fi scenes leave antennas out.
-- Service: `POST /api/cellular/predictions` (`service/src/cellular.rs`), license feature `cellular`
-  checked by the service and, in the desktop app, by the Node proxy; status and maps as for
-  `/api/simulations/{id}`. The job runs `python -m cellular_worker` with its own model version.
+- Prediction: the planner sends the plan's DAS design (`dasDesignInput`) to `POST /api/cellular/designs`
+  with action `predict` (`service/src/api.rs`); the worker (`worker/cellular_worker/das_job.py`) takes
+  the antenna feeds from the rf-signal-flow contract (Python twin `signal_flow.py`) and runs
+  `predict.py`. Identical designs reuse the cached result unless a fresh run is asked. Status and maps
+  as for `/api/simulations/{id}`. `POST /api/cellular/predictions` (a ready-made antenna list) is
+  still accepted by the service.
+- With `profile.settings.perAntennaMaps` the worker also returns each antenna's own RSRP grid on its
+  floor (`antennaRsrpDbm`), used to check designs without new runs (antenna reduction).
+- License feature `cellular` is checked by the service and, in the desktop app, by the Node proxy.
+- Engineering calculations (signal flow, feeds, Fix EIRP, Automatic DAS Design, repair, sectors,
+  coverage check) run in the Rust crate `rfcore/` as WebAssembly in the planner; see
+  [rfcore/README.md](../rfcore/README.md).
 
 ## How it is calculated
 
@@ -97,8 +102,9 @@ limitations: [MULTI_OPERATOR_RF_ENGINE.md](MULTI_OPERATOR_RF_ENGINE.md).
 - Pattern: the `.msi` file, else TR 38.901-shaped from the datasheet row of the carrier's band
   (gain, horizontal and vertical beamwidth, front-to-back ratio; omni when horizontal is 360°).
   A frequency no datasheet row covers is refused, not guessed.
-- Antennas of one sector add up as one cell. RSRP = cell power − 10·log10(12 × resource
-  blocks) (3GPP tables TS 36.101 / 38.101-1).
+- Antennas of one sector add up as one cell (**Total**, the default). **Best path** shows the
+  strongest single antenna instead (as iBwave); both grids are saved, so switching needs no new run.
+  RSRP = power − 10·log10(12 × resource blocks) (3GPP tables TS 36.101 / 38.101-1).
 - SINR = best cell's RSRP over the other cells of the carrier (fully loaded) + thermal noise of
   one subcarrier + handset noise figure (default 7 dB). Outdoor interference is not included.
 
@@ -134,14 +140,11 @@ A file with any wrong entry imports nothing and lists what is wrong.
 
 ## Code
 
-- `src/infra/cellular/`: `bands.js` (3GPP bands, resource blocks), `antennaPattern.js`
-  (datasheet and `.msi` patterns), `model.js` (plan.cellular), `request.js` (the job),
-  `catalogueImport.js`, `mapCells.js`, `engine/` (link budget for step 4),
-  `engine/signalFlow.js` + `rfSignals.js` + `carrierMapping.js` + `equipmentTransfer.js`
-  (port-aware RF engine; Python twin `worker/cellular_worker/signal_flow.py`).
+- `src/infra/cellular/`: see the table in the [Cellular module guide](../src/infra/cellular/README.md#main-implementation).
 - `src/hooks/useCellularPrediction.js`, `src/components/planner/CellularPanel.jsx`,
-  `CellularLegend.jsx`, `src/services/cellular.js`.
-- Service: `POST /api/cellular/predictions` (feature check, own model version), the runner
-  starts `cellular_worker` for `mode: "cellular"` jobs.
-- Worker: `worker/cellular_worker/` (job checks, patterns in Sionna, RSRP/SINR maths).
-- Tests: `test/cellularPrediction.test.js`, `worker/tests/test_cellular.py`, service unit tests.
+  `CellularLegend.jsx`, `AutoDasDesign.jsx`, `EirpOptimizer.jsx`, `SectorPlan.jsx`,
+  `DesignScenarios.jsx`, `src/services/cellular.js`.
+- Rust: `rfcore/` (engine), `service/src/cellular.rs` and `service/src/api.rs` (requests and jobs).
+- Worker: `worker/cellular_worker/` (job checks, patterns in Sionna, RSRP/SINR maths, DAS design jobs).
+- Tests: `test/cellularPrediction.test.js`, `test/autoDesign.test.js`, `test/antennaReduction.test.js`,
+  `worker/tests/test_cellular.py`, `npm run rf:test`, service unit tests.

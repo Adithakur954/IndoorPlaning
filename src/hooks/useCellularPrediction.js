@@ -483,7 +483,8 @@ export function useCellularPrediction({ plan, projectId = null, mutate, showOnMa
   const proposalValid = Boolean(proposal?.maps && proposal.carrierId === activeId && proposal.baseStamp === stamp);
   const showingProposal = proposalValid && proposalView === "proposal";
   // Predict the design with changes (B) on the given floors. Nothing is saved to the project.
-  const runProposal = async ({ plan: changed, floorIds = null, carrierId: target = activeId, label = "With suggested changes" } = {}) => {
+  // perAntenna: the maps also keep each antenna's own map (antenna reduction on the real prediction)
+  const runProposal = async ({ plan: changed, floorIds = null, carrierId: target = activeId, label = "With suggested changes", perAntenna = false } = {}) => {
     if (!changed || !target) return { error: "Nothing to predict." };
     if (busy || active.current || proposalAbort.current) return { error: "A prediction is already running." };
     const baseStamp = designStamp(latestPlan.current, target);
@@ -506,7 +507,9 @@ export function useCellularPrediction({ plan, projectId = null, mutate, showOnMa
       setProposal({ ...head, phase: "Uploading scene" });
       const { sceneId } = await uploadScene(blob);
       if (!live()) return { cancelled: true };
-      const job = await submitDasDesign("predict", dasDesignInput(planB, target, null), sceneId, false);
+      const input = dasDesignInput(planB, target, null);
+      if (perAntenna) input.profile.settings.perAntennaMaps = true;
+      const job = await submitDasDesign("predict", input, sceneId, false);
       if (!live()) {
         await cancelJob(job.id, { statusUrl: (id) => `/api/simulations/${id}` });
         return { cancelled: true };

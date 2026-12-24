@@ -10,7 +10,7 @@ This contract is the canonical input to the port-aware RF signal propagation eng
 | JavaScript (application reference)       | `src/infra/cellular/engine/signalFlow.js` (`evaluateSignalFlow`)      |
 | Python (prediction worker)               | `worker/cellular_worker/signal_flow.py` (`evaluate`, `antenna_feeds`) |
 
-The EIRP Optimisation search, called Fix EIRP in the code (`rfcore/src/eirp.rs`, op `eirpOptimize`), runs on this contract: each change it may make is a field-level edit of the contract.
+The searches of the Rust engine run on this contract, each change they may make being a field-level edit of it: Fix EIRP (EIRP Optimisation, `rfcore/src/eirp.rs`, op `eirpOptimize`), the repair search (`rfcore/src/repair.rs`, op `dasRepair`) and the checks of Automatic DAS Design. The application's own feeds, budgets and checks use the JavaScript engine; the prediction worker uses the Python one.
 
 The application builds the contract from a plan in `src/infra/cellular/rfSignals.js` (`rfSignalContract` and `rfSignalContractFor`). The contract holds only the information the engine needs:
 

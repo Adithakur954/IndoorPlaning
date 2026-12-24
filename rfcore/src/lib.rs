@@ -15,6 +15,7 @@
 //! - `dasAutoDesign` Automatic DAS Design of a floor, `rankConnections` the parts
 //!   a cable can go to, best first (see [`autodesign`])
 //! - `dasRepair`    repair an existing DAS with the fewest changes (see [`repair`])
+//! - `coverageCheck` coverage of a floor rebuilt from each antenna's real map (see [`reduction`])
 //! - `sectorPlan`   sectors by capacity and combiner outputs by power for a building (see [`sectors`])
 //! - `patternParse` `{ files: [{ name, text }] }` → measured antenna patterns
 //!   (`.msi`) read, checked and resampled for the prediction (see [`pattern`])
@@ -28,6 +29,7 @@ pub mod feeds;
 pub mod flow;
 pub mod js;
 pub mod pattern;
+pub mod reduction;
 pub mod repair;
 pub mod sectors;
 #[cfg(target_arch = "wasm32")]
@@ -91,6 +93,7 @@ pub fn handle_with(req: &Value, progress: &mut dyn FnMut(usize)) -> Value {
         "dasRepair" => repair::repair(req, progress),
         "patternParse" => pattern::parse_request(req),
         "sectorPlan" => sectors::plan(req),
+        "coverageCheck" => reduction::check(req),
         other => Err(format!("unknown op: {other}")),
     };
     out.unwrap_or_else(|e| json!({ "error": e }))

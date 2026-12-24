@@ -4,24 +4,23 @@ Indoor Planner lets you draw or import a building floor plan, place network equi
 
 ## 1. Open the application
 
-For a local installation, start the app from the project folder:
+Installed app: open **Indoor Planner** and activate the licence. Development: from the project folder run
 
 ```powershell
-npm.cmd install
+npm.cmd ci
 npm.cmd run dev
 ```
 
-Open the **Local** URL printed in the terminal. The project list is the starting page. See the [README](../README.md) for production startup and optional integrations.
+and open the **Local** URL printed in the terminal. The project library is the starting page. See the [README](../README.md) for setup and optional integrations.
 
 ## 2. Create and manage projects
 
-1. On the project list, choose **New project** or **Create indoor project**.
-2. Enter a project name. A new project opens in the Editor with an initial floor.
-3. Use the sidebar to rename the project, return to the project list, switch sections, and manage floors.
+1. The library's sidebar lists the licensed **workspaces** (Wi-Fi, Cellular). Choose one: each project belongs to one workspace, never both.
+2. Choose **New Project**, enter a name and create it. It opens in the Editor with an initial floor.
+3. Search, sort (last updated, name, floor count) and switch list/grid view in the toolbar. A project's menu offers rename, duplicate, export, share and delete; **Import Project** reads an `.ida` (or legacy `.stracer`) archive.
 4. Projects save automatically after edits. The Editor header shows the save status. Wait for **Saved** before closing the app or navigating away after a large import.
-5. Select a project card to reopen it. Use its delete action to remove a project.
 
-Projects and their plans are stored locally in `data/projects.sqlite`. Existing JSON projects are imported automatically once. To back up your work, stop both services and copy the data directory, including simulation outputs. See [Project storage](PROJECT_STORAGE.md) for details and custom storage paths.
+Projects are stored locally in `projects.sqlite` in the data directory. To back up, stop the application and copy the whole data directory. See [Project storage](PROJECT_STORAGE.md) and [portable project format](PORTABLE_PROJECT_FORMAT.md).
 
 ## 3. Draw and edit a floor
 
@@ -31,9 +30,10 @@ The Editor header contains quick tools:
 
 - **Cursor** selects objects and allows them to be moved when the floor is not set to Static.
 - **Rectangle** adds a rectangular room where you click. After placing it, the active tool returns to Cursor.
-- **Polygon** adds a point with each click. Choose **Finish polygon** after at least three points; the active tool then returns to Cursor.
+- **Polygon** adds a point with each click. Choose **Finish room** after at least three points; the active tool then returns to Cursor.
+- **Boundary** draws the building's external outline the same way.
 
-Choose **More tools** for Circle, Wall, Door, Window, Furniture, Cellular, and Wi-Fi tools. A wall is drawn by clicking its start point and then its end point. Select **Cursor** to stop drawing and work with existing objects.
+Choose **More tools** for the other drawing tools (Circle room, Wall, Door, Window, Furniture) and the network tools of the project's workspace: **Wi-Fi AP** in a Wi-Fi project; **Antenna, Source (BTS), Splitter, Coupler, Combiner, Shaft (riser)** and **Cable** in a Cellular project. Walls are drawn corner by corner; double-click the last point or press Esc to finish, and closed walls become rooms. Select **Cursor** to stop drawing.
 
 ### Navigate the plan
 
@@ -56,22 +56,20 @@ Use the **+** beside **Floors** in the sidebar to add a floor. Select a floor to
 
 ## 4. Adjust project properties and labels
 
-Choose **Property** in the Editor header. Project properties include carpet area, static behavior, and independent label visibility:
+Choose **Property** in the Editor header: building measurement units, carpet area (typed, from room areas or from the external boundary), **Rotate whole building**, and display options:
 
-- **Hide room names** hides room labels.
-- **Hide furniture/table names** hides furniture labels.
-- **Hide Wi-Fi antenna names** hides Wi-Fi labels only. Cellular source labels are controlled separately and remain visible.
+- **Static** locks room dragging; turn it off to move rooms with the Cursor tool.
+- **Hide room names** and **Hide furniture/table names** hide those labels.
+- **Hide Wi-Fi AP names** (Wi-Fi project) or **Hide antenna names** (Cellular project) hides the equipment labels.
 
-These display preferences are saved with the project. **Static** locks room dragging; turn it off to move rooms with the Cursor tool.
+These display preferences are saved with the project. In 3D, cellular equipment labels show the name only (for example A8) unless another label mode is chosen.
 
-## 5. Add Wi-Fi or cellular sources and estimate coverage
+## 5. Place equipment and predict coverage
 
-1. Open **More tools** and choose **Wi-Fi** or **Cellular**.
-2. Click on the floor to add a source. Select the source to edit its name, technology, power, frequency, antenna gain, pattern, height, and direction. Directional sources can have sectors.
-3. Use the Editor's **Prediction** panel for grid step, coverage threshold and receiver settings. Open **Settings** in the ribbon to edit wall materials and losses.
-4. Turn on **Show prediction heatmap** to view the estimate. The panel reports sample count, covered cells, and estimated covered/uncovered area.
+- **Wi-Fi project:** place APs (More tools → Wi-Fi AP), set their model, band, channel, power and height, then run the prediction for RSSI/SNR. AP optimisation, capacity and cabling are described in the [client manual](CLIENT_USER_MANUAL.md).
+- **Cellular project:** place the BTS and set its radio units (operator, 4G/5G, band, power), place antennas and DAS parts, draw the cables, then open the Cellular panel → **Prediction** and run it for RSRP/SINR. The **Optimise** view designs or fixes the DAS. See [Cellular](CELLULAR.md).
 
-Coverage is a planning estimate based on the drawn geometry and configured source values. It is not a calibrated measurement or a guarantee of real-world signal.
+Wall materials and losses are edited in the ribbon's **Settings**. Coverage is a planning estimate based on the drawn geometry and configured equipment. It is not a calibrated measurement or a guarantee of real-world signal.
 
 ## 6. Import a building or floor-plan image
 
