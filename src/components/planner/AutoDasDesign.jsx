@@ -6,6 +6,7 @@ import React, { useEffect, useMemo, useState } from "react";
 import Field from "../ui/Field.jsx";
 import { BUILDING_STARTS, DESIGN_STARTS, autoDesign, designFloors, cablesOnly, cancelAutoDesign, chosenFeeds, defaultStart, designBase, designEquipment, designRequirements, feedOptions, panelRoomChoices, panelRoomIds, predictedResult, readRequirements, upstreamDiagnosis } from "../../infra/cellular/autoDesign.js";
 import { withRsrpView } from "../../infra/cellular/mapCells.js";
+import { restartDasNumbers } from "../../infra/cellular/equipmentNames.js";
 import { LEVEL_NAMES, REPAIR_ASSUMPTIONS, repairFloors } from "../../infra/cellular/dasRepair.js";
 import { optimiserRecordJson, optimiserReportCsv } from "../../infra/cellular/dasOptimiserReport.js";
 import { downloadBlob } from "../../utils/sceneExport.js";
@@ -143,13 +144,16 @@ export default function AutoDasDesign({ plan, mutate, floorId, cellular, onShowI
     cellular.setProposalView(view === "new" ? "proposal" : "current");
   };
   const put = (p, sources, cables) => ({ ...p, sources, cellular: { ...(p.cellular || {}), cables } });
-  // an optimised design added to the plan is saved as a scenario; the network it replaces too, when it was not saved
-  const addAsScenario = (p, sources, cables, what) => {
+  // an optimised design added to the plan is saved as a scenario; the network it replaces too, when it was not saved.
+  // A design that replaced antennas keeps its own numbering (A1… when the old design was removed).
+  const addAsScenario = (p, designed, what) => {
     const before = !p.sources.some((s) => s.kind === "cellular") || liveScenario(p) ? p : saveScenario(p, { name: "Before optimisation", kind: scenariosOf(p).length ? "asBuilt" : "other" }).plan;
-    return saveScenario(put(before, sources, cables), { name: `Optimised · ${what}`, kind: "optimised" }).plan;
+    let next = put(before, designed.sources, cellularOf(designed).cables);
+    if (designed.equipmentSequenceRestart) next = restartDasNumbers(next);
+    return saveScenario(next, { name: `Optimised · ${what}`, kind: "optimised" }).plan;
   };
   const apply = () => {
-    mutate((p) => addAsScenario(p, result.plan.sources, cellularOf(result.plan).cables, floorName));
+    mutate((p) => addAsScenario(p, result.plan, floorName));
     cellular.clearProposal();
     setState({ floorId, applied: { sources: plan.sources, cables: cellularOf(plan).cables, ids: [...result.added.antennas, ...result.added.parts], text: `${count(result.design.antennas.length, "antenna")} on ${floorName}` } });
   };
@@ -244,7 +248,7 @@ export default function AutoDasDesign({ plan, mutate, floorId, cellular, onShowI
       {building && (
         <BuildingResult plan={plan} b={building} same={buildingSame} floorId={floorId} cellular={cellular} view={state.view || "new"} onView={showView}
           onApply={() => {
-            mutate((p) => addAsScenario(p, building.plan.sources, cellularOf(building.plan).cables, count(building.floorIds.length, "floor")));
+            mutate((p) => addAsScenario(p, building.plan, count(building.floorIds.length, "floor")));
             setState({ floorId, applied: { sources: plan.sources, cables: cellularOf(plan).cables, ids: [], text: `Design of ${count(building.floorIds.length, "floor")}` } });
           }}
           onDiscard={() => setState(null)} />
@@ -276,7 +280,8 @@ export default function AutoDasDesign({ plan, mutate, floorId, cellular, onShowI
         ) : <p className="warn">No free output. Place a BTS or riser here{start === "new" ? "" : ", or choose “New design”"}.</p>}
         <Field label="Minimum EIRP (dBm)" type="number" value={form.minEirpDbm} onChange={set("minEirpDbm")} />
         <Field label="Maximum EIRP (dBm)" type="number" value={form.maxEirpDbm} allowEmpty placeholder="No limit" onChange={(v) => setForm((f) => ({ ...f, maxEirpDbm: v, maxEirpTyped: true }))} />
-        <Field label="Coverage (%)" type="number" min={1} value={form.coveragePct} onChange={set("coveragePct")} />
+        <Field label="Coverage (%)" type="number" min={1} value={form.coveragePct} onChange={set("coveragePct")}
+          description="Share of the floor area at or above the signal level. 95 % is a common design target; above 98 % the last corners (toilets, small rooms behind concrete) need many more antennas." />
         <Field label="Every room at least (%)" type="number" min={1} value={form.roomMinPct ?? ""} allowEmpty placeholder="No minimum" onChange={set("roomMinPct")}
           description="Optional: no room may have less coverage than this." />
         <Field label="EIRP balance window (dB)" type="number" min={0} value={form.balanceDb ?? ""} allowEmpty placeholder="No limit" onChange={set("balanceDb")}
@@ -288,6 +293,12 @@ export default function AutoDasDesign({ plan, mutate, floorId, cellular, onShowI
         <Field label="Minimum distance between splitters and couplers (m)" type="number" min={0} value={form.partSpacingM ?? ""} onChange={set("partSpacingM")}
           description="A layout choice for new parts (not a standard). Parts joined at one junction and parts at a riser may stand closer." />
       </div>
+      {Number(form.coveragePct) > 98 && (
+        <p className="warn" data-auto-coverage-cost>
+          {Number(form.coveragePct)} % coverage: every corner must be covered, which can take up to twice the antennas of a 95 % design.
+          Use it only when the client asks for it; “Every room at least” keeps rooms covered with fewer antennas.
+        </p>
+      )}
       <h4 className="auto-das-head">Equipment to use</h4>
       {!cablesOnly(start) && (
         <>

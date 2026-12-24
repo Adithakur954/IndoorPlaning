@@ -22,7 +22,7 @@ import { dasCatalogue, dasPowers, isThickCable, newCable, newDasPart } from "./d
 import { eirpRows } from "./eirpOptimizer.js";
 import { cableLossDb } from "./engine/passive.js";
 import { passivePortLossDb } from "./engine/ports.js";
-import { nextEquipmentName } from "./equipmentNames.js";
+import { nextEquipmentName, restartDasNumbers } from "./equipmentNames.js";
 import { cellularFloorArea } from "./mapStatistics.js";
 import { antennaModels, cellularAntennas, cellularCoverageThreshold, cellularOf, defaultAntennaModel, newAntennaFields } from "./model.js";
 import { allowedDasPart, dasPassiveIssue, dasPassivePool } from "./optimizerParts.js";
@@ -209,7 +209,8 @@ export function panelRoomIds(plan, floorId, form) {
  * also feeds another floor (with all that is before it).
  */
 export function designBase(plan, floorId, start) {
-  if (start !== "new" && start !== "rebuild") return { plan, removed: [] };
+  // a design is numbered after the highest name in the plan (A1 when there is no antenna)
+  if (start !== "new" && start !== "rebuild") return { plan: restartDasNumbers(plan), removed: [] };
   // "rebuild" keeps this floor's antennas where they stand (only their cabling is new)
   const keepAntenna = (s) => start === "rebuild" && s.kind === "cellular";
   const cables = cellularOf(plan).cables;
@@ -231,14 +232,12 @@ export function designBase(plan, floorId, start) {
   }
   const removed = plan.sources.filter((s) => !keep.has(s.id)).map((s) => s.id);
   const gone = new Set(removed);
-  return {
-    removed,
-    plan: {
-      ...plan,
-      sources: plan.sources.filter((s) => !gone.has(s.id)),
-      cellular: { ...(plan.cellular || {}), cables: cables.filter((c) => !gone.has(c.from) && !gone.has(c.to)) },
-    },
+  const left = {
+    ...plan,
+    sources: plan.sources.filter((s) => !gone.has(s.id)),
+    cellular: { ...(plan.cellular || {}), cables: cables.filter((c) => !gone.has(c.from) && !gone.has(c.to)) },
   };
+  return { removed, plan: restartDasNumbers(left) };
 }
 
 // power leaving a free output, per band: a test antenna joined to it without any loss

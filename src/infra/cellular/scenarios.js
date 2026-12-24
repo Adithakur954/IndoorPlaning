@@ -14,6 +14,7 @@
 // the plan's and are shared by every scenario.
 
 import { designBase } from "./autoDesign.js";
+import { restartDasNumbers } from "./equipmentNames.js";
 import { cableLengthM, dasCatalogue } from "./das.js";
 import { dasDesignInput } from "./designInput.js";
 import { eirpRows } from "./eirpOptimizer.js";
@@ -248,5 +249,5 @@ export function clearDasDesign(plan, floorIds, { name = "Before removing the DAS
     next = r.plan;
     removed.push(...r.removed);
   }
-  return { plan: removed.length ? next : plan, removed, scenario: removed.length ? saved.scenario : null };
+  return { plan: removed.length ? restartDasNumbers(next) : plan, removed, scenario: removed.length ? saved.scenario : null };
 }
