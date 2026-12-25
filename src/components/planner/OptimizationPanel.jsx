@@ -1,3 +1,4 @@
+import { askConfirm } from "../ui/confirmDialog.jsx";
 import React from "react";
 import Field from "../ui/Field.jsx";
 import InfoPopover from "../ui/InfoPopover.jsx";
@@ -807,13 +808,13 @@ function OptimizationResults({ plan, o, setSelectedFloor }) {
         <button
           className="primary"
           type="button"
-          onClick={() => {
+          onClick={async () => {
             const acts = r.existingActions || [];
             const moved = acts.filter((a) => a.action === "move").length;
             const removed = acts.filter((a) => a.action === "remove").length;
             if (
               (moved || removed) &&
-              !window.confirm(
+              !await askConfirm(
                 `Apply will move ${moved} and remove ${removed} of your existing APs. You can undo it with "Undo apply". Continue?`,
               )
             )

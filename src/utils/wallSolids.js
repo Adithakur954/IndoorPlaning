@@ -50,6 +50,19 @@ export function wallThicknessOf(wall, plan, overrides = plan?.materialOverrides)
   );
 }
 
+/** The wall with a thickness typed by the user: marked "manual" (a later "use the drawing's thickness" never
+ *  changes it); null clears it, the wall then takes its material's thickness. */
+export function withManualThickness(wall, value) {
+  const {
+    thickness: _t,
+    thicknessSource: _s,
+    thicknessConfidence: _c,
+    thicknessStatus: _st,
+    ...rest
+  } = wall;
+  return value == null ? rest : { ...rest, thickness: value, thicknessSource: "manual", thicknessStatus: "manual" };
+}
+
 /** Parse a typed thickness: "" clears it (null), out of range is an error. */
 export function parseThickness(value) {
   if (value === "" || value == null) return { value: null };

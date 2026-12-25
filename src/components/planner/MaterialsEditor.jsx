@@ -82,7 +82,7 @@ export default function MaterialsEditor({ plan, mutate, workspace = "wifi" }) {
         <NumberInput
           min={metresToUnit(0.01, unit)}
           value={metresToUnit(plan.wallThickness ?? 0.2, unit)}
-          onCommit={(v) => mutate((p) => ({ ...p, wallThickness: unitToMetres(v, unit) }))}
+          onCommit={(v) => mutate((p) => ({ ...p, wallThickness: unitToMetres(v, unit), wallThicknessSource: "manual" }))}
         />
       </label>
       {MATERIAL_NAMES.map((m) => {

@@ -13,6 +13,10 @@
 //   light-walls every wall of a floor is a light material (drywall, wood,
 //              glass): the design then needs few antennas. Set the walls of
 //              the floor to the material the building really has, or confirm.
+//   combiner-inputs a combiner is fed on several inputs but its model has only
+//              one generic insertion loss (no per-input transfer data), so the
+//              RF calculation is refused: state that loss for every input, as a
+//              user-defined model stored in the project (combinerTransfer.js).
 // Optional improvements (level "improve": the network works without them),
 // from the floor's network check (dasDiagnosis.js):
 //   unused-combiner a combiner with one input used only costs loss: take it
@@ -26,6 +30,7 @@ import { cellularOf } from "./model.js";
 import { floorWallLosses } from "./autoDesign.js";
 import { diagnoseFloor } from "./dasDiagnosis.js";
 import { dasCatalogue } from "./das.js";
+import { combinersMissingTransfer, withPerInputLoss } from "./combinerTransfer.js";
 
 export const LIGHT_MATERIALS = ["drywall", "wood", "glass"];
 export const WALL_CHOICES = ["brick", "concrete"];
@@ -275,13 +280,34 @@ export function bypassPart(plan, componentId) {
  * floorId: only those touching this floor (null: the whole project).
  * kinds: which kinds to look for (default all).
  */
-export const PROBLEM_KINDS = ["no-input", "connector", "light-walls"];
+// combiners fed on several inputs with no per-input data (the whole network's RF waits on them)
+function combinerInputIssues(plan) {
+  return combinersMissingTransfer(plan).map(({ partId, model, names }) => {
+    const modelName = model.model || model.name || partId;
+    return {
+      id: `combiner-inputs:${partId}`,
+      kind: "combiner-inputs",
+      level: "error",
+      text: `${names.join(", ")} (${modelName}) ${names.length === 1 ? "has" : "have"} two or more inputs connected, but the model gives only one insertion loss (${model.lossDb} dB), not a loss for each input. The RF calculation stops here.`,
+      options: [
+        {
+          id: "per-input",
+          label: `Use ${model.lossDb} dB for each input of ${modelName}`,
+          detail: "Saved in this project as a user-defined model (not datasheet data). Replace it with the datasheet transfer values when you have them.",
+        },
+      ],
+    };
+  });
+}
+
+export const PROBLEM_KINDS = ["no-input", "connector", "light-walls", "combiner-inputs"];
 export const IMPROVEMENT_KINDS = ["unused-combiner", "thin-cable"];
 export function issueFixes(plan, { floorId = null, kinds = PROBLEM_KINDS } = {}) {
   const out = [];
   if (kinds.includes("no-input")) out.push(...noInputIssues(plan, floorId));
   if (kinds.includes("connector")) out.push(...connectorIssues(plan, floorId));
   if (kinds.includes("light-walls")) out.push(...lightWallIssues(plan, floorId));
+  if (kinds.includes("combiner-inputs")) out.push(...combinerInputIssues(plan));
   for (const kind of IMPROVEMENT_KINDS) if (kinds.includes(kind)) out.push(...improvementIssues(plan, floorId, kind));
   return out;
 }
@@ -328,6 +354,10 @@ export function applyIssueFix(plan, issueId, optionId) {
       };
     const set = (list) => (list || []).map((x) => (x.floorId === floorId ? { ...x, material: option.material } : x));
     return { plan: { ...plan, rooms: set(plan.rooms), interiorWalls: set(plan.interiorWalls), boundaries: set(plan.boundaries) } };
+  }
+  if (kind === "combiner-inputs") {
+    const next = withPerInputLoss(plan, second);
+    return next === plan ? { problem: "This combiner model already has per-input data." } : { plan: next };
   }
   if (kind === "unused-combiner") {
     if (option.id === "bypass") return bypassPart(plan, issue.componentIds[0]);

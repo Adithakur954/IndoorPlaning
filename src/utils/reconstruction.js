@@ -16,6 +16,29 @@ export const TYPICAL_THICKNESS_M = { concrete: 0.25, brick: 0.2, drywall: 0.12, 
 const HEAVY_CONCRETE_M = 0.3;
 // a picture whose pixel is at most this many metres shows a wall's real width
 const FINE_PIXEL_M = 0.03;
+// a wall measured on a vector PDF's own face lines (worker wall_thickness.py) is used at this confidence or more
+const USE_MEASURED = 0.6;
+const MIN_T = 0.01,
+  MAX_T = 2;
+const NOTE = {
+  steps: "its thickness changes along it on the drawing: split it and set each part",
+  "two walls": "the drawing shows two walls with a gap (a shaft or cavity) here, not one wall",
+  unsure: "its thickness could not be read for sure from the drawing's lines",
+};
+
+/** Thickness of one worker wall: {m, source, confidence, status} or null.
+ *  measured  - read on the PDF's own face lines (exact to about 1 cm);
+ *  estimated - the picture's width on a fine picture (a pixel of at most 3 cm): check it;
+ *  null      - nothing reliable: the material's thickness is used. */
+export function wallThicknessFrom(w, mPerPx) {
+  const m = Number(w?.thicknessM);
+  if (!(m >= MIN_T && m <= MAX_T)) return null;
+  const sure = (w.thicknessSource === "pdf-lines" || w.thicknessSource === "pdf-picture") &&
+    (w.thicknessConfidence ?? 0) >= USE_MEASURED;
+  if (sure) return { m: round(m, 3), source: w.thicknessSource, confidence: round(w.thicknessConfidence, 3), status: "measured" };
+  if (mPerPx <= FINE_PIXEL_M) return { m: round(m, 3), source: "picture", confidence: null, status: "estimated" };
+  return null;
+}
 
 const distanceToSegment = (p, a, b) => {
   const dx = b.x - a.x,
@@ -246,6 +269,41 @@ export function reconstructionToPlan(result, floorId, options = {}) {
     }
   }
 
+  // ---- each room edge: the thickness of the wall it lies on -------------------
+  // A room edge runs along the centre line of a wall the worker measured; it takes that wall's thickness (the one
+  // covering most of it, when walls cover at least half of it). Doors and windows are not walls: an opening
+  // keeps its own surface and material, the wall's thickness is only for the wall around it.
+  const edgeMPerPx = 1 / result.scale.pxPerM;
+  const thick = (result.walls || [])
+    .filter((w) => w.aM && w.bM)
+    .map((w) => ({ p: xz(w.aM), q: xz(w.bM), t: wallThicknessFrom(w, edgeMPerPx) }))
+    .filter((x) => x.t);
+  const edgeTol = Math.max(0.15, 3 * edgeMPerPx);
+  const thicknessAlong = (a, b) => {
+    const len = Math.hypot(b.x - a.x, b.z - a.z);
+    if (len < 1e-6 || !thick.length) return null;
+    const ux = (b.x - a.x) / len,
+      uz = (b.z - a.z) / len;
+    const off = (q) => Math.abs(-uz * (q.x - a.x) + ux * (q.z - a.z));
+    let best = null,
+      covered = 0;
+    for (const { p, q, t } of thick) {
+      if (off(p) > edgeTol || off(q) > edgeTol) continue;
+      const t1 = (p.x - a.x) * ux + (p.z - a.z) * uz,
+        t2 = (q.x - a.x) * ux + (q.z - a.z) * uz;
+      const overlap = Math.min(len, Math.max(t1, t2)) - Math.max(0, Math.min(t1, t2));
+      if (overlap <= 0) continue;
+      covered += overlap;
+      if (!best || overlap > best.overlap) best = { overlap, t };
+    }
+    return best && covered >= 0.5 * len ? best.t : null;
+  };
+  for (const room of rooms) {
+    const pts = room.shape === "rectangle" ? rectCorners(room) : room.polygonPoints;
+    const list = pts.map((a, i) => thicknessAlong(a, pts[(i + 1) % pts.length]));
+    if (list.some(Boolean)) room.edgeThickness = list;
+  }
+
   const doors = [];
   const windows = [];
   let unplaced = 0;
@@ -325,8 +383,11 @@ export function reconstructionToPlan(result, floorId, options = {}) {
     warnings.push(
       `${left} tiny or very faint mark(s) were not added as walls (under ${MIN_LOOSE_M} m and joined to nothing, or under ${MIN_WALL_M} m); see the detection overlay.`,
     );
+  const mPerPx = 1 / result.scale.pxPerM;
   const interiorWalls = kept.map((w, i) => {
     const loose = w.anchored === false;
+    const t = wallThicknessFrom(w, mPerPx);
+    const thicknessNote = w.thicknessNote && NOTE[w.thicknessNote];
     return {
       id: uid(),
       floorId,
@@ -337,10 +398,12 @@ export function reconstructionToPlan(result, floorId, options = {}) {
       z2: round(w.bM[1]),
       material: w.material || material,
       height,
+      ...(t ? { thickness: t.m, thicknessSource: t.source, thicknessConfidence: t.confidence, thicknessStatus: t.status } : {}),
       confidence: w.confidence,
-      needsReview: w.confidence < REVIEW_BELOW || loose,
+      needsReview: w.confidence < REVIEW_BELOW || loose || Boolean(thicknessNote),
       reviewNotes: [
         ...(w.notes || []),
+        ...(thicknessNote ? [`wall thickness: ${thicknessNote}`] : []),
         ...(w.materialLabel ? [`material from the drawing's legend: ${w.materialLabel}`] : []),
         ...(loose ? ["not joined to the rest of the building: check it is a wall"] : []),
       ],
@@ -400,17 +463,29 @@ export function reconstructionToPlan(result, floorId, options = {}) {
   // width: the measured one is used. A coarse picture only shows how thick the line was drawn, so the typical
   // thickness of the material is used instead and you are told to check it. Materials read from the legend get
   // their own thickness the same way.
-  const mPerPx = 1 / result.scale.pxPerM;
   const fine = mPerPx <= FINE_PIXEL_M || /double/.test(result.wallThickness?.style || "");
   const median = (list) => {
     const t = list.filter((v) => v > 0).sort((a, b) => a - b);
     return t.length ? t[Math.floor(t.length / 2)] : null;
   };
-  const clampT = (v) => round(Math.min(0.6, Math.max(0.05, v)), 3);
+  const clampT = (v) => round(Math.min(MAX_T, Math.max(0.05, v)), 3);
   const materialThickness = {};
   const legendMaterials = [...new Set(legendWalls.map((w) => w.material))];
   let wallThickness, thicknessNote;
-  if (fine) {
+  // walls measured on the PDF's own lines keep their own thickness; one wall's thickness is never given to another
+  const all = (result.walls || []).filter((w) => w.aM && w.bM);
+  const measuredWalls = all.filter((w) => wallThicknessFrom(w, mPerPx)?.status === "measured");
+  if (measuredWalls.length) {
+    wallThickness = TYPICAL_THICKNESS_M[material] ?? 0.12;
+    const metres = (list) => round(list.reduce((s, w) => s + lengthM(w), 0), 0);
+    const rest = all.filter((w) => !measuredWalls.includes(w));
+    thicknessNote =
+      `Wall thickness read from the drawing's own lines for ${measuredWalls.length} of ${all.length} wall(s) ` +
+      `(${metres(measuredWalls)} of ${metres(all)} m), each kept as drawn. ` +
+      (rest.length
+        ? `The other ${rest.length} use their material's thickness (${material} ${wallThickness} m): check them.`
+        : "");
+  } else if (fine) {
     wallThickness = clampT(median((result.walls || []).map((w) => w.thicknessM)) ?? TYPICAL_THICKNESS_M[material]);
     thicknessNote = `Wall thickness ${wallThickness} m, measured on the drawing (1 px = ${round(mPerPx * 100, 1)} cm).`;
     for (const m of legendMaterials) {
@@ -472,8 +547,12 @@ export function applyReconstruction(plan, converted, floorId, { replace = true, 
     windows: [...keep(plan.windows), ...converted.windows],
     interiorWalls: [...keep(plan.interiorWalls), ...converted.interiorWalls],
     furniture: [...keep(plan.furniture), ...converted.furniture],
-    wallThickness: converted.wallThickness,
   };
+  // the plan-wide default follows the drawing unless you set it yourself
+  if (converted.wallThickness != null && plan.wallThicknessSource !== "manual") {
+    next.wallThickness = converted.wallThickness;
+    next.wallThicknessSource = "drawing";
+  }
   // the materials found in the legend get their thickness, unless you have already set one
   const mt = converted.materialThickness || {};
   if (Object.keys(mt).length) {

@@ -358,6 +358,9 @@ function draftOn(draft, floorId, newId) {
       return ids.has(roomId) ? [[[ids.get(roomId), ...rest].join(":"), v]] : [];
     }),
   );
+  // the drawing's wall thickness: the floor's default and the legend materials' (each wall keeps its own)
+  out.wallThickness = draft?.wallThickness ?? null;
+  out.materialThickness = draft?.materialThickness || {};
   return out;
 }
 
@@ -390,7 +393,12 @@ function placeGeometry(plan, geometry, floorId, replace) {
       if (overrides[m]?.thicknessM == null || overrides[m]?.thicknessM === "") overrides[m] = { ...(overrides[m] || {}), thicknessM: t };
     next.materialOverrides = overrides;
   }
-  if (plan.wallThickness == null && geometry.wallThickness != null) next.wallThickness = geometry.wallThickness;
+  // the plan-wide default (for walls with no thickness of their own) follows the drawing unless you set it yourself:
+  // a new plan's 0.2 m is only a placeholder
+  if (geometry.wallThickness != null && plan.wallThicknessSource !== "manual") {
+    next.wallThickness = geometry.wallThickness;
+    next.wallThicknessSource = "drawing";
+  }
   return next;
 }
 

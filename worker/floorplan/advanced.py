@@ -234,8 +234,41 @@ def _stretch(to, walls, openings, rooms, texts, doubtful, things, ppm: float) ->
                 q["xM"], q["yM"] = round(q["x"] / ppm, 3), round(q["y"] / ppm, 3)
 
 
+def refine_thickness(walls, source_path, opts: dict, prepared, px_per_m, aspect_y: float, warnings: list) -> None:
+    """A vector PDF: each wall's thickness measured on the PDF itself, face line to face line (wall_thickness.py),
+    replaces the picture's when the measurement is confident. A picture or a scan keeps the picture's."""
+    from pathlib import Path
+
+    if not walls or not px_per_m or not source_path or Path(source_path).suffix.lower() != ".pdf" or abs(aspect_y - 1) > 0.005:
+        return
+    from . import wall_thickness
+
+    h, w = prepared.gray.shape
+    m = lambda p: [p[0] / px_per_m, p[1] / px_per_m]
+    try:
+        found, info = wall_thickness.page_measure(
+            source_path, [{"a": m(x.a), "b": m(x.b)} for x in walls], (w / px_per_m, h / px_per_m),
+            page=int(opts.get("page") or 0), rotate=int(opts.get("rotate") or 0), deskew_deg=prepared.deskew_deg)
+    except Exception as error:          # an unusual PDF must not stop the import: the picture's thickness stays
+        warnings.append(f"wall thickness could not be measured on the PDF's lines ({error}); the picture's is used")
+        return
+    if not info["vector"]:
+        return
+    used = 0
+    for x, r in zip(walls, found):
+        if r and r["confidence"] < wall_thickness.USE_CONFIDENCE:
+            x.thickness_note = "two walls" if r.get("twoWalls") else "steps" if r.get("steps") else "unsure"
+        if r and r["confidence"] >= wall_thickness.USE_CONFIDENCE:
+            x.thickness = r["thicknessM"] * px_per_m
+            x.thickness_source = "pdf-lines" if r["method"] in ("faces", "run") else "pdf-picture"
+            x.thickness_confidence = r["confidence"]
+            used += 1
+    warnings.append(f"wall thickness measured on the PDF itself for {used} of {len(walls)} wall(s) "
+                    f"({info['cmPerPixel']} cm a pixel, face lines read from the PDF); the others keep the picture's")
+
+
 def reconstruct(*, prepared, colour, texts, labels, model_meta, model_struct, cad, cad_note, px_per_m, scale_json,
-                opts, out, meter, warnings, version) -> dict:
+                opts, out, meter, warnings, version, source_path=None, aspect_y: float = 1.0) -> dict:
     """The rest of the import after loading, OCR, the scale and (for a picture) the model. Same result form."""
     h, w = prepared.gray.shape
     ppm = px_per_m or DEFAULT_PX_PER_M
@@ -275,6 +308,8 @@ def reconstruct(*, prepared, colour, texts, labels, model_meta, model_struct, ca
         warnings.append(f"{len(found['beams'])} faint line(s) between columns were read as beams, not walls")
     meter.mark("walls, openings and rooms")
 
+    refine_thickness(walls, source_path, opts, prepared, px_per_m, aspect_y, warnings)
+    meter.mark("wall thickness")
     thickness = float(np.median([x.thickness for x in walls])) if walls else 0.2 * ppm
     topo = topology_report(walls, rooms, tol=max(2.0, 0.6 * thickness))
     # joined to the outer wall through other walls
@@ -386,6 +421,8 @@ def reconstruct(*, prepared, colour, texts, labels, model_meta, model_struct, ca
             warnings.append(f"the picture is coarse: 1 pixel = {100 / original:.0f} cm, so thin walls and small gaps can be missed")
     wall_json = [{
         "id": f"w{i}", "a": px(x.a), "b": px(x.b), "thicknessPx": round(x.thickness, 2), "thicknessM": m(x.thickness),
+        "thicknessSource": x.thickness_source, "thicknessConfidence": x.thickness_confidence,
+        **({"thicknessNote": x.thickness_note} if x.thickness_note else {}),
         "orientation": x.orientation, "role": roles[i], "anchored": find(i) in outer, "confidence": round(x.confidence, 3),
         "notes": x.notes, "aM": at(x.a), "bM": at(x.b), "material": mats[i]["material"] if mats[i] else None,
         "materialLabel": mats[i]["label"] if mats[i] else None} for i, x in enumerate(walls)]

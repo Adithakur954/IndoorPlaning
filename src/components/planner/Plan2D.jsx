@@ -1,6 +1,7 @@
 import { wifiApLabels } from "../../utils/wifiApNames.js";
 import React, { useDeferredValue, useEffect, useId, useMemo, useRef, useState } from "react";
 import { useViewport2D } from "./viewport/useViewport2D.js";
+import { clampPan } from "./viewport/viewportMath.js";
 import EquipmentSymbol from "./EquipmentSymbol.jsx";
 import {
   areaOf,
@@ -359,6 +360,7 @@ export default function Plan2D({
   onCableUndoPoint,
   onSnapChange,
   onCableCancel,
+  onItemContextMenu,
   onCableUnpick,
   // the whole route of a drawn cable replaced (an orthogonal segment moved)
   onCableRoute,
@@ -487,11 +489,25 @@ export default function Plan2D({
   }, [drawingReset]);
   const rawLogs = getFloorLogs(plan, floorId);
   const floorImage = plan.images[floorId];
-  // The view frames what is drawn on this floor (with a margin), so the building
-  // is centred; an empty floor shows a default 30 x 22 m area.
+  // 100 % zoom frames what is drawn on this floor (rooms, walls, equipment) with a
+  // small margin, so the building fills the screen; the imported drawing sheet
+  // is framed only while nothing is drawn yet, else it stays reachable by panning
+  // (bounds.extent). An empty floor shows a default 30 x 22 m area.
+  const boxOf = (points) => {
+    const finite = points.filter((p) => Number.isFinite(p.x) && Number.isFinite(p.z));
+    return finite.length
+      ? {
+          minX: Math.min(...finite.map((p) => p.x)),
+          maxX: Math.max(...finite.map((p) => p.x)),
+          minZ: Math.min(...finite.map((p) => p.z)),
+          maxZ: Math.max(...finite.map((p) => p.z)),
+        }
+      : null;
+  };
   const contentPoints = [
     ...rooms.flatMap((r) => pointsOf(r)),
     ...boundaryAreas(plan, floorId).flatMap((r) => pointsOf(r)),
+    ...walls.flatMap((w) => [{ x: +w.x1, z: +w.z1 }, { x: +w.x2, z: +w.z2 }]),
     ...sources.map((s) => ({ x: +s.x, z: +s.z })),
     ...furniture.flatMap((f) => [
       { x: +f.x, z: +f.z },
@@ -502,6 +518,7 @@ export default function Plan2D({
       { x: +r.x + +r.width, z: +r.z + +r.depth },
     ]),
   ];
+  const imagePoints = [];
   if (floorImage) {
     const ox = floorImage.offsetX || 0,
       oz = floorImage.offsetZ || 0;
@@ -516,30 +533,23 @@ export default function Plan2D({
     ]) {
       const dx = cx - w / 2,
         dz = cz - h / 2;
-      contentPoints.push({
+      imagePoints.push({
         x: ox + w / 2 + dx * Math.cos(turn) - dz * Math.sin(turn),
         z: oz + h / 2 + dx * Math.sin(turn) + dz * Math.cos(turn),
       });
     }
   }
-  const finite = contentPoints.filter(
-    (p) => Number.isFinite(p.x) && Number.isFinite(p.z),
-  );
-  const box = finite.length
-    ? {
-        minX: Math.min(...finite.map((p) => p.x)),
-        maxX: Math.max(...finite.map((p) => p.x)),
-        minZ: Math.min(...finite.map((p) => p.z)),
-        maxZ: Math.max(...finite.map((p) => p.z)),
-      }
-    : { minX: 0, maxX: 30, minZ: 0, maxZ: 22 };
+  const drawnBox = boxOf(contentPoints);
+  const imageBox = boxOf(imagePoints);
+  const box = drawnBox || imageBox || { minX: 0, maxX: 30, minZ: 0, maxZ: 22 };
   const spanX = Math.max(box.maxX - box.minX, 8),
     spanZ = Math.max(box.maxZ - box.minZ, 6);
-  const margin = Math.max(2, Math.max(spanX, spanZ) * 0.12);
+  const margin = Math.max(1, Math.max(spanX, spanZ) * 0.04);
   const minX = (box.minX + box.maxX) / 2 - spanX / 2 - margin,
     minZ = (box.minZ + box.maxZ) / 2 - spanZ / 2 - margin,
     width = spanX + 2 * margin,
     height = spanZ + 2 * margin;
+  const extent = drawnBox && imageBox ? imageBox : null;
   // AP markers and their names keep a readable size on screen (at least 14 px dot, 12 px text) on any size of
   // building: a fixed size in metres becomes a speck on a 190 m factory
   const [svgPx, setSvgPx] = useState({ w: 900, h: 600 });
@@ -552,7 +562,7 @@ export default function Plan2D({
   }, []);
   const viewport = useViewport2D({
     svgRef: svg,
-    bounds: { minX, minZ, width, height },
+    bounds: { minX, minZ, width, height, extent },
     zoom: propZoom,
     onZoom,
     onZoomCommit,
@@ -569,8 +579,9 @@ export default function Plan2D({
   }, []);
   const viewWidth = width / zoom,
     viewHeight = height / zoom,
-    panLimitX = Math.max(0, (width - viewWidth) / 2),
-    panLimitZ = Math.max(0, (height - viewHeight) / 2);
+    // the scroll bars cover the same range as dragging (the drawing sheet too)
+    panLow = clampPan({ minX, minZ, width, height, extent }, zoom, { x: -Infinity, z: -Infinity }),
+    panHigh = clampPan({ minX, minZ, width, height, extent }, zoom, { x: Infinity, z: Infinity });
   const mPerPx = Math.max(viewWidth / Math.max(svgPx.w, 1), viewHeight / Math.max(svgPx.h, 1));
   // RF marks (antennas, parts, their labels) keep one size on screen, as CAD
   // symbols do: sized from the settled zoom (the zoom state is committed once
@@ -959,16 +970,20 @@ export default function Plan2D({
       return;
     }
     // with a placing tool, a click on an existing antenna or part selects it
-    // (its properties open) instead of placing something on top of it
-    if (DAS_PLACING_TOOLS.includes(tool) && type === "source") {
+    // (its properties open) instead of placing something on top of it;
+    // Shift + drag moves it without going back to the Select tool
+    const placingMove = DAS_PLACING_TOOLS.includes(tool) && type === "source" && e.button === 0 && e.shiftKey;
+    if (DAS_PLACING_TOOLS.includes(tool) && type === "source" && !placingMove) {
       onSelect(entity(type, id));
       return;
     }
-    if (tool !== "select") {
+    if (tool !== "select" && !placingMove) {
       background(e);
       return;
     }
     onSelect(entity(type, id));
+    // the right button opens the part's menu (onContextMenu): it never drags
+    if (type === "source" && e.button === 2) return;
     if (isStatic && (type === "room" || type === "boundary")) return;
     const at = point(e, false);
     const src = type === "source" ? plan.sources.find((s) => s.id === id) : null;
@@ -1772,26 +1787,29 @@ export default function Plan2D({
             holdKey={floorId}
           />
         )}
-        {(shown("rooms") ? rooms : []).map((r) => (
+        {/* With the Rooms layer hidden a room is still picked by a click: its
+            area is drawn clear (outlined amber while selected) instead of green */}
+        {rooms.map((r) => {
+          const visible = shown("rooms");
+          const isSelected = selected?.type === "room" && selected.id === r.id;
+          if (!visible && tool !== "select") return null;
+          return (
           <g
             key={r.id}
             onPointerDown={(e) => down(e, "room", r.id)}
             className={isStatic ? "draggable static-object" : "draggable"}
+            data-room-hidden={visible ? undefined : "true"}
           >
             <path
               d={roomPath(r)}
               fillRule="evenodd"
-              fill={
-                selected?.type === "room" && selected.id === r.id
-                  ? "#7dd3c7"
-                  : "#bde9df"
-              }
-              fillOpacity={heatmap ? 0.35 : 0.78}
-              stroke={r.needsReview ? "#f59e0b" : "none"}
-              strokeWidth={r.needsReview ? 0.12 : undefined}
-              strokeDasharray={r.needsReview ? ".5 .3" : undefined}
+              fill={!visible ? "transparent" : isSelected ? "#7dd3c7" : "#bde9df"}
+              fillOpacity={visible ? (heatmap ? 0.35 : 0.78) : undefined}
+              stroke={!visible ? (isSelected ? "#f59e0b" : "none") : r.needsReview ? "#f59e0b" : "none"}
+              strokeWidth={!visible ? (isSelected ? onScreen(0.05, 2.5) : undefined) : r.needsReview ? 0.12 : undefined}
+              strokeDasharray={visible && r.needsReview ? ".5 .3" : undefined}
             ><title>Click to select · drag to select RF equipment · Alt+drag a selected room to move it</title></path>
-            {showRoomNames && (
+            {visible && showRoomNames && (
               <text
                 x={+r.x + +r.width / 2}
                 y={+r.z + +r.depth / 2}
@@ -1805,7 +1823,8 @@ export default function Plan2D({
               </text>
             )}
           </g>
-        ))}
+          );
+        })}
         {(shown("walls")
           ? wallModel
           : []
@@ -1817,11 +1836,16 @@ export default function Plan2D({
           .map((w, i) => {
             const boundaryWall = w.owners.some((o) => o.type === "boundary");
             const key = `m:${wallIndex.get(w)}`;
+            // a room's outline wall picks that room (the walls drawn by hand are picked below)
+            const ownerRoom = tool === "select" ? w.owners.find((o) => o.type === "room") : null;
+            const pick = ownerRoom
+              ? { pointerEvents: "visiblePainted", className: "draggable", onPointerDown: (e) => down(e, "room", ownerRoom.id) }
+              : { pointerEvents: "none" };
             if (wallShapes.has(key) && !thinOnScreen(key, boundaryWall ? 5 : 4))
               return (
                 <polygon
                   key={`wall-${i}`}
-                  pointerEvents="none"
+                  {...pick}
                   points={shapePoints(key)}
                   fill={materialColors[w.material] || materialColors.drywall}
                   stroke={boundaryWall ? "#1f3f3a" : "#435b60"}
@@ -1830,7 +1854,7 @@ export default function Plan2D({
                 />
               );
             return (
-          <g key={`wall-${i}`} pointerEvents="none">
+          <g key={`wall-${i}`} {...pick}>
             <line
               x1={w.a.x}
               y1={w.a.z}
@@ -2405,6 +2429,14 @@ export default function Plan2D({
             opacity={overlay?.replacedSources?.has(s.id) ? 0.35 : undefined}
             display={designPreview?.removed.has(s.id) ? "none" : undefined}
             onPointerDown={(e) => down(e, "source", s.id)}
+            onContextMenu={(e) => {
+              // right-click on an antenna or part: its menu (Properties...);
+              // while a cable is being drawn right-click still cancels it
+              if (!onItemContextMenu || (drawingCable && (cableFrom || cablePick || cablePoints.length))) return;
+              e.preventDefault();
+              e.stopPropagation();
+              onItemContextMenu(entity("source", s.id), { x: e.clientX, y: e.clientY });
+            }}
             onPointerEnter={ports ? () => setHoverId(s.id) : undefined}
             onPointerLeave={ports ? () => setHoverId((h) => (h === s.id ? null : h)) : undefined}
             className={ports ? "das-connectable" : "draggable"}
@@ -2878,15 +2910,15 @@ export default function Plan2D({
           pointerEvents="none"
         />
       </svg>
-      {zoom > 1.01 && (
+      {(zoom > 1.01 || extent) && (
         <>
           <div className="plan-scrollbar plan-scrollbar-x">
             <input
               type="range"
-              min={-panLimitX}
-              max={panLimitX}
+              min={panLow.x}
+              max={panHigh.x}
               step="any"
-              value={Math.max(-panLimitX, Math.min(panLimitX, pan.x))}
+              value={Math.max(panLow.x, Math.min(panHigh.x, pan.x))}
               aria-label="Scroll plan horizontally"
               onChange={(event) =>
                 setPan((current) => ({ ...current, x: Number(event.target.value) }))
@@ -2896,10 +2928,10 @@ export default function Plan2D({
           <div className="plan-scrollbar plan-scrollbar-y">
             <input
               type="range"
-              min={-panLimitZ}
-              max={panLimitZ}
+              min={panLow.z}
+              max={panHigh.z}
               step="any"
-              value={Math.max(-panLimitZ, Math.min(panLimitZ, pan.z))}
+              value={Math.max(panLow.z, Math.min(panHigh.z, pan.z))}
               aria-label="Scroll plan vertically"
               onChange={(event) =>
                 setPan((current) => ({ ...current, z: Number(event.target.value) }))

@@ -71,3 +71,14 @@ test("pan is clamped to the floor at min, max and reset zoom", () => {
   const reset = zoomAroundFraction(bounds, 3, 1, { x: 24, z: -16 });
   near(reset.x, 3.6); near(reset.z, -2.4);
 });
+
+test("the 100 % view frames the building, panning still reaches the rest of the drawing sheet", () => {
+  const bounds = { minX: 0, minZ: 0, width: 100, height: 40, extent: { minX: -150, maxX: 250, minZ: -100, maxZ: 140 } };
+  const left = clampPan(bounds, 1, { x: -1e9, z: -1e9 });
+  const right = clampPan(bounds, 1, { x: 1e9, z: 1e9 });
+  // the view (100 x 40, centred on 50, 20) can slide to the sheet's edges
+  assert.equal(left.x, -150 + 50 - 50); assert.equal(right.x, 250 - 50 - 50);
+  assert.equal(left.z, -100 + 20 - 20); assert.equal(right.z, 140 - 20 - 20);
+  // without an extent the old limits stand
+  assert.equal(clampPan({ ...bounds, extent: null }, 1, { x: 1e9, z: 0 }).x, 3);
+});

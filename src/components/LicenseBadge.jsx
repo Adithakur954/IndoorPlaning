@@ -1,3 +1,4 @@
+import { askConfirm } from "./ui/confirmDialog.jsx";
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { formatMachineId } from "../utils/licenseDisplay.js";
 
@@ -75,7 +76,7 @@ export default function LicenseBadge() {
   }
   async function remove() {
     if (
-      !window.confirm(
+      !await askConfirm(
         "Remove the current license key? The app will lock until a valid key is entered. Your projects are not deleted.",
       )
     )

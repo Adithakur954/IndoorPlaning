@@ -1,3 +1,4 @@
+import { showAlert } from "./components/ui/confirmDialog.jsx";
 import React, { useEffect, useState } from "react";
 import { BrowserRouter, Navigate, Route, Routes, useNavigate } from "react-router-dom";
 import ProjectsPage from "./routes/ProjectsPage.jsx";
@@ -10,9 +11,9 @@ function ApplicationRoutes() {
   const navigate = useNavigate();
   useEffect(() => {
     window.__stracerReady = true;
-    const onOpen = (event) => {
+    const onOpen = async (event) => {
       if (event.detail?.projectId) navigate(`/projects/${encodeURIComponent(event.detail.projectId)}/design`);
-      else if (event.detail?.error) window.alert(event.detail.error);
+      else if (event.detail?.error) showAlert(event.detail.error);
     };
     window.addEventListener("stracer-project-open", onOpen);
     return () => { window.__stracerReady = false; window.removeEventListener("stracer-project-open", onOpen); };

@@ -3,6 +3,8 @@
 import React, { useEffect, useState } from "react";
 import { formatArea } from "../../utils/measurementUnits.jsx";
 import { Icon } from "./Ribbon.jsx";
+import PlanInfoButton from "./PlanInfoButton.jsx";
+import { PlanHint, ShortcutsButton } from "./PlanHelp.jsx";
 import { ZOOM_PREVIEW_EVENT, ZOOM_MAX, ZOOM_MIN } from "./viewport/viewportConstants.js";
 
 export { ZOOM_MIN, ZOOM_MAX } from "./viewport/viewportConstants.js";
@@ -79,6 +81,10 @@ export default function WorkspaceFooter({
   onStaticChange,
   sourcesLabel = "Sources",
   designPlan,
+  hiddenLayers,
+  onHiddenLayersChange,
+  workspace,
+  selectionMode,
 }) {
   const [displayZoom, setDisplayZoom] = useState(zoom);
   useEffect(() => setDisplayZoom(zoom), [zoom]);
@@ -134,8 +140,11 @@ export default function WorkspaceFooter({
             ))}
           </span>
         )}
+        {onCursor && <PlanHint tool={tool} selectionMode={selectionMode} isStatic={isStatic} />}
       </div>
       <div className="sb-side sb-right">
+        {onCursor && <ShortcutsButton cellular={workspace === "cellular"} />}
+        {onHiddenLayersChange && <PlanInfoButton hiddenLayers={hiddenLayers} setHiddenLayers={onHiddenLayersChange} workspace={workspace} />}
         {onCursor && <CursorButton active={tool === "select"} onClick={onCursor} />}
         {onStaticChange && (
           <StatusToggle

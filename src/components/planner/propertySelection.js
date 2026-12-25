@@ -60,7 +60,7 @@ export function quickPropertyGroups({ kind, item }, managedNames) {
   const name = managedNames ? [] : ["name"];
   switch (kind) {
     case "room":
-      return [["Room", item.wallBound ? ["name"] : ["name", "shape", "material"]],
+      return [["Room", item.wallBound ? ["name", "wallThickness"] : ["name", "shape", "material", "wallThickness"]],
         ["Dimensions", item.wallBound || item.shape === "polygon" ? ["height"] :
           item.shape === "circle" ? ["radius", "height"] : ["width", "depth", "height"]], ["Position", position]];
     case "wall": return [["Wall", ["name", "material", "thickness", "height", item.curve ? "radius" : "length"]]];

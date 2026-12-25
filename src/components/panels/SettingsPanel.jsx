@@ -2,12 +2,13 @@
 // rotation, static rooms, names shown, materials) and, in a cellular project,
 // how the KPI legend and map show the prediction.
 import React from "react";
-import { Layers3, Settings2, SlidersHorizontal, X } from "lucide-react";
+import { Activity, Layers3, Settings2, SlidersHorizontal, X } from "lucide-react";
 import Field from "../ui/Field.jsx";
 import InfoPopover from "../ui/InfoPopover.jsx";
 import { PropertyOptions } from "../planner/PropertyMenu.jsx";
 import MaterialsEditor from "../planner/MaterialsEditor.jsx";
 import LegendThresholdSettings from "./LegendThresholdSettings.jsx";
+import NetworkLogSettings from "./NetworkLogSettings.jsx";
 import { getModelDevice, setModelDevice } from "../../services/floorplan.js";
 import { MEASUREMENT_UNITS, areaUnitFor, squareMetresToUnit } from "../../utils/measurementUnits.jsx";
 
@@ -127,6 +128,7 @@ export default function SettingsPanel({
   kpiOptions = [],
   metricRanges = [],
   ribbon = false,
+  ...logProps
 }) {
   const [dialog, setDialog] = React.useState("");
   const unit = plan.property?.unit || "m";
@@ -211,6 +213,17 @@ export default function SettingsPanel({
           </section>
         )}
 
+        <section className="panel settings-control-card" data-network-logs-card>
+          <div>
+            <h2 className="flex items-center gap-1">Network logs<InfoPopover title="Network logs" description="Show measured logs on the plan, aggregate them to a grid, load sessions and manage each floor's logs. Import a log file from Home › Import." /></h2>
+            <p className="settings-value">{(plan.logs || []).length} sample{(plan.logs || []).length === 1 ? "" : "s"}</p>
+          </div>
+          <button className="settings-action" type="button" onClick={() => setDialog("logs")}>
+            <Activity size={14} aria-hidden="true" />
+            <span>Configure</span>
+          </button>
+        </section>
+
         <section className="panel settings-control-card settings-display-card">
           <h2>Plan display</h2>
           <PropertyOptions
@@ -254,6 +267,13 @@ export default function SettingsPanel({
       {dialog === "materials" && (
         <SettingsDialog title="Materials" wide onClose={() => setDialog("")}>
           <MaterialsEditor plan={plan} mutate={mutate} workspace={workspace} />
+          <div className="dialog-actions"><button type="button" onClick={() => setDialog("")}>Done</button></div>
+        </SettingsDialog>
+      )}
+
+      {dialog === "logs" && (
+        <SettingsDialog title="Network logs" wide onClose={() => setDialog("")}>
+          <NetworkLogSettings plan={plan} mutate={mutate} metric={metric} kpiOptions={kpiOptions} {...logProps} />
           <div className="dialog-actions"><button type="button" onClick={() => setDialog("")}>Done</button></div>
         </SettingsDialog>
       )}

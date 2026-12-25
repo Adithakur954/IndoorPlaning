@@ -3,7 +3,7 @@
 // to its tab row to give the plan more room (the ^ button, or double-click a
 // tab); the choice is remembered.
 import React, { useEffect, useRef, useState } from "react";
-import { Box, ChevronDown, Settings2 } from "lucide-react";
+import { BookOpen, Box, ChevronDown, Settings2 } from "lucide-react";
 import { LAYERS } from "../../config/layers.js";
 import { LegendMenu } from "./EditorMenu.jsx";
 import ApProfileEditor from "./ApProfileEditor.jsx";
@@ -16,6 +16,7 @@ import { ZOOM_PREVIEW_EVENT } from "./viewport/viewportConstants.js";
 import { CableRibbonControls } from "./CableDrawingControls.jsx";
 import { physicalShafts } from "../../infra/cellular/physicalShafts.js";
 import PropertiesRibbon from "./PropertiesRibbon.jsx";
+import UserManual from "./UserManual.jsx";
 
 const ICON_PATHS = {
   undo: "M9 14 4 9l5-5M4 9h10a6 6 0 0 1 0 12h-3",
@@ -324,6 +325,7 @@ export default function Ribbon(props) {
   const [importOpen, setImportOpen] = useState(false);
   const [apProfileOpen, setApProfileOpen] = useState(false);
   const [sceneExportOpen, setSceneExportOpen] = useState(false);
+  const [manualOpen, setManualOpen] = useState(false);
   const [sceneExportState, setSceneExportState] = useState(null);
   const [sceneAllFloors, setSceneAllFloors] = useState(true);
   const [sceneFurniture, setSceneFurniture] = useState(false);
@@ -411,7 +413,6 @@ export default function Ribbon(props) {
               pick(id);
             }}
           >
-            {id === "designplan" && <Icon name="view2d" size={16} />}
             {label}
           </button>
         ))}
@@ -471,7 +472,7 @@ export default function Ribbon(props) {
                   label="Properties"
                   active={false}
                   title="Show the Properties tab"
-                  onClick={() => properties ? pick("properties") : openPanel("selection")}
+                  onClick={() => { if (!properties) openPanel("selection"); pick("properties"); }}
                 />
               </Group>
               {editActions && (
@@ -732,8 +733,15 @@ export default function Ribbon(props) {
                   <Big icon="report" label="Export reports" onClick={onWifiReports} />
                 </Group>
               )}
+              <Group label="Help">
+                <button type="button" className="ribbon-big" title="How to use Indoor Planner (view, search or download)" onClick={() => setManualOpen(true)} data-user-manual-open>
+                  <BookOpen size={22} aria-hidden="true" />
+                  <span>User manual</span>
+                </button>
+              </Group>
             </>
           )}
+          {manualOpen && <UserManual workspace={workspace} onClose={() => setManualOpen(false)} />}
           {tab === "export" && sceneExportOpen && (
             <Dialog
               open

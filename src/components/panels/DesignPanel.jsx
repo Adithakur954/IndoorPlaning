@@ -42,13 +42,15 @@ import { areaOf, pointsOf, resizePolygonPoints } from "../../utils/geometry.js";
 import { num } from "../../utils/number.js";
 import { ownThickness, wallThicknessOf } from "../../utils/wallSolids.js";
 import { distanceAlongWall, mergeableWalls, roomOutlineFromWalls } from "../../utils/wallRoom.js";
-import { applyGeometryFixes, validateBuilding } from "../../utils/buildingValidation.js";
+import { applyGeometryFixes } from "../../utils/buildingValidation.js";
 import { shaftEntries } from "../../infra/cellular/physicalShafts.js";
 import { wifiRiserCableCount, wifiRiserServedFloors } from "../../infra/wifi/floorPlanOverlay.js";
 
 export default function DesignPanel({
   active = true,
   propertiesContext = null,
+  showProperties,
+  onItemContextMenu,
   tidyRequest,
   wifiBand,
   zoom,
@@ -212,7 +214,11 @@ export default function DesignPanel({
     const found = list?.find((x) => x.id === item.id);
     if (!found) return;
     setSelected(item);
-    setPanelMode(item.type === "source" || item.type === "dascable" ? "selection" : panelMode);
+    // equipment and cables open in the ribbon's Properties tab, not the right panel
+    if (item.type === "source" || item.type === "dascable") {
+      setPanelMode("selection");
+      showProperties?.();
+    }
   };
   const wifiHoverMetric = workspace === "wifi" && ["rssi", "snr"].includes(metric)
     ? mapMode === "optimise" && optimization?.view === "coverage" && optimization?.show !== "off" ? "rssi" : metric
@@ -342,12 +348,11 @@ export default function DesignPanel({
       : null;
   const movedKeys = new Set(propertiesContext ? quickPropertyGroups(propertiesContext, plan.equipmentNaming === BUILDING_EQUIPMENT_NAMES).flatMap(([, keys]) => keys) : []);
   const propertyDetails = propertiesContext?.selection?.id === obj?.id && Boolean(obj);
-  const emptyFloor = panelMode === "selection" && propertiesContext?.kind === "floor" &&
-    !plan.logs?.length && !warnings.length && !nestedNotes.length &&
-    ![plan.rooms, plan.interiorWalls, plan.doors, plan.windows, plan.boundaries].some((list) =>
-      list?.some((item) => item.floorId === floorId));
-  const floorChecks = emptyFloor ? validateBuilding(plan, floorId) : null;
-  const sidebarOpen = Boolean(panelMode && propertiesContext?.kind !== "floor" && (!emptyFloor || floorChecks?.errors.length || floorChecks?.warnings.length));
+  // A click on a room, wall or part shows it in the ribbon's Properties tab
+  // only ("selection"); the right panel opens for its full details when the
+  // tab's "More details" / "Ports and details" asks for them ("details").
+  const detailsMode = panelMode === "details";
+  const sidebarOpen = Boolean(panelMode && panelMode !== "selection" && (!detailsMode || obj));
   const roomFieldKeys = obj?.wallBound
     ? // the outline comes from the walls: x / z move them, the rest is edited on the walls
       ["name", "x", "z", "height", "apMounting", "receiverGrid"]
@@ -577,6 +582,7 @@ export default function DesignPanel({
                 onCableUndoPoint: undoCableBend,
                 onSnapChange: setSnap,
                 onCableCancel: cancelCable,
+                onItemContextMenu,
                 onCableUnpick: unpickCable,
                 onCableRoute: routeCable,
                 onCableDelete: deleteObj,
@@ -899,7 +905,9 @@ export default function DesignPanel({
                             : selected.type === "wall" && key === "thickness"
                               ? ownThickness(obj) == null
                                 ? "thickness (material default)"
-                                : "thickness"
+                                : { measured: "thickness (from drawing)", estimated: "thickness (estimate: check)", manual: "thickness (set)" }[
+                                    obj.thicknessStatus
+                                  ] || "thickness"
                               : key.replace(/([A-Z])/g, " $1")
                         }
                         description={selected.type === "room" ? ({
@@ -1411,7 +1419,7 @@ export default function DesignPanel({
                 </>}
               </>
             )}
-            {panelMode === "selection" && (
+            {detailsMode && (
               <ReviewPanel
                 plan={plan}
                 floorId={floorId}
@@ -1430,7 +1438,7 @@ export default function DesignPanel({
                 }
               />
             )}
-            {panelMode === "selection" && (
+            {detailsMode && (
               <CollisionsPanel
                 plan={plan}
                 floorId={floorId}
@@ -1439,7 +1447,7 @@ export default function DesignPanel({
                 onFocus={setCollisionFocus}
               />
             )}
-            {panelMode === "selection" && nestedNotes.length > 0 && (
+            {detailsMode && nestedNotes.length > 0 && (
               <div className="note-box">
                 <strong>Rooms inside rooms</strong>
                 {nestedNotes.map((w, i) => (
@@ -1452,7 +1460,7 @@ export default function DesignPanel({
                 </small>
               </div>
             )}
-            {panelMode === "selection" && warnings.length > 0 && (
+            {detailsMode && warnings.length > 0 && (
               <div className="warning">
                 <strong>Overlap warnings</strong>
                 {warnings.map((w, i) => (

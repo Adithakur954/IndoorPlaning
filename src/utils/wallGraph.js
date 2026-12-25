@@ -13,6 +13,20 @@ const LINE_TOLERANCE = 0.03; // metres between two lines that count as one
 const ANGLE_TOLERANCE = 1e-3;
 const MIN_LENGTH = 0.015;
 
+/** The wall thickness measured for edge i of a room (room.edgeThickness, one entry per edge), or null. */
+export function edgeThicknessOf(shape, i, edges) {
+  const list = shape?.edgeThickness;
+  if (!Array.isArray(list) || list.length !== edges) return null;
+  const t = Number(list[i]?.m);
+  return t > 0 ? t : null;
+}
+
+/** The wall thickness typed for a whole room (room.wallThickness, metres), or null. */
+export function roomThickness(room) {
+  const t = Number(room?.wallThickness);
+  return room?.wallThickness != null && room.wallThickness !== "" && t > 0 ? t : null;
+}
+
 export function buildWalls(plan, floorId) {
   // a room found from walls (wallBound) has no walls of its own: its walls are
   // the interior walls around it, read by every consumer as loose walls
@@ -41,6 +55,10 @@ export function buildWalls(plan, floorId) {
           shape.material ||
           (extra.type === "boundary" ? "concrete" : "drywall"),
         height: Number(shape.height) || 3,
+        // the thickness measured for this edge on the imported drawing (reconstruction.js), only while the room
+        // still has the edges it was imported with
+        // still has the edges it was imported with; else the room's own wall thickness (Properties)
+        thickness: extra.type === "room" ? edgeThicknessOf(shape, i, pts.length) ?? roomThickness(shape) : null,
         openings:
           extra.type === "room"
             ? wallOpenings({
@@ -120,6 +138,8 @@ export function buildWalls(plan, floorId) {
       const primary = covering.find((i) => i.seg.exterior) || covering[0];
       const materials = [...new Set(covering.map((i) => i.seg.material))];
       const height = Math.max(...covering.map((i) => i.seg.height));
+      const measured = covering.map((i) => i.seg.thickness).filter((t) => t != null);
+      const thickness = primary.seg.thickness ?? (measured.length ? Math.max(...measured) : null);
 
       // openings of every covering segment, in distance from t0
       const openings = [];
@@ -158,6 +178,7 @@ export function buildWalls(plan, floorId) {
         shared: covering.length > 1,
         owners: covering.map((i) => i.seg.owner),
         materialConflict: materials.length > 1 ? materials : null,
+        ...(thickness != null ? { thickness } : {}),
         pieces,
         openings: used,
       });

@@ -21,6 +21,13 @@ import { designChanges, hasAntennaMaps, reduceAntennas } from "../../infra/cellu
 import { eirpRows } from "../../infra/cellular/eirpOptimizer.js";
 import { compareLayouts } from "../../infra/cellular/layoutOptions.js";
 import { liveScenario, saveScenario, scenariosOf } from "../../infra/cellular/scenarios.js";
+import { applyDesignedFloor } from "../../infra/cellular/designFloorApply.js";
+
+// the DAS network as a comparable key (names left out: the editor may renumber them)
+const networkKey = (p) => JSON.stringify([
+  (p.sources || []).filter((s) => s.kind === "cellular" || s.kind === "das").map((s) => [s.id, s.floorId, s.dasType, s.partId, s.x, s.z, s.heightM, s.antennaModelId]),
+  (cellularOf(p).cables || []).map((c) => [c.id, c.from, c.to, c.port, c.toPort, c.cableId]),
+]);
 
 const one = (v) => (Number.isFinite(v) ? v.toFixed(1) : "–");
 const count = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
@@ -113,7 +120,7 @@ export default function AutoDasDesign({ plan, mutate, floorId, cellular, onShowI
     try {
       const onProgress = (n) => setState((s) => (s?.busy ? { ...s, progress: n } : s));
       const building = await designFloors(plan, scopeIds, { values, onProgress, start: buildingStart });
-      setState(building.problem ? { floorId, error: building.problem } : { floorId, building, sources: plan.sources, cables: plan.cellular?.cables });
+      setState(building.problem ? { floorId, error: building.problem } : { floorId, building, sources: plan.sources, cables: plan.cellular?.cables, baseKey: networkKey(plan), appliedFloors: [] });
     } catch (error) {
       if (error.name !== "AbortError") setState({ floorId, error: error.message });
     }
@@ -223,7 +230,8 @@ export default function AutoDasDesign({ plan, mutate, floorId, cellular, onShowI
   };
   const repaired = state?.floorId === floorId ? state.repair : null;
   const building = state?.floorId === floorId ? state.building : null;
-  const buildingSame = building && state.sources === plan.sources && state.cables === plan.cellular?.cables;
+  const planKey = useMemo(() => (building ? networkKey(plan) : null), [building, plan.sources, plan.cellular?.cables]); // eslint-disable-line react-hooks/exhaustive-deps
+  const buildingSame = building && (state.baseKey ? planKey === state.baseKey : state.sources === plan.sources && state.cables === plan.cellular?.cables);
   const repairSame = repaired && state.sources === plan.sources && state.cables === plan.cellular?.cables;
   // fewer antennas, checked on the design's real prediction (one antenna at a time; a new prediction confirms it)
   const [reducing, setReducing] = useState(null); // { text } while it runs, { done } after
@@ -331,6 +339,22 @@ export default function AutoDasDesign({ plan, mutate, floorId, cellular, onShowI
             mutate((p) => addAsScenario(p, building.plan, count(building.floorIds.length, "floor")));
             setState({ floorId, applied: { sources: plan.sources, cables: cellularOf(plan).cables, ids: [], text: `Design of ${count(building.floorIds.length, "floor")}` } });
           }}
+          appliedFloors={state.appliedFloors || []}
+          onApplyFloor={(fId) => {
+            // one floor (and what feeds it) from the design; the other floors stay and can be added after
+            const { plan: withFloor, upstreamChanged } = applyDesignedFloor(plan, building.plan, fId);
+            const name = plan.floors.find((f) => f.id === fId)?.name || "floor";
+            const next = addAsScenario(plan, withFloor, name);
+            mutate(() => next);
+            const others = [...new Set(upstreamChanged.map((s) => plan.floors.find((f) => f.id === s.floorId)?.name).filter(Boolean))];
+            setState((st) => ({
+              ...st,
+              baseKey: networkKey(next),
+              appliedFloors: [...(st.appliedFloors || []), fId],
+              floorNote: `${name} added.${upstreamChanged.length ? ` ${count(upstreamChanged.length, "part")} feeding it changed too (${others.join(", ")}).` : ""}`,
+            }));
+          }}
+          floorNote={state.floorNote}
           onDiscard={() => setState(null)} />
       )}
       {repaired && (
@@ -475,7 +499,11 @@ export function NetworkCheck({ check, floorName, busy, onFix, onRepair, onLocate
           </li>)}
         </ul>
       )}
-      {fixable && (
+      {fixable && !check.antennas.length && (
+        // Repair and Rebuild work on antennas that are already placed
+        <p className="hint" data-auto-check-empty>No antennas on {floorName} yet, so there is nothing to repair: use <strong>Design this floor</strong> below to make the network.</p>
+      )}
+      {fixable && check.antennas.length > 0 && (
         <>
           <div className="button-row">
           {onRepair && (
@@ -545,7 +573,7 @@ const worstByAntenna = (rows) => {
 const FLOOR_HOW = { add: "Antennas added", placed: "Placed antennas cabled", rebuild: "Cabling rebuilt", new: "New design", kept: "Kept as it is" };
 
 /** A design of several floors: each floor, the backbone, the balancing changes and the checks. */
-export function BuildingResult({ plan, b, same, onApply, onDiscard, floorId = null, cellular = null, view = "new", onView = () => {}, ...reduceProps }) {
+export function BuildingResult({ plan, b, same, onApply, onDiscard, onApplyFloor = null, appliedFloors = [], floorNote = null, floorId = null, cellular = null, view = "new", onView = () => {}, ...reduceProps }) {
   const v = b.values;
   // the real prediction of each floor (once it is done), else the design estimate
   const maps = cellular?.proposalValid && cellular.proposal?.maps;
@@ -565,24 +593,37 @@ export function BuildingResult({ plan, b, same, onApply, onDiscard, floorId = nu
     <section className="auto-das-result" role="status" data-auto-building={ok ? "ok" : "short"}>
       <p className={ok ? "hint" : "warn"}><strong>{ok ? `Every floor meets the requirements (${count(b.floorIds.length, "floor")}, one power budget${allReal ? ", real prediction" : ""}).` : "Not every floor meets the requirements: see below."}</strong></p>
       {b.backbone && <p className="hint">{b.backbone}</p>}
-      <table className="mini-table" aria-label="Each floor of the design">
-        <thead><tr><th>Floor</th><th>Design</th><th>Fed from</th><th>Antennas</th><th>Coverage (estimate)</th><th>Coverage (real)</th><th>Lowest EIRP</th></tr></thead>
-        <tbody>
-          {b.floors.map((f) => (
-            <tr key={f.floorId}>
-              <th>{metOf(f) ? "✓" : "✗"} {f.name}</th>
-              <td title={f.note || undefined}>{FLOOR_HOW[f.start] || "–"}{f.note ? " *" : ""}</td>
-              <td>{f.feed || "–"}</td>
-              <td>{f.total != null && f.total !== (f.antennas ?? 0) ? `${f.total} (${f.antennas ?? 0} new)` : `${f.antennas ?? 0} new`}</td>
-              <td className={f.coveragePct != null && f.coveragePct < v.coveragePct - 0.05 ? "bad" : "good"}>{f.coveragePct == null ? "–" : `${one(f.coveragePct)} %`}</td>
-              <td className={real[f.floorId] ? (real[f.floorId].verified ? "good" : "bad") : undefined} title={real[f.floorId]?.problems.join(" ") || undefined} data-auto-real={f.floorId}>
-                {real[f.floorId] ? `${one(real[f.floorId].coveredPct)} %` : "–"}
-              </td>
-              <td>{f.problem || (f.minEirpDbm == null ? "–" : `${one(f.minEirpDbm)} dBm`)}</td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
+      <ul className="design-cards" aria-label="Each floor of the design" data-auto-building-floors>
+        {b.floors.map((f) => {
+          const added = appliedFloors.includes(f.floorId);
+          const lowCov = f.coveragePct != null && f.coveragePct < v.coveragePct - 0.05;
+          return (
+            <li key={f.floorId} className={`design-card${metOf(f) ? "" : " short"}`} data-auto-building-floor={f.floorId}>
+              <div className="design-card-head">
+                <strong>{metOf(f) ? "✓" : "✗"} {f.name}</strong>
+                {added && <span className="design-card-badge">Added</span>}
+              </div>
+              <div className="design-card-meta" title={f.note || undefined}>{FLOOR_HOW[f.start] || "–"}{f.note ? " *" : ""}{f.feed ? ` · fed from ${f.feed}` : ""}</div>
+              <dl className="design-card-stats">
+                <div><dt>Antennas</dt><dd>{f.total != null && f.total !== (f.antennas ?? 0) ? `${f.total} (${f.antennas ?? 0} new)` : `${f.antennas ?? 0} new`}</dd></div>
+                <div><dt>Coverage (estimate)</dt><dd className={f.coveragePct == null ? undefined : lowCov ? "bad" : "good"}>{f.coveragePct == null ? "–" : `${one(f.coveragePct)} %`}</dd></div>
+                <div><dt>Coverage (real)</dt><dd className={real[f.floorId] ? (real[f.floorId].verified ? "good" : "bad") : undefined} title={real[f.floorId]?.problems.join(" ") || undefined} data-auto-real={f.floorId}>
+                  {real[f.floorId] ? `${one(real[f.floorId].coveredPct)} %` : "–"}</dd></div>
+                <div><dt>Lowest EIRP</dt><dd>{f.problem || (f.minEirpDbm == null ? "–" : `${one(f.minEirpDbm)} dBm`)}</dd></div>
+              </dl>
+              {onApplyFloor && (
+                <div className="design-card-actions">
+                  <button type="button" disabled={!same || added} onClick={() => onApplyFloor(f.floorId)} data-auto-building-apply-floor={f.floorId}
+                    title="Adds this floor's antennas, parts and cables, and the parts that feed it, as designed. The other floors stay as they are.">
+                    {added ? "✓ Added" : "Add this floor"}
+                  </button>
+                </div>
+              )}
+            </li>
+          );
+        })}
+      </ul>
+      {floorNote && <p className="hint" data-auto-floor-note>{floorNote}</p>}
       {b.floors.filter((f) => f.note).map((f) => <p className="hint" key={`n-${f.floorId}`}>* {f.name}: {f.note}</p>)}
       {b.audit && (
         <div className={b.audit.ok ? "hint" : "warn"} data-auto-install={b.audit.ok ? "ok" : "failed"}>
@@ -618,7 +659,7 @@ export function BuildingResult({ plan, b, same, onApply, onDiscard, floorId = nu
         <DesignHeatMap plan={plan} floorId={floorId} floorIds={b.floorIds} result={b} same={same} cellular={cellular} onRun={() => onView("new")} {...reduceProps} />
       )}
       <div className="button-row">
-        <button type="button" className="primary" disabled={!same} onClick={onApply} data-auto-building-apply>Add to plan</button>
+        <button type="button" className="primary" disabled={!same || appliedFloors.length === b.floors.length} onClick={onApply} data-auto-building-apply>{appliedFloors.length ? "Add the other floors" : "Add all floors"}</button>
         <RecordButton plan={plan} result={b} kind="building" />
         <button type="button" onClick={onDiscard}>Discard</button>
       </div>

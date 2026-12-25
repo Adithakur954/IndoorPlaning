@@ -1,3 +1,4 @@
+import { askConfirm } from "../ui/confirmDialog.jsx";
 import React, { useMemo, useState } from "react";
 import { INDOOR_LOG_KPIS } from "../../utils/indoorLogKpis.js";
 import {
@@ -32,9 +33,9 @@ export default function LogManager({ plan, mutate, floorId, metric, kpiOptions =
       : countLogs(plan, range);
   const onThisFloor = countLogs(plan, isOnFloor(floorId));
   const kpiInfo = INDOOR_LOG_KPIS.find((k) => k.key === kpi);
-  const remove = (predicate, label, count) => {
+  const remove = async (predicate, label, count) => {
     if (!count) return;
-    if (!window.confirm(`Remove ${count} log point${count === 1 ? "" : "s"}: ${label}?`))
+    if (!await askConfirm(`Remove ${count} log point${count === 1 ? "" : "s"}: ${label}?`))
       return;
     mutate((p) => removeLogs(p, predicate));
     setNote(`Removed ${count}: ${label}.`);
@@ -168,8 +169,8 @@ export default function LogManager({ plan, mutate, floorId, metric, kpiOptions =
           </span>
           <button
             type="button"
-            onClick={() => {
-              if (!window.confirm("Remove the floor image of this floor?")) return;
+            onClick={async () => {
+              if (!await askConfirm("Remove the floor image of this floor?")) return;
               mutate((p) => {
                 const images = { ...p.images };
                 delete images[floorId];

@@ -63,6 +63,11 @@ function comparableCellularInput(input) {
   const { policy, floorIds, ...rest } = input; // eslint-disable-line no-unused-vars
   return {
     ...rest,
+    // a band's map colours (RSRP legend) and its display name do not change the signal: recolouring
+    // the legend must not make the prediction out of date (it was then left out of reports and the 3D export)
+    ...(Array.isArray(rest.carriers) && {
+      carriers: rest.carriers.map(({ rsrpLegend, name, ...band }) => band), // eslint-disable-line no-unused-vars
+    }),
     catalogue: {
       ...Object.fromEntries(Object.entries(groups).map(([group, parts]) =>
         [group, Object.fromEntries(Object.entries(used(parts)).map(([id, part]) => [id, omitCatalogueLabels(part)]))])),

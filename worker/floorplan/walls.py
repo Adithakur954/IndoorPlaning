@@ -26,6 +26,11 @@ class Wall:
     # (x for a horizontal wall, y for a vertical one)
     gaps: list[tuple[float, float]] = field(default_factory=list)
     notes: list[str] = field(default_factory=list)
+    # where `thickness` comes from: "picture" (the model's wall band) or "pdf-lines" / "pdf-picture" (measured on the
+    # PDF itself, wall_thickness.py), with that measurement's confidence (0-1)
+    thickness_source: str = "picture"
+    thickness_confidence: float | None = None
+    thickness_note: str | None = None      # why a PDF measurement was not used: "steps" / "two walls" / "unsure"
 
     @property
     def length(self) -> float:

@@ -644,6 +644,39 @@ export function useCellularPrediction({ plan, projectId = null, mutate, showOnMa
     setRun(null);
   };
 
+  // Forget the maps of some floors (Properties › floor › Clear prediction). Every
+  // floor: the same as deleteResults. Otherwise each band's run keeps its other
+  // floors; the job files stay, as those floors still use them.
+  const deleteFloorResults = async (floorIds) => {
+    const all = (latestPlan.current.floors || []).map((f) => f.id);
+    if (all.every((id) => floorIds.includes(id))) return deleteResults();
+    const gone = new Set(floorIds);
+    const old = latestPlan.current.savedResults?.cellular;
+    if (!old?.runs) return undefined;
+    // runs saved before runs listed their floors: the list comes from the job
+    const lists = {};
+    for (const [id, r] of Object.entries(old.runs)) {
+      if (Array.isArray(r.floors)) continue;
+      try {
+        const status = await getSimulation(r.jobId);
+        lists[id] = status.status === "done" ? jobFloors(r.jobId, status.result) : [];
+      } catch {
+        lists[id] = [];
+      }
+    }
+    mutate((p) => {
+      const cur = p.savedResults?.cellular;
+      if (!cur?.runs) return p;
+      const runs = Object.fromEntries(Object.entries(cur.runs).map(([id, r]) =>
+        [id, { ...r, floors: (Array.isArray(r.floors) ? r.floors : lists[id] || []).filter((f) => !gone.has(f.floorId)) }]));
+      return { ...p, savedResults: { ...p.savedResults, cellular: { ...cur, runs } } };
+    });
+    setLoaded((l) => Object.fromEntries(Object.entries(l).map(([id, entry]) => [id, entry?.maps
+      ? { ...entry, maps: Object.fromEntries(Object.entries(entry.maps).filter(([floorId]) => !gone.has(floorId))) }
+      : entry])));
+    return undefined;
+  };
+
   const ranges = useMemo(() => mapRanges(plan, metric, activeId), [plan, metric, activeId]);
   const threshold = cellularCoverageThreshold(c.settings, metric);
   // display only (not part of the run request): smooth gradient or flat bands
@@ -755,5 +788,6 @@ export function useCellularPrediction({ plan, projectId = null, mutate, showOnMa
     deleteHistorySnapshot,
     showingHistory: Boolean(snapshot),
     deleteResults,
+    deleteFloorResults,
   };
 }

@@ -1,4 +1,5 @@
 ﻿import companySvg from "../assets/company-logo.svg?raw";
+import { askConfirm } from "../components/ui/confirmDialog.jsx";
 import LicenseBadge from "../components/LicenseBadge.jsx";
 import React, { useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
@@ -48,7 +49,7 @@ function ImportDialog({ projects, licensed, onCancel, onImported }) {
   };
   const importAs = async (conflict) => {
     if (!file) return;
-    if (conflict === "replace" && !window.confirm(`Replace “${preview.preview.projectName}”? A recoverable backup will be created first.`)) return;
+    if (conflict === "replace" && !await askConfirm(`Replace “${preview.preview.projectName}”? A recoverable backup will be created first.`)) return;
     setBusy(true); setError("");
     try { const result = await importProjectArchive(file, { conflict, confirmed: conflict === "replace" }); await onImported(result.project); }
     catch (e) { setError(e.message); } finally { setBusy(false); }
@@ -91,7 +92,7 @@ export default function ProjectsPage() {
       setMessage(e.message);
     }
   };
-  const remove = async (p) => { if (!window.confirm(`Delete “${p.name}”?`)) return; try { await deleteProject(p.id); await refresh(); } catch (e) { setMessage(e.message); } };
+  const remove = async (p) => { if (!await askConfirm(`Delete “${p.name}”?`, { title: "Delete project", confirmLabel: "Delete", danger: true })) return; try { await deleteProject(p.id); await refresh(); } catch (e) { setMessage(e.message); } };
   const rename = async (p) => { const name = window.prompt("Project name", p.name)?.trim(); if (!name || name === p.name) return; try { const current = await getProject(p.id); await saveProject(p.id, name, current.plan, current.updatedAt); await refresh(); } catch (e) { setMessage(e.message); } };
   const duplicate = async (p) => { try { const current = await getProject(p.id); const copy = await createProject(`${p.name} copy`, current.plan); await refresh(); navigate(`/projects/${encodeURIComponent(copy.id)}/design`); } catch (e) { setMessage(e.message); } };
   const toggleFavorite = (p) => setFavorites((old) => { const next = new Set(old); next.has(p.id) ? next.delete(p.id) : next.add(p.id); try { localStorage.setItem("indoorPlanner.favorites", JSON.stringify([...next])); } catch { /* optional */ } return next; });

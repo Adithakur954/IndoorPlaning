@@ -1,4 +1,5 @@
 ﻿// Searchable editor for built-in and project-wide saved radio-unit values.
+import { askConfirm } from "../ui/confirmDialog.jsx";
 import React, { useEffect, useId, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Badge, Button, Input } from "../ui/Controls.jsx";
@@ -135,9 +136,9 @@ export default function OptionPicker({
       await renameRadioUnitOption(kind, editing.from, clean);
       setEditing(null);
     });
-  const remove = (option) => {
+  const remove = async (option) => {
     if (
-      window.confirm(
+      await askConfirm(
         `Delete "${labelOf(option)}" from the saved ${label.toLowerCase()} list? Radio units that use it keep it.`,
       )
     )

@@ -543,7 +543,7 @@ def _reconstruct(image_path: str | Path, out_dir: str | Path, *, scale: dict | N
         return _advanced.reconstruct(prepared=prepared, colour=colour, texts=texts, labels=labels, model_meta=model_meta,
                                      model_struct=model_struct, cad=cad, cad_note=cad_note, px_per_m=px_per_m,
                                      scale_json=scale_json, opts=opts, out=out, meter=meter, warnings=warnings,
-                                     version=__version__)
+                                     version=__version__, source_path=image_path, aspect_y=aspect_y)
     long_px = 2.5 * px_per_m if px_per_m else 0.12 * max(w, h)
     # text, digits and chair circles must not be mistaken for wall strokes
     ink_clean = drop_small_components(ink, max(0.012 * max(w, h), 12))

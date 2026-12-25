@@ -106,6 +106,73 @@ def _parts(raw, path) -> list[tuple[str, np.ndarray]]:
     return out
 
 
+def _view(raw, pg, w: int, h: int, rotate: int) -> np.ndarray:
+    """Page points -> pixels of the page rendered w x h, then the quarter turn chosen by the user (3 x 3, row vectors)."""
+    cx, cy = ctypes.c_int(), ctypes.c_int()
+    far = 100000                                        # a big square target keeps the integer result exact enough
+    corners = []
+    for px, py in ((0, 0), (1000, 0), (0, 1000)):
+        raw.FPDF_PageToDevice(pg, 0, 0, far, far, 0, px, py, cx, cy)
+        corners.append((cx.value * w / far, cy.value * h / far))
+    o_, ex, ey = (np.array(c) for c in corners)
+    view = np.array([[*((ex - o_) / 1000), 0], [*((ey - o_) / 1000), 0], [*o_, 1]])
+    turn = int(rotate or 0) % 360
+    if turn == 90:
+        view = view @ np.array([[0, 1, 0], [-1, 0, 0], [h, 0, 1.0]])
+    elif turn == 180:
+        view = view @ np.array([[-1, 0, 0], [0, -1, 0], [w, h, 1.0]])
+    elif turn == 270:
+        view = view @ np.array([[0, -1, 0], [1, 0, 0], [0, w, 1.0]])
+    return view
+
+
+def all_lines(path, page: int = 0, dpi: int = 200, rotate: int = 0, *, with_kinds: bool = False):
+    """Every straight piece drawn on the page, whatever its layer, in pixels of the page rendered at `dpi`: (N, 2, 2).
+    None for a page with no drawn lines (a scan). Used to measure wall thickness (wall_thickness.py). With
+    `with_kinds`: (lines, kinds), kinds[i] the kind of line i's layer as `choose_layers` reads it ("wall", "glass",
+    "door", "column"), "" on a layer of another kind, None when the PDF has no layers at all."""
+    import pypdfium2 as pdfium
+    import pypdfium2.raw as raw
+
+    from .preprocess import check_page
+
+    pdf = pdfium.PdfDocument(str(path))
+    try:
+        pg = pdf[check_page(page, len(pdf))]
+        w, h = math.ceil(pg.get_width() * dpi / 72), math.ceil(pg.get_height() * dpi / 72)
+        view = _view(raw, pg, w, h, rotate)
+        mode, stroke = ctypes.c_int(), ctypes.c_int()
+        segs, names = [], []
+        for o, name, m in _objects(raw, raw.FPDFPage_CountObjects(pg), lambda i: raw.FPDFPage_GetObject(pg, i),
+                                    np.eye(3), None):
+            if raw.FPDFPageObj_GetType(o) != raw.FPDF_PAGEOBJ_PATH:
+                continue
+            raw.FPDFPath_GetDrawMode(o, mode, stroke)
+            if not mode.value and not stroke.value:
+                continue                                    # a clip outline: nothing is drawn
+            t = m @ view
+            for k, pts in _parts(raw, o):
+                if k == "l":
+                    segs.append(np.c_[pts, np.ones(2)] @ t[:, :2])
+                    names.append(name)
+        lines = np.array(segs) if segs else None
+        if not with_kinds:
+            return lines
+        if lines is None:
+            return None, None
+        chosen = choose_layers(set(names))
+        layered = any(names)
+        return lines, [chosen.get(n, "") if layered else None for n in names]
+    finally:
+        pdf.close()
+
+
+def move_lines(lines: np.ndarray, matrix: np.ndarray) -> np.ndarray:
+    """A 2 x 3 picture transform applied to (N, 2, 2) segments."""
+    flat = np.c_[lines.reshape(-1, 2), np.ones(lines.shape[0] * 2)] @ matrix.T
+    return flat.reshape(-1, 2, 2)
+
+
 def read(path, page: int = 0, dpi: int = 200, rotate: int = 0) -> tuple[CadPage | None, str]:
     """(the walls, doors, glass and columns of the page in pixels of the page rendered at `dpi`, a sentence about it).
     None when the page cannot be read this way; the sentence says why."""
@@ -128,23 +195,7 @@ def read(path, page: int = 0, dpi: int = 200, rotate: int = 0) -> tuple[CadPage 
             return None, ("its lines are on layers, but no layer name says which lines are walls"
                           if any(name for _, name, _ in found) else "its lines carry no layer names")
 
-        # page points -> pixels of the rendered page, then the quarter turn chosen by the user
-        cx, cy = ctypes.c_int(), ctypes.c_int()
-        far = 100000                                        # a big square target keeps the integer result exact enough
-        corners = []
-        for px, py in ((0, 0), (1000, 0), (0, 1000)):
-            raw.FPDF_PageToDevice(pg, 0, 0, far, far, 0, px, py, cx, cy)
-            corners.append((cx.value * w / far, cy.value * h / far))
-        o_, ex, ey = (np.array(c) for c in corners)
-        view = np.array([[*((ex - o_) / 1000), 0], [*((ey - o_) / 1000), 0], [*o_, 1]])
-        turn = int(rotate or 0) % 360
-        if turn == 90:
-            view = view @ np.array([[0, 1, 0], [-1, 0, 0], [h, 0, 1.0]])
-        elif turn == 180:
-            view = view @ np.array([[-1, 0, 0], [0, -1, 0], [w, h, 1.0]])
-        elif turn == 270:
-            view = view @ np.array([[0, -1, 0], [1, 0, 0], [0, w, 1.0]])
-
+        view = _view(raw, pg, w, h, rotate)
         out = CadPage(layers)
         mode, stroke = ctypes.c_int(), ctypes.c_int()
         for o, name, m in found:

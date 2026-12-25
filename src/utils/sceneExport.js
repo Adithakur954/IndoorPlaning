@@ -295,6 +295,13 @@ export async function buildSceneFiles(plan, options = {}) {
         y0 + y,
         a.z + ((b.z - a.z) * t) / length,
       ];
+      // a wall measured on the imported drawing (thickness different from its material's) gets its own mesh;
+      // its doors and windows below keep their own surfaces and materials
+      const measured =
+        wall.thickness != null &&
+        Math.abs(wall.thickness - (materialOverrides[wall.material]?.thicknessM ?? wallThicknessM)) > 1e-6
+          ? wall.thickness
+          : null;
       for (const p of wall.pieces) {
         meshes.quad(
           wall.exterior ? "exterior-wall" : "wall",
@@ -303,6 +310,7 @@ export async function buildSceneFiles(plan, options = {}) {
           at(p.to, p.bottom),
           at(p.to, p.top),
           at(p.from, p.top),
+          measured,
         );
         stats.wallPieces++;
       }

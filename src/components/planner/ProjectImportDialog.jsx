@@ -33,7 +33,7 @@ function ImportOption({ label, formats, accept, multiple = false, onFiles }) {
   );
 }
 
-export default function ProjectImportDialog({ onClose, drawings, building, logs }) {
+export default function ProjectImportDialog({ onClose, drawings, building, logs, template }) {
   const choose = (importFiles) => (files) => {
     onClose();
     importFiles(files);
@@ -44,6 +44,11 @@ export default function ProjectImportDialog({ onClose, drawings, building, logs 
         <ImportOption label="Floor drawings" formats="PNG / JPG / PDF" accept={DRAWING_FILES} multiple onFiles={choose(drawings)} />
         <ImportOption label="Building Excel" formats="XLSX" accept=".xlsx" onFiles={choose(([file]) => building(file))} />
         <ImportOption label="Network logs" formats="ZIP / CSV / XLSX" accept=".zip,.csv,.xlsx" onFiles={choose(([file]) => logs(file))} />
+        {template && (
+          <button type="button" className="justify-self-start text-ui-sm" onClick={template} data-building-template>
+            Download the building Excel example template
+          </button>
+        )}
       </div>
     </Dialog>
   );

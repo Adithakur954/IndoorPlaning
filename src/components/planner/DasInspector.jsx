@@ -1,5 +1,6 @@
 // Properties of a selected DAS part (source, splitter, coupler, riser) or cable,
 // with what the network gives at the band chosen in Prediction.
+import { askConfirm } from "../ui/confirmDialog.jsx";
 import React from "react";
 import Field from "../ui/Field.jsx";
 import BtsConfigPanel from "./BtsConfigPanel.jsx";
@@ -385,9 +386,9 @@ function CableRouteFields({ plan, cable, patch }) {
   const [first, setFirst] = React.useState("horizontal");
   const mode = routingMode(cable.routeMode);
   const bends = (cable.points || []).length;
-  const reset = () => {
+  const reset = async () => {
     const what = mode === "orthogonal" ? "horizontal and vertical runs" : "a straight line";
-    if (!window.confirm(`Reset the route of this cable to ${what}? Its ${bends} bend${bends === 1 ? "" : "s"} on its own floors are replaced (bends on other floors stay). The cable, its ports and its type are kept.`)) return;
+    if (!await askConfirm(`Reset the route of this cable to ${what}? Its ${bends} bend${bends === 1 ? "" : "s"} on its own floors are replaced (bends on other floors stay). The cable, its ports and its type are kept.`)) return;
     patch({ points: resetRouteBends(plan, cable, mode, first), routeMode: mode });
   };
   return (

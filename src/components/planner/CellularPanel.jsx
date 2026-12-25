@@ -2,6 +2,7 @@
 // the selected antenna and the RSRP / SINR prediction. Everything here edits
 // plan.cellular and the cellular antennas only; Wi-Fi APs, the Wi-Fi prediction
 // and the optimiser are never touched.
+import { askConfirm } from "../ui/confirmDialog.jsx";
 import React, { useEffect, useRef, useState } from "react";
 import { Pencil, Plus, Trash2 } from "lucide-react";
 import Field from "../ui/Field.jsx";
@@ -929,12 +930,12 @@ export default function CellularPanel({ plan, mutate, cellular, floorId, selecte
             type="button"
             disabled={!allAntennas.length || !defaultModel}
             title={btsBands.hasRadioUnits ? "Give every placed antenna this type and height" : "Give every placed antenna this type, port power and height"}
-            onClick={() => {
+            onClick={async () => {
               const power = Number(c.settings.defaultAntennaPowerDbm);
               const height = Number(plan.rf?.newCellHeightM ?? 3);
               const withPower = !btsBands.hasRadioUnits;
               if (
-                !window.confirm(
+                !await askConfirm(
                   `Set all ${allAntennas.length} antennas to ${defaultModel.name}${withPower ? `, ${power} dBm port power` : ""} and ${height} m height? ` +
                     "Values typed on single antennas are replaced.",
                 )

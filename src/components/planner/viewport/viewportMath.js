@@ -34,9 +34,23 @@ export function clampPan(bounds, zoom, pan) {
   const safeZoom = clampZoom(zoom);
   const limitX = Math.abs(bounds.width - bounds.width / safeZoom) / 2 + bounds.width * 0.03;
   const limitZ = Math.abs(bounds.height - bounds.height / safeZoom) / 2 + bounds.height * 0.03;
+  let [loX, hiX, loZ, hiZ] = [-limitX, limitX, -limitZ, limitZ];
+  // bounds.extent: more of the floor (e.g. the rest of an imported drawing
+  // sheet) that panning may reach although the 100 % view frames only `bounds`
+  const ext = bounds.extent;
+  if (ext) {
+    const cx = bounds.minX + bounds.width / 2,
+      cz = bounds.minZ + bounds.height / 2,
+      vw = bounds.width / safeZoom,
+      vh = bounds.height / safeZoom;
+    loX = Math.min(loX, ext.minX + vw / 2 - cx);
+    hiX = Math.max(hiX, ext.maxX - vw / 2 - cx);
+    loZ = Math.min(loZ, ext.minZ + vh / 2 - cz);
+    hiZ = Math.max(hiZ, ext.maxZ - vh / 2 - cz);
+  }
   return {
-    x: Math.max(-limitX, Math.min(limitX, Number(pan?.x) || 0)),
-    z: Math.max(-limitZ, Math.min(limitZ, Number(pan?.z) || 0)),
+    x: Math.max(loX, Math.min(hiX, Number(pan?.x) || 0)),
+    z: Math.max(loZ, Math.min(hiZ, Number(pan?.z) || 0)),
   };
 }
 

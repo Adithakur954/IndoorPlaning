@@ -111,11 +111,12 @@ export function useRayTracedPrediction({
     [rt.library],
   );
 
-  const loadMaps = async (jobId, result, currentPlan) => {
+  // skip: floors whose map was cleared (Properties › floor › Clear prediction)
+  const loadMaps = async (jobId, result, currentPlan, skip = []) => {
     const maps = {};
     const names = wifiApLabels(currentPlan.sources);
     // 5 GHz APs on different channels give several maps per floor: show them as one
-    const files = Map.groupBy(result.floors, (f) => f.floorId);
+    const files = Map.groupBy(result.floors.filter((f) => !skip.includes(f.floorId)), (f) => f.floorId);
     for (const [id, entries] of files) {
       const floor = { floorId: id };
       const map = mergeChannelMaps(await Promise.all(entries.map((f) => getMap(jobId, f.file.split("/").pop()))));
@@ -156,7 +157,7 @@ export function useRayTracedPrediction({
         try {
           const status = await getSimulation(ref.jobId);
           if (status.status !== "done") throw Error("no longer available");
-          const maps = await loadMaps(ref.jobId, status.result, latestPlan.current);
+          const maps = await loadMaps(ref.jobId, status.result, latestPlan.current, saved.clearedFloors || []);
           library[band] = { maps, result: status.result, planStamp: ref.planStamp, jobId: ref.jobId, finishedAt: ref.finishedAt, cached: true, band };
         } catch (error) {
           if (ref.jobId === saved.jobId) failure = error;
@@ -366,6 +367,24 @@ export function useRayTracedPrediction({
     setHeatmap(false);
     setRun(null);
   };
+  // Clears the maps of some floors only; every floor: deletePrediction. The run
+  // stays saved for the other floors and remembers which floors were cleared
+  // (a new run, which predicts them again, replaces that list).
+  const deleteFloorPredictions = (floorIds) => {
+    const all = (latestPlan.current.floors || []).map((f) => f.id);
+    if (all.every((id) => floorIds.includes(id))) return deletePrediction();
+    const gone = new Set(floorIds);
+    const strip = (maps) => Object.fromEntries(Object.entries(maps || {}).filter(([id]) => !gone.has(id)));
+    setRt((r) => ({ ...r, maps: strip(r.maps),
+      library: Object.fromEntries(Object.entries(r.library || {}).map(([band, entry]) => [band, { ...entry, maps: strip(entry.maps) }])) }));
+    mutate((p) => {
+      const cur = p.savedResults?.prediction;
+      if (!cur) return p;
+      const clearedFloors = [...new Set([...(cur.clearedFloors || []), ...floorIds])];
+      return { ...p, savedResults: { ...p.savedResults, prediction: { ...cur, clearedFloors } } };
+    });
+    return undefined;
+  };
   const showPrediction = () => {
     showOnMap?.();
     setHeatmap(true);
@@ -430,6 +449,7 @@ export function useRayTracedPrediction({
     runPrediction,
     clearPrediction,
     deletePrediction,
+    deleteFloorPredictions,
     showPrediction,
     noApsLeft,
     // band -> plan stamp of its kept result (for the band switch: which band shows without a run)

@@ -2037,7 +2037,7 @@ export function roomMetrics(plan, room) {
       const parallel = Math.abs((ux * (b.z - a.z) - uz * (b.x - a.x)) / (len * wl)) < 0.02;
       if (t > -0.01 && t < 1.01 && off < 0.05 && parallel) return wallThicknessOf(w, plan) / 2;
     }
-    return wallThicknessOf({ material: room.material || "drywall" }, plan) / 2;
+    return wallThicknessOf({ material: room.material || "drywall", thickness: room.wallThickness }, plan) / 2;
   };
   const ringOffsets = (ring) => ring.map((p, i) => halfOf(p, ring[(i + 1) % ring.length]));
   const netOuter = insetRing(outer, ringOffsets(outer));

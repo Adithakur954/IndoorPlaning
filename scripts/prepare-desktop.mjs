@@ -61,6 +61,50 @@ await cp(path.join(root, "dist"), path.join(payload, "dist"), {
 await cp(path.join(root, "server"), path.join(payload, "server"), {
   recursive: true,
 });
+// The API server also imports shared modules from src/ (plan schema, cellular
+// model, ...) and npm packages besides Express (jszip for project archives).
+// Follow its imports so every file and package it needs is staged, at the same
+// relative path, instead of keeping a list by hand.
+const serverImports = { files: new Set(), packages: new Set(["express"]) };
+{
+  const seen = new Set();
+  const importPattern =
+    /(?:import|export)\s[^"']*?from\s*["']([^"']+)["']|import\(\s*["']([^"']+)["']\s*\)|^import\s+["']([^"']+)["']/gm;
+  const follow = async (file) => {
+    if (seen.has(file)) return;
+    seen.add(file);
+    const text = await readFile(file, "utf8");
+    for (const match of text.matchAll(importPattern)) {
+      const spec = match[1] || match[2] || match[3];
+      if (spec.startsWith("node:")) continue;
+      if (!spec.startsWith(".")) {
+        // a package name: "pkg" or "@scope/pkg", without a subpath
+        const parts = spec.split("/");
+        serverImports.packages.add(spec.startsWith("@") ? parts.slice(0, 2).join("/") : parts[0]);
+        continue;
+      }
+      let target = path.resolve(path.dirname(file), spec);
+      if (!existsSync(target) && existsSync(`${target}.js`)) target = `${target}.js`;
+      if (!existsSync(target))
+        throw new Error(`The server imports a missing file: ${path.relative(root, target)} (from ${path.relative(root, file)})`);
+      const relative = path.relative(root, target);
+      if (relative.startsWith("..") || path.isAbsolute(relative))
+        throw new Error(`The server imports a file outside the project: ${target}`);
+      if (!relative.startsWith(`server${path.sep}`)) serverImports.files.add(relative);
+      await follow(target);
+    }
+  };
+  const { readdir } = await import("node:fs/promises");
+  for (const entry of await readdir(path.join(root, "server"), { recursive: true }))
+    if (/\.m?js$/.test(entry)) await follow(path.join(root, "server", entry));
+  for (const relative of serverImports.files) {
+    if (!/^(src|licensing)[\\/]/.test(relative))
+      throw new Error(`The server imports ${relative}: only src/ and licensing/ files may be packaged`);
+    await mkdir(path.dirname(path.join(payload, relative)), { recursive: true });
+    await copyFile(path.join(root, relative), path.join(payload, relative));
+  }
+  console.log(`Server: ${serverImports.files.size} shared file(s) from src/ and licensing/, packages ${[...serverImports.packages].join(", ")}`);
+}
 await mkdir(path.join(payload, "licensing"), { recursive: true });
 await copyFile(
   path.join(root, "licensing/protocol.js"),
@@ -118,7 +162,7 @@ async function stageDependency(name, from) {
   for (const child of Object.keys(pkg.dependencies || {}))
     await stageDependency(child, folder);
 }
-await stageDependency("express", root);
+for (const name of serverImports.packages) await stageDependency(name, root);
 
 const pythonZip = path.join(cache, "python-3.13.13-embed-amd64.zip");
 if (!existsSync(pythonZip)) {

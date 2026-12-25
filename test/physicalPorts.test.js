@@ -436,3 +436,31 @@ test("a legacy tree with explicit ports still predicts", () => {
   assert.deepEqual(buildCellularRequest(plan, band.id).problems, []);
   assert.ok(Number.isFinite(dasPowers(plan, band).antennas.a1.powerDbm));
 });
+
+test("the user can state a 2x1 combiner's insertion loss for every input: a user-defined model in the project", async () => {
+  const { combinersMissingTransfer, withPerInputLoss } = await import("../src/infra/cellular/combinerTransfer.js");
+  let plan = connect(base(), ep("bts1", "ru1-p1", "ru1"), ep("com", "in1"), "k1");
+  plan = connect(plan, ep("bts2", "out1"), ep("com", "in2"), "k2");
+  plan = connect(plan, ep("com", "out"), ep("a1", "ant"), "k3");
+  const missing = combinersMissingTransfer(plan);
+  assert.deepEqual(missing.map((m) => [m.partId, m.names]), [["cm21", ["COM-01"]]]);
+  const fixed = withPerInputLoss(plan, "cm21");
+  const model = fixed.cellular.catalogue.inline.cm21;
+  assert.equal(model.transfer.provenance, "user-defined");
+  assert.deepEqual(model.transfer.paths, [{ input: "in1", output: "out", loss: 3.8 }, { input: "in2", output: "out", loss: 3.8 }]);
+  assert.ok(!rfReadiness(fixed).problems.some((p) => /no multi-input transfer data/.test(p)));
+  assert.deepEqual(combinersMissingTransfer(fixed), []);
+  // the built-in catalogue is untouched
+  assert.ok(!rfReadiness(plan).problems.every((p) => !/no multi-input transfer data/.test(p)));
+});
+
+test("the network check offers the per-input loss as a Resolve option", async () => {
+  const { issueFixes, applyIssueFix } = await import("../src/infra/cellular/issueFixes.js");
+  let plan = connect(base(), ep("bts1", "ru1-p1", "ru1"), ep("com", "in1"), "k1");
+  plan = connect(plan, ep("bts2", "out1"), ep("com", "in2"), "k2");
+  const issue = issueFixes(plan).find((i) => i.kind === "combiner-inputs");
+  assert.ok(issue && /COM-01/.test(issue.text));
+  const r = applyIssueFix(plan, issue.id, "per-input");
+  assert.equal(r.plan.cellular.catalogue.inline.cm21.transfer.provenance, "user-defined");
+  assert.ok(!issueFixes(r.plan).some((i) => i.kind === "combiner-inputs"));
+});

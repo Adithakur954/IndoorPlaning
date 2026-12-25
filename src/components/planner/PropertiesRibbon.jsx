@@ -2,6 +2,7 @@ import React, { useState } from "react";
 import Field from "../ui/Field.jsx";
 import BtsConfigPanel from "./BtsConfigPanel.jsx";
 import ShaftConfigDialog from "./ShaftConfigDialog.jsx";
+import ClearFloorDialog from "./ClearFloorDialog.jsx";
 import { CellularAntennaInspector } from "./CellularPanel.jsx";
 import { BtsOutputFields, DasCableInspector, DasPartInspector } from "./DasInspector.jsx";
 import { antennaModels } from "../../infra/cellular/model.js";
@@ -13,10 +14,29 @@ import { BUILDING_EQUIPMENT_NAMES } from "../../infra/cellular/equipmentNames.js
 import { routingMode, ROUTING_MODE_IDS } from "../../infra/cellular/cableDrawing.js";
 import { floorStack } from "../../utils/buildingCoords.js";
 import { ownThickness, wallThicknessOf } from "../../utils/wallSolids.js";
+import { roomThickness } from "../../utils/wallGraph.js";
 import { formatLength, useMeasurementUnit } from "../../utils/measurementUnits.jsx";
 import { commonGeometry, quickPropertyGroups, selectionObject } from "./propertySelection.js";
 
-const LENGTHS = new Set(["x", "z", "width", "depth", "height", "heightM", "radius", "thickness", "length", "offset", "sillHeight"]);
+const LENGTHS = new Set(["x", "z", "width", "depth", "height", "heightM", "radius", "thickness", "wallThickness", "length", "offset", "sillHeight"]);
+
+// A room's wall thickness as shown in Properties: { value, label }. A room
+// found from walls shows its walls' thickness ("" when they differ); a drawn
+// room its own value, else the thickness measured on the import, else its material's.
+export function roomWallThickness(room, plan) {
+  if (room.wallBound) {
+    const ids = new Set(room.wallIds || []);
+    const values = [...new Set((plan.interiorWalls || []).filter((w) => ids.has(w.id)).map((w) => wallThicknessOf(w, plan)))];
+    return values.length === 1 ? { value: values[0], label: "Wall thickness" }
+      : { value: "", label: values.length ? "Wall thickness (mixed)" : "Wall thickness" };
+  }
+  const own = roomThickness(room);
+  if (own != null) return { value: own, label: "Wall thickness (set)" };
+  const measured = [...new Set((room.edgeThickness || []).map((e) => Number(e?.m)).filter((t) => t > 0))];
+  if (measured.length === 1) return { value: measured[0], label: "Wall thickness (from drawing)" };
+  if (measured.length > 1) return { value: "", label: "Wall thickness (from drawing, mixed)" };
+  return { value: wallThicknessOf({ material: room.material || "drywall" }, plan), label: "Wall thickness (default)" };
+}
 const MODEL_OPTIONS = {
   shape: ["rectangle", "circle", "polygon"],
   material: ["drywall", "wood", "glass", "brick", "concrete", "metal"],
@@ -33,7 +53,7 @@ export function FloorPropertyFields({ plan, floor, mutate, commit = false }) {
     <Field label="Elevation (m)" type="number" value={floor.elevation ?? 0} commit={commit}
       onChange={(elevation) => update({ elevation })} />
     <Field label="Wall thickness (m)" type="number" min={0.01} value={plan.wallThickness} commit={commit}
-      onChange={(wallThickness) => mutate((current) => ({ ...current, wallThickness }))} />
+      onChange={(wallThickness) => mutate((current) => ({ ...current, wallThickness, wallThicknessSource: "manual" }))} />
   </>;
 }
 
@@ -43,21 +63,42 @@ function ObjectField({ field, item, plan, edit, editCurve }) {
     ? Math.hypot(Number(item.x2) - Number(item.x1), Number(item.z2) - Number(item.z1))
     : null;
   const label = { x: "X", z: "Z", heightM: "Mounting height", txPowerDbm: "Power (dBm)", freqMHz: "Frequency (MHz)",
-    thickness: ownThickness(item) == null ? "Thickness (default)" : "Thickness",
+    thickness: ownThickness(item) == null ? "Thickness (default)"
+      : { measured: "Thickness (from drawing)", estimated: "Thickness (estimate: check)", manual: "Thickness (set)" }[item.thicknessStatus]
+        || "Thickness",
   }[field] || field[0].toUpperCase() + field.slice(1).replace(/([A-Z])/g, " $1");
+  const roomWalls = field === "wallThickness" ? roomWallThickness(item, plan) : null;
   const lengthField = LENGTHS.has(field);
   const min = field === "radius" ? 0.1 : ["width", "depth", "height", "heightM", "sillHeight", "length", "offset"].includes(field) ? 0 : undefined;
-  const value = field === "thickness" ? wallThicknessOf(item, plan) : field === "radius" && item.curve ? item.curve.radius :
+  const value = roomWalls ? roomWalls.value : field === "thickness" ? wallThicknessOf(item, plan) : field === "radius" && item.curve ? item.curve.radius :
     field === "length" && length != null ? Number(length.toFixed(4)) : item[field] ?? (wall && field === "height" ? 3 : "");
   const disabled = (["x", "z", "heightM"].includes(field) && shaftEntryLocked(plan, item)) ||
     (["room", "furniture"].includes(item.kind) && item.locked);
-  return <Field label={label} commit allowEmpty={field === "thickness"} value={value}
+  return <Field label={roomWalls?.label || label} commit allowEmpty={field === "thickness" || field === "wallThickness"} value={value}
     type={lengthField || ["txPowerDbm", "freqMHz"].includes(field) ? "number" : "text"}
     measurement={lengthField ? "length" : null} min={min} disabled={disabled}
     options={MODEL_OPTIONS[field]} onChange={(value) => {
       if (field === "radius" && item.curve) editCurve?.(item.id, { radius: value });
       else if (field !== "name" || String(value).trim()) edit(field, value);
     }} />;
+}
+
+// Material, thickness and height of several walls at once ("" / "Mixed" while
+// they differ); a value chosen here is written to every one of them
+export function MultiWallFields({ plan, walls = [], rooms = [], edit }) {
+  const common = (values) => (values.length && values.every((v) => v === values[0]) ? values[0] : "");
+  const material = common([...walls.map((w) => w.material || "drywall"), ...rooms.map((r) => r.material || "drywall")]);
+  const thickness = common([...walls.map((w) => wallThicknessOf(w, plan)), ...rooms.map((r) => roomWallThickness(r, plan).value)]);
+  const height = common([...walls.map((w) => Number(w.height) || 3), ...rooms.map((r) => Number(r.height) || 3)]);
+  const materials = [...new Set([...MODEL_OPTIONS.material, ...walls.map((w) => w.material), ...rooms.map((r) => r.material)].filter(Boolean))];
+  return <>
+    <Field label="Material" value={material} options={material ? materials : ["", ...materials]}
+      optionLabels={{ "": "Mixed" }} onChange={(value) => { if (value) edit("material", value); }} />
+    <Field label={thickness === "" ? "Thickness (mixed)" : "Thickness"} type="number" measurement="length" min={0.01}
+      commit allowEmpty value={thickness} onChange={(value) => edit("thickness", value)} />
+    <Field label={height === "" ? "Height (mixed)" : "Height"} type="number" measurement="length" min={0.1}
+      commit value={height} onChange={(value) => edit("height", value)} />
+  </>;
 }
 
 function Value({ label, children }) {
@@ -70,6 +111,7 @@ export default function PropertiesRibbon({ context, plan, projectName, mutate, e
   const unit = useMeasurementUnit();
   const [shaftSettings, setShaftSettings] = useState("");
   const [radioId, setRadioId] = useState("");
+  const [clearing, setClearing] = useState(null); // "das" | "prediction" while its dialog is open
   const format = (value) => value == null || !Number.isFinite(Number(value)) ? "—" : formatLength(Number(value), unit);
   const fieldGroups = quickPropertyGroups(context, plan.equipmentNaming === BUILDING_EQUIPMENT_NAMES);
   const riser = kind === "riser" || kind === "multiRiser";
@@ -104,7 +146,7 @@ export default function PropertiesRibbon({ context, plan, projectName, mutate, e
       </Group>
       <Group label="Geometry" actionRows>
         <Action icon="measure" label="Correct floor size" onClick={() => actions.correctSize()} />
-        <Action icon="image" label="Calibration and imports" onClick={actions.imports} />
+        <Action icon="image" label="Import and calibrate" onClick={actions.imports} />
         <Action icon="wall" label={plan.property?.static !== false ? "Unlock room movement" : "Lock room movement"}
           onClick={() => actions.setStatic(plan.property?.static === false)} />
       </Group>
@@ -116,6 +158,24 @@ export default function PropertiesRibbon({ context, plan, projectName, mutate, e
         <Action icon="brush" label="Clear floor" onClick={actions.clearFloor} />
         <Action icon="trash" label="Delete floor" disabled={plan.floors.length < 2} onClick={actions.deleteFloor} />
       </Group>
+      <Group label="Clear" actionRows>
+        {actions.workspace === "cellular" && <Action icon="antenna" label="Clear DAS" onClick={() => setClearing("das")} />}
+        <Action icon="prediction" label="Clear prediction" onClick={() => setClearing("prediction")} />
+        {clearing && (() => {
+          const predicted = clearing === "prediction" ? actions.predictionFloorIds() : [];
+          const antennas = (ids) => plan.sources.filter((s) => s.kind === "cellular" && ids.includes(s.floorId)).length;
+          const counts = clearing === "das"
+            ? { floor: antennas([item.id]), building: antennas(plan.floors.map((f) => f.id)) }
+            : { floor: predicted.includes(item.id) ? 1 : 0, building: predicted.length };
+          return <ClearFloorDialog kind={clearing} floor={item} floorCount={plan.floors.length} counts={counts}
+            onClose={() => setClearing(null)}
+            onClear={(scope) => {
+              if (clearing === "das") actions.clearDas(scope);
+              else actions.clearPrediction(scope);
+              setClearing(null);
+            }} />;
+        })()}
+      </Group>
     </>;
   }
 
@@ -124,14 +184,21 @@ export default function PropertiesRibbon({ context, plan, projectName, mutate, e
     const allEquipment = context.items.every((item) => item.type === "source");
     const lockable = allEquipment && items.every((item) => ["das", "cellular"].includes(item.kind));
     const lockCount = items.filter((item) => item.locked).length;
+    const wallSet = actions.selectedWalls?.() || { walls: [], rooms: [] };
+    const wallGroup = actions.editWalls && (wallSet.walls.length > 0 || wallSet.rooms.length > 0)
+      ? <Group label={`Walls (${wallSet.walls.length + wallSet.rooms.length})`}>
+          <MultiWallFields plan={plan} {...wallSet} edit={actions.editWalls} />
+        </Group>
+      : null;
     return <>
       <Group label="Selection">
         <Value label="Selected objects">{items.length}</Value>
         {lockable && <Value label="Lock">{lockCount === items.length ? "Locked" : lockCount ? "Mixed" : "Unlocked"}</Value>}
-        {commonGeometry(plan, context.items).map(({ label, value, mixed, length }) => (
+        {!wallGroup && commonGeometry(plan, context.items).map(({ label, value, mixed, length }) => (
           <Value key={label} label={label}>{mixed ? "Mixed" : length ? format(value) : value}</Value>
         ))}
       </Group>
+      {wallGroup}
       <Group label="Selection actions" actionRows>
         {allEquipment && <>
           <Action icon="align" label="Align horizontal" onClick={actions.alignHorizontal} />

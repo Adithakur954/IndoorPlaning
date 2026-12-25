@@ -1,4 +1,5 @@
 ﻿// Compact BTS summary with a shared dialog for equipment and radio-unit settings.
+import { askConfirm } from "../ui/confirmDialog.jsx";
 import React, { useEffect, useRef, useState } from "react";
 import Field from "../ui/Field.jsx";
 import {
@@ -129,24 +130,24 @@ export default function BtsConfigPanel({
     (btsForm.name !== (part.name || "") ||
       JSON.stringify(btsForm.bts) !== JSON.stringify(btsOf(part))),
   );
-  const discardRadioUnit = () => {
-    if (dirty && !window.confirm("Discard unsaved radio unit changes?")) return;
+  const discardRadioUnit = async () => {
+    if (dirty && !await askConfirm("Discard unsaved radio unit changes?")) return;
     pageRequest("overview");
   };
-  const closeDialog = () => {
+  const closeDialog = async () => {
     closeInfoPopover();
     if (dirty && btsDirty) {
-      if (!window.confirm("Discard unsaved radio unit and BTS detail changes?"))
+      if (!await askConfirm("Discard unsaved radio unit and BTS detail changes?"))
         return;
     } else if (dirty) {
       if (
-        !window.confirm(
+        !await askConfirm(
           "Discard unsaved radio unit changes and close BTS settings?",
         )
       )
         return;
     } else if (btsDirty) {
-      if (!window.confirm("Discard unsaved BTS details and close settings?"))
+      if (!await askConfirm("Discard unsaved BTS details and close settings?"))
         return;
     }
     setOpen(false);
@@ -170,7 +171,7 @@ export default function BtsConfigPanel({
     setRuId(null);
     setBtsForm(null);
   };
-  const saveRadioUnit = () => {
+  const saveRadioUnit = async () => {
     if (!ruDraft) return;
     if (!dirty) {
       pageRequest("overview");
@@ -199,7 +200,7 @@ export default function BtsConfigPanel({
             `${port.name} → ${port.connected?.componentName || "connected equipment"}${port.connected?.portName ? ` ${port.connected.portName}` : ""}`,
         );
       if (
-        !window.confirm(
+        !await askConfirm(
           `Removing ports ${ports.join(", ")} affects ${affected.length} connected cable${affected.length === 1 ? "" : "s"}: ${connectionDetails.join("; ")}. Remove those cables and save the radio unit?`,
         )
       )

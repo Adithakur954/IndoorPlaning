@@ -2,6 +2,7 @@
 // selected component (edit, connect, disconnect, locate) and the two exact
 // endpoints of a selected cable. The floor plan and the design plan both use
 // these, over the same port model (infra/cellular/physicalPorts.js).
+import { askConfirm } from "../ui/confirmDialog.jsx";
 import React, { useState } from "react";
 import { Badge, Button, Checkbox, Input, Select } from "../ui/Controls.jsx";
 import {
@@ -196,9 +197,9 @@ export function PortManager({ plan, componentId, mutate, onConnect, onLocate, ti
   const groups = groupsOf(plan, item, ports);
   const loose = unassignedCables(plan, componentId);
   const name = (id) => plan.sources.find((s) => s.id === id)?.name || "?";
-  const disconnect = (p) => {
+  const disconnect = async (p) => {
     const other = p.connected;
-    if (!window.confirm(`Disconnect ${p.unitName ? `${p.unitName} ` : ""}${p.name} from ${other?.componentName || "the other end"}? The cable is deleted.`)) return;
+    if (!await askConfirm(`Disconnect ${p.unitName ? `${p.unitName} ` : ""}${p.name} from ${other?.componentName || "the other end"}? The cable is deleted.`, { title: "Disconnect cable", confirmLabel: "Disconnect", danger: true })) return;
     mutate((plan_) => withoutCables(plan_, p.cableIds));
   };
   const resolve = (cable, side, portId) => {

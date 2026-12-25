@@ -1,3 +1,4 @@
+import { askConfirm } from "../ui/confirmDialog.jsx";
 import React, { useState } from "react";
 import Field from "../ui/Field.jsx";
 import { Button, Dialog } from "../ui/Controls.jsx";
@@ -51,8 +52,8 @@ export default function ShaftConfigDialog({ plan, floorId, shaft, entry, adopt =
     setChannels(value);
     setCount(String(value.length));
   };
-  const close = () => {
-    if (!dirty || window.confirm("Discard unsaved shaft changes?")) onClose();
+  const close = async () => {
+    if (!dirty || await askConfirm("Discard unsaved shaft changes?")) onClose();
   };
   const proposed = (floor) => {
     const source = entries.find((item) => item.id === copyFrom && item.positionStatus === "verified");
@@ -67,7 +68,7 @@ export default function ShaftConfigDialog({ plan, floorId, shaft, entry, adopt =
     touch();
     setEntries([...entries, ...list.filter((floor) => !entries.some((item) => item.floorId === floor.id)).map(proposed)]);
   };
-  const save = () => {
+  const save = async () => {
     const requested = Number(count);
     if (!Number.isInteger(requested) || requested < 1 || requested > MAX_RISER_CHANNELS) {
       setProblem(`Enter a channel count from 1 to ${MAX_RISER_CHANNELS}.`);
@@ -85,7 +86,7 @@ export default function ShaftConfigDialog({ plan, floorId, shaft, entry, adopt =
       return next && [item.x, item.z, item.heightM].some((value, index) => value !== [next.x, next.z, next.heightM][index]) &&
         (plan.cellular?.cables || []).some((cable) => cable.from === item.id || cable.to === item.id);
     });
-    if (moved && !window.confirm("Apply the updated entry coordinates and recalculate connected feeder lengths?")) return;
+    if (moved && !await askConfirm("Apply the updated entry coordinates and recalculate connected feeder lengths?")) return;
     onSave(result.plan);
   };
 
@@ -141,7 +142,7 @@ export default function ShaftConfigDialog({ plan, floorId, shaft, entry, adopt =
         <label><input type="checkbox" checked={Boolean(item.locked)}
           onChange={(event) => patchEntry(key, { locked: event.target.checked })} /> Lock entry position</label>
         {onLocate && originalEntries.some((candidate) => candidate.id === key) &&
-          <Button onClick={() => { if (!dirty || window.confirm("Discard unsaved shaft changes and locate this entry?")) { onClose(); onLocate(item.id); } }}>Locate on floor</Button>}
+          <Button onClick={async () => { if (!dirty || await askConfirm("Discard unsaved shaft changes and locate this entry?")) { onClose(); onLocate(item.id); } }}>Locate on floor</Button>}
       </div>;
     }
     return <div className="grid gap-3 p-1">

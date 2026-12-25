@@ -78,46 +78,54 @@ export default function DesignScenarios({ plan, mutate, cellular = null }) {
       {note && <p className="hint">{note}</p>}
 
       {(scenarios.length > 0 || liveFigures) && (
-        <table className="mini-table" data-scenario-list>
-          <thead><tr><th>Scenario</th><th>Antennas</th><th>Parts</th><th>Cable</th><th>Lowest EIRP</th><th>Coverage (predicted)</th><th></th></tr></thead>
-          <tbody>
-            {scenarios.map((s) => (
-              <tr key={s.id} data-scenario={s.id} className={live?.id === s.id ? "current" : undefined}>
-                <td>
-                  <strong>{s.name}</strong>{live?.id === s.id && " · live"}<br />
-                  <small>{SCENARIO_KINDS[s.kind]} · {when(s.savedAt)}</small>
-                </td>
-                <td>{s.figures?.antennas ?? "–"}</td>
-                <td>{s.figures?.parts ?? "–"}</td>
-                <td>{s.figures ? `${s.figures.cableM} m` : "–"}</td>
-                <td>{dbm(s.figures?.minEirpDbm)}</td>
-                <td>{s.figures?.predicted ? pct(coverageOf(s.figures)) : "not predicted"}</td>
-                <td className="row-actions">
-                  {live?.id !== s.id && <button type="button" onClick={() => showLive(s.id)} data-scenario-live-button>Make live</button>}
-                  <button type="button" onClick={() => setCompare({ a: live?.id || (scenarios.length ? "__live" : s.id), b: s.id })}>Compare</button>
-                  {cellular && Object.entries(s.runs || {}).map(([carrierId, run]) => (
-                    <button type="button" key={carrierId} title={`Show the heat map predicted for this scenario (${bandName(carrierId)})`}
-                      onClick={() => cellular.loadHistorySnapshot?.({ id: run.jobId, jobId: run.jobId, carrierId })}>Heat map {bandName(carrierId)}</button>
-                  ))}
-                  {cellular && live?.id !== s.id && Object.entries(s.runs || {}).filter(([carrierId]) => live?.runs?.[carrierId]).map(([carrierId, run]) => (
-                    <button type="button" key={`d-${carrierId}`} title="The live prediction minus this scenario's, on the map"
-                      onClick={() => cellular.compareHistorySnapshot?.({ id: run.jobId, jobId: run.jobId, carrierId })}>Difference map</button>
-                  ))}
-                  {confirm === s.id
-                    ? <button type="button" onClick={() => { mutate((p) => deleteScenario(p, s.id)); setConfirm(null); }} data-scenario-delete>Delete for good</button>
-                    : <button type="button" onClick={() => setConfirm(s.id)}>Delete</button>}
-                </td>
-              </tr>
-            ))}
-            {liveFigures && scenarios.length > 0 && (
-              <tr data-scenario="__live">
-                <td><strong>Live now (not saved)</strong></td>
-                <td>{liveFigures.antennas}</td><td>{liveFigures.parts}</td><td>{liveFigures.cableM} m</td><td>{dbm(liveFigures.minEirpDbm)}</td>
-                <td>{liveFigures.predicted ? pct(coverageOf(liveFigures)) : "not predicted"}</td><td></td>
-              </tr>
-            )}
-          </tbody>
-        </table>
+        <ul className="design-cards" data-scenario-list>
+          {scenarios.map((s) => (
+            <li key={s.id} data-scenario={s.id} className={`design-card${live?.id === s.id ? " current" : ""}`}>
+              <div className="design-card-head">
+                <strong>{s.name}</strong>
+                {live?.id === s.id && <span className="design-card-badge">Live</span>}
+              </div>
+              <div className="design-card-meta">{SCENARIO_KINDS[s.kind]} · {when(s.savedAt)}</div>
+              <dl className="design-card-stats">
+                <div><dt>Antennas</dt><dd>{s.figures?.antennas ?? "–"}</dd></div>
+                <div><dt>Parts</dt><dd>{s.figures?.parts ?? "–"}</dd></div>
+                <div><dt>Cable</dt><dd>{s.figures ? `${s.figures.cableM} m` : "–"}</dd></div>
+                <div><dt>Lowest EIRP</dt><dd>{dbm(s.figures?.minEirpDbm)}</dd></div>
+                <div><dt>Coverage</dt><dd>{s.figures?.predicted ? pct(coverageOf(s.figures)) : "not predicted"}</dd></div>
+              </dl>
+              <div className="design-card-actions">
+                {live?.id !== s.id && <button type="button" onClick={() => showLive(s.id)} data-scenario-live-button>Make live</button>}
+                <button type="button" onClick={() => setCompare({ a: live?.id || (scenarios.length ? "__live" : s.id), b: s.id })}>Compare</button>
+                {cellular && Object.entries(s.runs || {}).map(([carrierId, run]) => (
+                  <button type="button" key={carrierId} title={`Show the heat map predicted for this scenario (${bandName(carrierId)})`}
+                    onClick={() => cellular.loadHistorySnapshot?.({ id: run.jobId, jobId: run.jobId, carrierId })}>Heat map {bandName(carrierId)}</button>
+                ))}
+                {cellular && live?.id !== s.id && Object.entries(s.runs || {}).filter(([carrierId]) => live?.runs?.[carrierId]).map(([carrierId, run]) => (
+                  <button type="button" key={`d-${carrierId}`} title="The live prediction minus this scenario's, on the map"
+                    onClick={() => cellular.compareHistorySnapshot?.({ id: run.jobId, jobId: run.jobId, carrierId })}>Difference map</button>
+                ))}
+                {confirm === s.id
+                  ? <>
+                      <button type="button" className="danger-text" onClick={() => { mutate((p) => deleteScenario(p, s.id)); setConfirm(null); }} data-scenario-delete>Delete for good</button>
+                      <button type="button" onClick={() => setConfirm(null)}>Cancel</button>
+                    </>
+                  : <button type="button" onClick={() => setConfirm(s.id)}>Delete</button>}
+              </div>
+            </li>
+          ))}
+          {liveFigures && scenarios.length > 0 && (
+            <li data-scenario="__live" className="design-card unsaved">
+              <div className="design-card-head"><strong>Live now (not saved)</strong></div>
+              <dl className="design-card-stats">
+                <div><dt>Antennas</dt><dd>{liveFigures.antennas}</dd></div>
+                <div><dt>Parts</dt><dd>{liveFigures.parts}</dd></div>
+                <div><dt>Cable</dt><dd>{liveFigures.cableM} m</dd></div>
+                <div><dt>Lowest EIRP</dt><dd>{dbm(liveFigures.minEirpDbm)}</dd></div>
+                <div><dt>Coverage</dt><dd>{liveFigures.predicted ? pct(coverageOf(liveFigures)) : "not predicted"}</dd></div>
+              </dl>
+            </li>
+          )}
+        </ul>
       )}
       {live && (
         <details data-scenario-edit>

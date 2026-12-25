@@ -10,6 +10,7 @@
 // The design plan also stores user-selected feed colors by BTS id.
 // The parts and cables themselves are the same ones as on the floor plans.
 
+import { askConfirm } from "../ui/confirmDialog.jsx";
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   DAS_TYPES,
@@ -501,6 +502,9 @@ export default function DasSchematic({ plan, mutate, uid, carrier, budget, onOpe
   const showAll = () => mutate((p) => withDesignPlanVisibility(p, { showAll: true }));
   const powers = budget;
   const notices = designPlanNotices(budget);
+  // the bottom messages can be dismissed; they show again when they change
+  const noticeKey = JSON.stringify([notices.problems.slice(0, 4), notices.info || null]);
+  const [dismissedNotices, setDismissedNotices] = useState(null);
   const floorName = (id) => plan.floors.find((f) => f.id === id)?.name || "?";
   const addTo = plan.floors.some((f) => f.id === addFloorId) ? addFloorId : plan.floors[0]?.id;
 
@@ -738,18 +742,18 @@ export default function DasSchematic({ plan, mutate, uid, carrier, budget, onOpe
   };
   const updateCable = (id, patch) => mutate((p) => patchDasCable(p, id, patch));
   // deletes from the project (both views, the network and the calculations), after confirmation
-  const removeSelected = () => {
+  const removeSelected = async () => {
     if (!selected) return;
     if (selected.type === "cable") {
       const c = cellularOf(plan).cables.find((x) => x.id === selected.id);
-      if (!c || !window.confirm(c.continuousFeederId ? "Disconnect the entire continuous feeder?" :
+      if (!c || !await askConfirm(c.continuousFeederId ? "Disconnect the entire continuous feeder?" :
         `Delete the cable ${nameOf(c.from)} → ${nameOf(c.to)} from the project? It is removed from the floor plan too.`)) return;
       const next = withoutCables(plan, [selected.id]);
       if (next === plan) return;
       mutate(cleanDesignPlan(next));
     } else {
       const n = cellularOf(plan).cables.filter((c) => c.from === selected.id || c.to === selected.id).length;
-      if (!window.confirm(`Delete ${nameOf(selected.id)} from the project? It is removed from ${floorName(plan.sources.find((s) => s.id === selected.id)?.floorId)}${n ? ` with its ${n} cable${n === 1 ? "" : "s"}` : ""}. Use "Hide from Design Plan" to keep it.`)) return;
+      if (!await askConfirm(`Delete ${nameOf(selected.id)} from the project? It is removed from ${floorName(plan.sources.find((s) => s.id === selected.id)?.floorId)}${n ? ` with its ${n} cable${n === 1 ? "" : "s"}` : ""}. Use "Hide from Design Plan" to keep it.`, { title: "Delete from project", confirmLabel: "Delete", danger: true })) return;
       mutate((p) => cleanDesignPlan(withoutLooseCables({ ...p, sources: p.sources.filter((s) => s.id !== selected.id) })));
     }
     setSelected(null);
@@ -1390,14 +1394,25 @@ export default function DasSchematic({ plan, mutate, uid, carrier, budget, onOpe
           onClose={() => setImportOpen(false)}
         />
       )}
-      {notices.problems.length > 0 && (
-        <div className="das-schematic-warnings">
-          {notices.problems.slice(0, 4).map((w, i) => (
-            <span key={i}>{w}</span>
-          ))}
+      {notices.problems.length > 0 && dismissedNotices !== noticeKey && (
+        <div className="das-schematic-warnings" role="status">
+          <div className="das-schematic-notice-text">
+            {notices.problems.slice(0, 4).map((w, i) => (
+              <span key={i}>{w}</span>
+            ))}
+          </div>
+          {/* hidden until the messages change: a new problem shows again */}
+          <button type="button" className="das-notice-close" aria-label="Dismiss these messages" title="Dismiss (shows again when something changes)"
+            onClick={() => setDismissedNotices(noticeKey)} data-das-notice-dismiss>×</button>
         </div>
       )}
-      {notices.info && <div className="das-schematic-info">{notices.info}</div>}
+      {notices.info && dismissedNotices !== noticeKey && (
+        <div className="das-schematic-info">
+          {notices.info}
+          <button type="button" className="das-notice-close" aria-label="Dismiss this message" title="Dismiss (shows again when something changes)"
+            onClick={() => setDismissedNotices(noticeKey)}>×</button>
+        </div>
+      )}
     </div>
   );
 }

@@ -1,3 +1,4 @@
+import { askConfirm } from "../ui/confirmDialog.jsx";
 import React from "react";
 import Field from "../ui/Field.jsx";
 import InfoPopover from "../ui/InfoPopover.jsx";
@@ -194,8 +195,8 @@ export default function PredictionPanel({
       </button>
       <button
         type="button"
-        onClick={() => {
-          if (window.confirm("Clear the prediction? It is deleted from this project; run it again to get a new one."))
+        onClick={async () => {
+          if (await askConfirm("Clear the prediction? It is deleted from this project; run it again to get a new one."))
             deletePrediction();
         }}
         disabled={busy || !rt.jobId}

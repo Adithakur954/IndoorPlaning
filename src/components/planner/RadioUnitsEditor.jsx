@@ -1,4 +1,5 @@
 ﻿// Radio units mounted in one BTS, with editable RF and physical properties.
+import { askConfirm, showAlert } from "../ui/confirmDialog.jsx";
 import React, { useState } from "react";
 import Field from "../ui/Field.jsx";
 import {
@@ -97,7 +98,7 @@ function PortsField({ plan, unit, part, onChange, mutate, draft = false }) {
     ? componentPorts(plan, part.id).filter((p) => p.radioUnitId === unit.id)
     : [];
   const stateOf = (id) => states.find((p) => p.id === id);
-  const commit = () => {
+  const commit = async () => {
     if (text == null) return;
     try {
       const next = setPortCount(part, unit.id, text);
@@ -125,7 +126,7 @@ function PortsField({ plan, unit, part, onChange, mutate, draft = false }) {
             `${names} ${cables.length === 1 ? "is" : "are"} connected: disconnect first.`,
           );
         if (
-          !window.confirm(
+          !await askConfirm(
             `${unit.name || "This radio unit"} ${names} ${cables.length === 1 ? "is" : "are"} connected. Remove ${cables.length === 1 ? "that port" : "those ports"} and delete ${cables.length === 1 ? "its cable" : `their ${cables.length} cables`}?`,
           )
         ) {
@@ -595,15 +596,15 @@ export default function RadioUnitsEditor({
     onChange(duplicateRadioUnit(part, unitId, id));
   };
   // a unit whose ports carry cables is deleted with them only when the user says so
-  const remove = (unit) => {
+  const remove = async (unit) => {
     const cables = plan ? cablesOfRadioUnit(plan, part.id, unit.id) : [];
     if (!cables.length) {
-      if (window.confirm(`Delete radio unit ${unit.name || ""}?`))
+      if (await askConfirm(`Delete radio unit ${unit.name || ""}?`, { title: "Delete radio unit", confirmLabel: "Delete", danger: true }))
         onChange(removeRadioUnit(part, unit.id));
       return;
     }
     if (!mutate) {
-      window.alert(
+      showAlert(
         `${unit.name || "This radio unit"} has ${cables.length} connected cable(s). Disconnect them first.`,
       );
       return;
@@ -615,7 +616,7 @@ export default function RadioUnitsEditor({
           `${port.name} → ${port.connected?.componentName || "connected equipment"}${port.connected?.portName ? ` ${port.connected.portName}` : ""}`,
       );
     if (
-      !window.confirm(
+      !await askConfirm(
         `Delete radio unit ${unit.name || ""} and these connected cables: ${connections.join("; ")}?`,
       )
     )
@@ -696,7 +697,8 @@ export default function RadioUnitsEditor({
             <button
               type="button"
               onClick={() => onOpen({ kind: "edit", unitId: unit.id })}
-              className="grid min-w-0 gap-1 text-left focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
+              title="Open the radio unit settings"
+              className="grid min-w-0 cursor-pointer gap-1 rounded-control border-0 bg-transparent p-0 text-left shadow-none hover:bg-transparent focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
             >
               <span className="flex min-w-0 flex-wrap items-center gap-2">
                 <strong className="truncate text-ui-base text-text">
@@ -731,13 +733,21 @@ export default function RadioUnitsEditor({
                 {ports.filter((p) => p.cableIds.length).length} connected
               </span>
             </button>
-            <div className="flex items-start gap-1">
-              <AppIcon
-                name="chevronRight"
-                size={18}
-                className="mt-1 text-muted"
-              />
-              <details className="relative">
+            <div className="flex items-start gap-0.5">
+              <button
+                type="button"
+                onClick={() => onOpen({ kind: "edit", unitId: unit.id })}
+                className="flex size-8 cursor-pointer items-center justify-center rounded-control border-0 bg-transparent p-0 text-text hover:bg-app focus-visible:outline-2 focus-visible:outline-focus"
+                aria-label={`Settings for ${unit.name || "radio unit"}`}
+                title="Radio unit settings"
+                data-radio-unit-settings
+              >
+                <AppIcon name="settings" size={17} />
+              </button>
+              <details className="relative" onBlur={(event) => {
+                // close the menu when focus leaves it
+                if (!event.currentTarget.contains(event.relatedTarget)) event.currentTarget.open = false;
+              }}>
                 <summary
                   className="flex size-8 cursor-pointer list-none items-center justify-center rounded-control text-text hover:bg-app focus-visible:outline-2 focus-visible:outline-focus"
                   aria-label={`Actions for ${unit.name || "radio unit"}`}
@@ -747,7 +757,7 @@ export default function RadioUnitsEditor({
                 </summary>
                 <div className="absolute right-0 z-20 mt-1 grid min-w-40 gap-0.5 rounded-control border border-border bg-panel p-1 shadow-dialog">
                   <button
-                    className="rounded-control px-2 py-1.5 text-left text-ui-sm hover:bg-app"
+                    className="rounded-control border-0 bg-transparent px-2 py-1.5 text-left text-ui-sm hover:bg-app"
                     onClick={(event) => {
                       closeMenu(event);
                       onOpen({ kind: "edit", unitId: unit.id });
@@ -756,7 +766,7 @@ export default function RadioUnitsEditor({
                     Edit
                   </button>
                   <button
-                    className="rounded-control px-2 py-1.5 text-left text-ui-sm hover:bg-app"
+                    className="rounded-control border-0 bg-transparent px-2 py-1.5 text-left text-ui-sm hover:bg-app"
                     onClick={(event) => {
                       closeMenu(event);
                       duplicate(unit.id);
@@ -765,7 +775,7 @@ export default function RadioUnitsEditor({
                     Duplicate
                   </button>
                   <button
-                    className="rounded-control px-2 py-1.5 text-left text-ui-sm hover:bg-app"
+                    className="rounded-control border-0 bg-transparent px-2 py-1.5 text-left text-ui-sm hover:bg-app"
                     onClick={(event) => {
                       closeMenu(event);
                       onChange(
@@ -777,7 +787,7 @@ export default function RadioUnitsEditor({
                   </button>
                   <button
                     disabled={index === 0}
-                    className="rounded-control px-2 py-1.5 text-left text-ui-sm hover:bg-app disabled:opacity-40"
+                    className="rounded-control border-0 bg-transparent px-2 py-1.5 text-left text-ui-sm hover:bg-app disabled:opacity-40"
                     onClick={(event) => {
                       closeMenu(event);
                       onChange(moveRadioUnit(part, unit.id, -1));
@@ -787,7 +797,7 @@ export default function RadioUnitsEditor({
                   </button>
                   <button
                     disabled={index === units.length - 1}
-                    className="rounded-control px-2 py-1.5 text-left text-ui-sm hover:bg-app disabled:opacity-40"
+                    className="rounded-control border-0 bg-transparent px-2 py-1.5 text-left text-ui-sm hover:bg-app disabled:opacity-40"
                     onClick={(event) => {
                       closeMenu(event);
                       onChange(moveRadioUnit(part, unit.id, 1));
@@ -796,7 +806,7 @@ export default function RadioUnitsEditor({
                     Move down
                   </button>
                   <button
-                    className="rounded-control px-2 py-1.5 text-left text-ui-sm text-error-strong hover:bg-error-soft"
+                    className="rounded-control border-0 bg-transparent px-2 py-1.5 text-left text-ui-sm text-error-strong hover:bg-error-soft"
                     onClick={(event) => {
                       closeMenu(event);
                       remove(unit);

@@ -1,3 +1,4 @@
+import { askConfirm } from "../components/ui/confirmDialog.jsx";
 import React, {
   useCallback,
   useEffect,
@@ -54,6 +55,8 @@ import { createReportSnapshot } from "../infra/export/reportSnapshot.js";
 import AddFloorDialog from "../components/planner/AddFloorDialog.jsx";
 import MoveFloorDialog from "../components/planner/MoveFloorDialog.jsx";
 import RenameFloorDialog from "../components/planner/RenameFloorDialog.jsx";
+import { clearDasDesign } from "../infra/cellular/scenarios.js";
+import { coveredFloorIds } from "../infra/cellular/runFloors.js";
 import { moveFloorContents, floorsInOrder } from "../utils/moveFloorContents.js";
 import { scaleFloors, undoFloorScale } from "../utils/floorScale.js";
 import FloorSizeDialog from "../components/planner/FloorSizeDialog.jsx";
@@ -61,7 +64,6 @@ import MultiFloorImport from "../components/planner/multiFloor/MultiFloorImport.
 import { applyBatchImport } from "../utils/batchImport.js";
 import { duplicateFloor } from "../utils/duplicateFloor.js";
 import SettingsPanel from "../components/panels/SettingsPanel.jsx";
-import DataPanel from "../components/panels/DataPanel.jsx";
 import AlignmentPanel from "../components/panels/AlignmentPanel.jsx";
 import CablingPanel from "../components/panels/CablingPanel.jsx";
 import useCableOverlay from "../hooks/useCableOverlay.js";
@@ -102,7 +104,7 @@ import { linkRadioUnitCarriers } from "../infra/cellular/radioUnitCarrierLink.js
 import { cleanDesignPlan } from "../infra/cellular/designPlanView.js";
 import { cleanWifiDesignPlan } from "../infra/wifi/wifiDesignPlanView.js";
 import { misplacedItems, placementResolvedMessage } from "../infra/cellular/floorReassignment.js";
-import { parseThickness } from "../utils/wallSolids.js";
+import { parseThickness, withManualThickness } from "../utils/wallSolids.js";
 import { applyWallConstraints, createWallConstraint } from "../utils/cadConstraints.js";
 import { copySelection, pasteClipboard } from "../utils/clipboard.js";
 import { dimensionValue, moveDimension, setDimensionPoint } from "../utils/measure.js";
@@ -186,6 +188,7 @@ import {
 import { drawingShortcut } from "../utils/drawingShortcuts.js";
 import { WORKSPACES, useWorkspace, workspaceOf } from "../workspace.js";
 import Ribbon from "../components/planner/Ribbon.jsx";
+import RfPropertiesDialog, { RfContextMenu } from "../components/planner/RfPropertiesDialog.jsx";
 import WorkspaceFooter from "../components/planner/WorkspaceFooter.jsx";
 import { MeasurementUnitProvider } from "../utils/measurementUnits.jsx";
 import { setTauriWindowTitle } from "../utils/tauriWindow.js";
@@ -278,14 +281,10 @@ export default function PlannerPage() {
   const workspace = workspaceOf(plan);
   const license = useWorkspace();
   const tabs = workspace === "cellular"
-    ? ["design", "data", "alignment", "settings"]
-    : ["design", "data", "alignment", "cabling", "capacity", "settings"];
+    ? ["design", "alignment", "settings"]
+    : ["design", "alignment", "cabling", "capacity", "settings"];
   const tab = tabs.includes(section) ? section : "design";
   const setTab = (value) => navigate(`/projects/${projectId}/${value}`);
-  // the open tab, for callbacks of work that finishes later (a floor-plan reading)
-  const tabRef = useRef(tab);
-  tabRef.current = tab;
-  const [floorplanBusy, setFloorplanBusy] = useState("");
   // DAS Cable tool: the cable being drawn (never saved until it is completed):
   // its start port, the bends clicked since, the item whose port is being chosen
   // (cableDrawing.js). One reducer, so every way out of drawing clears the same state.
@@ -928,6 +927,10 @@ export default function PlannerPage() {
   };
   // a room size just typed: it may mean that the whole floor has the wrong size
   const [roomResize, setRoomResize] = useState(null); // { room: as it was before }
+  // right-click on an antenna or part: its menu, then its Properties popup
+  const [rfMenu, setRfMenu] = useState(null); // { item: { type, id }, at: { x, y } }
+  const [rfDialogId, setRfDialogId] = useState(null);
+  const closeRfMenu = useCallback(() => setRfMenu(null), []);
   const patchObj = (key, value, growthDirection = 1) => {
     if (selected?.type === "source" && ["x", "z", "heightM"].includes(key) && shaftEntryLocked(plan, obj)) return;
     if (!selected) return;
@@ -938,8 +941,8 @@ export default function PlannerPage() {
         if (thickness?.error) { setMessage(thickness.error); return; }
         mutate((p) => {
           const ids = new Set(curveWallIds(p, selected.id));
-          return { ...p, interiorWalls: p.interiorWalls.map((item) => ids.has(item.id)
-            ? { ...item, [key]: thickness ? thickness.value ?? undefined : value } : item) };
+          return { ...p, interiorWalls: p.interiorWalls.map((item) => !ids.has(item.id) ? item
+            : thickness ? withManualThickness(item, thickness.value) : { ...item, [key]: value }) };
         });
         return;
       }
@@ -1000,10 +1003,34 @@ export default function PlannerPage() {
       // thickness changes no topology (walls join on their centre lines)
       mutate((p) => ({
         ...p,
-        interiorWalls: p.interiorWalls.map((w) => {
-          if (w.id !== selected.id) return w;
-          const { thickness: _old, ...rest } = w;
-          return parsed.value == null ? rest : { ...w, thickness: parsed.value };
+        interiorWalls: p.interiorWalls.map((w) => (w.id === selected.id ? withManualThickness(w, parsed.value) : w)),
+      }));
+      return;
+    }
+    if (selected.type === "room" && key === "wallThickness") {
+      const parsed = parseThickness(value);
+      if (parsed.error) {
+        setMessage(parsed.error);
+        return;
+      }
+      const room = planRef.current.rooms.find((r) => r.id === selected.id);
+      if (!room) return;
+      if (room.wallBound) {
+        // its walls are the interior walls around it (a wall shared with the
+        // next room changes there too)
+        const ids = new Set(room.wallIds || []);
+        mutate((p) => ({ ...p, interiorWalls: p.interiorWalls.map((w) => (ids.has(w.id) ? withManualThickness(w, parsed.value) : w)) }));
+        return;
+      }
+      // one thickness for all its walls: replaces the per-edge thickness measured on an import
+      mutate((p) => ({
+        ...p,
+        rooms: p.rooms.map((r) => {
+          if (r.id !== selected.id) return r;
+          const { wallThickness: _w, ...kept } = r;
+          if (parsed.value == null) return kept;
+          const { edgeThickness: _e, ...rest } = kept;
+          return { ...rest, wallThickness: parsed.value };
         }),
       }));
       return;
@@ -1488,7 +1515,7 @@ export default function PlannerPage() {
     setCadPick(null);
     setDrawingReset((n) => n + 1);
   }, []);
-  const deleteObj = () => {
+  const deleteObj = async () => {
     if (multi.length > 1) {
       deleteMulti();
       return;
@@ -1497,7 +1524,7 @@ export default function PlannerPage() {
     const id = selected.id;
     if (selected.type === "dascable") {
       const cable = plan.cellular?.cables?.find((item) => item.id === id);
-      if (cable?.continuousFeederId && !window.confirm("Disconnect the entire continuous feeder?")) return;
+      if (cable?.continuousFeederId && !await askConfirm("Disconnect the entire continuous feeder?")) return;
       const next = withoutCables(plan, [id]);
       if (next === plan) return;
       mutate(next);
@@ -1686,10 +1713,10 @@ export default function PlannerPage() {
       return null;
     }
   };
-  const deleteFloor = () => {
+  const deleteFloor = async () => {
     if (
       plan.floors.length < 2 ||
-      !window.confirm(`Delete ${floor?.name} and its objects?`)
+      !await askConfirm(`Delete ${floor?.name} and its objects?`, { title: "Delete floor", confirmLabel: "Delete floor", danger: true })
     )
       return;
     mutate((p) => {
@@ -1719,9 +1746,9 @@ export default function PlannerPage() {
   };
   // Empties the selected floor (also the only one): rooms, walls, openings, furniture, access points, the building
   // boundary and the imported picture. The floor itself and its measured logs stay.
-  const clearFloor = () => {
+  const clearFloor = async () => {
     if (
-      !window.confirm(
+      !await askConfirm(
         `Remove everything on ${floor?.name}: rooms, walls, doors, windows, furniture, access points, boundary and the imported picture? Measured logs are kept.`,
       )
     )
@@ -2157,12 +2184,12 @@ export default function PlannerPage() {
       setSelected({ type: kind, id: o.id });
     }
   };
-  const confirmRotation = (roomIds, deg) =>
+  const confirmRotation = async (roomIds, deg) =>
     !rotationLosesData(plan, roomIds, deg) ||
-    window.confirm(
+    await askConfirm(
       "Turning a rectangular room by an angle that is not a multiple of 90° makes it a polygon. Its doors, windows and per-side wall materials will be removed. Continue?",
     );
-  const rotateSelected = (deg) => {
+  const rotateSelected = async (deg) => {
     if (!selected) return;
     // several items or a group: turned together about their centre, one step
     if (multi.length > 1) {
@@ -2176,7 +2203,7 @@ export default function PlannerPage() {
         room.id,
         ...(moveWithContents ? roomContents(plan, room).rooms : []),
       ];
-      if (!confirmRotation(ids, deg)) return;
+      if (!(await confirmRotation(ids, deg))) return;
       if (room.wallBound) {
         // turns its walls (and contents); rooms are then found again
         const p = planRef.current;
@@ -2224,16 +2251,16 @@ export default function PlannerPage() {
       const ids = moveWithContents
         ? roomContents(plan, boundaryArea(b)).rooms
         : [];
-      if (!confirmRotation(ids, deg)) return;
+      if (!(await confirmRotation(ids, deg))) return;
       mutate((p) => rotateBoundary(p, selected.id, deg, moveWithContents));
     }
   };
-  const rotateWholeBuilding = (deg) => {
+  const rotateWholeBuilding = async (deg) => {
     if (
-      !confirmRotation(
+      !(await confirmRotation(
         plan.rooms.map((r) => r.id),
         deg,
-      )
+      ))
     )
       return;
     mutate((p) => rotateBuilding(p, deg));
@@ -3386,7 +3413,7 @@ export default function PlannerPage() {
   };
   const propertyActions = {
     settings: () => setTab("settings"),
-    imports: () => setTab("data"),
+    imports: () => openFloorBatch([]),
     carriers: () => setTab("network"),
     cabling: () => setTab("cabling"),
     addFloor,
@@ -3402,10 +3429,33 @@ export default function PlannerPage() {
     antennaPattern: (modelId) => setAntennaSetup({ modelId, tab: "pattern" }),
     trace: () => { setPlanView(true); setMulti([]); },
     selectShaft: (id) => selectEntity({ type: "shaft", id }),
+    // Properties › floor › Clear DAS / Clear prediction (scope: "floor" | "building")
+    workspace,
+    predictionFloorIds: () => workspace === "cellular"
+      ? [...new Set(Object.values(plan.savedResults?.cellular?.runs || {}).flatMap((run) => coveredFloorIds(plan, run)))]
+      : rt.jobId ? Object.keys(rt.maps || {}) : [],
+    clearDas: (scope) => {
+      const ids = scope === "building" ? plan.floors.map((f) => f.id) : [floorId];
+      let out = null;
+      mutate((p) => {
+        out = clearDasDesign(p, ids);
+        return out.plan;
+      });
+      setMessage(out?.removed.length
+        ? `DAS cleared: ${out.removed.length} item${out.removed.length === 1 ? "" : "s"} and their cables removed.${out.scenario ? ` The design before is saved as “${out.scenario.name}”.` : ""}`
+        : "Nothing to clear: no antennas, splitters or couplers of the DAS here.");
+    },
+    clearPrediction: (scope) => {
+      const ids = scope === "building" ? plan.floors.map((f) => f.id) : [floorId];
+      if (workspace === "cellular") cellular.deleteFloorResults(ids);
+      else prediction.deleteFloorPredictions(ids);
+      setMessage(scope === "building" ? "Prediction cleared for the whole building." : `Prediction cleared for ${floor?.name || "this floor"}.`);
+    },
     details: () => {
       if (showPlan && selected?.type === "source") locateEquipment(selected.id);
       if (showPlan && selected?.type === "dascable") locateCable(selected.id);
-      setPanelMode("selection");
+      // the Properties tab's "More details": the rest of the item's fields in the right panel
+      setPanelMode("details");
     },
     duplicate: duplicateSel,
     remove: deleteObj,
@@ -3415,6 +3465,51 @@ export default function PlannerPage() {
     rotate: rotateSelected,
     alignHorizontal: () => alignSelectedSources("z"),
     alignVertical: () => alignSelectedSources("x"),
+    // the walls the selection stands for (selected walls, rooms found from
+    // walls) and the walls of selected drawn rooms, edited together
+    selectedWalls: () => {
+      const p = planRef.current;
+      const ids = new Set(selectionWallIds(p));
+      const roomIds = new Set(multi.filter((it) => it.type === "room").map((it) => it.id)
+        .filter((id) => p.rooms.some((r) => r.id === id && !r.wallBound)));
+      return { walls: p.interiorWalls.filter((w) => ids.has(w.id)), rooms: p.rooms.filter((r) => roomIds.has(r.id)) };
+    },
+    editWalls: (key, value) => {
+      const ids = new Set(selectionWallIds());
+      const roomIds = new Set(multi.filter((it) => it.type === "room").map((it) => it.id));
+      let thickness = null;
+      if (key === "thickness") {
+        thickness = parseThickness(value);
+        if (thickness.error) { setMessage(thickness.error); return; }
+      }
+      if (key === "height" && !(Number(value) > 0)) return;
+      mutate((p) => {
+        const drawn = new Set(p.rooms.filter((r) => roomIds.has(r.id) && !r.wallBound).map((r) => r.id));
+        const roomPatch = (r) => {
+          if (!drawn.has(r.id)) return r;
+          if (key === "thickness") {
+            const { wallThickness: _w, ...kept } = r;
+            if (thickness.value == null) return kept;
+            const { edgeThickness: _e, ...rest } = kept;
+            return { ...rest, wallThickness: thickness.value };
+          }
+          return { ...r, [key]: value };
+        };
+        // a material for a whole drawn room replaces its per-side wall types
+        const wallTypes = key === "material" && drawn.size && p.wallTypes
+          ? Object.fromEntries(Object.entries(p.wallTypes).filter(([k]) => !drawn.has(k.split(":")[0])))
+          : p.wallTypes;
+        return {
+          ...p,
+          ...(wallTypes !== p.wallTypes ? { wallTypes } : {}),
+          rooms: p.rooms.map(roomPatch),
+          interiorWalls: p.interiorWalls.map((w) => !ids.has(w.id) ? w
+            : key === "thickness" ? withManualThickness(w, thickness.value) : { ...w, [key]: value }),
+        };
+      });
+      const count = ids.size + roomIds.size;
+      setMessage(`${key === "material" ? "Material" : key === "thickness" ? "Thickness" : "Height"} changed on ${count} selected item${count === 1 ? "" : "s"}.`);
+    },
     lockMultiple: (locked) => {
       const ids = new Set(multi.map((item) => item.id));
       mutate((current) => ({ ...current, sources: current.sources.map((item) => ids.has(item.id) ? { ...item, locked } : item) }));
@@ -3503,6 +3598,12 @@ export default function PlannerPage() {
     wifiCablingMessage,
     selected,
     setSelected: selectEntity,
+    showProperties: () => requestProperties(true),
+    onItemContextMenu: (item, at) => {
+      setMulti([]);
+      setSelected(item);
+      setRfMenu({ item, at });
+    },
     panelMode,
     setPanelMode,
     carpetArea,
@@ -3741,10 +3842,8 @@ export default function PlannerPage() {
               activePage={tab}
               onProjects={() => navigate("/")}
               onPageChange={(page) => { if (page === "design") setPlanView(false); setTab(page); }}
-              importActions={{ drawings: openFloorBatch, building: importBuilding, logs: importLogs }}
+              importActions={{ drawings: openFloorBatch, building: importBuilding, logs: importLogs, template }}
               availablePages={[
-                ["design", "Editor"],
-                ["data", "Imports & logs"],
                 ["alignment", "Geo alignment"],
                 ...(workspace === "wifi" ? [["cabling", "Cabling"], ["capacity", "Capacity"]] : []),
               ]}
@@ -3941,6 +4040,16 @@ export default function PlannerPage() {
             </div>
           </div>}
           <main className={`main ${tab === "design" ? "main-editor" : ""}`}>
+            {rfMenu && (
+              <RfContextMenu at={rfMenu.at} name={plan.sources.find((x) => x.id === rfMenu.item.id)?.name}
+                onClose={closeRfMenu}
+                onProperties={() => { setRfDialogId(rfMenu.item.id); setRfMenu(null); }} />
+            )}
+            {rfDialogId && propertyContext.item?.id === rfDialogId && (
+              <RfPropertiesDialog title={`${propertyContext.item.name || "Equipment"}: properties`} onClose={() => setRfDialogId(null)}
+                properties={{ context: propertyContext, plan, projectName, mutate, edit: patchObj,
+                  editCurve, cellular, wifiDesign: cableDesign, actions: propertyActions }} />
+            )}
             {message && (
               <div className="notice" role="status" onMouseEnter={() => setMessageHeld(true)} onMouseLeave={() => setMessageHeld(false)}>
                 <span>{message}</span>
@@ -4008,21 +4117,6 @@ export default function PlannerPage() {
                 }}
               />
             </div>}
-            {/* kept mounted while hidden: a floor-plan reading carries on when another tab is opened */}
-            <div hidden={tab !== "data"}>
-              <DataPanel
-                {...panelProps}
-                onFloorplanBusy={setFloorplanBusy}
-                onFloorplanFinished={(ok, error) => {
-                  if (tabRef.current === "data") return;
-                  setMessage(
-                    ok
-                      ? "The floor plan has been read. Open Imports & logs to check it and add it to the plan."
-                      : `Reading the floor plan failed: ${error}`,
-                  );
-                }}
-              />
-            </div>
             {tab === "alignment" && <AlignmentPanel {...panelProps} />}
             {tab === "cabling" && <CablingPanel {...panelProps} projectName={projectName} />}
             {tab === "settings" && <SettingsPanel {...panelProps} />}
@@ -4067,6 +4161,10 @@ export default function PlannerPage() {
         onShowMeasurementsChange={setShowMeasurements}
         isStatic={plan.property?.static !== false}
         onStaticChange={setStatic}
+        hiddenLayers={hiddenLayers}
+        onHiddenLayersChange={setHiddenLayers}
+        workspace={workspace}
+        selectionMode={selectionMode}
       />
       )}
       {floorBatch && (
