@@ -1,6 +1,7 @@
 import React, { useState } from "react";
 import FloorPicker from "./FloorPicker.jsx";
 import Field from "../ui/Field.jsx";
+import InfoPopover from "../ui/InfoPopover.jsx";
 import { QUALITY_PROFILES, matchProfile, profileSettings, runSizeEstimate } from "../../infra/prediction/profiles.js";
 import { areaConfig, describeAreas, regionMode } from "../../infra/prediction/areas.js";
 import { metricsFor } from "../../infra/prediction/metrics.js";
@@ -70,7 +71,7 @@ export default function PredictionWorkspace({
       </div>
 
       <details className="inspector-section" open>
-        <summary>Quality</summary>
+        <summary className="flex items-center gap-1">Quality <InfoPopover title="Quality" description="Profiles are starting points for the solver, not validated accuracy levels. The estimate shows receiver cells, transmitter count, ray work, and approximate grid memory." /></summary>
         <div className="inspector-fields">
           <Field
             label="Profile"
@@ -87,7 +88,6 @@ export default function PredictionWorkspace({
             }}
           />
         </div>
-        <small className="hint">Profiles are starting points for the solver, not validated accuracy levels.</small>
         {clampNotes.map((n) => (
           <small key={n} className="hint warn">{n}</small>
         ))}
@@ -101,7 +101,7 @@ export default function PredictionWorkspace({
       </details>
 
       <details className="inspector-section" open={advanced}>
-        <summary>Prediction area · {describeAreas(plan, area, floorId)}</summary>
+        <summary className="flex items-center gap-1">Prediction area · {describeAreas(plan, area, floorId)} <InfoPopover title="Prediction area" description={`${regionMode(caps) === "masked" ? "The worker simulates each floor's full extent; rooms and regions are applied when results are read for statistics and display." : "The worker simulates only the chosen areas."} With selected floors, you can include APs from other floors so signals through slabs are represented, or isolate each floor's own design.`} /></summary>
         <FloorPicker label="Floors" floors={plan.floors || []} startWith={floorId}
           value={area.scope === "all" ? null : area.scope === "current" ? [floorId] : area.floorIds}
           onChange={(next) => setArea(next ? { scope: "selected", floorIds: next } : { scope: "all" })} />
@@ -112,11 +112,6 @@ export default function PredictionWorkspace({
                 onChange={(e) => setArea({ includeOtherFloorAps: e.target.checked })} />
               Include APs on other floors
             </label>
-            <small className="hint">
-              {area.includeOtherFloorAps !== false
-                ? "On: the APs of every floor are simulated, as in the building (signal from the floor above or below comes through the slab). The AP optimiser uses the same choice."
-                : "Off: only the APs on the chosen floors are simulated, to check those floors' own design. The AP optimiser uses the same choice."}
-            </small>
           </>
         )}
         {advanced && floorRooms.length > 0 && (
@@ -144,25 +139,15 @@ export default function PredictionWorkspace({
             )}
           </div>
         )}
-        <small className="hint">
-          {regionMode(caps) === "masked"
-            ? "The prediction worker simulates each floor's full extent; rooms and regions chosen here are applied when the results are read (statistics and display), not in the simulation."
-            : "The worker simulates only the chosen areas."}
-        </small>
       </details>
 
       <details className="inspector-section" open={advanced}>
-        <summary>Receivers</summary>
+        <summary className="flex items-center gap-1">Receivers <InfoPopover title="Receivers" description={`${!receiverHeightKey ? "Wi-Fi uses the scene export receiver plane, 1.5 m above each floor. " : "Receiver height and grid step define the 2D map. "}${worker?.volumetric ? "3D prediction can calculate coverage from floor to ceiling." : worker?.multipleReceiverHeights ? "The connected worker supports several receiver heights." : "The connected worker does not support several receiver heights, vertical sections, or volumetric grids."}`} /></summary>
         <div className="inspector-fields">
           <Field label="Receiver height (m)" type="number" min={0} value={receiverHeightKey ? settings[receiverHeightKey] : settings.receiverHeightM ?? 1.5}
             onChange={(v) => receiverHeightKey && onSettings({ [receiverHeightKey]: Number(v) })} />
           <Field label="Grid step (m)" type="number" min={0.1} value={settings.resolutionM} onChange={(v) => onSettings({ resolutionM: Number(v) })} />
         </div>
-        {!receiverHeightKey && <small className="hint">The Wi-Fi run uses the receiver plane height of the scene export (1.5 m above each floor).</small>}
-        <small className="hint">
-          {worker?.volumetric ? "Run 3D prediction to calculate coverage from floor to ceiling. These receiver settings still define the 2D map."
-            : worker?.multipleReceiverHeights ? "Several receiver heights are supported." : "Several receiver heights, vertical sections and volumetric grids are not supported by the connected worker."}
-        </small>
       </details>
 
       {advanced && (

@@ -9,6 +9,7 @@ import RoomMaterials from "../planner/RoomMaterials.jsx";
 import RoomTopology from "../planner/RoomTopology.jsx";
 import { EditorToolOptions } from "../planner/EditorMenu.jsx";
 import Field from "../ui/Field.jsx";
+import InfoPopover from "../ui/InfoPopover.jsx";
 import { FloorPropertyFields } from "../planner/PropertiesRibbon.jsx";
 import { quickPropertyGroups } from "../planner/propertySelection.js";
 import { formatArea, useMeasurementUnit } from "../../utils/measurementUnits.jsx";
@@ -901,6 +902,13 @@ export default function DesignPanel({
                                 : "thickness"
                               : key.replace(/([A-Z])/g, " $1")
                         }
+                        description={selected.type === "room" ? ({
+                          shape: "Choose the room footprint shape. Polygon corners can be edited on the plan.",
+                          height: "Room height is used for the ceiling and 3D building model.",
+                          material: "Sets the wall material used for this room's walls and radio prediction.",
+                          apMounting: "Choose whether the optimiser may place access points in this room.",
+                          receiverGrid: "Choose whether this room is included in prediction receiver grids and coverage statistics.",
+                        })[key] : undefined}
                         measurement={[
                           "x", "z", "width", "depth", "height", "radius", "heightM",
                           "x1", "x2", "z1", "z2", "offset", "sillHeight", "length", "thickness",
@@ -1153,10 +1161,7 @@ export default function DesignPanel({
                         </div>
                       ))}
                     </div>
-                    <div className="hint">
-                      Drag a corner or wall in the 2D view to reshape the
-                      polygon.
-                    </div>
+                    <div className="hint flex items-center gap-1">Polygon room <InfoPopover title="Polygon room" description="Drag a corner or wall in the 2D view to reshape the polygon." /></div>
                   </section>
                 )}
                 {selected.type === "room" && (

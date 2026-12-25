@@ -3,6 +3,7 @@
 import React, { useEffect, useMemo, useState } from "react";
 import FloorPicker from "./FloorPicker.jsx";
 import Field from "../ui/Field.jsx";
+import InfoPopover from "../ui/InfoPopover.jsx";
 import { EIRP_CHANGE_KINDS, RAISE_MAX, applyEirpChanges, explainEirpChanges, optimizeEirp } from "../../infra/cellular/eirpOptimizer.js";
 import { cellularOf } from "../../infra/cellular/model.js";
 import { carrierLabel } from "../../infra/cellular/bands.js";
@@ -135,25 +136,27 @@ export default function EirpOptimizer({ plan, mutate, floorId, cellular = null, 
           ))
         )}
         {!raise && <Field label="Range above the minimum (dB)" type="number" min={0} value={spread} onChange={(v) => setSpread(String(v))} />}
-        <p className="hint" data-eirp-range>
+        <p className="hint flex items-center gap-1" data-eirp-range>
           {raise
-            ? `Antennas below ${!perBand || bands.length < 2 ? min : "their band's minimum"} dBm are raised with the fewest changes. Nothing is lowered.`
+            ? `Minimum target: ${!perBand || bands.length < 2 ? min : "per band"} dBm`
             : `Target: ${!perBand || bands.length < 2
               ? `${min} to ${max} dBm`
               : bands.map((b) => `${carrierLabel(b)} ${limitOf(b.id).min} to ${limitOf(b.id).max} dBm`).join(" · ")}`}
+          <InfoPopover title="EIRP target" description={raise
+            ? "Antennas below the minimum EIRP are raised using the fewest equipment changes. Nothing is lowered."
+            : "Antennas are adjusted to stay within the minimum and maximum EIRP range. The range is the amount above the minimum."} />
         </p>
         <FloorPicker label="Antennas on" floors={plan.floors} value={floorIds} startWith={floorId} onChange={setFloorIds}
           hint={floorIds ? "Only parts and cables on the ticked floors change; the riser feed into them stays as it is." : "Every floor and the riser can change."} />
       </div>
       <details>
-        <summary>Allowed changes</summary>
+        <summary className="flex items-center gap-1">Allowed changes <InfoPopover title="Allowed changes" description="Choose which equipment changes the optimiser may use. Only approved parts are used when the approved-equipment list is enabled." /></summary>
         {Object.entries(EIRP_CHANGE_KINDS).filter(([kind]) => !(raise && kind === "attenuator")).map(([kind, { label }]) => (
           <label className="check" key={kind}>
             <input type="checkbox" checked={allow[kind] !== false} onChange={(e) => setAllow((a) => ({ ...a, [kind]: e.target.checked }))} />
             {label}
           </label>
         ))}
-        <small className="hint">Only approved parts are used when the approved-equipment list is switched on.</small>
       </details>
       <button type="button" className="primary" disabled={state?.busy} onClick={run}>
         {state?.busy ? `Optimising… ${state.progress ? `(${state.progress} designs checked)` : ""}` : "Run optimise"}
@@ -227,7 +230,7 @@ export function EirpResult({ result, sameDesign, onApply, onDiscard, explain = [
       {result.checks?.length > 0 && (
         <details open={result.checks.some((c) => c.level === "error")}>
           <summary>Connection checks ({result.checks.length})</summary>
-          <ul className="warn-list">
+          <ul className="warn-list eirp-connection-checks">
             {result.checks.map((c) => <li key={c.text} className={c.level === "error" ? "error" : "warn"}>{c.text}</li>)}
           </ul>
         </details>

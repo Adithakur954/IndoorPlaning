@@ -1,5 +1,6 @@
 import React from "react";
 import Field from "../ui/Field.jsx";
+import InfoPopover from "../ui/InfoPopover.jsx";
 import { setSideMaterial, sideSharedWith } from "../../utils/wallMerge.js";
 
 export default RoomMaterials;
@@ -8,11 +9,7 @@ function RoomMaterials({ room, plan, mutate }) {
   if (room.shape !== "rectangle") return null;
   return (
     <div className="room-materials">
-      <h4>Wall materials</h4>
-      <small className="hint">
-        A wall shared with another room or the boundary is one wall: changing it
-        here changes it for both.
-      </small>
+      <h4 className="flex items-center gap-1">Wall materials <InfoPopover title="Wall materials" description="A wall shared with another room or the building boundary is one wall. Changing its material here changes it for both sides." /></h4>
       {["north", "east", "south", "west"].map((side) => {
         const shared = sideSharedWith(plan, room.id, side);
         return (

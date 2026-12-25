@@ -3,6 +3,7 @@
 // side by side and made live again. Logic: infra/cellular/scenarios.js.
 import React, { useMemo, useState } from "react";
 import Field from "../ui/Field.jsx";
+import InfoPopover from "../ui/InfoPopover.jsx";
 import { carrierLabel } from "../../infra/cellular/bands.js";
 import { cellularOf } from "../../infra/cellular/model.js";
 import {
@@ -63,11 +64,7 @@ export default function DesignScenarios({ plan, mutate, cellular = null }) {
 
   return (
     <section className="inspector-section" data-design-scenarios>
-      <h4>Design scenarios</h4>
-      <p className="hint">
-        Save the design at each stage: the optimised design, the as-built one after the site survey (antennas moved, omni or panel changed), the re-optimised one.
-        A scenario is never overwritten; make any of them live again, or compare two.
-      </p>
+      <h4 className="flex items-center gap-1">Design scenarios <InfoPopover title="Design scenarios" maxWidth={320} description="Save the design at each stage: the optimised design, the as-built design after a site survey, or a re-optimised design. Saving never overwrites a scenario. You can make any scenario live again or compare two designs." /></h4>
       <p className={live ? "hint" : "warn"} data-scenario-live={live ? live.id : "unsaved"}>
         {live ? <>Live: <strong>{live.name}</strong> · {SCENARIO_KINDS[live.kind]}</> : scenarios.length ? "The live design has changes that are not saved in any scenario." : "No scenario saved yet."}
       </p>

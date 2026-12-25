@@ -239,7 +239,7 @@ export default function PredictionPanel({
       ))}
       {history.length > 0 && (
         <details className="inspector-section prediction-history">
-          <summary>Prediction history ({history.length})</summary>
+          <summary className="flex items-center gap-1">Prediction history ({history.length}) <InfoPopover title="Prediction history" description="History keeps run summaries. Older map files may be deleted when a run is replaced, so cell by cell comparison requires both maps on the same grid." /></summary>
           <ul className="history-list">
             {history.map((h) => {
               const st = resultStatus(h, { key: inputKey, modelVersion: rt.result?.model?.modelVersion || null });
@@ -266,14 +266,11 @@ export default function PredictionPanel({
               );
             })}
           </ul>
-          <small className="hint">
-            Kept as summaries: when a run replaces another, the service deletes the older run's map files. Cell-by-cell comparison needs both maps on the same grid.
-          </small>
         </details>
       )}
       {mutate && (
         <details className="inspector-section prediction-measurements">
-          <summary>Measurements and calibration ({measurements.length} on this floor)</summary>
+          <summary className="flex items-center gap-1">Measurements and calibration ({measurements.length} on this floor) <InfoPopover title="Measurements and calibration" description="Import measured points to compare RSSI with the prediction. Calibration points fit corrections; the remaining validation points check them. Calibration requests can be sent to the RF worker." /></summary>
           <label className="file-button">
             Import measurements (CSV or Excel: x, z in plan metres, floor, RSSI / SNR …)
             <input type="file" accept=".csv,.txt,.xlsx" onChange={(e) => importMeasurements(e.target.files?.[0])} />
@@ -291,10 +288,7 @@ export default function PredictionPanel({
                     {name}: n {v.n} · mean error {v.meanError.toFixed(1)} dB · MAE {v.mae.toFixed(1)} · RMSE {v.rmse.toFixed(1)} · P90 |error| {v.p90AbsError.toFixed(1)} dB
                   </small>
                 ))}
-              <small className="hint">
-                {comparison.definition}. Not compared: {comparison.counts.noMeasurement} without RSSI, {comparison.counts.noPrediction} outside the prediction,{" "}
-                {comparison.counts.noSignal} where no signal was predicted.
-              </small>
+              <small className="hint">{comparison.definition}. Not compared: {comparison.counts.noMeasurement} without RSSI, {comparison.counts.noPrediction} outside the prediction, {comparison.counts.noSignal} where no signal was predicted.</small>
             </div>
           ) : (
             <small className="hint">Run a prediction and import measurements with RSSI on this floor to compare them.</small>
@@ -308,10 +302,7 @@ export default function PredictionPanel({
             }>
             Download calibration request (for the RF worker)
           </button>
-          <small className="hint">Corrections are fitted by the RF worker from calibration points only; validation points are kept for checking.</small>
-          <small className="hint">
-            Throughput: {throughput.available ? `${throughput.label}. ${throughput.caveats.join(" ")}` : throughput.caveats.join(" ")}
-          </small>
+          <small className="hint">Throughput: {throughput.available ? throughput.label : "Unavailable"}. <InfoPopover title="Throughput estimate" description={throughput.caveats.join(" ")} /></small>
         </details>
       )}
       {(rt.result?.floors || []).filter((entry) => entry.floorId === statsFloor && entry.sampling).map((entry) => (
@@ -323,7 +314,7 @@ export default function PredictionPanel({
       ))}
       {floorStats && !busy && (
         <details className="inspector-section prediction-stats">
-          <summary>Statistics of this floor (simulated samples)</summary>
+          <summary className="flex items-center gap-1">Statistics of this floor (simulated samples) <InfoPopover title="Prediction statistics" description={floorStats.rssi.policy} /></summary>
           {[["RSSI", floorStats.rssi, "dBm"], ["SNR", floorStats.snr, "dB"]].filter(([, s]) => s).map(([name, s, u]) => (
             <div key={name} className="mini-stat">
               <strong>{name}</strong>
@@ -336,7 +327,6 @@ export default function PredictionPanel({
               </small>
             </div>
           ))}
-          <small className="hint">{floorStats.rssi.policy}</small>
         </details>
       )}
       {/* the previous run's notes and figures are not shown while a new run is on */}

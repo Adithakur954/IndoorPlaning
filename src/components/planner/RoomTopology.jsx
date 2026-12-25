@@ -1,5 +1,6 @@
 import React from "react";
 import Field from "../ui/Field.jsx";
+import InfoPopover from "../ui/InfoPopover.jsx";
 import {
   resolveWallConflict,
   roomMetrics,
@@ -44,7 +45,7 @@ export default function RoomTopology({ room, plan, mutate, onSelectWall }) {
     }));
   return (
     <div className="room-materials room-topology">
-      <h4>Room from walls</h4>
+      <h4 className="flex items-center gap-1">Room from walls <InfoPopover title="Room from walls" description="This room outline follows its boundary walls. Move a wall or corner to reshape it, draw a wall across the room to split it, or delete a dividing wall to merge rooms." /></h4>
       <div className="mini-stat">
         Area {formatArea(m.area, unit, 2)} (net inside walls{" "}
         {formatArea(m.netArea, unit, 2)}) · perimeter{" "}
@@ -87,11 +88,6 @@ export default function RoomTopology({ room, plan, mutate, onSelectWall }) {
         </div>
       ))}
       {conflictError && <small className="hint">{conflictError}</small>}
-      <small className="hint">
-        The outline follows these walls. Move a wall or a corner to reshape the
-        room; draw a wall across it to split it, delete a dividing wall to merge
-        rooms.
-      </small>
       {m.walls.map((w, i) => {
         const shared = sharedWith(w.id);
         return (

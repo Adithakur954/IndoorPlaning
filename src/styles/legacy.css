@@ -5921,6 +5921,9 @@ p.warn {
 .eirp-ab td.up, .eirp-ab td.down { font-weight: 600; }
 [data-eirp-goal], [data-eirp-rows] { margin-bottom: 6px; }
 .eirp-result td.eirp-out { color: #b42318; font-weight: 600; }
+.eirp-connection-checks { font-size: 12px; line-height: 1.3; }
+.eirp-connection-checks li { margin-bottom: 3px; }
+[data-design-scenarios] .mini-table th { font-size: 11px; line-height: 1.2; padding: 4px 3px; }
 .antenna-import, .antenna-use-model { display: flex; flex-direction: column; gap: 6px; }
 .antenna-import-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
 .antenna-use-model { margin-top: 12px; padding-top: 8px; border-top: 1px solid #dde5e2; }
