@@ -2,7 +2,7 @@ import { geographicToLocal } from "./geographicAlignment.js";
 import { INDOOR_LOG_KPIS } from "./indoorLogKpis.js";
 import { buildAggregatedLogGridCells } from "./indoorPlanningUtils.js";
 import { inside } from "./geometry.js";
-import { cellularOf, mapRanges, NR_RSRP_LEGEND } from "../infra/cellular/model.js";
+import { cellularOf, legendCarrier, mapRanges, NR_RSRP_LEGEND } from "../infra/cellular/model.js";
 import { DEFAULT_SNR_BANDS } from "./thresholdBands.js";
 
 export function getFloorLogs(plan, floorId) {
@@ -42,20 +42,9 @@ export function getMetricRanges(plan, metric) {
   return INDOOR_LOG_KPIS.find((kpi) => kpi.key === metric)?.thresholds || [];
 }
 
-const isMidBand = (c) =>
-  /^n7[78]$/i.test(c.band || "") ||
-  (Number(c.freqMHz) >= 3300 && Number(c.freqMHz) <= 3800);
-
-// The carrier whose RSRP legend colours the RSRP logs: the 3.5 GHz NR carrier
-// (n77/n78), otherwise the first NR carrier, otherwise the first carrier.
+// The band whose technology picks the default RSRP legend (also used for the logs).
 export function rsrpLogCarrier(plan) {
-  const { carriers } = cellularOf(plan);
-  return (
-    carriers.find((c) => c.technology === "NR" && isMidBand(c)) ||
-    carriers.find((c) => c.technology === "NR") ||
-    carriers[0] ||
-    null
-  );
+  return legendCarrier(cellularOf(plan).carriers);
 }
 
 // RSRP logs use the cellular RSRP legend (thresholds and colours) until the

@@ -343,11 +343,10 @@ test("3D export with no carrier ticked shows every current prediction", async ()
   assert.deepEqual(readiness.items[0].reasons, []);
 });
 
-test("3D export uses one chosen RSRP legend and recounts samples separately for each carrier", async () => {
+test("3D export uses the project RSRP legend for every carrier and recounts samples separately for each carrier", async () => {
   const plan = readyPlan([{ ...nrCarrier }]);
   const [lte, nr] = plan.cellular.carriers;
-  lte.rsrpLegend = { edges: [-90], colors: ["#102030", "#206030"] };
-  nr.rsrpLegend = { edges: [-100], colors: ["#001050", "#ffcc00"] };
+  plan.cellular.settings = { ...plan.cellular.settings, rsrpLegend: { edges: [-90], colors: ["#102030", "#206030"] } };
   plan.savedResults.cellular.runs[nr.id] = {
     ...plan.savedResults.cellular.runs[lte.id], jobId: "job-nr", stamp: cellularStamp(plan, dasDesignInput(plan, nr.id, null)),
   };
@@ -367,10 +366,7 @@ test("3D export uses one chosen RSRP legend and recounts samples separately for 
   assert.equal(lteMap.legend[0].min, -90);
   assert.equal(lteMap.legend[0].countAtOrAbove, lteMap.legendStats.sampleCount);
   assert.equal(nrMap.legend[0].countAtOrAbove, 0);
-  const picked = groundRsrp(await reportHeatmaps(data, nr.id));
-  assert.ok(picked.every((map) => map.legend[0].min === -100 && map.legend[0].color === "#ffcc00"));
-  assert.ok(picked.every((map) => map.legend[0].countAtOrAbove === map.legendStats.sampleCount));
-  assert.deepEqual(plan.cellular.carriers.map((carrier) => carrier.rsrpLegend.edges), [[-90], [-100]]);
+  assert.equal(nrMap.legend[0].min, -90);
 });
 
 test("radio units on a BTS do not make a saved prediction out of date", () => {
@@ -382,6 +378,14 @@ test("radio units on a BTS do not make a saved prediction out of date", () => {
   assert.deepEqual(readiness.items[0].reasons, []);
   const moved = { ...stamped, sources: stamped.sources.map((s) => s.id === "bts" ? { ...s, x: 5 } : s) };
   assert.match(cellularExportReadiness(moved, { reports: ["model3d"], carrierIds: [] }).items[0].reasons.join(), /out of date, its prediction is not shown/);
+});
+
+test("setting the RSRP legend for all bands keeps saved predictions current", () => {
+  const plan = readyPlan();
+  const recoloured = { ...plan, cellular: { ...plan.cellular, settings: { ...plan.cellular.settings, rsrpLegend: { edges: [-100, -80], colors: null } } } };
+  const readiness = cellularExportReadiness(recoloured, { reports: ["model3d"], carrierIds: [] });
+  assert.equal(readiness.items[0].status, "ready");
+  assert.deepEqual(readiness.items[0].reasons, []);
 });
 
 test("an out-of-date prediction is never dropped from the 3D model silently", async () => {

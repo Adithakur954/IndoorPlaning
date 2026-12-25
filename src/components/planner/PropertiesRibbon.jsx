@@ -168,10 +168,11 @@ export default function PropertiesRibbon({ context, plan, projectName, mutate, e
             ? { floor: antennas([item.id]), building: antennas(plan.floors.map((f) => f.id)) }
             : { floor: predicted.includes(item.id) ? 1 : 0, building: predicted.length };
           return <ClearFloorDialog kind={clearing} floor={item} floorCount={plan.floors.length} counts={counts}
+            bands={clearing === "prediction" ? actions.predictionBands?.() || [] : []}
             onClose={() => setClearing(null)}
-            onClear={(scope) => {
+            onClear={(scope, bands) => {
               if (clearing === "das") actions.clearDas(scope);
-              else actions.clearPrediction(scope);
+              else actions.clearPrediction(scope, bands);
               setClearing(null);
             }} />;
         })()}

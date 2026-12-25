@@ -55,6 +55,7 @@ export default function DesignScenarios({ plan, mutate, cellular = null }) {
       const r = makeLive(p, id);
       return r.plan || p;
     });
+    cellular?.predictNewDesign?.();
     setNote(live ? null : "The changes that were not saved are kept as their own scenario.");
   };
   const byId = (id) => (id === "__live" ? { id, name: "Live now (not saved)", network: { sources: plan.sources.filter((s) => s.kind === "cellular" || s.kind === "das"), cables: cellularOf(plan).cables }, figures: liveFigures, runs: {} } : scenarios.find((s) => s.id === id));

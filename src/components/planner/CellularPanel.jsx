@@ -57,7 +57,8 @@ import {
   newCarrier,
   newSector,
   predictionFloorIds,
-  reportRsrpLegend,
+  NR_RSRP_LEGEND,
+  RSRP_LEGEND,
   rsrpLegendFor,
 } from "../../infra/cellular/model.js";
 
@@ -202,8 +203,8 @@ export default function CellularPanel({ plan, mutate, cellular, floorId, selecte
   const c = cellularOf(plan);
   const models = antennaModels(plan);
   const carrier = c.carriers.find((x) => x.id === cellular.carrierId) || null;
-  const reportLegend = reportRsrpLegend(carrier);
-  const rsrpLegend = rsrpLegendFor(plan, carrier?.id);
+  // one RSRP legend for every band and frequency (cellular.settings.rsrpLegend)
+  const rsrpLegend = rsrpLegendFor(plan);
   const [catalogueNote, setCatalogueNote] = useState(null);
   const [antennaEdit, setAntennaEdit] = useState(null);
   const [equipmentLibrary, setEquipmentLibrary] = useState([]);
@@ -264,6 +265,13 @@ export default function CellularPanel({ plan, mutate, cellular, floorId, selecte
   const patchCarrier = (id, patch) =>
     setCellular((cur) => ({ ...cur, carriers: cur.carriers.map((x) => (x.id === id ? { ...x, ...patch } : x)) }));
   const patchSettings = (patch) => setCellular((cur) => ({ ...cur, settings: { ...cur.settings, ...patch } }));
+  // the legend the user sets applies to all bands: any older legend kept on a band is dropped
+  const setRsrpLegend = (legend) =>
+    setCellular((cur) => ({
+      ...cur,
+      settings: { ...cur.settings, rsrpLegend: legend },
+      carriers: (cur.carriers || []).map(({ rsrpLegend: _old, ...band }) => band), // eslint-disable-line no-unused-vars
+    }));
   // the floors the prediction covers (null: all); unticking "All floors" starts
   // from the floor shown, or the first floor with rooms
   const runFloors = predictionFloorIds(plan);
@@ -532,8 +540,11 @@ export default function CellularPanel({ plan, mutate, cellular, floorId, selecte
               <button type="button" onClick={() => cellular.setShow(!cellular.show)}>
                 {cellular.show ? "Hide map" : "Show map"}
               </button>
-              {cellular.hasSavedResult && <button type="button" onClick={cellular.deleteResults} title="Forget saved manual cellular results">
-                Clear results
+              {cellular.hasSavedResult && <button type="button" title="Delete the saved prediction of every band on every floor (to clear some bands or one floor: floor Properties › Clear prediction)"
+                onClick={async () => {
+                  if (await askConfirm("Delete the saved prediction of every band on every floor? To clear only some bands or one floor, use the floor's Properties › Clear prediction.", { title: "Clear all bands", confirmLabel: "Clear all bands", danger: true })) cellular.deleteResults();
+                }}>
+                Clear all bands
               </button>}
             </div>
             {cellular.stale && !cellular.busy && (
@@ -1189,31 +1200,28 @@ export default function CellularPanel({ plan, mutate, cellular, floorId, selecte
           <Field label="Fast fading allowance (dB)" type="number" min={0} value={c.settings.fastFadingMarginDb}
             onChange={(v) => patchSettings({ fastFadingMarginDb: Math.max(0, Number(v)) })} />
           <small className="hint">Receiver gain and body loss apply to the next run across all floors. Both margins raise the coverage threshold only.</small>
-          {carrier && (
-            <>
-              <div className="segmented" role="group" aria-label="RSRP colours">
-                {[
-                  [carrier.technology === "NR" ? "NR report" : "LTE report", reportLegend],
-                  ["Simple (5 bands)", { edges: SIMPLE_RSRP_EDGES, colors: null }],
-                ].map(([label, legend]) => (
-                  <button
-                    key={label}
-                    type="button"
-                    className={rsrpLegend.edges.join() === legend.edges.join() && (rsrpLegend.colors || []).join() === (legend.colors || []).join() ? "active" : ""}
-                    onClick={() => patchCarrier(carrier.id, { rsrpLegend: legend })}
-                  >
-                    {label}
-                  </button>
-                ))}
-              </div>
-              <EdgesField
-                key={carrier.id}
-                label={`RSRP colour edges for ${carrierLabel(carrier)} (dBm)`}
-                edges={rsrpLegend.edges}
-                onChange={(edges) => patchCarrier(carrier.id, { rsrpLegend: { edges, colors: null } })}
-              />
-            </>
-          )}
+          <div className="segmented" role="group" aria-label="RSRP colours">
+            {[
+              ["LTE report", { edges: RSRP_LEGEND.edges, colors: RSRP_LEGEND.colors }],
+              ["NR report", { edges: NR_RSRP_LEGEND.edges, colors: NR_RSRP_LEGEND.colors }],
+              ["Simple (5 bands)", { edges: SIMPLE_RSRP_EDGES, colors: null }],
+            ].map(([label, legend]) => (
+              <button
+                key={label}
+                type="button"
+                className={rsrpLegend.edges.join() === legend.edges.join() && (rsrpLegend.colors || []).join() === (legend.colors || []).join() ? "active" : ""}
+                onClick={() => setRsrpLegend(legend)}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+          <EdgesField
+            label="RSRP colour edges, all bands (dBm)"
+            edges={rsrpLegend.edges}
+            onChange={(edges) => setRsrpLegend({ edges, colors: null })}
+          />
+          <small className="hint">One RSRP legend for every band and frequency, so the maps compare directly.</small>
           <EdgesField
             label="SINR colour edges (dB, low to high)"
             edges={c.settings.sinrEdgesDb}

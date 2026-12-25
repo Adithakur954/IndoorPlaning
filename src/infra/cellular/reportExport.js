@@ -2,7 +2,7 @@
 import { buildCellularReportData, carrierHeading } from "./reportData.js";
 import { carrierLabel } from "./bands.js";
 import { receiverLegend } from "./mapCells.js";
-import { cellularOf, mapRanges } from "./model.js";
+import { mapRanges } from "./model.js";
 import { cellularMapStatistics } from "./mapStatistics.js";
 import { bandRangeLabel } from "../../utils/thresholdBands.js";
 import { assertReportSnapshot, createReportSnapshot, isReportSnapshot } from "../export/reportSnapshot.js";
@@ -162,15 +162,12 @@ async function feasibility(data) {
 }
 
 /** Saved maps of the report as model heatmaps (inside the prediction area only). */
-export async function reportHeatmaps(data, legendSource = "auto") {
+export async function reportHeatmaps(data) {
   const { rangesColorFn } = await import("../../utils/heatmapImage.js");
   const { areaMask } = await import("../prediction/areas.js");
   const { cellWeights } = await import("../prediction/statistics.js");
-  const { carriers } = cellularOf(data.plan);
-  const legendCarrier = legendSource === "auto"
-    ? carriers.find((carrier) => Array.isArray(carrier.rsrpLegend?.edges))
-    : carriers.find((carrier) => carrier.id === legendSource);
-  const rsrpRanges = mapRanges(data.plan, "rsrp", legendCarrier?.id);
+  // the project's one RSRP legend colours every band
+  const rsrpRanges = mapRanges(data.plan, "rsrp");
   const out = [];
   for (const item of data.coverage || []) {
     const ranges = item.metric === "rsrp" ? rsrpRanges : item.ranges;
@@ -227,7 +224,7 @@ async function customerModelFiles(data, selection) {
       });
     }
   }
-  const { bytes, summary } = await customerModelGlb(data.plan, { network: "cellular", name: data.name, snapshotKey: data.snapshotKey, heatmaps: await reportHeatmaps(data, selection.viewerLegendSource),
+  const { bytes, summary } = await customerModelGlb(data.plan, { network: "cellular", name: data.name, snapshotKey: data.snapshotKey, heatmaps: await reportHeatmaps(data),
     floorIds: data.scope.floorIds, antennaPowers, engineering: selection.viewerEngineering !== false });
   const embed = !selection.viewerCompanion && bytes.length <= 30 * 1024 * 1024;
   data.model3d = { ...summary, glbBytes: bytes.length, embedded: embed,

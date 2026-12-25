@@ -57,6 +57,7 @@ import MoveFloorDialog from "../components/planner/MoveFloorDialog.jsx";
 import RenameFloorDialog from "../components/planner/RenameFloorDialog.jsx";
 import { clearDasDesign } from "../infra/cellular/scenarios.js";
 import { coveredFloorIds } from "../infra/cellular/runFloors.js";
+import { carrierLabel } from "../infra/cellular/bands.js";
 import { moveFloorContents, floorsInOrder } from "../utils/moveFloorContents.js";
 import { scaleFloors, undoFloorScale } from "../utils/floorScale.js";
 import FloorSizeDialog from "../components/planner/FloorSizeDialog.jsx";
@@ -3434,6 +3435,13 @@ export default function PlannerPage() {
     predictionFloorIds: () => workspace === "cellular"
       ? [...new Set(Object.values(plan.savedResults?.cellular?.runs || {}).flatMap((run) => coveredFloorIds(plan, run)))]
       : rt.jobId ? Object.keys(rt.maps || {}) : [],
+    // cellular: each band with a saved prediction and the floors it has maps for
+    predictionBands: () => workspace === "cellular"
+      ? Object.entries(plan.savedResults?.cellular?.runs || {}).map(([id, run]) => {
+        const carrier = cellularOf(plan).carriers.find((c) => c.id === id);
+        return { id, label: carrier ? carrierLabel(carrier) : id, floorIds: coveredFloorIds(plan, run) };
+      }).filter((band) => band.floorIds.length)
+      : [],
     clearDas: (scope) => {
       const ids = scope === "building" ? plan.floors.map((f) => f.id) : [floorId];
       let out = null;
@@ -3445,11 +3453,16 @@ export default function PlannerPage() {
         ? `DAS cleared: ${out.removed.length} item${out.removed.length === 1 ? "" : "s"} and their cables removed.${out.scenario ? ` The design before is saved as “${out.scenario.name}”.` : ""}`
         : "Nothing to clear: no antennas, splitters or couplers of the DAS here.");
     },
-    clearPrediction: (scope) => {
+    // bands: the cellular bands (carrier ids) to clear; null clears every band
+    clearPrediction: (scope, bands = null) => {
       const ids = scope === "building" ? plan.floors.map((f) => f.id) : [floorId];
-      if (workspace === "cellular") cellular.deleteFloorResults(ids);
+      if (workspace === "cellular") cellular.deleteFloorResults(ids, bands);
       else prediction.deleteFloorPredictions(ids);
-      setMessage(scope === "building" ? "Prediction cleared for the whole building." : `Prediction cleared for ${floor?.name || "this floor"}.`);
+      const where = scope === "building" ? "the whole building" : floor?.name || "this floor";
+      const which = bands?.length
+        ? bands.map((id) => { const c = cellularOf(plan).carriers.find((x) => x.id === id); return c ? carrierLabel(c) : id; }).join(", ")
+        : null;
+      setMessage(which ? `Prediction of ${which} cleared for ${where}.` : `Prediction cleared for ${where}.`);
     },
     details: () => {
       if (showPlan && selected?.type === "source") locateEquipment(selected.id);

@@ -33,7 +33,7 @@ import { cellularRunProblems, portAwareBudget, usesPortAwareRf } from "../infra/
 import { scenarioJobIds } from "../infra/cellular/scenarios.js";
 import { unavailableBudget } from "../infra/cellular/das.js";
 import { pendingPatternChoices, runPatterns, withPatternChoices } from "../infra/cellular/patternUpload.js";
-import { jobFloors, mergedRunFloors, runFloorMaps, runJobIds } from "../infra/cellular/runFloors.js";
+import { clearBandFloors, jobFloors, mergedRunFloors, runFloorMaps, runJobIds } from "../infra/cellular/runFloors.js";
 import { flushSync } from "react-dom";
 import { explainEirpChanges } from "../infra/cellular/eirpOptimizer.js";
 
@@ -427,6 +427,13 @@ export function useCellularPrediction({ plan, projectId = null, mutate, showOnMa
     else runPrediction({ volume: kind === "volume" });
   }, [queuedRun, pendingPatterns, busy]); // eslint-disable-line react-hooks/exhaustive-deps
   const setPatternChoice = (modelId, choice) => mutate((p) => withPatternChoices(p, { [modelId]: choice }));
+  // A new design put on the plan (an optimised design applied, a scenario made live):
+  // with the automatic update on, every band is predicted again as "Run all bands",
+  // so the map shows the new design without pressing Run, also when no band had a
+  // saved run (cleared before). Queued: it starts once the plan shows the new design.
+  const predictNewDesign = () => {
+    if (autoPredict && licensed === true) setQueuedRun("all");
+  };
 
   const cancelPrediction = async () => {
     runAllStopped.current = true;
@@ -644,19 +651,24 @@ export function useCellularPrediction({ plan, projectId = null, mutate, showOnMa
     setRun(null);
   };
 
-  // Forget the maps of some floors (Properties › floor › Clear prediction). Every
-  // floor: the same as deleteResults. Otherwise each band's run keeps its other
-  // floors; the job files stay, as those floors still use them.
-  const deleteFloorResults = async (floorIds) => {
+  // Forget the maps of some floors (Properties › floor › Clear prediction) of the
+  // chosen bands (carrierIds; null: every band). Every floor of every band: the same
+  // as deleteResults. Otherwise each chosen band's run keeps its other floors (the
+  // job files stay, as those floors still use them); a band left with no floor is
+  // forgotten, and the other bands keep their maps.
+  const deleteFloorResults = async (floorIds, carrierIds = null) => {
     const all = (latestPlan.current.floors || []).map((f) => f.id);
-    if (all.every((id) => floorIds.includes(id))) return deleteResults();
-    const gone = new Set(floorIds);
     const old = latestPlan.current.savedResults?.cellular;
+    const withRuns = Object.keys(old?.runs || {});
+    const chosen = new Set(carrierIds || withRuns);
+    const everyBand = withRuns.every((id) => chosen.has(id));
+    if (everyBand && all.every((id) => floorIds.includes(id))) return deleteResults();
+    const gone = new Set(floorIds);
     if (!old?.runs) return undefined;
     // runs saved before runs listed their floors: the list comes from the job
     const lists = {};
     for (const [id, r] of Object.entries(old.runs)) {
-      if (Array.isArray(r.floors)) continue;
+      if (!chosen.has(id) || Array.isArray(r.floors)) continue;
       try {
         const status = await getSimulation(r.jobId);
         lists[id] = status.status === "done" ? jobFloors(r.jobId, status.result) : [];
@@ -664,14 +676,18 @@ export function useCellularPrediction({ plan, projectId = null, mutate, showOnMa
         lists[id] = [];
       }
     }
+    const after = clearBandFloors(old, floorIds, carrierIds, lists);
+    const emptied = new Set(Object.keys(old.runs).filter((id) => !after?.runs?.[id]));
     mutate((p) => {
       const cur = p.savedResults?.cellular;
       if (!cur?.runs) return p;
-      const runs = Object.fromEntries(Object.entries(cur.runs).map(([id, r]) =>
-        [id, { ...r, floors: (Array.isArray(r.floors) ? r.floors : lists[id] || []).filter((f) => !gone.has(f.floorId)) }]));
-      return { ...p, savedResults: { ...p.savedResults, cellular: { ...cur, runs } } };
+      const next = clearBandFloors(cur, floorIds, carrierIds, lists);
+      const savedResults = { ...p.savedResults };
+      if (next) savedResults.cellular = next;
+      else delete savedResults.cellular;
+      return { ...p, savedResults };
     });
-    setLoaded((l) => Object.fromEntries(Object.entries(l).map(([id, entry]) => [id, entry?.maps
+    setLoaded((l) => Object.fromEntries(Object.entries(l).filter(([id]) => !emptied.has(id)).map(([id, entry]) => [id, chosen.has(id) && entry?.maps
       ? { ...entry, maps: Object.fromEntries(Object.entries(entry.maps).filter(([floorId]) => !gone.has(floorId))) }
       : entry])));
     return undefined;
@@ -776,6 +792,7 @@ export function useCellularPrediction({ plan, projectId = null, mutate, showOnMa
     statsFor,
     runPrediction,
     runAllPredictions,
+    predictNewDesign,
     cancelPrediction,
     autoPredict,
     setAutoPredict,

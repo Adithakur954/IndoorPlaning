@@ -170,11 +170,13 @@ export default function AutoDasDesign({ plan, mutate, floorId, cellular, onShowI
   const apply = () => {
     mutate((p) => addAsScenario(p, result.plan, floorName));
     cellular.clearProposal();
+    cellular.predictNewDesign?.();
     setState({ floorId, applied: { sources: plan.sources, cables: cellularOf(plan).cables, ids: [...result.added.antennas, ...result.added.parts], text: `${count(result.design.antennas.length, "antenna")} on ${floorName}` } });
   };
   const applied = state?.floorId === floorId ? state.applied : null;
   const undo = () => {
     mutate((p) => put(p, applied.sources, applied.cables));
+    cellular?.predictNewDesign?.();
     setState(null);
   };
 
@@ -306,6 +308,7 @@ export default function AutoDasDesign({ plan, mutate, floorId, cellular, onShowI
     layouts: layoutRows, onCompare: compare, onUseLayout: useLayout };
   const applyRepair = () => {
     mutate((p) => put(p, repaired.plan.sources, cellularOf(repaired.plan).cables));
+    cellular?.predictNewDesign?.();
     const where = repaired.floorIds.length > 1 ? count(repaired.floorIds.length, "floor") : floorName;
     setState({ floorId, applied: { sources: plan.sources, cables: cellularOf(plan).cables, ids: [], text: `${count(repaired.changes.length, "change")} on ${where}` } });
   };
@@ -337,6 +340,8 @@ export default function AutoDasDesign({ plan, mutate, floorId, cellular, onShowI
         <BuildingResult plan={plan} b={building} same={buildingSame} floorId={floorId} cellular={cellular} view={state.view || "new"} onView={showView} {...reduceProps}
           onApply={() => {
             mutate((p) => addAsScenario(p, building.plan, count(building.floorIds.length, "floor")));
+            cellular?.clearProposal?.();
+            cellular?.predictNewDesign?.();
             setState({ floorId, applied: { sources: plan.sources, cables: cellularOf(plan).cables, ids: [], text: `Design of ${count(building.floorIds.length, "floor")}` } });
           }}
           appliedFloors={state.appliedFloors || []}
@@ -346,6 +351,8 @@ export default function AutoDasDesign({ plan, mutate, floorId, cellular, onShowI
             const name = plan.floors.find((f) => f.id === fId)?.name || "floor";
             const next = addAsScenario(plan, withFloor, name);
             mutate(() => next);
+            cellular?.clearProposal?.();
+            cellular?.predictNewDesign?.();
             const others = [...new Set(upstreamChanged.map((s) => plan.floors.find((f) => f.id === s.floorId)?.name).filter(Boolean))];
             setState((st) => ({
               ...st,

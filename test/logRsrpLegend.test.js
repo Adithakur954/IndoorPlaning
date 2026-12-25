@@ -39,6 +39,13 @@ test("a change to the cellular legend reaches the RSRP logs", () => {
   assert.deepEqual(ranges.map((r) => r.color), custom.colors);
 });
 
+test("the project RSRP legend set for all bands reaches the RSRP logs", () => {
+  const custom = { edges: [-108, -96], colors: ["#000000", "#111111", "#222222"] };
+  const ranges = getMetricRanges(plan({ cellular: { carriers, settings: { rsrpLegend: custom } } }), "rsrp");
+  assert.deepEqual(edgesOf(ranges), custom.edges);
+  assert.deepEqual(ranges.map((r) => r.color), custom.colors);
+});
+
 test("bands the user set on the logs win, and other KPIs keep their defaults", () => {
   const own = [{ min: -Infinity, max: -90, color: "#ff0000" }, { min: -90, max: Infinity, color: "#00ff00" }];
   assert.equal(getMetricRanges(plan({ thresholds: { rsrp: own } }), "rsrp"), own);

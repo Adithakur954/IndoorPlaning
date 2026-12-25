@@ -1,5 +1,6 @@
 // Properties › floor › Clear DAS / Clear prediction: pick this floor or the
-// whole building, then confirm once more before anything is removed.
+// whole building (and, for a cellular prediction, the bands), then confirm once
+// more before anything is removed.
 import React, { useState } from "react";
 import { Button, Dialog } from "../ui/Controls.jsx";
 
@@ -18,11 +19,25 @@ const TEXT = {
   },
 };
 
-export default function ClearFloorDialog({ kind, floor, floorCount, counts = {}, onClear, onClose }) {
+// bands: cellular bands with a saved prediction [{ id, label, floorIds }]; each
+// gets a tick box (all ticked at first) and onClear(scope, bandIds) gets the
+// ticked ones (null when every band is ticked).
+export default function ClearFloorDialog({ kind, floor, floorCount, counts: given = {}, bands = [], onClear, onClose }) {
   const text = TEXT[kind];
   const [scope, setScope] = useState("floor");
   const [confirming, setConfirming] = useState(false);
+  const [picked, setPicked] = useState(() => bands.map((b) => b.id));
+  const byBand = kind === "prediction" && bands.length > 0;
+  const ticked = bands.filter((b) => picked.includes(b.id));
+  // with bands: the floor maps of the ticked bands
+  const counts = byBand
+    ? { floor: ticked.filter((b) => b.floorIds.includes(floor?.id)).length, building: ticked.reduce((n, b) => n + b.floorIds.length, 0) }
+    : given;
   const target = scope === "building" ? "the whole building" : floor?.name || "this floor";
+  const what = byBand && ticked.length < bands.length
+    ? `${text.what} of ${ticked.map((b) => b.label).join(", ")}`
+    : byBand && bands.length > 1 ? `${text.what} of every band` : text.what;
+  const toggle = (id) => setPicked((now) => (now.includes(id) ? now.filter((x) => x !== id) : [...now, id]));
   const count = counts[scope];
   const nothing = count === 0;
   const options = [
@@ -34,7 +49,7 @@ export default function ClearFloorDialog({ kind, floor, floorCount, counts = {},
       footer={confirming ? <>
         <Button onClick={() => setConfirming(false)} className="mr-auto">Back</Button>
         <Button onClick={onClose}>Cancel</Button>
-        <Button variant="danger" data-clear-confirm={kind} onClick={() => onClear(scope)}>Yes, {text.action.toLowerCase()}</Button>
+        <Button variant="danger" data-clear-confirm={kind} onClick={() => onClear(scope, byBand && ticked.length < bands.length ? ticked.map((b) => b.id) : null)}>Yes, {text.action.toLowerCase()}</Button>
       </> : <>
         <Button onClick={onClose}>Cancel</Button>
         <Button variant="danger" disabled={nothing} data-clear-next={kind} onClick={() => setConfirming(true)}>{text.action}…</Button>
@@ -42,12 +57,23 @@ export default function ClearFloorDialog({ kind, floor, floorCount, counts = {},
     >
       {confirming ? (
         <div className="grid gap-2 text-ui-sm" data-clear-ask={kind}>
-          <p><strong>Are you sure?</strong> This removes {text.what} of <strong>{target}</strong>.</p>
+          <p><strong>Are you sure?</strong> This removes {what} on <strong>{target}</strong>.</p>
           <p className="hint">{text.keeps}</p>
         </div>
       ) : (
         <div className="grid gap-2 text-ui-sm">
-          <p>Remove {text.what} from:</p>
+          {byBand && (
+            <fieldset className="grid gap-1" data-clear-bands>
+              <legend className="mb-1">Bands to clear:</legend>
+              {bands.map((b) => (
+                <label key={b.id} className="flex items-center gap-2">
+                  <input type="checkbox" checked={picked.includes(b.id)} onChange={() => toggle(b.id)} data-clear-band={b.id} />
+                  <span>{b.label}</span>
+                </label>
+              ))}
+            </fieldset>
+          )}
+          <p>Remove {byBand ? "the ticked bands' prediction maps" : text.what} from:</p>
           {options.map(([id, label, n]) => (
             <label key={id} className="flex items-center gap-2">
               <input type="radio" name={`clear-${kind}`} checked={scope === id} onChange={() => setScope(id)} />

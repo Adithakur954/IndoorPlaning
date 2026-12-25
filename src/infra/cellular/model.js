@@ -39,7 +39,10 @@ export const DEFAULT_SETTINGS = {
   rsrpMarginDb: 0,
   fastFadingMarginDb: 0,
   sinrTargetDb: 5,
-  // Legacy project-wide RSRP settings. New overrides live on the carrier.
+  // The RSRP colours of every band: { edges, colors } set by the user (null: the default legend).
+  // One legend for the whole project, so maps of different bands and frequencies compare directly.
+  rsrpLegend: null,
+  // Legacy project-wide RSRP settings (older projects), read until rsrpLegend is set.
   rsrpEdgesDbm: [-120, -114.78, -105.05, -99.78, -94.91, -84.78, -79.65, -74.52, -69.65, -60],
   rsrpColors: null, // null: RSRP_LEGEND.colors when the edges have its length
   sinrEdgesDb: [0, 5, 10, 20],
@@ -117,21 +120,35 @@ function scale(n) {
   });
 }
 
-// fallbackTechnology: the legend to use when no carrier is found ("NR" gives the
-// 3.5 GHz design legend; otherwise the LTE one).
-export function rsrpLegendFor(plan, carrierId, fallbackTechnology) {
-  const { carriers, settings } = cellularOf(plan);
-  const carrier = carriers.find((c) => c.id === carrierId);
-  if (Array.isArray(carrier?.rsrpLegend?.edges)) return carrier.rsrpLegend;
+const isMidBand = (c) => /^n7[78]$/i.test(c.band || "") || (Number(c.freqMHz) >= 3300 && Number(c.freqMHz) <= 3800);
 
-  // Existing custom project legends still apply until a carrier is customized.
-  const { rsrpEdgesDbm: edges, rsrpColors: colors } = settings;
-  if (Array.isArray(edges) && (colors || edges.join() !== RSRP_LEGEND.edges.join())) return { edges, colors };
-  return reportRsrpLegend(carrier || { technology: fallbackTechnology });
+// The band whose technology picks the default legend: the 3.5 GHz NR band
+// (n77/n78), otherwise the first NR band, otherwise the first band.
+export function legendCarrier(carriers) {
+  return carriers.find((c) => c.technology === "NR" && isMidBand(c)) || carriers.find((c) => c.technology === "NR") || carriers[0] || null;
 }
 
-// Colour bands of a cellular map from the active carrier's RSRP legend or the
-// project's shared SINR settings.
+// The RSRP legend of the project: the same for every band and frequency.
+// carrierId is accepted for older callers and no longer changes the result.
+// fallbackTechnology: the default legend when the project has no band ("NR"
+// gives the 3.5 GHz design legend; otherwise the LTE one).
+// eslint-disable-next-line no-unused-vars
+export function rsrpLegendFor(plan, carrierId, fallbackTechnology) {
+  const { carriers, settings } = cellularOf(plan);
+  if (Array.isArray(settings.rsrpLegend?.edges)) return settings.rsrpLegend;
+
+  // Older projects kept a legend on a band: the one the user set applies to every band.
+  const custom = carriers.find((c) => Array.isArray(c.rsrpLegend?.edges));
+  if (custom) return custom.rsrpLegend;
+
+  // Existing custom project legends (before band legends) still apply.
+  const { rsrpEdgesDbm: edges, rsrpColors: colors } = settings;
+  if (Array.isArray(edges) && (colors || edges.join() !== RSRP_LEGEND.edges.join())) return { edges, colors };
+  return reportRsrpLegend(legendCarrier(carriers) || { technology: fallbackTechnology });
+}
+
+// Colour bands of a cellular map from the project's RSRP legend (the same for
+// every band) or its SINR settings.
 export function mapRanges(plan, metric, carrierId, fallbackTechnology) {
   const { settings: s } = cellularOf(plan);
   const unit = metric === "sinr" ? "dB" : "dBm";

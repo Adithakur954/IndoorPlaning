@@ -263,8 +263,10 @@ While a placing tool is active, clicking an existing part selects it instead of 
         body: `Open the **Prediction** tab and press **Prediction**. The prediction is computed from the walls, materials, doors, windows, furniture and the equipment, and is shown as a heat map on the plan with a legend.
 
 - The legend, its colour bands and whether the map shows smooth colours or flat ranges are set in **Settings › KPI display**.
+- Cellular RSRP colours are one legend for every band and frequency, set in **Network & RF** (LTE report, NR report, Simple, or your own edges), so maps of different bands compare directly.
 - When the design changes, the prediction is marked out of date. In cellular projects an automatic update can run after edits.
-- **Clear prediction** in the floor's Properties removes saved maps for one floor or the whole building.`,
+- **Clear prediction** in the floor's Properties removes saved maps for one floor or the whole building. In a cellular project, tick the bands to clear (all are ticked at first); the other bands keep their maps.
+- After an optimised design is applied (or a design scenario is made live), every band is predicted again by itself while **automatic update** is on, so the map shows the new design without pressing Run.`,
       },
       {
         title: "Cellular: Optimise",

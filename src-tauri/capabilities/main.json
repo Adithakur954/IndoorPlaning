@@ -1,0 +1,9 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "main-window",
+  "description": "Title bar commands (window title, minimize, maximize, close, drag) for the main window, whose page is served by the bundled local server.",
+  "windows": ["main"],
+  "local": true,
+  "remote": { "urls": ["http://127.0.0.1:*"] },
+  "permissions": ["allow-set-window-title", "allow-window-action"]
+}

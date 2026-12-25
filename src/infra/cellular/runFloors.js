@@ -52,3 +52,25 @@ export function mergedRunFloors(previous, previousFloors, stamp, jobId, result) 
 export function runJobIds(run) {
   return [...new Set([run?.jobId, ...(run?.floors || []).map((f) => f.jobId)].filter(Boolean))];
 }
+
+// The saved cellular results after clearing some floors of some bands
+// (Properties › floor › Clear prediction). saved: savedResults.cellular;
+// carrierIds: the bands to clear (null: every band); lists: floor lists of runs
+// saved before runs listed their floors. A chosen band keeps its other floors and
+// is dropped when none is left; other bands are untouched. When the band shown is
+// dropped, the latest band left is shown. Returns null when no band is left.
+export function clearBandFloors(saved, floorIds, carrierIds = null, lists = {}) {
+  if (!saved?.runs) return saved ?? null;
+  const gone = new Set(floorIds);
+  const chosen = new Set(carrierIds || Object.keys(saved.runs));
+  const runs = {};
+  for (const [id, r] of Object.entries(saved.runs)) {
+    if (!chosen.has(id)) { runs[id] = r; continue; }
+    const floors = (Array.isArray(r.floors) ? r.floors : lists[id] || []).filter((f) => !gone.has(f.floorId));
+    if (floors.length) runs[id] = { ...r, floors };
+  }
+  if (!Object.keys(runs).length) return null;
+  if (runs[saved.carrierId]) return { ...saved, runs };
+  const [carrierId, latest] = Object.entries(runs).sort((x, y) => String(y[1].finishedAt || "").localeCompare(String(x[1].finishedAt || "")))[0];
+  return { ...saved, runs, carrierId, jobId: latest.jobId };
+}
